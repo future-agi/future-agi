@@ -1,0 +1,53 @@
+# Chargebee's Data Lookup MCP server, with an API key created for that server
+# in Authorization: Bearer. Every Chargebee site has its own host (its site
+# name, then a data center): {mcpHost} admits only a site-name label under
+# mcp.chargebee.com (US), mcp.eu.chargebee.com (EU) or mcp.au.chargebee.com
+# (AU), so the key only goes to Chargebee hosts. The host is per-org and has
+# no default, so OSS (which needs a fixed URL) does not receive it.
+schema: "connector-manifest/v1#provider"
+app: chargebee
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://{mcpHost}/data_lookup_agent
+  urlVariables:
+    mcpHost:
+      description: "Your Chargebee site's MCP host: your site name, then .mcp.chargebee.com (US), .mcp.eu.chargebee.com (EU) or .mcp.au.chargebee.com (AU)."
+      pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.mcp(\.eu|\.au)?\.chargebee\.com$'
+      scope: org
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+      help: "An API key created on the Data Lookup MCP Server's Access & Authentication tab in Chargebee, sent as a Bearer token."
+      helpUrl: https://www.chargebee.com/docs/billing/2.0/ai-in-chargebee/data-lookup-agent
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.chargebee.com/docs/billing/2.0/ai-in-chargebee/data-lookup-agent
+    fetchedAt: 2026-11-19
+  - fact: transport.urlVariables.mcpHost
+    url: https://www.chargebee.com/docs/billing/2.0/ai-in-chargebee/data-lookup-agent
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://www.chargebee.com/docs/billing/2.0/ai-in-chargebee/data-lookup-agent
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://www.chargebee.com/docs/billing/2.0/ai-in-chargebee/data-lookup-agent
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude }

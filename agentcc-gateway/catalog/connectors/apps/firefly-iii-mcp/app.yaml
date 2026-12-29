@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "firefly-iii-mcp"
+version: "1.0.0"
+name: "Firefly III Finance MCP"
+description: "Local stdio MCP server connecting to self-hosted Firefly III financial ledgers, budgets, and rules."
+vendor:
+  name: "Firefly III"
+  domains:
+    - "firefly-iii.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "budgeting"
+  - "personal-finance"
+  - "open-source"
+tags:
+  - "firefly-iii"
+  - "transactions"
+  - "budgets"
+  - "rules"
+docsUrl: "https://api-docs.firefly-iii.org/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.firefly-iii.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

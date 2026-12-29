@@ -1,0 +1,807 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.bandwidth.com/apis/",
+    "sha256": "2dd49f99751de50e3d4dfc0e72b38d7ed2caa5caab653347a02d701433fb52f4"
+  },
+  "tools": [
+    {
+      "name": "list_bw_messages",
+      "title": "List Bandwidth bw messages",
+      "description": "Retrieve a paginated list of bw messages from Bandwidth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{account_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_message",
+      "title": "Get Bandwidth bw message",
+      "description": "Fetch full details for one Bandwidth bw message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{account_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Bandwidth bw message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bw_message",
+      "title": "Create Bandwidth bw message",
+      "description": "Create a new bw message record in Bandwidth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/users/{account_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Messaging app UUID"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient E.164 numbers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from": {
+            "type": "string",
+            "description": "Sender DID number"
+          },
+          "text": {
+            "type": "string",
+            "description": "SMS/MMS message body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "application_id",
+          "to",
+          "from",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bw_message",
+      "title": "Delete Bandwidth bw message",
+      "description": "Permanently delete a bw message from Bandwidth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/users/{account_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Bandwidth bw message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bw_calls",
+      "title": "List Bandwidth bw calls",
+      "description": "Retrieve a paginated list of bw calls from Bandwidth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{account_id}/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_call",
+      "title": "Get Bandwidth bw call",
+      "description": "Fetch full details for one Bandwidth bw call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{account_id}/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "call_id": {
+            "type": "string",
+            "description": "Bandwidth bw call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bw_call",
+      "title": "Create Bandwidth bw call",
+      "description": "Create a new bw call record in Bandwidth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/users/{account_id}/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Voice app UUID"
+          },
+          "to": {
+            "type": "string",
+            "description": "Destination phone"
+          },
+          "from": {
+            "type": "string",
+            "description": "Caller DID"
+          },
+          "answer_url": {
+            "type": "string",
+            "description": "BXML callback URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "application_id",
+          "to",
+          "from",
+          "answer_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bw_call",
+      "title": "Update Bandwidth bw call",
+      "description": "Update fields on an existing Bandwidth bw call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/users/{account_id}/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "call_id": {
+            "type": "string",
+            "description": "Bandwidth bw call identifier"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Voice app UUID"
+          },
+          "to": {
+            "type": "string",
+            "description": "Destination phone"
+          },
+          "from": {
+            "type": "string",
+            "description": "Caller DID"
+          },
+          "answer_url": {
+            "type": "string",
+            "description": "BXML callback URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bw_conferences",
+      "title": "List Bandwidth bw conferences",
+      "description": "Retrieve a paginated list of bw conferences from Bandwidth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{account_id}/conferences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw conferences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_conference",
+      "title": "Get Bandwidth bw conference",
+      "description": "Fetch full details for one Bandwidth bw conference by conference_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{account_id}/conferences/{conference_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "conference_id": {
+            "type": "string",
+            "description": "Bandwidth bw conference identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "conference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bw_conference",
+      "title": "Create Bandwidth bw conference",
+      "description": "Create a new bw conference record in Bandwidth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/users/{account_id}/conferences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Voice bridge conference title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bw_conference",
+      "title": "Update Bandwidth bw conference",
+      "description": "Update fields on an existing Bandwidth bw conference.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/users/{account_id}/conferences/{conference_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "conference_id": {
+            "type": "string",
+            "description": "Bandwidth bw conference identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Voice bridge conference title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "conference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dlc_campaigns",
+      "title": "List Bandwidth dlc campaigns",
+      "description": "Retrieve a paginated list of dlc campaigns from Bandwidth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{account_id}/campaignManagement/10dlc/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dlc campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dlc_campaign",
+      "title": "Get Bandwidth dlc campaign",
+      "description": "Fetch full details for one Bandwidth dlc campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{account_id}/campaignManagement/10dlc/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Bandwidth dlc campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dlc_campaign",
+      "title": "Create Bandwidth dlc campaign",
+      "description": "Create a new dlc campaign record in Bandwidth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/users/{account_id}/campaignManagement/10dlc/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "brand_id": {
+            "type": "string",
+            "description": "Registered TCR brand ID"
+          },
+          "usecase": {
+            "type": "string",
+            "description": "2FA, CUSTOMER_CARE, or MIXED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "brand_id",
+          "usecase"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dlc_campaign",
+      "title": "Update Bandwidth dlc campaign",
+      "description": "Update fields on an existing Bandwidth dlc campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/users/{account_id}/campaignManagement/10dlc/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Bandwidth dlc campaign identifier"
+          },
+          "brand_id": {
+            "type": "string",
+            "description": "Registered TCR brand ID"
+          },
+          "usecase": {
+            "type": "string",
+            "description": "2FA, CUSTOMER_CARE, or MIXED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dlc_campaign",
+      "title": "Delete Bandwidth dlc campaign",
+      "description": "Permanently delete a dlc campaign from Bandwidth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/users/{account_id}/campaignManagement/10dlc/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Bandwidth dlc campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bandwidth_numbers",
+      "title": "Search available Bandwidth DIDs",
+      "description": "Search Tier-1 local and toll-free telephone numbers by area code or state.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{account_id}/availableNumbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "area_code": {
+            "type": "string",
+            "description": "3-digit NPA area code"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Max numbers to return"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_bandwidth_tn_info",
+      "title": "Run Bandwidth TN carrier lookup",
+      "description": "Retrieve LRN, carrier name, and mobile/landline line type for US numbers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/users/{account_id}/tnlookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Bandwidth account id parameter"
+          },
+          "tns": {
+            "type": "array",
+            "description": "Array of E.164 phone numbers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://messaging.bandwidth.com",
+        "required": [
+          "account_id",
+          "tns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

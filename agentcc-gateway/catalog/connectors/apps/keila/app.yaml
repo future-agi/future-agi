@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "keila"
+version: "1.0.0"
+name: "Keila"
+description: "Open-source newsletter and email campaign tool managing subscriber forms and segments."
+vendor:
+  name: "Keila"
+  domains:
+    - "keila.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "newsletters"
+  - "email-marketing"
+  - "open-source-marketing"
+tags:
+  - "keila"
+  - "contacts"
+  - "campaigns"
+  - "self-hosted"
+docsUrl: "https://www.keila.io/docs/api"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.keila.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

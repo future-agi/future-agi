@@ -1,0 +1,673 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.pabbly.com/connect/integrations",
+    "sha256": "5a344112c0096179fba5df0c03a07e648ecceefb27c784e47c659440daf31aa1"
+  },
+  "tools": [
+    {
+      "name": "list_pabbly_workflows",
+      "title": "List Pabbly Connect pabbly workflows",
+      "description": "Retrieve a paginated list of pabbly workflows from Pabbly Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pabbly workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pabbly_workflow",
+      "title": "Get Pabbly Connect pabbly workflow",
+      "description": "Fetch full details for one Pabbly Connect pabbly workflow by pabbly_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{pabbly_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pabbly_workflow_id": {
+            "type": "string",
+            "description": "Pabbly Connect pabbly workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "pabbly_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pabbly_workflow",
+      "title": "Create Pabbly Connect pabbly workflow",
+      "description": "Create a new pabbly workflow record in Pabbly Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pabbly_workflow",
+      "title": "Update Pabbly Connect pabbly workflow",
+      "description": "Update fields on an existing Pabbly Connect pabbly workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workflows/{pabbly_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pabbly_workflow_id": {
+            "type": "string",
+            "description": "Pabbly Connect pabbly workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "pabbly_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pabbly_workflow",
+      "title": "Delete Pabbly Connect pabbly workflow",
+      "description": "Permanently delete a pabbly workflow from Pabbly Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/workflows/{pabbly_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pabbly_workflow_id": {
+            "type": "string",
+            "description": "Pabbly Connect pabbly workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "pabbly_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pabbly_folders",
+      "title": "List Pabbly Connect pabbly folders",
+      "description": "Retrieve a paginated list of pabbly folders from Pabbly Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pabbly folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pabbly_folder",
+      "title": "Get Pabbly Connect pabbly folder",
+      "description": "Fetch full details for one Pabbly Connect pabbly folder by pabbly_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/folders/{pabbly_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pabbly_folder_id": {
+            "type": "string",
+            "description": "Pabbly Connect pabbly folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "pabbly_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pabbly_folder",
+      "title": "Create Pabbly Connect pabbly folder",
+      "description": "Create a new pabbly folder record in Pabbly Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pabbly_folder",
+      "title": "Update Pabbly Connect pabbly folder",
+      "description": "Update fields on an existing Pabbly Connect pabbly folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/folders/{pabbly_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pabbly_folder_id": {
+            "type": "string",
+            "description": "Pabbly Connect pabbly folder identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "pabbly_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pabbly_task_logs",
+      "title": "List Pabbly Connect pabbly task logs",
+      "description": "Retrieve a paginated list of pabbly task logs from Pabbly Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pabbly task logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pabbly_task_log",
+      "title": "Get Pabbly Connect pabbly task log",
+      "description": "Fetch full details for one Pabbly Connect pabbly task log by pabbly_task_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/history/{pabbly_task_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "pabbly_task_log_id": {
+            "type": "string",
+            "description": "Pabbly Connect pabbly task log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "pabbly_task_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pabbly_task_logs",
+      "title": "Search Pabbly Connect pabbly task logs",
+      "description": "Search and filter Pabbly Connect pabbly task logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/history/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pabbly task logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pabbly_routers",
+      "title": "List Pabbly Connect pabbly routers",
+      "description": "Retrieve a paginated list of pabbly routers from Pabbly Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{workflow_id}/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pabbly routers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pabbly_router",
+      "title": "Get Pabbly Connect pabbly router",
+      "description": "Fetch full details for one Pabbly Connect pabbly router by pabbly_router_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{workflow_id}/routes/{pabbly_router_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "pabbly_router_id": {
+            "type": "string",
+            "description": "Pabbly Connect pabbly router identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "workflow_id",
+          "pabbly_router_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pabbly_router",
+      "title": "Create Pabbly Connect pabbly router",
+      "description": "Create a new pabbly router record in Pabbly Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows/{workflow_id}/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Conditional route label"
+          },
+          "filter_rules": {
+            "type": "array",
+            "description": "Condition criteria",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "workflow_id",
+          "label",
+          "filter_rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pabbly_router",
+      "title": "Update Pabbly Connect pabbly router",
+      "description": "Update fields on an existing Pabbly Connect pabbly router.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workflows/{workflow_id}/routes/{pabbly_router_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "pabbly_router_id": {
+            "type": "string",
+            "description": "Pabbly Connect pabbly router identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Conditional route label"
+          },
+          "filter_rules": {
+            "type": "array",
+            "description": "Condition criteria",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "workflow_id",
+          "pabbly_router_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_pabbly_webhook",
+      "title": "Trigger Pabbly Connect webhook",
+      "description": "Dispatch a JSON webhook event to kick off a Pabbly Connect flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflow/sendwebhookdata/{hook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hook_id": {
+            "type": "string",
+            "description": "Webhook ID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Event payload JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "hook_id",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "re_execute_pabbly_task",
+      "title": "Re-execute failed Pabbly task",
+      "description": "Retry a previously failed workflow history execution in Pabbly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/history/{task_id}/retry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task history ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.pabbly.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

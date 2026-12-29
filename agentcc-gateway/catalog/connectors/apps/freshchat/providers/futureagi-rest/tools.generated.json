@@ -1,0 +1,696 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.freshchat.com/api/",
+    "sha256": "31c02770ddb4a15089a4b2c4fac62029d962a4701d2bf2effff76f7b39fcaccf"
+  },
+  "tools": [
+    {
+      "name": "list_freshchat_users",
+      "title": "List Freshchat freshchat users",
+      "description": "Retrieve a paginated list of freshchat users from Freshchat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum freshchat users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_freshchat_user",
+      "title": "Get Freshchat freshchat user",
+      "description": "Fetch full details for one Freshchat freshchat user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Freshchat freshchat user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_freshchat_user",
+      "title": "Create Freshchat freshchat user",
+      "description": "Create a new freshchat user record in Freshchat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "External customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "first_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_freshchat_user",
+      "title": "Update Freshchat freshchat user",
+      "description": "Update fields on an existing Freshchat freshchat user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Freshchat freshchat user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "External customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_freshchat_user",
+      "title": "Delete Freshchat freshchat user",
+      "description": "Permanently delete a freshchat user from Freshchat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Freshchat freshchat user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_freshchat_convs",
+      "title": "List Freshchat freshchat convs",
+      "description": "Retrieve a paginated list of freshchat convs from Freshchat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum freshchat convs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_freshchat_conv",
+      "title": "Get Freshchat freshchat conv",
+      "description": "Fetch full details for one Freshchat freshchat conv by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Freshchat freshchat conv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_freshchat_conv",
+      "title": "Create Freshchat freshchat conv",
+      "description": "Create a new freshchat conv record in Freshchat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Topic channel UUID"
+          },
+          "users": {
+            "type": "array",
+            "description": "Participant user IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "channel_id",
+          "users"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_freshchat_conv",
+      "title": "Update Freshchat freshchat conv",
+      "description": "Update fields on an existing Freshchat freshchat conv.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Freshchat freshchat conv identifier"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Topic channel UUID"
+          },
+          "users": {
+            "type": "array",
+            "description": "Participant user IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chat_channels",
+      "title": "List Freshchat chat channels",
+      "description": "Retrieve a paginated list of chat channels from Freshchat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chat channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chat_channel",
+      "title": "Get Freshchat chat channel",
+      "description": "Fetch full details for one Freshchat chat channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Freshchat chat channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chat_channel",
+      "title": "Create Freshchat chat channel",
+      "description": "Create a new chat channel record in Freshchat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Messaging topic channel"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Channel active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chat_channel",
+      "title": "Update Freshchat chat channel",
+      "description": "Update fields on an existing Freshchat chat channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Freshchat chat channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Messaging topic channel"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Channel active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chat_groups",
+      "title": "List Freshchat chat groups",
+      "description": "Retrieve a paginated list of chat groups from Freshchat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chat groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chat_group",
+      "title": "Get Freshchat chat group",
+      "description": "Fetch full details for one Freshchat chat group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Freshchat chat group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chat_group",
+      "title": "Create Freshchat chat group",
+      "description": "Create a new chat group record in Freshchat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Agent routing group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chat_group",
+      "title": "Delete Freshchat chat group",
+      "description": "Permanently delete a chat group from Freshchat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Freshchat chat group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_freshchat_message",
+      "title": "Send Freshchat conversation message",
+      "description": "Deliver an agent reply or rich button card into a Freshchat conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/conversations/{conversation_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation UUID"
+          },
+          "message_parts": {
+            "type": "array",
+            "description": "Text or media message parts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "conversation_id",
+          "message_parts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_freshchat_conv",
+      "title": "Resolve Freshchat conversation",
+      "description": "Mark an active Freshchat customer conversation resolved.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v2/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation UUID"
+          },
+          "status": {
+            "type": "string",
+            "description": "resolved or reopened"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshchat.com",
+        "required": [
+          "conversation_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

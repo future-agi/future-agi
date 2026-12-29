@@ -1,0 +1,641 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.interactivebrokers.com/campus/ibkr-api-page/cpapi-v1/",
+    "sha256": "aa0cc50698c9e946e0ed015ba13053eccf6fa8535699f51a97a515f82cae42f8"
+  },
+  "tools": [
+    {
+      "name": "list_ibkr_accounts",
+      "title": "List Interactive Brokers ibkr accounts",
+      "description": "Retrieve a paginated list of ibkr accounts from Interactive Brokers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/portfolio/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_type": {
+            "type": "string",
+            "description": "INDIVIDUAL/ORG/ADVISOR"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ibkr accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ibkr_account",
+      "title": "Get Interactive Brokers ibkr account",
+      "description": "Fetch full details for one Interactive Brokers ibkr account by ibkr_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/portfolio/accounts/{ibkr_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_type": {
+            "type": "string",
+            "description": "INDIVIDUAL/ORG/ADVISOR"
+          },
+          "ibkr_account_id": {
+            "type": "string",
+            "description": "Interactive Brokers ibkr account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "ibkr_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ibkr_accounts",
+      "title": "Search Interactive Brokers ibkr accounts",
+      "description": "Search and filter Interactive Brokers ibkr accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/portfolio/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_type": {
+            "type": "string",
+            "description": "INDIVIDUAL/ORG/ADVISOR"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ibkr accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ibkr_orders",
+      "title": "List Interactive Brokers ibkr orders",
+      "description": "Retrieve a paginated list of ibkr orders from Interactive Brokers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/iserver/account/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Submitted/Filled/Cancelled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ibkr orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ibkr_order",
+      "title": "Get Interactive Brokers ibkr order",
+      "description": "Fetch full details for one Interactive Brokers ibkr order by ibkr_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/iserver/account/orders/{ibkr_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Submitted/Filled/Cancelled"
+          },
+          "ibkr_order_id": {
+            "type": "string",
+            "description": "Interactive Brokers ibkr order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "ibkr_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ibkr_order",
+      "title": "Create Interactive Brokers ibkr order",
+      "description": "Create a new ibkr order record in Interactive Brokers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/iserver/account/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Submitted/Filled/Cancelled"
+          },
+          "acct_id": {
+            "type": "string",
+            "description": "IBKR account ID"
+          },
+          "conid": {
+            "type": "integer",
+            "description": "IBKR contract ID"
+          },
+          "order_type": {
+            "type": "string",
+            "description": "LMT/MKT/STP"
+          },
+          "side": {
+            "type": "string",
+            "description": "BUY or SELL"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Order size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "acct_id",
+          "conid",
+          "order_type",
+          "side",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ibkr_order",
+      "title": "Delete Interactive Brokers ibkr order",
+      "description": "Permanently delete a ibkr order from Interactive Brokers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/iserver/account/orders/{ibkr_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Submitted/Filled/Cancelled"
+          },
+          "ibkr_order_id": {
+            "type": "string",
+            "description": "Interactive Brokers ibkr order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "ibkr_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ibkr_positions",
+      "title": "List Interactive Brokers ibkr positions",
+      "description": "Retrieve a paginated list of ibkr positions from Interactive Brokers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/portfolio/positions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "STK/OPT/FUT/BOND"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ibkr positions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ibkr_position",
+      "title": "Get Interactive Brokers ibkr position",
+      "description": "Fetch full details for one Interactive Brokers ibkr position by ibkr_position_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/portfolio/positions/{ibkr_position_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "STK/OPT/FUT/BOND"
+          },
+          "ibkr_position_id": {
+            "type": "string",
+            "description": "Interactive Brokers ibkr position identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "ibkr_position_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ibkr_positions",
+      "title": "Search Interactive Brokers ibkr positions",
+      "description": "Search and filter Interactive Brokers ibkr positions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/portfolio/positions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "STK/OPT/FUT/BOND"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ibkr positions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ibkr_alerts",
+      "title": "List Interactive Brokers ibkr alerts",
+      "description": "Retrieve a paginated list of ibkr alerts from Interactive Brokers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/iserver/account/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active alerts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ibkr alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ibkr_alert",
+      "title": "Get Interactive Brokers ibkr alert",
+      "description": "Fetch full details for one Interactive Brokers ibkr alert by ibkr_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/iserver/account/alerts/{ibkr_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active alerts"
+          },
+          "ibkr_alert_id": {
+            "type": "string",
+            "description": "Interactive Brokers ibkr alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "ibkr_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ibkr_alert",
+      "title": "Create Interactive Brokers ibkr alert",
+      "description": "Create a new ibkr alert record in Interactive Brokers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/iserver/account/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active alerts"
+          },
+          "acct_id": {
+            "type": "string",
+            "description": "IBKR account ID"
+          },
+          "alert_name": {
+            "type": "string",
+            "description": "Price alert label"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "Trigger expressions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "acct_id",
+          "alert_name",
+          "conditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ibkr_alert",
+      "title": "Delete Interactive Brokers ibkr alert",
+      "description": "Permanently delete a ibkr alert from Interactive Brokers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/iserver/account/alerts/{ibkr_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active alerts"
+          },
+          "ibkr_alert_id": {
+            "type": "string",
+            "description": "Interactive Brokers ibkr alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "ibkr_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "preview_ibkr_order",
+      "title": "What-If IBKR Margin Preview",
+      "description": "Simulate initial/maintenance margin impact and commission before placing order.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/iserver/account/{acct_id}/order/whatif"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acct_id": {
+            "type": "string",
+            "description": "IBKR account ID"
+          },
+          "conid": {
+            "type": "integer",
+            "description": "Contract ID"
+          },
+          "side": {
+            "type": "string",
+            "description": "BUY or SELL"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Order units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "acct_id",
+          "conid",
+          "side",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ibkr_market_snap",
+      "title": "Fetch IBKR Market Data Snapshot",
+      "description": "Retrieve real-time bid, ask, last, and implied volatility for contracts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/iserver/marketdata/snapshot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conids": {
+            "type": "string",
+            "description": "Comma-separated IBKR conids"
+          },
+          "fields": {
+            "type": "string",
+            "description": "Field codes e.g. 31,84,86"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ibkr.com",
+        "required": [
+          "conids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

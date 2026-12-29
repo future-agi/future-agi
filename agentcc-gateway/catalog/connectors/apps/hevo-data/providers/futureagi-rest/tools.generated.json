@@ -1,0 +1,664 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.hevodata.com",
+    "sha256": "b276d0ba6299e47abdc6003a80ae4434cc54cc9acb0c991b3297cbc1ebf960c6"
+  },
+  "tools": [
+    {
+      "name": "list_hevo_pipelines",
+      "title": "List Hevo Data hevo pipelines",
+      "description": "Retrieve a paginated list of hevo pipelines from Hevo Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2.0/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hevo pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hevo_pipeline",
+      "title": "Get Hevo Data hevo pipeline",
+      "description": "Fetch full details for one Hevo Data hevo pipeline by hevo_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2.0/pipelines/{hevo_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hevo_pipeline_id": {
+            "type": "string",
+            "description": "Hevo Data hevo pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "hevo_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hevo_pipeline",
+      "title": "Create Hevo Data hevo pipeline",
+      "description": "Create a new hevo pipeline record in Hevo Data.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2.0/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "Source connector code"
+          },
+          "destination_id": {
+            "type": "integer",
+            "description": "Destination warehouse ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "name",
+          "source_type",
+          "destination_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hevo_pipeline",
+      "title": "Update Hevo Data hevo pipeline",
+      "description": "Update fields on an existing Hevo Data hevo pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v2.0/pipelines/{hevo_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hevo_pipeline_id": {
+            "type": "string",
+            "description": "Hevo Data hevo pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "Source connector code"
+          },
+          "destination_id": {
+            "type": "integer",
+            "description": "Destination warehouse ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "hevo_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hevo_pipeline",
+      "title": "Delete Hevo Data hevo pipeline",
+      "description": "Permanently delete a hevo pipeline from Hevo Data.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v2.0/pipelines/{hevo_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hevo_pipeline_id": {
+            "type": "string",
+            "description": "Hevo Data hevo pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "hevo_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hevo_destinations",
+      "title": "List Hevo Data hevo destinations",
+      "description": "Retrieve a paginated list of hevo destinations from Hevo Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2.0/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hevo destinations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hevo_destination",
+      "title": "Get Hevo Data hevo destination",
+      "description": "Fetch full details for one Hevo Data hevo destination by hevo_destination_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2.0/destinations/{hevo_destination_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hevo_destination_id": {
+            "type": "string",
+            "description": "Hevo Data hevo destination identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "hevo_destination_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hevo_destination",
+      "title": "Create Hevo Data hevo destination",
+      "description": "Create a new hevo destination record in Hevo Data.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2.0/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Destination name"
+          },
+          "warehouse_type": {
+            "type": "string",
+            "description": "Warehouse type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "name",
+          "warehouse_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hevo_destination",
+      "title": "Update Hevo Data hevo destination",
+      "description": "Update fields on an existing Hevo Data hevo destination.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v2.0/destinations/{hevo_destination_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hevo_destination_id": {
+            "type": "string",
+            "description": "Hevo Data hevo destination identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Destination name"
+          },
+          "warehouse_type": {
+            "type": "string",
+            "description": "Warehouse type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "hevo_destination_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hevo_models",
+      "title": "List Hevo Data hevo models",
+      "description": "Retrieve a paginated list of hevo models from Hevo Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2.0/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hevo models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hevo_model",
+      "title": "Get Hevo Data hevo model",
+      "description": "Fetch full details for one Hevo Data hevo model by hevo_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2.0/models/{hevo_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hevo_model_id": {
+            "type": "string",
+            "description": "Hevo Data hevo model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "hevo_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hevo_model",
+      "title": "Create Hevo Data hevo model",
+      "description": "Create a new hevo model record in Hevo Data.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2.0/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SQL transformation model name"
+          },
+          "source_query": {
+            "type": "string",
+            "description": "SQL query text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "name",
+          "source_query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hevo_model",
+      "title": "Update Hevo Data hevo model",
+      "description": "Update fields on an existing Hevo Data hevo model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v2.0/models/{hevo_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hevo_model_id": {
+            "type": "string",
+            "description": "Hevo Data hevo model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SQL transformation model name"
+          },
+          "source_query": {
+            "type": "string",
+            "description": "SQL query text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "hevo_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_schema_mappings",
+      "title": "List Hevo Data schema mappings",
+      "description": "Retrieve a paginated list of schema mappings from Hevo Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2.0/schema-mappings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum schema mappings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_schema_mapping",
+      "title": "Get Hevo Data schema mapping",
+      "description": "Fetch full details for one Hevo Data schema mapping by schema_mapping_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2.0/schema-mappings/{schema_mapping_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          },
+          "schema_mapping_id": {
+            "type": "string",
+            "description": "Hevo Data schema mapping identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "pipeline_id",
+          "schema_mapping_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_schema_mappings",
+      "title": "Search Hevo Data schema mappings",
+      "description": "Search and filter Hevo Data schema mappings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2.0/schema-mappings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for schema mappings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "pipeline_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_hevo_pipeline_now",
+      "title": "Run Hevo pipeline now",
+      "description": "Trigger an immediate incremental ingestion run for a Hevo pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2.0/pipelines/{pipeline_id}/run-now"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "skip_failed_hevo_events",
+      "title": "Skip failed Hevo events",
+      "description": "Discard stuck failed events in a pipeline dead-letter queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2.0/pipelines/{pipeline_id}/events/skip"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us.hevodata.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

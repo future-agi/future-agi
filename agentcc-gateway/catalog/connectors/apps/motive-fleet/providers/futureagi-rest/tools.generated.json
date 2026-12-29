@@ -1,0 +1,636 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.gomotive.com/reference",
+    "sha256": "f79b9890e067273facfa903cceb5565ad6edb39b01647c2c48b2c78885cf0317"
+  },
+  "tools": [
+    {
+      "name": "list_motive_vehicles",
+      "title": "List Motive motive vehicles",
+      "description": "Retrieve a paginated list of motive vehicles from Motive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum motive vehicles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_motive_vehicle",
+      "title": "Get Motive motive vehicle",
+      "description": "Fetch full details for one Motive motive vehicle by vehicle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Motive motive vehicle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_motive_vehicle",
+      "title": "Create Motive motive vehicle",
+      "description": "Create a new motive vehicle record in Motive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Tractor fleet unit number"
+          },
+          "vin": {
+            "type": "string",
+            "description": "Vehicle VIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "number",
+          "vin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_motive_vehicle",
+      "title": "Update Motive motive vehicle",
+      "description": "Update fields on an existing Motive motive vehicle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Motive motive vehicle identifier"
+          },
+          "number": {
+            "type": "string",
+            "description": "Tractor fleet unit number"
+          },
+          "vin": {
+            "type": "string",
+            "description": "Vehicle VIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_motive_vehicle",
+      "title": "Delete Motive motive vehicle",
+      "description": "Permanently delete a motive vehicle from Motive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Motive motive vehicle identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ifta_trips",
+      "title": "List Motive ifta trips",
+      "description": "Retrieve a paginated list of ifta trips from Motive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ifta/trips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ifta trips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ifta_trip",
+      "title": "Get Motive ifta trip",
+      "description": "Fetch full details for one Motive ifta trip by trip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ifta/trips/{trip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trip_id": {
+            "type": "string",
+            "description": "Motive ifta trip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "trip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ifta_trips",
+      "title": "Search Motive ifta trips",
+      "description": "Search and filter Motive ifta trips by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ifta/trips/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ifta trips"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fuel_purchases",
+      "title": "List Motive fuel purchases",
+      "description": "Retrieve a paginated list of fuel purchases from Motive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fuel_purchases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fuel purchases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fuel_purchase",
+      "title": "Get Motive fuel purchase",
+      "description": "Fetch full details for one Motive fuel purchase by purchase_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fuel_purchases/{purchase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_id": {
+            "type": "string",
+            "description": "Motive fuel purchase identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "purchase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fuel_purchase",
+      "title": "Create Motive fuel purchase",
+      "description": "Create a new fuel purchase record in Motive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/fuel_purchases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "integer",
+            "description": "Motive vehicle ID"
+          },
+          "gallons": {
+            "type": "number",
+            "description": "Diesel gallons purchased"
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "US state or province code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "vehicle_id",
+          "gallons",
+          "jurisdiction"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fuel_purchase",
+      "title": "Update Motive fuel purchase",
+      "description": "Update fields on an existing Motive fuel purchase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/fuel_purchases/{purchase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_id": {
+            "type": "string",
+            "description": "Motive fuel purchase identifier"
+          },
+          "vehicle_id": {
+            "type": "integer",
+            "description": "Motive vehicle ID"
+          },
+          "gallons": {
+            "type": "number",
+            "description": "Diesel gallons purchased"
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "US state or province code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "purchase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fuel_purchase",
+      "title": "Delete Motive fuel purchase",
+      "description": "Permanently delete a fuel purchase from Motive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/fuel_purchases/{purchase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_id": {
+            "type": "string",
+            "description": "Motive fuel purchase identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "purchase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inspection_reports",
+      "title": "List Motive inspection reports",
+      "description": "Retrieve a paginated list of inspection reports from Motive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inspection_reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inspection reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inspection_report",
+      "title": "Get Motive inspection report",
+      "description": "Fetch full details for one Motive inspection report by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inspection_reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Motive inspection report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_inspection_reports",
+      "title": "Search Motive inspection reports",
+      "description": "Search and filter Motive inspection reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inspection_reports/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for inspection reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_motive_locations",
+      "title": "Fetch Motive live fleet locations",
+      "description": "Get current latitude, longitude, speed, and heading for active vehicles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vehicle_locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_ids": {
+            "type": "string",
+            "description": "Optional comma-separated vehicle IDs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_driver_scorecards",
+      "title": "Fetch Motive driver safety scores",
+      "description": "Retrieve AI dashcam coaching scores and speeding event counts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scorecard_summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gomotive.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

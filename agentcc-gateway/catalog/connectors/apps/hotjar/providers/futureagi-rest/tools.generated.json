@@ -1,0 +1,648 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.hotjar.com",
+    "sha256": "cbce044a152177c058018caadc3dc53768f282835fa80283e78d5ba8c445d2f9"
+  },
+  "tools": [
+    {
+      "name": "list_hotjar_surveys",
+      "title": "List Hotjar hotjar surveys",
+      "description": "Retrieve a paginated list of hotjar surveys from Hotjar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_id}/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hotjar surveys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hotjar_survey",
+      "title": "Get Hotjar hotjar survey",
+      "description": "Fetch full details for one Hotjar hotjar survey by hotjar_survey_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_id}/surveys/{hotjar_survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "hotjar_survey_id": {
+            "type": "string",
+            "description": "Hotjar hotjar survey identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "site_id",
+          "hotjar_survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hotjar_survey",
+      "title": "Create Hotjar hotjar survey",
+      "description": "Create a new hotjar survey record in Hotjar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites/{site_id}/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Survey title"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "site_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hotjar_survey",
+      "title": "Update Hotjar hotjar survey",
+      "description": "Update fields on an existing Hotjar hotjar survey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sites/{site_id}/surveys/{hotjar_survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "hotjar_survey_id": {
+            "type": "string",
+            "description": "Hotjar hotjar survey identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Survey title"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "site_id",
+          "hotjar_survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_survey_responses",
+      "title": "List Hotjar survey responses",
+      "description": "Retrieve a paginated list of survey responses from Hotjar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_id}/surveys/{survey_id}/responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum survey responses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "site_id",
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_survey_response",
+      "title": "Get Hotjar survey response",
+      "description": "Fetch full details for one Hotjar survey response by survey_response_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_id}/surveys/{survey_id}/responses/{survey_response_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "survey_response_id": {
+            "type": "string",
+            "description": "Hotjar survey response identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "site_id",
+          "survey_id",
+          "survey_response_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_survey_responses",
+      "title": "Search Hotjar survey responses",
+      "description": "Search and filter Hotjar survey responses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_id}/surveys/{survey_id}/responses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for survey responses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "site_id",
+          "survey_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_user_lookup_requests",
+      "title": "List Hotjar user lookup requests",
+      "description": "Retrieve a paginated list of user lookup requests from Hotjar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org_id}/user-lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum user lookup requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_user_lookup_request",
+      "title": "Get Hotjar user lookup request",
+      "description": "Fetch full details for one Hotjar user lookup request by user_lookup_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org_id}/user-lookup/{user_lookup_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "user_lookup_request_id": {
+            "type": "string",
+            "description": "Hotjar user lookup request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "org_id",
+          "user_lookup_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_user_lookup_request",
+      "title": "Create Hotjar user lookup request",
+      "description": "Create a new user lookup request record in Hotjar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organizations/{org_id}/user-lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "End-user email for GDPR lookup"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "org_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_user_lookup_request",
+      "title": "Delete Hotjar user lookup request",
+      "description": "Permanently delete a user lookup request from Hotjar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/organizations/{org_id}/user-lookup/{user_lookup_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "user_lookup_request_id": {
+            "type": "string",
+            "description": "Hotjar user lookup request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "org_id",
+          "user_lookup_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hotjar_sites",
+      "title": "List Hotjar hotjar sites",
+      "description": "Retrieve a paginated list of hotjar sites from Hotjar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org_id}/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hotjar sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hotjar_site",
+      "title": "Get Hotjar hotjar site",
+      "description": "Fetch full details for one Hotjar hotjar site by hotjar_site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org_id}/sites/{hotjar_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "hotjar_site_id": {
+            "type": "string",
+            "description": "Hotjar hotjar site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "org_id",
+          "hotjar_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hotjar_sites",
+      "title": "Search Hotjar hotjar sites",
+      "description": "Search and filter Hotjar hotjar sites by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org_id}/sites/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for hotjar sites"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "org_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_survey_responses",
+      "title": "Export Hotjar survey responses",
+      "description": "Trigger a paginated export of Hotjar survey answers and metadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites/{site_id}/surveys/{survey_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "site_id",
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hotjar_user_data",
+      "title": "Delete Hotjar user data",
+      "description": "Submit a GDPR right-to-be-forgotten deletion request for a user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organizations/{org_id}/user-deletion"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hotjar.io",
+        "required": [
+          "org_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

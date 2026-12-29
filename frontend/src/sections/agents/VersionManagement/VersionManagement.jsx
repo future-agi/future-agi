@@ -1,0 +1,128 @@
+import { Box, Button, Divider, Typography, useTheme } from "@mui/material";
+import React, { useState } from "react";
+import Iconify from "src/components/iconify";
+import AddNewVersionDrawer from "./AddNewVersionDrawer";
+import PropTypes from "prop-types";
+import { useNavigate } from "react-router";
+import { agentDetailPath } from "src/sections/agent-playground/connected/detail/agentDetailTabs";
+import { useScrollEnd } from "src/hooks/use-scroll-end";
+import VersionList from "src/components/VersionList/VersionList";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+
+const VersionManagement = ({
+  agentId,
+  connected = false,
+  versions,
+  fetchNextVersions,
+  hasNextVersions,
+  isFetchingNextVersions,
+  selectedVersion,
+  onVersionChange,
+}) => {
+  const theme = useTheme();
+  const navigate = useNavigate();
+  const { canEdit } = useSimulationAccess();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const scrollContainerRef = useScrollEnd(() => {
+    if (hasNextVersions && !isFetchingNextVersions) {
+      fetchNextVersions();
+    }
+  }, [hasNextVersions, isFetchingNextVersions, fetchNextVersions]);
+
+  const latestVersionNumber = versions?.length
+    ? Math.max(...versions.map((v) => v.version_number))
+    : 0;
+
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        borderTop: "1px solid",
+        borderColor: "divider",
+      }}
+    >
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          gap: theme.spacing(1),
+          p: theme.spacing(1.5),
+          px: theme.spacing(2.5),
+        }}
+      >
+        <Typography
+          typography="s1"
+          color="text.primary"
+          fontWeight={"fontWeightSemiBold"}
+        >
+          Version Management
+        </Typography>
+
+        <Button
+          variant="contained"
+          size="small"
+          fullWidth
+          disabled={!connected && !canEdit}
+          startIcon={
+            <Iconify
+              icon={
+                connected ? "solar:arrow-right-up-linear" : "solar:add-linear"
+              }
+              color="background.paper"
+              width={18}
+            />
+          }
+          onClick={() =>
+            connected
+              ? navigate(agentDetailPath(agentId, "versions"))
+              : setDrawerOpen(true)
+          }
+        >
+          <Typography
+            typography="s2"
+            fontWeight="fontWeightMedium"
+            color="background.paper"
+          >
+            {connected
+              ? "Manage versions on the agent page"
+              : "Create new version"}
+          </Typography>
+        </Button>
+      </Box>
+      <Divider sx={{ borderColor: "divider" }} />
+
+      {/* Scrollable Section */}
+      <VersionList
+        versions={versions}
+        selectedVersion={selectedVersion}
+        onVersionChange={onVersionChange}
+        isFetchingNextVersions={isFetchingNextVersions}
+        scrollContainerRef={scrollContainerRef}
+      />
+
+      <AddNewVersionDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        latestVersion={latestVersionNumber}
+        versionId={selectedVersion}
+        onVersionChange={onVersionChange}
+      />
+    </Box>
+  );
+};
+
+VersionManagement.propTypes = {
+  agentId: PropTypes.string,
+  connected: PropTypes.bool,
+  versions: PropTypes.array,
+  fetchNextVersions: PropTypes.func,
+  hasNextVersions: PropTypes.bool,
+  isFetchingNextVersions: PropTypes.bool,
+  selectedVersion: PropTypes.string,
+  onVersionChange: PropTypes.func,
+};
+
+export default VersionManagement;

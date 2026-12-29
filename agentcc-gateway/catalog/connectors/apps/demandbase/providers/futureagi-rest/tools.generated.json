@@ -1,0 +1,697 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.demandbase.com/",
+    "sha256": "aa4223afb49a6ebd836706721cdc723723318f0120ecf0c7fd41177eec52b6d1"
+  },
+  "tools": [
+    {
+      "name": "list_account_lists",
+      "title": "List Demandbase account lists",
+      "description": "Retrieve a paginated list of account lists from Demandbase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/account-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum account lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_account_list",
+      "title": "Get Demandbase account list",
+      "description": "Fetch full details for one Demandbase account list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/account-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Demandbase account list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_account_list",
+      "title": "Create Demandbase account list",
+      "description": "Create a new account list record in Demandbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/account-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Target account list name"
+          },
+          "description": {
+            "type": "string",
+            "description": "List criteria notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_account_list",
+      "title": "Update Demandbase account list",
+      "description": "Update fields on an existing Demandbase account list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/account-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Demandbase account list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Target account list name"
+          },
+          "description": {
+            "type": "string",
+            "description": "List criteria notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_account_list",
+      "title": "Delete Demandbase account list",
+      "description": "Permanently delete a account list from Demandbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/account-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Demandbase account list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_buying_groups",
+      "title": "List Demandbase buying groups",
+      "description": "Retrieve a paginated list of buying groups from Demandbase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/buying-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum buying groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_buying_group",
+      "title": "Get Demandbase buying group",
+      "description": "Fetch full details for one Demandbase buying group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/buying-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Demandbase buying group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_buying_group",
+      "title": "Create Demandbase buying group",
+      "description": "Create a new buying group record in Demandbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/buying-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Buying committee name"
+          },
+          "roles": {
+            "type": "array",
+            "description": "Target persona roles",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "name",
+          "roles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_buying_group",
+      "title": "Update Demandbase buying group",
+      "description": "Update fields on an existing Demandbase buying group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/buying-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Demandbase buying group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Buying committee name"
+          },
+          "roles": {
+            "type": "array",
+            "description": "Target persona roles",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_engagement_minutes",
+      "title": "List Demandbase engagement minutes",
+      "description": "Retrieve a paginated list of engagement minutes from Demandbase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/engagement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum engagement minutes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_engagement_minute",
+      "title": "Get Demandbase engagement minute",
+      "description": "Fetch full details for one Demandbase engagement minute by record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/engagement/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "description": "Demandbase engagement minute identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_engagement_minute",
+      "title": "Create Demandbase engagement minute",
+      "description": "Create a new engagement minute record in Demandbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/engagement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "activity_type": {
+            "type": "string",
+            "description": "Engagement activity type"
+          },
+          "minutes": {
+            "type": "number",
+            "description": "Weighted engagement minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "account_id",
+          "activity_type",
+          "minutes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_engagement_minute",
+      "title": "Update Demandbase engagement minute",
+      "description": "Update fields on an existing Demandbase engagement minute.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/engagement/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "description": "Demandbase engagement minute identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "activity_type": {
+            "type": "string",
+            "description": "Engagement activity type"
+          },
+          "minutes": {
+            "type": "number",
+            "description": "Weighted engagement minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_journey_stages",
+      "title": "List Demandbase journey stages",
+      "description": "Retrieve a paginated list of journey stages from Demandbase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/journey-stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum journey stages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_journey_stage",
+      "title": "Get Demandbase journey stage",
+      "description": "Fetch full details for one Demandbase journey stage by stage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/journey-stages/{stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage_id": {
+            "type": "string",
+            "description": "Demandbase journey stage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_journey_stage",
+      "title": "Create Demandbase journey stage",
+      "description": "Create a new journey stage record in Demandbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/journey-stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Account journey stage"
+          },
+          "rank": {
+            "type": "integer",
+            "description": "Stage sequence rank"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_journey_stage",
+      "title": "Delete Demandbase journey stage",
+      "description": "Permanently delete a journey stage from Demandbase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/journey-stages/{stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage_id": {
+            "type": "string",
+            "description": "Demandbase journey stage identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_demandbase_ip",
+      "title": "Lookup Demandbase IP firmographics",
+      "description": "Identify account attributes and audience segments for an IP address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/ip"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Visitor IP address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_demandbase_account_list",
+      "title": "Sync Demandbase account list",
+      "description": "Add or remove target account domains in a Demandbase ABM list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/account-lists/{list_id}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Account list ID"
+          },
+          "domains": {
+            "type": "array",
+            "description": "Account domains",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.demandbase.com",
+        "required": [
+          "list_id",
+          "domains"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

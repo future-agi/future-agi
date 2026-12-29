@@ -1,0 +1,5 @@
+# Empty until a reviewed release-statements document is published.
+# When populated, pin all three values together in one reviewed PR.
+ref = ""
+identity = ""
+issuer = ""

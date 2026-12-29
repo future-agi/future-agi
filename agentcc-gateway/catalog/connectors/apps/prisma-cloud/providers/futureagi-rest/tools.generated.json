@@ -1,0 +1,649 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://pan.dev/prisma-cloud/api/cspm/",
+    "sha256": "421becc1470de501fa07924bce286588ebb311ab5f0d575255405503569d40d3"
+  },
+  "tools": [
+    {
+      "name": "list_prisma_alerts",
+      "title": "List Palo Alto Prisma Cloud prisma alerts",
+      "description": "Retrieve a paginated list of prisma alerts from Palo Alto Prisma Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alert"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_type": {
+            "type": "string",
+            "description": "config/network/audit_event"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prisma alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prisma_alert",
+      "title": "Get Palo Alto Prisma Cloud prisma alert",
+      "description": "Fetch full details for one Palo Alto Prisma Cloud prisma alert by prisma_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alert/{prisma_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_type": {
+            "type": "string",
+            "description": "config/network/audit_event"
+          },
+          "prisma_alert_id": {
+            "type": "string",
+            "description": "Palo Alto Prisma Cloud prisma alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "prisma_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prisma_alert",
+      "title": "Create Palo Alto Prisma Cloud prisma alert",
+      "description": "Create a new prisma alert record in Palo Alto Prisma Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alert"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_type": {
+            "type": "string",
+            "description": "config/network/audit_event"
+          },
+          "status": {
+            "type": "string",
+            "description": "open/resolved/dismissed"
+          },
+          "dismissal_note": {
+            "type": "string",
+            "description": "Audit justification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prisma_alert",
+      "title": "Update Palo Alto Prisma Cloud prisma alert",
+      "description": "Update fields on an existing Palo Alto Prisma Cloud prisma alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/alert/{prisma_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_type": {
+            "type": "string",
+            "description": "config/network/audit_event"
+          },
+          "prisma_alert_id": {
+            "type": "string",
+            "description": "Palo Alto Prisma Cloud prisma alert identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "open/resolved/dismissed"
+          },
+          "dismissal_note": {
+            "type": "string",
+            "description": "Audit justification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "prisma_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prisma_policies",
+      "title": "List Palo Alto Prisma Cloud prisma policies",
+      "description": "Retrieve a paginated list of prisma policies from Palo Alto Prisma Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/policy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prisma policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prisma_policy",
+      "title": "Get Palo Alto Prisma Cloud prisma policy",
+      "description": "Fetch full details for one Palo Alto Prisma Cloud prisma policy by prisma_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/policy/{prisma_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "prisma_policy_id": {
+            "type": "string",
+            "description": "Palo Alto Prisma Cloud prisma policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "prisma_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prisma_policy",
+      "title": "Create Palo Alto Prisma Cloud prisma policy",
+      "description": "Create a new prisma policy record in Palo Alto Prisma Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/policy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "name": {
+            "type": "string",
+            "description": "Prisma policy name"
+          },
+          "policy_type": {
+            "type": "string",
+            "description": "config or iac"
+          },
+          "severity": {
+            "type": "string",
+            "description": "high/medium/low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "name",
+          "policy_type",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prisma_policy",
+      "title": "Delete Palo Alto Prisma Cloud prisma policy",
+      "description": "Permanently delete a prisma policy from Palo Alto Prisma Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/policy/{prisma_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "prisma_policy_id": {
+            "type": "string",
+            "description": "Palo Alto Prisma Cloud prisma policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "prisma_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prisma_cloud_accounts",
+      "title": "List Palo Alto Prisma Cloud prisma cloud accounts",
+      "description": "Retrieve a paginated list of prisma cloud accounts from Palo Alto Prisma Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/cloud"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prisma cloud accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prisma_cloud_account",
+      "title": "Get Palo Alto Prisma Cloud prisma cloud account",
+      "description": "Fetch full details for one Palo Alto Prisma Cloud prisma cloud account by prisma_cloud_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/cloud/{prisma_cloud_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prisma_cloud_account_id": {
+            "type": "string",
+            "description": "Palo Alto Prisma Cloud prisma cloud account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "prisma_cloud_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prisma_cloud_account",
+      "title": "Create Palo Alto Prisma Cloud prisma cloud account",
+      "description": "Create a new prisma cloud account record in Palo Alto Prisma Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/cloud"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cloud account display name"
+          },
+          "cloud_type": {
+            "type": "string",
+            "description": "aws/gcp/azure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "name",
+          "cloud_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prisma_cloud_account",
+      "title": "Delete Palo Alto Prisma Cloud prisma cloud account",
+      "description": "Permanently delete a prisma cloud account from Palo Alto Prisma Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/cloud/{prisma_cloud_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prisma_cloud_account_id": {
+            "type": "string",
+            "description": "Palo Alto Prisma Cloud prisma cloud account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "prisma_cloud_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prisma_compliance_stds",
+      "title": "List Palo Alto Prisma Cloud prisma compliance stds",
+      "description": "Retrieve a paginated list of prisma compliance stds from Palo Alto Prisma Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/compliance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_default": {
+            "type": "boolean",
+            "description": "Filter built-in standards"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prisma compliance stds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prisma_compliance_std",
+      "title": "Get Palo Alto Prisma Cloud prisma compliance std",
+      "description": "Fetch full details for one Palo Alto Prisma Cloud prisma compliance std by prisma_compliance_std_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/compliance/{prisma_compliance_std_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_default": {
+            "type": "boolean",
+            "description": "Filter built-in standards"
+          },
+          "prisma_compliance_std_id": {
+            "type": "string",
+            "description": "Palo Alto Prisma Cloud prisma compliance std identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "prisma_compliance_std_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_prisma_compliance_stds",
+      "title": "Search Palo Alto Prisma Cloud prisma compliance stds",
+      "description": "Search and filter Palo Alto Prisma Cloud prisma compliance stds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/compliance/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_default": {
+            "type": "boolean",
+            "description": "Filter built-in standards"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for prisma compliance stds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_prisma_rql_search",
+      "title": "Run Prisma Cloud RQL Search",
+      "description": "Query multi-cloud asset configurations with Resource Query Language.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/search/config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "RQL config query"
+          },
+          "time_range_days": {
+            "type": "integer",
+            "description": "Lookback window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dismiss_prisma_alerts",
+      "title": "Dismiss Prisma Cloud Alerts",
+      "description": "Dismiss matching Prisma alerts with an audit snooze window.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alert/dismiss"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_ids": {
+            "type": "array",
+            "description": "Prisma alert IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dismissal_note": {
+            "type": "string",
+            "description": "Dismissal justification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prismacloud.io",
+        "required": [
+          "alert_ids",
+          "dismissal_note"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

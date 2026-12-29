@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-docker-mcp"
+version: "1.0.0"
+name: "Docker Engine Local MCP"
+description: "Local stdio MCP server for managing local Docker containers, Compose stacks, images, and logs."
+vendor:
+  name: "Docker"
+  domains:
+    - "docker.com"
+    - "github.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "containers"
+  - "docker"
+  - "mcp"
+tags:
+  - "docker"
+  - "compose"
+  - "containers"
+  - "stdio"
+docsUrl: "https://github.com/ckreiling/mcp-server-docker"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/ckreiling/mcp-server-docker"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

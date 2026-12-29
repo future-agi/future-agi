@@ -1,0 +1,26 @@
+schema: "connector-manifest/v1#app"
+id: microsoft-entra-id
+version: 1.0.0
+name: Microsoft Entra ID
+description: "Query and manage Microsoft Entra identity and directory data, and read Intune data."
+vendor:
+  name: Microsoft
+  domains: [microsoft.com, cloud.microsoft]
+  githubOrgs: [microsoft]
+eeCategory: developer
+group: microsoft
+categories: [identity, security, developer-tools]
+tags: [entra, identity, directory, intune, microsoft-graph]
+docsUrl: https://learn.microsoft.com/en-us/graph/mcp-server/overview
+defaultProvider: admin-mcp
+lifecycle: { status: active }
+sources:
+  - fact: description
+    url: https://github.com/microsoft/EnterpriseMCP
+    fetchedAt: 2026-11-19
+  - fact: vendor.domains
+    url: https://learn.microsoft.com/en-us/graph/mcp-server/overview
+    fetchedAt: 2026-11-19
+  - fact: vendor.githubOrgs
+    url: https://github.com/microsoft/EnterpriseMCP
+    fetchedAt: 2026-11-19

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "captivate-fm"
+version: "1.0.0"
+name: "Captivate"
+description: "Growth-oriented podcast hosting platform with dynamic ad insertion, shows, and private feeds."
+vendor:
+  name: "Global Media"
+  domains:
+    - "captivate.fm"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "podcast-hosting"
+  - "audio-publishing"
+  - "creator-media"
+tags:
+  - "podcasts"
+  - "shows"
+  - "private-feeds"
+  - "creators"
+docsUrl: "https://docs.captivate.fm/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.captivate.fm/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

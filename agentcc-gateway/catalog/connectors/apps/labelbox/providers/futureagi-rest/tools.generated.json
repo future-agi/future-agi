@@ -1,0 +1,660 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.labelbox.com",
+    "sha256": "204855f9f00b59092054eefdc8884b98eb0cf832e70bad300162a51b540836e5"
+  },
+  "tools": [
+    {
+      "name": "list_label_ontologies",
+      "title": "List Labelbox label ontologies",
+      "description": "Retrieve a paginated list of label ontologies from Labelbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ontologies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum label ontologies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_label_ontology",
+      "title": "Get Labelbox label ontology",
+      "description": "Fetch full details for one Labelbox label ontology by label_ontology_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ontologies/{label_ontology_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_ontology_id": {
+            "type": "string",
+            "description": "Labelbox label ontology identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "label_ontology_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_label_ontology",
+      "title": "Create Labelbox label ontology",
+      "description": "Create a new label ontology record in Labelbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ontologies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ontology name"
+          },
+          "normalized_schema": {
+            "type": "object",
+            "description": "Tools and classifications schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "name",
+          "normalized_schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_label_ontology",
+      "title": "Update Labelbox label ontology",
+      "description": "Update fields on an existing Labelbox label ontology.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ontologies/{label_ontology_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_ontology_id": {
+            "type": "string",
+            "description": "Labelbox label ontology identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ontology name"
+          },
+          "normalized_schema": {
+            "type": "object",
+            "description": "Tools and classifications schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "label_ontology_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_label_ontology",
+      "title": "Delete Labelbox label ontology",
+      "description": "Permanently delete a label ontology from Labelbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/ontologies/{label_ontology_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_ontology_id": {
+            "type": "string",
+            "description": "Labelbox label ontology identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "label_ontology_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_rows",
+      "title": "List Labelbox data rows",
+      "description": "Retrieve a paginated list of data rows from Labelbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-rows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data rows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_row",
+      "title": "Get Labelbox data row",
+      "description": "Fetch full details for one Labelbox data row by data_row_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-rows/{data_row_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_row_id": {
+            "type": "string",
+            "description": "Labelbox data row identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "data_row_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_row",
+      "title": "Create Labelbox data row",
+      "description": "Create a new data row record in Labelbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data-rows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Catalog dataset ID"
+          },
+          "row_data": {
+            "type": "string",
+            "description": "Asset media or text URL"
+          },
+          "global_key": {
+            "type": "string",
+            "description": "Unique global key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "dataset_id",
+          "row_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_data_row",
+      "title": "Update Labelbox data row",
+      "description": "Update fields on an existing Labelbox data row.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/data-rows/{data_row_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_row_id": {
+            "type": "string",
+            "description": "Labelbox data row identifier"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Catalog dataset ID"
+          },
+          "row_data": {
+            "type": "string",
+            "description": "Asset media or text URL"
+          },
+          "global_key": {
+            "type": "string",
+            "description": "Unique global key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "data_row_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_labeling_projects",
+      "title": "List Labelbox labeling projects",
+      "description": "Retrieve a paginated list of labeling projects from Labelbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum labeling projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_labeling_project",
+      "title": "Get Labelbox labeling project",
+      "description": "Fetch full details for one Labelbox labeling project by labeling_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{labeling_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "labeling_project_id": {
+            "type": "string",
+            "description": "Labelbox labeling project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "labeling_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_labeling_project",
+      "title": "Create Labelbox labeling project",
+      "description": "Create a new labeling project record in Labelbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Labeling project name"
+          },
+          "media_type": {
+            "type": "string",
+            "description": "IMAGE, TEXT, VIDEO, or LLM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "name",
+          "media_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_labeling_project",
+      "title": "Update Labelbox labeling project",
+      "description": "Update fields on an existing Labelbox labeling project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{labeling_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "labeling_project_id": {
+            "type": "string",
+            "description": "Labelbox labeling project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Labeling project name"
+          },
+          "media_type": {
+            "type": "string",
+            "description": "IMAGE, TEXT, VIDEO, or LLM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "labeling_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_model_runs",
+      "title": "List Labelbox model runs",
+      "description": "Retrieve a paginated list of model runs from Labelbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/model-runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum model runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_model_run",
+      "title": "Get Labelbox model run",
+      "description": "Fetch full details for one Labelbox model run by model_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/model-runs/{model_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_run_id": {
+            "type": "string",
+            "description": "Labelbox model run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "model_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_model_run",
+      "title": "Create Labelbox model run",
+      "description": "Create a new model run record in Labelbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/model-runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Evaluation run name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "model_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_project_labels",
+      "title": "Export Labelbox project labels",
+      "description": "Generate a bulk NDJSON export of ground-truth annotations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Labeling project ID"
+          },
+          "include_attachments": {
+            "type": "boolean",
+            "description": "Include row metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upload_model_predictions",
+      "title": "Upload Labelbox pre-labels",
+      "description": "Import model-assisted predictions into a project for review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/mal-import"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "ndjson_url": {
+            "type": "string",
+            "description": "Predictions file URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.labelbox.com",
+        "required": [
+          "project_id",
+          "ndjson_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,710 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.katanamrp.com/reference",
+    "sha256": "a684491bee949bcc8afb4c4e81ef9dddb8e1bfca9d12fe965861f6dcaf775414"
+  },
+  "tools": [
+    {
+      "name": "list_mfg_orders",
+      "title": "List Katana MRP mfg orders",
+      "description": "Retrieve a paginated list of mfg orders from Katana MRP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/manufacturing_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mfg orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mfg_order",
+      "title": "Get Katana MRP mfg order",
+      "description": "Fetch full details for one Katana MRP mfg order by mo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/manufacturing_orders/{mo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mo_id": {
+            "type": "string",
+            "description": "Katana MRP mfg order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "mo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mfg_order",
+      "title": "Create Katana MRP mfg order",
+      "description": "Create a new mfg order record in Katana MRP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/manufacturing_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "variant_id": {
+            "type": "integer",
+            "description": "Finished product variant ID"
+          },
+          "planned_quantity": {
+            "type": "number",
+            "description": "Units to manufacture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "variant_id",
+          "planned_quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mfg_order",
+      "title": "Update Katana MRP mfg order",
+      "description": "Update fields on an existing Katana MRP mfg order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/manufacturing_orders/{mo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mo_id": {
+            "type": "string",
+            "description": "Katana MRP mfg order identifier"
+          },
+          "variant_id": {
+            "type": "integer",
+            "description": "Finished product variant ID"
+          },
+          "planned_quantity": {
+            "type": "number",
+            "description": "Units to manufacture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "mo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mfg_order",
+      "title": "Delete Katana MRP mfg order",
+      "description": "Permanently delete a mfg order from Katana MRP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/manufacturing_orders/{mo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mo_id": {
+            "type": "string",
+            "description": "Katana MRP mfg order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "mo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_raw_materials",
+      "title": "List Katana MRP raw materials",
+      "description": "Retrieve a paginated list of raw materials from Katana MRP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/materials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum raw materials per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_raw_material",
+      "title": "Get Katana MRP raw material",
+      "description": "Fetch full details for one Katana MRP raw material by material_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/materials/{material_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "material_id": {
+            "type": "string",
+            "description": "Katana MRP raw material identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "material_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_raw_materials",
+      "title": "Search Katana MRP raw materials",
+      "description": "Search and filter Katana MRP raw materials by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/materials/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for raw materials"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_raw_material",
+      "title": "Create Katana MRP raw material",
+      "description": "Create a new raw material record in Katana MRP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/materials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Raw material ingredient name"
+          },
+          "uom": {
+            "type": "string",
+            "description": "Unit of measure e.g. kg or pcs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "name",
+          "uom"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_raw_material",
+      "title": "Update Katana MRP raw material",
+      "description": "Update fields on an existing Katana MRP raw material.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/materials/{material_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "material_id": {
+            "type": "string",
+            "description": "Katana MRP raw material identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Raw material ingredient name"
+          },
+          "uom": {
+            "type": "string",
+            "description": "Unit of measure e.g. kg or pcs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "material_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bom_recipes",
+      "title": "List Katana MRP bom recipes",
+      "description": "Retrieve a paginated list of bom recipes from Katana MRP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recipes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bom recipes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bom_recipe",
+      "title": "Get Katana MRP bom recipe",
+      "description": "Fetch full details for one Katana MRP bom recipe by recipe_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/recipes/{recipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipe_id": {
+            "type": "string",
+            "description": "Katana MRP bom recipe identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bom_recipe",
+      "title": "Create Katana MRP bom recipe",
+      "description": "Create a new bom recipe record in Katana MRP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/recipes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_variant_id": {
+            "type": "integer",
+            "description": "Finished good variant ID"
+          },
+          "ingredient_variant_id": {
+            "type": "integer",
+            "description": "Component material ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "product_variant_id",
+          "ingredient_variant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bom_recipe",
+      "title": "Update Katana MRP bom recipe",
+      "description": "Update fields on an existing Katana MRP bom recipe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/recipes/{recipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipe_id": {
+            "type": "string",
+            "description": "Katana MRP bom recipe identifier"
+          },
+          "product_variant_id": {
+            "type": "integer",
+            "description": "Finished good variant ID"
+          },
+          "ingredient_variant_id": {
+            "type": "integer",
+            "description": "Component material ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bom_recipe",
+      "title": "Delete Katana MRP bom recipe",
+      "description": "Permanently delete a bom recipe from Katana MRP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/recipes/{recipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipe_id": {
+            "type": "string",
+            "description": "Katana MRP bom recipe identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stock_batches",
+      "title": "List Katana MRP stock batches",
+      "description": "Retrieve a paginated list of stock batches from Katana MRP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batch_stocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stock batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stock_batch",
+      "title": "Get Katana MRP stock batch",
+      "description": "Fetch full details for one Katana MRP stock batch by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batch_stocks/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Katana MRP stock batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stock_batch",
+      "title": "Create Katana MRP stock batch",
+      "description": "Create a new stock batch record in Katana MRP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batch_stocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_number": {
+            "type": "string",
+            "description": "Lot or batch code"
+          },
+          "expiration_date": {
+            "type": "string",
+            "description": "ISO shelf-life expiry date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "batch_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_katana_inventory",
+      "title": "Get Katana live stock ledger",
+      "description": "Inspect in-stock, expected, and committed counts across all locations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inventory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "integer",
+            "description": "Optional warehouse location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_shop_operation",
+      "title": "Complete Katana shop operation",
+      "description": "Log actual labor time and completion status for a manufacturing step.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/manufacturing_order_operation_rows/{row_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "string",
+            "description": "Shop floor operation row ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "COMPLETED or IN_PROGRESS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.katanamrp.com",
+        "required": [
+          "row_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

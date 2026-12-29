@@ -1,0 +1,648 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://rocketreach.co/api/docs/",
+    "sha256": "b10663f3f19f91b7e8037047b5e12aa54862dd4ebca1e50a3297405c4f885d5a"
+  },
+  "tools": [
+    {
+      "name": "list_person_lookups",
+      "title": "List RocketReach person lookups",
+      "description": "Retrieve a paginated list of person lookups from RocketReach.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/person/lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum person lookups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_person_lookup",
+      "title": "Get RocketReach person lookup",
+      "description": "Fetch full details for one RocketReach person lookup by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/person/lookup/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "RocketReach person lookup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_person_lookup",
+      "title": "Create RocketReach person lookup",
+      "description": "Create a new person lookup record in RocketReach.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/person/lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Full name"
+          },
+          "current_employer": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "linkedin_url": {
+            "type": "string",
+            "description": "LinkedIn URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_person_lookup",
+      "title": "Delete RocketReach person lookup",
+      "description": "Permanently delete a person lookup from RocketReach.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/person/lookup/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "RocketReach person lookup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_company_lookups",
+      "title": "List RocketReach company lookups",
+      "description": "Retrieve a paginated list of company lookups from RocketReach.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/company/lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum company lookups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_company_lookup",
+      "title": "Get RocketReach company lookup",
+      "description": "Fetch full details for one RocketReach company lookup by company_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/company/lookup/{company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "RocketReach company lookup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_company_lookup",
+      "title": "Create RocketReach company lookup",
+      "description": "Create a new company lookup record in RocketReach.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/company/lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Company domain"
+          },
+          "name": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_company_lookup",
+      "title": "Update RocketReach company lookup",
+      "description": "Update fields on an existing RocketReach company lookup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/company/lookup/{company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "RocketReach company lookup identifier"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Company domain"
+          },
+          "name": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_saved_searches",
+      "title": "List RocketReach saved searches",
+      "description": "Retrieve a paginated list of saved searches from RocketReach.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/search/saved"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved searches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_search",
+      "title": "Get RocketReach saved search",
+      "description": "Fetch full details for one RocketReach saved search by search_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/search/saved/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "RocketReach saved search identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_search",
+      "title": "Create RocketReach saved search",
+      "description": "Create a new saved search record in RocketReach.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/search/saved"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved query name"
+          },
+          "query": {
+            "type": "object",
+            "description": "Search criteria object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "name",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_saved_search",
+      "title": "Update RocketReach saved search",
+      "description": "Update fields on an existing RocketReach saved search.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/search/saved/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "RocketReach saved search identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Saved query name"
+          },
+          "query": {
+            "type": "object",
+            "description": "Search criteria object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_contact_exports",
+      "title": "List RocketReach contact exports",
+      "description": "Retrieve a paginated list of contact exports from RocketReach.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/bulkLookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum contact exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_contact_export",
+      "title": "Get RocketReach contact export",
+      "description": "Fetch full details for one RocketReach contact export by bulk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/bulkLookup/{bulk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bulk_id": {
+            "type": "string",
+            "description": "RocketReach contact export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "bulk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_contact_export",
+      "title": "Create RocketReach contact export",
+      "description": "Create a new contact export record in RocketReach.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/bulkLookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "description": "List of lookup criteria",
+            "items": {
+              "type": "string"
+            }
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "Callback webhook ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "profiles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_contact_export",
+      "title": "Delete RocketReach contact export",
+      "description": "Permanently delete a contact export from RocketReach.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/bulkLookup/{bulk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bulk_id": {
+            "type": "string",
+            "description": "RocketReach contact export identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "bulk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rocketreach_people",
+      "title": "Search RocketReach directory",
+      "description": "Search B2B professionals by title, company, industry, and location.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object",
+            "description": "Filter object"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Results per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_rocketreach_status",
+      "title": "Check RocketReach lookup status",
+      "description": "Poll completion status for asynchronous contact lookups.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/person/checkStatus"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "description": "Lookup request IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rocketreach.co",
+        "required": [
+          "ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

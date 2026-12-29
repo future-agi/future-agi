@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "custify"
+version: "1.0.0"
+name: "Custify"
+description: "Customer success platform built for B2B SaaS teams automating lifecycle playbooks and churn alerts."
+vendor:
+  name: "Custify"
+  domains:
+    - "custify.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-success"
+  - "saas-crm"
+  - "retention"
+tags:
+  - "cs"
+  - "lifecycles"
+  - "health"
+  - "alerts"
+docsUrl: "https://docs.custify.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.custify.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

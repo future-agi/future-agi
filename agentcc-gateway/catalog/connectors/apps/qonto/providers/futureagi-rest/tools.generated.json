@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-doc.qonto.com/docs/business-api/",
+    "sha256": "cb574fde764a93962733498b0a6b030cd727a3b3c37404855037f8677555e4ab"
+  },
+  "tools": [
+    {
+      "name": "list_qonto_bank_accts",
+      "title": "List Qonto qonto bank accts",
+      "description": "Retrieve a paginated list of qonto bank accts from Qonto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qonto bank accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qonto_bank_acct",
+      "title": "Get Qonto qonto bank acct",
+      "description": "Fetch full details for one Qonto qonto bank acct by qonto_bank_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organization/{qonto_bank_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/closed"
+          },
+          "qonto_bank_acct_id": {
+            "type": "string",
+            "description": "Qonto qonto bank acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "qonto_bank_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_qonto_bank_accts",
+      "title": "Search Qonto qonto bank accts",
+      "description": "Search and filter Qonto qonto bank accts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organization/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/closed"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for qonto bank accts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qonto_sepa_txfrs",
+      "title": "List Qonto qonto sepa txfrs",
+      "description": "Retrieve a paginated list of qonto sepa txfrs from Qonto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/external_transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/processing/settled/declined"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qonto sepa txfrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qonto_sepa_txfr",
+      "title": "Get Qonto qonto sepa txfr",
+      "description": "Fetch full details for one Qonto qonto sepa txfr by qonto_sepa_txfr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/external_transfers/{qonto_sepa_txfr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/processing/settled/declined"
+          },
+          "qonto_sepa_txfr_id": {
+            "type": "string",
+            "description": "Qonto qonto sepa txfr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "qonto_sepa_txfr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qonto_sepa_txfr",
+      "title": "Create Qonto qonto sepa txfr",
+      "description": "Create a new qonto sepa txfr record in Qonto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/external_transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/processing/settled/declined"
+          },
+          "debit_iban": {
+            "type": "string",
+            "description": "Source Qonto IBAN"
+          },
+          "beneficiary_id": {
+            "type": "string",
+            "description": "Trusted beneficiary UUID"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal EUR amount"
+          },
+          "reference": {
+            "type": "string",
+            "description": "SEPA payment reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "debit_iban",
+          "beneficiary_id",
+          "amount",
+          "reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qonto_sepa_txfr",
+      "title": "Update Qonto qonto sepa txfr",
+      "description": "Update fields on an existing Qonto qonto sepa txfr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/external_transfers/{qonto_sepa_txfr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/processing/settled/declined"
+          },
+          "qonto_sepa_txfr_id": {
+            "type": "string",
+            "description": "Qonto qonto sepa txfr identifier"
+          },
+          "debit_iban": {
+            "type": "string",
+            "description": "Source Qonto IBAN"
+          },
+          "beneficiary_id": {
+            "type": "string",
+            "description": "Trusted beneficiary UUID"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal EUR amount"
+          },
+          "reference": {
+            "type": "string",
+            "description": "SEPA payment reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "qonto_sepa_txfr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qonto_beneficiaries",
+      "title": "List Qonto qonto beneficiaries",
+      "description": "Retrieve a paginated list of qonto beneficiaries from Qonto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/beneficiaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trusted": {
+            "type": "boolean",
+            "description": "Filter SEPA-trusted beneficiaries"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qonto beneficiaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qonto_beneficiary",
+      "title": "Get Qonto qonto beneficiary",
+      "description": "Fetch full details for one Qonto qonto beneficiary by qonto_beneficiary_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/beneficiaries/{qonto_beneficiary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trusted": {
+            "type": "boolean",
+            "description": "Filter SEPA-trusted beneficiaries"
+          },
+          "qonto_beneficiary_id": {
+            "type": "string",
+            "description": "Qonto qonto beneficiary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "qonto_beneficiary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qonto_beneficiary",
+      "title": "Create Qonto qonto beneficiary",
+      "description": "Create a new qonto beneficiary record in Qonto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/beneficiaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trusted": {
+            "type": "boolean",
+            "description": "Filter SEPA-trusted beneficiaries"
+          },
+          "name": {
+            "type": "string",
+            "description": "Beneficiary name"
+          },
+          "iban": {
+            "type": "string",
+            "description": "SEPA IBAN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "name",
+          "iban"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qonto_beneficiary",
+      "title": "Update Qonto qonto beneficiary",
+      "description": "Update fields on an existing Qonto qonto beneficiary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/beneficiaries/{qonto_beneficiary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trusted": {
+            "type": "boolean",
+            "description": "Filter SEPA-trusted beneficiaries"
+          },
+          "qonto_beneficiary_id": {
+            "type": "string",
+            "description": "Qonto qonto beneficiary identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Beneficiary name"
+          },
+          "iban": {
+            "type": "string",
+            "description": "SEPA IBAN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "qonto_beneficiary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qonto_client_invs",
+      "title": "List Qonto qonto client invs",
+      "description": "Retrieve a paginated list of qonto client invs from Qonto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/client_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/unpaid/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qonto client invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qonto_client_inv",
+      "title": "Get Qonto qonto client inv",
+      "description": "Fetch full details for one Qonto qonto client inv by qonto_client_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/client_invoices/{qonto_client_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/unpaid/paid"
+          },
+          "qonto_client_inv_id": {
+            "type": "string",
+            "description": "Qonto qonto client inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "qonto_client_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qonto_client_inv",
+      "title": "Create Qonto qonto client inv",
+      "description": "Create a new qonto client inv record in Qonto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/client_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/unpaid/paid"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Client UUID"
+          },
+          "issue_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "items": {
+            "type": "array",
+            "description": "EUR line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "client_id",
+          "issue_date",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qonto_client_inv",
+      "title": "Delete Qonto qonto client inv",
+      "description": "Permanently delete a qonto client inv from Qonto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/client_invoices/{qonto_client_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/unpaid/paid"
+          },
+          "qonto_client_inv_id": {
+            "type": "string",
+            "description": "Qonto qonto client inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "qonto_client_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trust_qonto_beneficiaries",
+      "title": "Trust Qonto SEPA Beneficiaries",
+      "description": "Mark newly created SEPA beneficiaries as SCA-trusted for transfers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/beneficiaries/trust"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "description": "Beneficiary UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_qonto_attachments",
+      "title": "Fetch Qonto Receipt Attachments",
+      "description": "Retrieve uploaded invoice and receipt documents attached to a transaction.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/transactions/{tx_id}/attachments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_id": {
+            "type": "string",
+            "description": "Qonto transaction UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://thirdparty.qonto.com",
+        "required": [
+          "tx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

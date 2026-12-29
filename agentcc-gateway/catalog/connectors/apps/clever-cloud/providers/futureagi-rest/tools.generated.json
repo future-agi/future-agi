@@ -1,0 +1,771 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.clever-cloud.com/api/",
+    "sha256": "3856f210e6cac6522311eb48c0c80d742c958af0539434cd076ebcc96af2d26a"
+  },
+  "tools": [
+    {
+      "name": "list_cc_applications",
+      "title": "List Clever Cloud cc applications",
+      "description": "Retrieve a paginated list of cc applications from Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organisations/{org_id}/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_application",
+      "title": "Get Clever Cloud cc application",
+      "description": "Fetch full details for one Clever Cloud cc application by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Clever Cloud cc application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_application",
+      "title": "Create Clever Cloud cc application",
+      "description": "Create a new cc application record in Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/organisations/{org_id}/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "instanceType": {
+            "type": "string",
+            "description": "Runtime stack (node, python, go)"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Deployment zone (par)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "name",
+          "instanceType",
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cc_application",
+      "title": "Update Clever Cloud cc application",
+      "description": "Update fields on an existing Clever Cloud cc application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Clever Cloud cc application identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "instanceType": {
+            "type": "string",
+            "description": "Runtime stack (node, python, go)"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Deployment zone (par)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_application",
+      "title": "Delete Clever Cloud cc application",
+      "description": "Permanently delete a cc application from Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Clever Cloud cc application identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_addons",
+      "title": "List Clever Cloud cc addons",
+      "description": "Retrieve a paginated list of cc addons from Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organisations/{org_id}/addons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc addons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_addon",
+      "title": "Get Clever Cloud cc addon",
+      "description": "Fetch full details for one Clever Cloud cc addon by addon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organisations/{org_id}/addons/{addon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "addon_id": {
+            "type": "string",
+            "description": "Clever Cloud cc addon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "addon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_addon",
+      "title": "Create Clever Cloud cc addon",
+      "description": "Create a new cc addon record in Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/organisations/{org_id}/addons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Add-on label"
+          },
+          "providerId": {
+            "type": "string",
+            "description": "postgresql-addon or redis-addon"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Sizing plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "name",
+          "providerId",
+          "plan"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_addon",
+      "title": "Delete Clever Cloud cc addon",
+      "description": "Permanently delete a cc addon from Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/organisations/{org_id}/addons/{addon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "addon_id": {
+            "type": "string",
+            "description": "Clever Cloud cc addon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "addon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_env_vars",
+      "title": "List Clever Cloud cc env vars",
+      "description": "Retrieve a paginated list of cc env vars from Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}/env"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc env vars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cc_env_var",
+      "title": "Update Clever Cloud cc env var",
+      "description": "Update fields on an existing Clever Cloud cc env var.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}/env/{var_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "var_name": {
+            "type": "string",
+            "description": "Clever Cloud cc env var identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Variable name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "var_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_env_var",
+      "title": "Delete Clever Cloud cc env var",
+      "description": "Permanently delete a cc env var from Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}/env/{var_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "var_name": {
+            "type": "string",
+            "description": "Clever Cloud cc env var identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "var_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_vhosts",
+      "title": "List Clever Cloud cc vhosts",
+      "description": "Retrieve a paginated list of cc vhosts from Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}/vhosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc vhosts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_vhost",
+      "title": "Create Clever Cloud cc vhost",
+      "description": "Create a new cc vhost record in Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}/vhosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "fqdn": {
+            "type": "string",
+            "description": "Custom domain hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "fqdn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_vhost",
+      "title": "Delete Clever Cloud cc vhost",
+      "description": "Permanently delete a cc vhost from Clever Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}/vhosts/{fqdn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "fqdn": {
+            "type": "string",
+            "description": "Clever Cloud cc vhost identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id",
+          "fqdn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "redeploy_cc_app",
+      "title": "Redeploy Clever Cloud app",
+      "description": "Trigger a clean rebuild and rollout of a Clever Cloud application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "useCache": {
+            "type": "boolean",
+            "description": "Use build cache"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "undeploy_cc_app",
+      "title": "Stop Clever Cloud application",
+      "description": "Undeploy all running instances of a Clever Cloud application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_deployments",
+      "title": "List Clever Cloud deployments",
+      "description": "Inspect recent deployment history and commit states for an app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/organisations/{org_id}/applications/{app_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever-cloud.com",
+        "required": [
+          "org_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

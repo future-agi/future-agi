@@ -1,0 +1,64 @@
+# Miro's hosted MCP server, with OAuth from its own authorization server,
+# which registers clients dynamically (RFC 7591). No CIMD or pre-registered
+# client is advertised, so EE and OSS cannot sign in. The server is
+# team-specific: the user picks a Miro team when consenting.
+# No authenticated smoke, tools snapshot or conformance run was performed.
+schema: "connector-manifest/v1#provider"
+app: miro
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.miro.com/
+  era: auto
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  help: "The connection is tied to the one Miro team chosen at sign-in, and respects the signing-in user's board permissions."
+  oauth2:
+    authorizeUrl: https://mcp.miro.com/authorize
+    tokenUrl: https://mcp.miro.com/token
+    scopes: [boards:read, boards:write]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+    clientGroup: miro-mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developers.miro.com/docs/connecting-to-miro-mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.miro.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://developers.miro.com/docs/miro-mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.miro.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.miro.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.miro.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.miro.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.miro.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://developers.miro.com/docs/miro-mcp
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

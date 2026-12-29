@@ -1,0 +1,697 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.cast.ai/v1/spec/",
+    "sha256": "0a8073f6a5d5ed3a26274666656a6929edc27cccf377a10c6a33c78854f0033e"
+  },
+  "tools": [
+    {
+      "name": "list_cast_clusters",
+      "title": "List CAST AI cast clusters",
+      "description": "Retrieve a paginated list of cast clusters from CAST AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kubernetes/external-clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cast clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cast_cluster",
+      "title": "Get CAST AI cast cluster",
+      "description": "Fetch full details for one CAST AI cast cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kubernetes/external-clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "CAST AI cast cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cast_cluster",
+      "title": "Create CAST AI cast cluster",
+      "description": "Create a new cast cluster record in CAST AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/kubernetes/external-clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          },
+          "providerType": {
+            "type": "string",
+            "description": "eks, gke, or aks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "name",
+          "region",
+          "providerType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cast_cluster",
+      "title": "Delete CAST AI cast cluster",
+      "description": "Permanently delete a cast cluster from CAST AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/kubernetes/external-clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "CAST AI cast cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cast_node_templates",
+      "title": "List CAST AI cast node templates",
+      "description": "Retrieve a paginated list of cast node templates from CAST AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kubernetes/clusters/{cluster_id}/node-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cast node templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cast_node_template",
+      "title": "Get CAST AI cast node template",
+      "description": "Fetch full details for one CAST AI cast node template by template_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kubernetes/clusters/{cluster_id}/node-templates/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "CAST AI cast node template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id",
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cast_node_template",
+      "title": "Create CAST AI cast node template",
+      "description": "Create a new cast node template record in CAST AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/kubernetes/clusters/{cluster_id}/node-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Node template name"
+          },
+          "constraints": {
+            "type": "object",
+            "description": "Spot/on-demand CPU/GPU constraints"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id",
+          "name",
+          "constraints"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cast_node_template",
+      "title": "Update CAST AI cast node template",
+      "description": "Update fields on an existing CAST AI cast node template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/kubernetes/clusters/{cluster_id}/node-templates/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "CAST AI cast node template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Node template name"
+          },
+          "constraints": {
+            "type": "object",
+            "description": "Spot/on-demand CPU/GPU constraints"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id",
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cast_node_template",
+      "title": "Delete CAST AI cast node template",
+      "description": "Permanently delete a cast node template from CAST AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/kubernetes/clusters/{cluster_id}/node-templates/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "CAST AI cast node template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id",
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cast_rebal_plans",
+      "title": "List CAST AI cast rebal plans",
+      "description": "Retrieve a paginated list of cast rebal plans from CAST AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kubernetes/clusters/{cluster_id}/rebalancing-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cast rebal plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cast_rebal_plan",
+      "title": "Get CAST AI cast rebal plan",
+      "description": "Fetch full details for one CAST AI cast rebal plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kubernetes/clusters/{cluster_id}/rebalancing-plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "CAST AI cast rebal plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cast_rebal_plan",
+      "title": "Create CAST AI cast rebal plan",
+      "description": "Create a new cast rebal plan record in CAST AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/kubernetes/clusters/{cluster_id}/rebalancing-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "minNodes": {
+            "type": "integer",
+            "description": "Minimum node floor"
+          },
+          "keepDrainTimeoutNodes": {
+            "type": "boolean",
+            "description": "Preserve un-evictable nodes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cast_schedules",
+      "title": "List CAST AI cast schedules",
+      "description": "Retrieve a paginated list of cast schedules from CAST AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kubernetes/rebalancing-schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cast schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cast_schedule",
+      "title": "Get CAST AI cast schedule",
+      "description": "Fetch full details for one CAST AI cast schedule by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kubernetes/rebalancing-schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "CAST AI cast schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cast_schedule",
+      "title": "Create CAST AI cast schedule",
+      "description": "Create a new cast schedule record in CAST AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/kubernetes/rebalancing-schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Rebalancing schedule name"
+          },
+          "schedule": {
+            "type": "object",
+            "description": "Cron expression config"
+          },
+          "jobs": {
+            "type": "array",
+            "description": "Target cluster jobs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "name",
+          "schedule",
+          "jobs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cast_schedule",
+      "title": "Delete CAST AI cast schedule",
+      "description": "Permanently delete a cast schedule from CAST AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/kubernetes/rebalancing-schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "CAST AI cast schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_cast_rebalance",
+      "title": "Execute CAST AI cluster rebalance",
+      "description": "Apply an optimized node rebalancing plan to replace expensive K8s nodes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/kubernetes/clusters/{cluster_id}/rebalancing-plans/{plan_id}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Rebalancing plan UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cast_cost_efficiency",
+      "title": "Fetch CAST AI cluster cost report",
+      "description": "Retrieve hourly compute spend, overprovisioning waste, and Spot savings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cost-reports/clusters/{cluster_id}/efficiency"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "startTime": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "endTime": {
+            "type": "string",
+            "description": "ISO end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cast.ai",
+        "required": [
+          "cluster_id",
+          "startTime",
+          "endTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

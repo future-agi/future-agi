@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.lessannoyingcrm.com/help/topic/api",
+    "sha256": "6a3f8f5fd672b27ec775eb5af2b78f0c95620704c2d46504383d5736f0d8b686"
+  },
+  "tools": [
+    {
+      "name": "list_lacrm_contacts",
+      "title": "List Less Annoying CRM lacrm contacts",
+      "description": "Retrieve a paginated list of lacrm contacts from Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lacrm contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lacrm_contact",
+      "title": "Get Less Annoying CRM lacrm contact",
+      "description": "Fetch full details for one Less Annoying CRM lacrm contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Less Annoying CRM lacrm contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lacrm_contact",
+      "title": "Create Less Annoying CRM lacrm contact",
+      "description": "Create a new lacrm contact record in Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Contact full name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          },
+          "is_company": {
+            "type": "boolean",
+            "description": "Whether entity is a company"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lacrm_contact",
+      "title": "Update Less Annoying CRM lacrm contact",
+      "description": "Update fields on an existing Less Annoying CRM lacrm contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Less Annoying CRM lacrm contact identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contact full name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          },
+          "is_company": {
+            "type": "boolean",
+            "description": "Whether entity is a company"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lacrm_contact",
+      "title": "Delete Less Annoying CRM lacrm contact",
+      "description": "Permanently delete a lacrm contact from Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Less Annoying CRM lacrm contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lacrm_pipeline_items",
+      "title": "List Less Annoying CRM lacrm pipeline items",
+      "description": "Retrieve a paginated list of lacrm pipeline items from Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/pipeline-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lacrm pipeline items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lacrm_pipeline_item",
+      "title": "Get Less Annoying CRM lacrm pipeline item",
+      "description": "Fetch full details for one Less Annoying CRM lacrm pipeline item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/pipeline-items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Less Annoying CRM lacrm pipeline item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lacrm_pipeline_item",
+      "title": "Create Less Annoying CRM lacrm pipeline item",
+      "description": "Create a new lacrm pipeline item record in Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/pipeline-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          },
+          "status_id": {
+            "type": "string",
+            "description": "Status ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "contact_id",
+          "pipeline_id",
+          "status_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lacrm_pipeline_item",
+      "title": "Update Less Annoying CRM lacrm pipeline item",
+      "description": "Update fields on an existing Less Annoying CRM lacrm pipeline item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/pipeline-items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Less Annoying CRM lacrm pipeline item identifier"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          },
+          "status_id": {
+            "type": "string",
+            "description": "Status ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_follow_up_tasks",
+      "title": "List Less Annoying CRM follow up tasks",
+      "description": "Retrieve a paginated list of follow up tasks from Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum follow up tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_follow_up_task",
+      "title": "Get Less Annoying CRM follow up task",
+      "description": "Fetch full details for one Less Annoying CRM follow up task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Less Annoying CRM follow up task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_follow_up_task",
+      "title": "Create Less Annoying CRM follow up task",
+      "description": "Create a new follow up task record in Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Task description"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD due date"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Linked contact ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "name",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_follow_up_task",
+      "title": "Delete Less Annoying CRM follow up task",
+      "description": "Permanently delete a follow up task from Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Less Annoying CRM follow up task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lacrm_groups",
+      "title": "List Less Annoying CRM lacrm groups",
+      "description": "Retrieve a paginated list of lacrm groups from Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lacrm groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lacrm_group",
+      "title": "Get Less Annoying CRM lacrm group",
+      "description": "Fetch full details for one Less Annoying CRM lacrm group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Less Annoying CRM lacrm group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lacrm_group",
+      "title": "Create Less Annoying CRM lacrm group",
+      "description": "Create a new lacrm group record in Less Annoying CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Contact group name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Group description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lacrm_group",
+      "title": "Update Less Annoying CRM lacrm group",
+      "description": "Update fields on an existing Less Annoying CRM lacrm group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Less Annoying CRM lacrm group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contact group name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Group description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "attach_lacrm_note",
+      "title": "Attach LACRM note",
+      "description": "Append a dated note to a Less Annoying CRM contact or company.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Note text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "contact_id",
+          "note"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lacrm_pipeline_report",
+      "title": "Get LACRM pipeline report",
+      "description": "Retrieve active pipeline items filtered by status and assignee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/pipeline-reports/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lessannoyingcrm.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

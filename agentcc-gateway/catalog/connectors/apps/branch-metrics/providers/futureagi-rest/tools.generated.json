@@ -1,0 +1,672 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.branch.io",
+    "sha256": "c8c3ac8bde2bb981bfc984eb7bae812b1345ee3ed09d3d39cbd488510f227cd1"
+  },
+  "tools": [
+    {
+      "name": "list_branch_deep_links",
+      "title": "List Branch branch deep links",
+      "description": "Retrieve a paginated list of branch deep links from Branch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/url"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum branch deep links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_branch_deep_link",
+      "title": "Get Branch branch deep link",
+      "description": "Fetch full details for one Branch branch deep link by branch_deep_link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/url/{branch_deep_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_deep_link_id": {
+            "type": "string",
+            "description": "Branch branch deep link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "branch_deep_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_branch_deep_link",
+      "title": "Create Branch branch deep link",
+      "description": "Create a new branch deep link record in Branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/url"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_key": {
+            "type": "string",
+            "description": "Branch app key"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Marketing channel"
+          },
+          "data": {
+            "type": "object",
+            "description": "Deep link routing metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "branch_key",
+          "channel",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_branch_deep_link",
+      "title": "Update Branch branch deep link",
+      "description": "Update fields on an existing Branch branch deep link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/url/{branch_deep_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_deep_link_id": {
+            "type": "string",
+            "description": "Branch branch deep link identifier"
+          },
+          "branch_key": {
+            "type": "string",
+            "description": "Branch app key"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Marketing channel"
+          },
+          "data": {
+            "type": "object",
+            "description": "Deep link routing metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "branch_deep_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_branch_deep_link",
+      "title": "Delete Branch branch deep link",
+      "description": "Permanently delete a branch deep link from Branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/url/{branch_deep_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_deep_link_id": {
+            "type": "string",
+            "description": "Branch branch deep link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "branch_deep_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_branch_campaigns",
+      "title": "List Branch branch campaigns",
+      "description": "Retrieve a paginated list of branch campaigns from Branch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum branch campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_branch_campaign",
+      "title": "Get Branch branch campaign",
+      "description": "Fetch full details for one Branch branch campaign by branch_campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaigns/{branch_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_campaign_id": {
+            "type": "string",
+            "description": "Branch branch campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "branch_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_branch_campaign",
+      "title": "Create Branch branch campaign",
+      "description": "Create a new branch campaign record in Branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Attribution campaign name"
+          },
+          "feature": {
+            "type": "string",
+            "description": "Branch feature tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "name",
+          "feature"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_branch_campaign",
+      "title": "Update Branch branch campaign",
+      "description": "Update fields on an existing Branch branch campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/campaigns/{branch_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_campaign_id": {
+            "type": "string",
+            "description": "Branch branch campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Attribution campaign name"
+          },
+          "feature": {
+            "type": "string",
+            "description": "Branch feature tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "branch_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_exports",
+      "title": "List Branch custom exports",
+      "description": "Retrieve a paginated list of custom exports from Branch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_export",
+      "title": "Get Branch custom export",
+      "description": "Fetch full details for one Branch custom export by custom_export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/export/{custom_export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_export_id": {
+            "type": "string",
+            "description": "Branch custom export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "custom_export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_export",
+      "title": "Create Branch custom export",
+      "description": "Create a new custom export record in Branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "export_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "topic": {
+            "type": "string",
+            "description": "eo_install, eo_open, or eo_commerce_event"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "export_date",
+          "topic"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_branch_webhooks",
+      "title": "List Branch branch webhooks",
+      "description": "Retrieve a paginated list of branch webhooks from Branch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum branch webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_branch_webhook",
+      "title": "Get Branch branch webhook",
+      "description": "Fetch full details for one Branch branch webhook by branch_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/webhooks/{branch_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_webhook_id": {
+            "type": "string",
+            "description": "Branch branch webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "branch_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_branch_webhook",
+      "title": "Create Branch branch webhook",
+      "description": "Create a new branch webhook record in Branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "description": "Attribution event trigger"
+          },
+          "postback_url": {
+            "type": "string",
+            "description": "Destination HTTPS URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "event",
+          "postback_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_branch_webhook",
+      "title": "Update Branch branch webhook",
+      "description": "Update fields on an existing Branch branch webhook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/webhooks/{branch_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "branch_webhook_id": {
+            "type": "string",
+            "description": "Branch branch webhook identifier"
+          },
+          "event": {
+            "type": "string",
+            "description": "Attribution event trigger"
+          },
+          "postback_url": {
+            "type": "string",
+            "description": "Destination HTTPS URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "branch_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_branch_attribution",
+      "title": "Query Branch attribution data",
+      "description": "Run an aggregate query across installs, clicks, and revenue.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/query/analytics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_source": {
+            "type": "string",
+            "description": "eo_install or eo_commerce_event"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "ISO end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "data_source",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "log_branch_commerce_event",
+      "title": "Log Branch commerce event",
+      "description": "Record a server-side purchase or subscription attribution event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/event/standard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "PURCHASE or ADD_TO_CART"
+          },
+          "user_data": {
+            "type": "object",
+            "description": "Device identifiers"
+          },
+          "event_data": {
+            "type": "object",
+            "description": "Revenue and currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.branch.io",
+        "required": [
+          "name",
+          "user_data",
+          "event_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

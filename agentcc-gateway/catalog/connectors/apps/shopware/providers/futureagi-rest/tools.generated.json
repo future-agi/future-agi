@@ -1,0 +1,707 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://shopware.stoplight.io/docs/admin-api",
+    "sha256": "c9c7999393461791a9e69f59a68b75ecfd62c586298af138c22f4dd34ac896d4"
+  },
+  "tools": [
+    {
+      "name": "list_sw_products",
+      "title": "List Shopware sw products",
+      "description": "Retrieve a paginated list of sw products from Shopware.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/product"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sw products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sw_product",
+      "title": "Get Shopware sw product",
+      "description": "Fetch full details for one Shopware sw product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Shopware sw product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sw_product",
+      "title": "Create Shopware sw product",
+      "description": "Create a new sw product record in Shopware.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/product"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_number": {
+            "type": "string",
+            "description": "Unique SKU"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "stock": {
+            "type": "integer",
+            "description": "Inventory count"
+          },
+          "price": {
+            "type": "array",
+            "description": "Currency price entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "product_number",
+          "name",
+          "stock",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sw_product",
+      "title": "Update Shopware sw product",
+      "description": "Update fields on an existing Shopware sw product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Shopware sw product identifier"
+          },
+          "product_number": {
+            "type": "string",
+            "description": "Unique SKU"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "stock": {
+            "type": "integer",
+            "description": "Inventory count"
+          },
+          "price": {
+            "type": "array",
+            "description": "Currency price entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sw_product",
+      "title": "Delete Shopware sw product",
+      "description": "Permanently delete a sw product from Shopware.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Shopware sw product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sw_orders",
+      "title": "List Shopware sw orders",
+      "description": "Retrieve a paginated list of sw orders from Shopware.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sw orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sw_order",
+      "title": "Get Shopware sw order",
+      "description": "Fetch full details for one Shopware sw order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Shopware sw order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sw_orders",
+      "title": "Search Shopware sw orders",
+      "description": "Search and filter Shopware sw orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/order/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sw orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sw_order",
+      "title": "Update Shopware sw order",
+      "description": "Update fields on an existing Shopware sw order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Shopware sw order identifier"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Order reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sales_channels",
+      "title": "List Shopware sales channels",
+      "description": "Retrieve a paginated list of sales channels from Shopware.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sales-channel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sales channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sales_channel",
+      "title": "Get Shopware sales channel",
+      "description": "Fetch full details for one Shopware sales channel by sales_channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sales-channel/{sales_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sales_channel_id": {
+            "type": "string",
+            "description": "Shopware sales channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "sales_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sales_channel",
+      "title": "Create Shopware sales channel",
+      "description": "Create a new sales channel record in Shopware.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sales-channel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Storefront channel name"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Storefront or Headless type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "name",
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sales_channel",
+      "title": "Update Shopware sales channel",
+      "description": "Update fields on an existing Shopware sales channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sales-channel/{sales_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sales_channel_id": {
+            "type": "string",
+            "description": "Shopware sales channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Storefront channel name"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Storefront or Headless type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "sales_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sw_promotions",
+      "title": "List Shopware sw promotions",
+      "description": "Retrieve a paginated list of sw promotions from Shopware.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/promotion"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sw promotions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sw_promotion",
+      "title": "Get Shopware sw promotion",
+      "description": "Fetch full details for one Shopware sw promotion by promotion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/promotion/{promotion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "promotion_id": {
+            "type": "string",
+            "description": "Shopware sw promotion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "promotion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sw_promotion",
+      "title": "Create Shopware sw promotion",
+      "description": "Create a new sw promotion record in Shopware.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/promotion"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Discount campaign title"
+          },
+          "code": {
+            "type": "string",
+            "description": "Promo code"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Active toggle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sw_promotion",
+      "title": "Delete Shopware sw promotion",
+      "description": "Permanently delete a sw promotion from Shopware.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/promotion/{promotion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "promotion_id": {
+            "type": "string",
+            "description": "Shopware sw promotion identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "promotion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "transition_shopware_order",
+      "title": "Transition Shopware order state",
+      "description": "Trigger state machine transition such as process, complete, or cancel on an order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/_action/order/{order_id}/state/{transition}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order UUID"
+          },
+          "transition": {
+            "type": "string",
+            "description": "process, complete, or cancel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "order_id",
+          "transition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_shopware_entity",
+      "title": "Search Shopware entities with criteria",
+      "description": "Query products, orders, or customers using Shopware structured search filters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/search/{entity}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "product, order, or customer"
+          },
+          "filter": {
+            "type": "array",
+            "description": "Criteria filters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shopware.com",
+        "required": [
+          "entity",
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

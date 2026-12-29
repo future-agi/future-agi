@@ -1,0 +1,819 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.lightspeedhq.com/retail/introduction/introduction/",
+    "sha256": "f1f65a206f2d5203dee74d57df70dd4b27c92d88602677902947465fabf3d2cd"
+  },
+  "tools": [
+    {
+      "name": "list_pos_items",
+      "title": "List Lightspeed Retail pos items",
+      "description": "Retrieve a paginated list of pos items from Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/V3/Account/{account_id}/Item.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pos items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pos_item",
+      "title": "Get Lightspeed Retail pos item",
+      "description": "Fetch full details for one Lightspeed Retail pos item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/V3/Account/{account_id}/Item.json/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Lightspeed Retail pos item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pos_item",
+      "title": "Create Lightspeed Retail pos item",
+      "description": "Create a new pos item record in Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/V3/Account/{account_id}/Item.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "description": {
+            "type": "string",
+            "description": "Retail item title"
+          },
+          "system_sku": {
+            "type": "string",
+            "description": "Barcode/SKU"
+          },
+          "prices": {
+            "type": "array",
+            "description": "MSRP and default prices",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pos_item",
+      "title": "Update Lightspeed Retail pos item",
+      "description": "Update fields on an existing Lightspeed Retail pos item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/API/V3/Account/{account_id}/Item.json/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Lightspeed Retail pos item identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Retail item title"
+          },
+          "system_sku": {
+            "type": "string",
+            "description": "Barcode/SKU"
+          },
+          "prices": {
+            "type": "array",
+            "description": "MSRP and default prices",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pos_item",
+      "title": "Delete Lightspeed Retail pos item",
+      "description": "Permanently delete a pos item from Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/API/V3/Account/{account_id}/Item.json/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Lightspeed Retail pos item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pos_sales",
+      "title": "List Lightspeed Retail pos sales",
+      "description": "Retrieve a paginated list of pos sales from Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/V3/Account/{account_id}/Sale.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pos sales per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pos_sale",
+      "title": "Get Lightspeed Retail pos sale",
+      "description": "Fetch full details for one Lightspeed Retail pos sale by sale_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/V3/Account/{account_id}/Sale.json/{sale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "sale_id": {
+            "type": "string",
+            "description": "Lightspeed Retail pos sale identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "sale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pos_sale",
+      "title": "Create Lightspeed Retail pos sale",
+      "description": "Create a new pos sale record in Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/V3/Account/{account_id}/Sale.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "shop_id": {
+            "type": "integer",
+            "description": "Store shop ID"
+          },
+          "register_id": {
+            "type": "integer",
+            "description": "POS register ID"
+          },
+          "sale_lines": {
+            "type": "array",
+            "description": "Sold line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "shop_id",
+          "register_id",
+          "sale_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pos_sale",
+      "title": "Update Lightspeed Retail pos sale",
+      "description": "Update fields on an existing Lightspeed Retail pos sale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/API/V3/Account/{account_id}/Sale.json/{sale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "sale_id": {
+            "type": "string",
+            "description": "Lightspeed Retail pos sale identifier"
+          },
+          "shop_id": {
+            "type": "integer",
+            "description": "Store shop ID"
+          },
+          "register_id": {
+            "type": "integer",
+            "description": "POS register ID"
+          },
+          "sale_lines": {
+            "type": "array",
+            "description": "Sold line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "sale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_retail_shops",
+      "title": "List Lightspeed Retail retail shops",
+      "description": "Retrieve a paginated list of retail shops from Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/V3/Account/{account_id}/Shop.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum retail shops per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_retail_shop",
+      "title": "Get Lightspeed Retail retail shop",
+      "description": "Fetch full details for one Lightspeed Retail retail shop by shop_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/V3/Account/{account_id}/Shop.json/{shop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "shop_id": {
+            "type": "string",
+            "description": "Lightspeed Retail retail shop identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_retail_shop",
+      "title": "Create Lightspeed Retail retail shop",
+      "description": "Create a new retail shop record in Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/V3/Account/{account_id}/Shop.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brick-and-mortar store name"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Store timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_retail_shop",
+      "title": "Update Lightspeed Retail retail shop",
+      "description": "Update fields on an existing Lightspeed Retail retail shop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/API/V3/Account/{account_id}/Shop.json/{shop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "shop_id": {
+            "type": "string",
+            "description": "Lightspeed Retail retail shop identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brick-and-mortar store name"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Store timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vendor_pos",
+      "title": "List Lightspeed Retail vendor pos",
+      "description": "Retrieve a paginated list of vendor pos from Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/V3/Account/{account_id}/Order.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vendor pos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vendor_po",
+      "title": "Get Lightspeed Retail vendor po",
+      "description": "Fetch full details for one Lightspeed Retail vendor po by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/V3/Account/{account_id}/Order.json/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Lightspeed Retail vendor po identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vendor_po",
+      "title": "Create Lightspeed Retail vendor po",
+      "description": "Create a new vendor po record in Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/V3/Account/{account_id}/Order.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "vendor_id": {
+            "type": "integer",
+            "description": "Merchandise vendor ID"
+          },
+          "shop_id": {
+            "type": "integer",
+            "description": "Receiving shop ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "vendor_id",
+          "shop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vendor_po",
+      "title": "Delete Lightspeed Retail vendor po",
+      "description": "Permanently delete a vendor po from Lightspeed Retail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/API/V3/Account/{account_id}/Order.json/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Lightspeed Retail vendor po identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lightspeed_register_totals",
+      "title": "Get Lightspeed POS register totals",
+      "description": "Retrieve daily register open/close cash and card totals for a retail store.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/V3/Account/{account_id}/Register/{register_id}/totals.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "register_id": {
+            "type": "integer",
+            "description": "Register ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "register_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "transfer_lightspeed_stock",
+      "title": "Create Lightspeed inter-store transfer",
+      "description": "Initiate a merchandise inventory transfer between two retail store locations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/V3/Account/{account_id}/Transfer.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Lightspeed Retail account id parameter"
+          },
+          "sending_shop_id": {
+            "type": "integer",
+            "description": "Origin shop ID"
+          },
+          "receiving_shop_id": {
+            "type": "integer",
+            "description": "Destination shop ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Transferred item quantities",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lightspeedapp.com",
+        "required": [
+          "account_id",
+          "sending_shop_id",
+          "receiving_shop_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

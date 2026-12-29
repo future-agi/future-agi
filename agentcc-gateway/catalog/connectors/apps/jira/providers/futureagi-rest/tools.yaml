@@ -1,0 +1,91 @@
+# Hand-curated REST tool overlay for jira/futureagi-rest (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/.
+schema: connector-gen/rest-overlay/v1
+server: https://your-site.atlassian.net
+serverSource: https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/
+tools:
+  - name: get_myself
+    title: "Get current Jira user"
+    description: "Verify Jira credentials and return the authenticated user profile."
+    operation: { method: GET, path: "/rest/api/3/myself" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: search_issues_jql
+    title: "Search Jira issues (JQL)"
+    description: "Search Jira issues using JQL via the Jira Cloud v3 search/jql endpoint."
+    operation: { method: POST, path: "/rest/api/3/search/jql" }
+    body:
+      fields: ["jql", "maxResults", "fields"]
+      required: ["jql"]
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: get_issue
+    title: "Get Jira issue"
+    description: "Retrieve a Jira issue's fields, status, and metadata by issue key or ID."
+    operation: { method: GET, path: "/rest/api/3/issue/{issueIdOrKey}" }
+    params:
+      describe:
+        issueIdOrKey: "Issue key (e.g. ENG-123) or ID"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: create_issue
+    title: "Create Jira issue"
+    description: "Create a new Jira issue in a project."
+    operation: { method: POST, path: "/rest/api/3/issue" }
+    body:
+      fields: ["fields"]
+      required: ["fields"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: update_issue
+    title: "Update Jira issue"
+    description: "Edit fields on an existing Jira issue."
+    operation: { method: PUT, path: "/rest/api/3/issue/{issueIdOrKey}" }
+    params:
+      describe:
+        issueIdOrKey: "Issue key or ID"
+    body:
+      fields: ["fields"]
+      required: ["fields"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: ask
+
+  - name: transition_issue
+    title: "Transition Jira issue status"
+    description: "Move a Jira issue to a new workflow status via transition ID."
+    operation: { method: POST, path: "/rest/api/3/issue/{issueIdOrKey}/transitions" }
+    params:
+      describe:
+        issueIdOrKey: "Issue key or ID"
+    body:
+      fields: ["transition"]
+      required: ["transition"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: add_comment
+    title: "Comment on Jira issue"
+    description: "Add an Atlassian Document Format comment to a Jira issue."
+    operation: { method: POST, path: "/rest/api/3/issue/{issueIdOrKey}/comment" }
+    params:
+      describe:
+        issueIdOrKey: "Issue key or ID"
+    body:
+      fields: ["body"]
+      required: ["body"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: delete_issue
+    title: "Delete Jira issue"
+    description: "Permanently delete a Jira issue."
+    operation: { method: DELETE, path: "/rest/api/3/issue/{issueIdOrKey}" }
+    params:
+      describe:
+        issueIdOrKey: "Issue key or ID"
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
+    posture: deny

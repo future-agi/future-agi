@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.testmo.com/api",
+    "sha256": "75edd73e3db0e2520a5055683f6026bb6f4993401fe8e7018533e647034be209"
+  },
+  "tools": [
+    {
+      "name": "list_tmo_projects",
+      "title": "List Testmo tmo projects",
+      "description": "Retrieve a paginated list of tmo projects from Testmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tmo projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tmo_project",
+      "title": "Get Testmo tmo project",
+      "description": "Fetch full details for one Testmo tmo project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Testmo tmo project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tmo_milestones",
+      "title": "List Testmo tmo milestones",
+      "description": "Retrieve a paginated list of tmo milestones from Testmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/milestones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Testmo project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tmo milestones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tmo_milestone",
+      "title": "Get Testmo tmo milestone",
+      "description": "Fetch full details for one Testmo tmo milestone by milestone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/milestones/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Testmo project ID"
+          },
+          "milestone_id": {
+            "type": "string",
+            "description": "Testmo tmo milestone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tmo_milestone",
+      "title": "Create Testmo tmo milestone",
+      "description": "Create a new tmo milestone record in Testmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/milestones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Testmo project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Release milestone name"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "ISO due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tmo_milestone",
+      "title": "Update Testmo tmo milestone",
+      "description": "Update fields on an existing Testmo tmo milestone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_id}/milestones/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Testmo project ID"
+          },
+          "milestone_id": {
+            "type": "string",
+            "description": "Testmo tmo milestone identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Release milestone name"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "ISO due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tmo_milestone",
+      "title": "Delete Testmo tmo milestone",
+      "description": "Permanently delete a tmo milestone from Testmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/milestones/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Testmo project ID"
+          },
+          "milestone_id": {
+            "type": "string",
+            "description": "Testmo tmo milestone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tmo_auto_runs",
+      "title": "List Testmo tmo auto runs",
+      "description": "Retrieve a paginated list of tmo auto runs from Testmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/automation/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tmo auto runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tmo_auto_run",
+      "title": "Get Testmo tmo auto run",
+      "description": "Fetch full details for one Testmo tmo auto run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/automation/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Testmo tmo auto run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tmo_auto_run",
+      "title": "Create Testmo tmo auto run",
+      "description": "Create a new tmo auto run record in Testmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/automation/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "CI automation run name"
+          },
+          "source_id": {
+            "type": "integer",
+            "description": "Automation source ID"
+          },
+          "milestone_id": {
+            "type": "integer",
+            "description": "Milestone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "name",
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tmo_sessions",
+      "title": "List Testmo tmo sessions",
+      "description": "Retrieve a paginated list of tmo sessions from Testmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tmo sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tmo_session",
+      "title": "Get Testmo tmo session",
+      "description": "Fetch full details for one Testmo tmo session by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Testmo tmo session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tmo_session",
+      "title": "Create Testmo tmo session",
+      "description": "Create a new tmo session record in Testmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Exploratory charter name"
+          },
+          "milestone_id": {
+            "type": "integer",
+            "description": "Milestone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tmo_session",
+      "title": "Delete Testmo tmo session",
+      "description": "Permanently delete a tmo session from Testmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Testmo tmo session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "append_tmo_auto_thread",
+      "title": "Submit Testmo automation thread",
+      "description": "Attach a parallel CI shard test result batch to an open Testmo run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/automation/runs/{run_id}/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "description": "Automation run ID"
+          },
+          "tests": {
+            "type": "array",
+            "description": "Test result entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "run_id",
+          "tests"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "complete_tmo_auto_run",
+      "title": "Complete Testmo automation run",
+      "description": "Mark a Testmo CI automation run completed after all shards finish.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/automation/runs/{run_id}/complete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "description": "Automation run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tmo_auto_run",
+      "title": "Delete Testmo automation run",
+      "description": "Remove an invalid or cancelled CI automation run from Testmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/automation/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "run_id": {
+            "type": "integer",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testmo.net",
+        "required": [
+          "project_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

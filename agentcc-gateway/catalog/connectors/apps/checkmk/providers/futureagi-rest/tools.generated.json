@@ -1,0 +1,697 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.checkmk.com/latest/en/rest_api.html",
+    "sha256": "58af11bca04fe535a0a57c88e50c690ea09a2a899f30fa07baafae2606d31431"
+  },
+  "tools": [
+    {
+      "name": "list_cmk_hosts",
+      "title": "List Checkmk cmk hosts",
+      "description": "Retrieve a paginated list of cmk hosts from Checkmk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/check_mk/api/1.0/domain-types/host_config/collections/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cmk hosts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cmk_host",
+      "title": "Get Checkmk cmk host",
+      "description": "Fetch full details for one Checkmk cmk host by host_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/check_mk/api/1.0/domain-types/host_config/collections/all/{host_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_name": {
+            "type": "string",
+            "description": "Checkmk cmk host identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "host_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cmk_host",
+      "title": "Create Checkmk cmk host",
+      "description": "Create a new cmk host record in Checkmk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/check_mk/api/1.0/domain-types/host_config/collections/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hostname": {
+            "type": "string",
+            "description": "Monitored hostname"
+          },
+          "folder": {
+            "type": "string",
+            "description": "Checkmk folder path"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "IP and tag attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "hostname",
+          "folder"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cmk_host",
+      "title": "Update Checkmk cmk host",
+      "description": "Update fields on an existing Checkmk cmk host.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/check_mk/api/1.0/domain-types/host_config/collections/all/{host_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_name": {
+            "type": "string",
+            "description": "Checkmk cmk host identifier"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Monitored hostname"
+          },
+          "folder": {
+            "type": "string",
+            "description": "Checkmk folder path"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "IP and tag attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "host_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cmk_host",
+      "title": "Delete Checkmk cmk host",
+      "description": "Permanently delete a cmk host from Checkmk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/check_mk/api/1.0/domain-types/host_config/collections/all/{host_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_name": {
+            "type": "string",
+            "description": "Checkmk cmk host identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "host_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cmk_downtimes",
+      "title": "List Checkmk cmk downtimes",
+      "description": "Retrieve a paginated list of cmk downtimes from Checkmk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/check_mk/api/1.0/domain-types/downtime/collections/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cmk downtimes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cmk_downtime",
+      "title": "Get Checkmk cmk downtime",
+      "description": "Fetch full details for one Checkmk cmk downtime by downtime_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/check_mk/api/1.0/domain-types/downtime/collections/all/{downtime_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "downtime_id": {
+            "type": "string",
+            "description": "Checkmk cmk downtime identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "downtime_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cmk_downtime",
+      "title": "Create Checkmk cmk downtime",
+      "description": "Create a new cmk downtime record in Checkmk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/check_mk/api/1.0/domain-types/downtime/collections/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_name": {
+            "type": "string",
+            "description": "Host name"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "end_time": {
+            "type": "string",
+            "description": "ISO end time"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Downtime comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "host_name",
+          "start_time",
+          "end_time",
+          "comment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cmk_downtime",
+      "title": "Delete Checkmk cmk downtime",
+      "description": "Permanently delete a cmk downtime from Checkmk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/check_mk/api/1.0/domain-types/downtime/collections/all/{downtime_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "downtime_id": {
+            "type": "string",
+            "description": "Checkmk cmk downtime identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "downtime_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cmk_rules",
+      "title": "List Checkmk cmk rules",
+      "description": "Retrieve a paginated list of cmk rules from Checkmk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/check_mk/api/1.0/domain-types/rule/collections/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cmk rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cmk_rule",
+      "title": "Get Checkmk cmk rule",
+      "description": "Fetch full details for one Checkmk cmk rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/check_mk/api/1.0/domain-types/rule/collections/all/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Checkmk cmk rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cmk_rule",
+      "title": "Create Checkmk cmk rule",
+      "description": "Create a new cmk rule record in Checkmk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/check_mk/api/1.0/domain-types/rule/collections/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ruleset": {
+            "type": "string",
+            "description": "Checkmk ruleset slug"
+          },
+          "folder": {
+            "type": "string",
+            "description": "Target folder"
+          },
+          "value_raw": {
+            "type": "string",
+            "description": "Rule expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "ruleset",
+          "folder",
+          "value_raw"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cmk_rule",
+      "title": "Delete Checkmk cmk rule",
+      "description": "Permanently delete a cmk rule from Checkmk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/check_mk/api/1.0/domain-types/rule/collections/all/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Checkmk cmk rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cmk_folders",
+      "title": "List Checkmk cmk folders",
+      "description": "Retrieve a paginated list of cmk folders from Checkmk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/check_mk/api/1.0/domain-types/folder_config/collections/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cmk folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cmk_folder",
+      "title": "Get Checkmk cmk folder",
+      "description": "Fetch full details for one Checkmk cmk folder by folder_path.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/check_mk/api/1.0/domain-types/folder_config/collections/all/{folder_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_path": {
+            "type": "string",
+            "description": "Checkmk cmk folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "folder_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cmk_folder",
+      "title": "Create Checkmk cmk folder",
+      "description": "Create a new cmk folder record in Checkmk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/check_mk/api/1.0/domain-types/folder_config/collections/all"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Folder slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Folder title"
+          },
+          "parent": {
+            "type": "string",
+            "description": "Parent folder path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "name",
+          "title",
+          "parent"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cmk_folder",
+      "title": "Delete Checkmk cmk folder",
+      "description": "Permanently delete a cmk folder from Checkmk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/check_mk/api/1.0/domain-types/folder_config/collections/all/{folder_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_path": {
+            "type": "string",
+            "description": "Checkmk cmk folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "folder_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "discover_cmk_services",
+      "title": "Run Checkmk service discovery",
+      "description": "Auto-discover new services and metrics on a monitored Checkmk host.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/check_mk/api/1.0/domain-types/service_discovery_run/actions/start/invoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_name": {
+            "type": "string",
+            "description": "Target host name"
+          },
+          "mode": {
+            "type": "string",
+            "description": "new, remove, or fix_all"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com",
+        "required": [
+          "host_name",
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_cmk_changes",
+      "title": "Activate Checkmk pending changes",
+      "description": "Compile and deploy staged Checkmk configuration changes across sites.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/check_mk/api/1.0/domain-types/activation_run/actions/activate-changes/invoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sites": {
+            "type": "array",
+            "description": "Target site IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "force_foreign_changes": {
+            "type": "boolean",
+            "description": "Include other users' changes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkmk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,707 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.attentivemobile.com/pages/reference/overview/",
+    "sha256": "e32b8b5850a6f8f81d4b231520f9a1c247b53d06695e1112d7a3d9d6d878c420"
+  },
+  "tools": [
+    {
+      "name": "list_sms_subscribers",
+      "title": "List Attentive sms subscribers",
+      "description": "Retrieve a paginated list of sms subscribers from Attentive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sms subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sms_subscriber",
+      "title": "Get Attentive sms subscriber",
+      "description": "Fetch full details for one Attentive sms subscriber by subscriber_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Attentive sms subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sms_subscriber",
+      "title": "Create Attentive sms subscriber",
+      "description": "Create a new sms subscriber record in Attentive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "description": "Subscriber E.164 phone"
+          },
+          "sign_up_source_id": {
+            "type": "string",
+            "description": "Opt-in unit ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Optional email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "phone",
+          "sign_up_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sms_subscriber",
+      "title": "Update Attentive sms subscriber",
+      "description": "Update fields on an existing Attentive sms subscriber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/subscriptions/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Attentive sms subscriber identifier"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Subscriber E.164 phone"
+          },
+          "sign_up_source_id": {
+            "type": "string",
+            "description": "Opt-in unit ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Optional email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sms_subscriber",
+      "title": "Delete Attentive sms subscriber",
+      "description": "Permanently delete a sms subscriber from Attentive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscriptions/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Attentive sms subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_attributes",
+      "title": "List Attentive custom attributes",
+      "description": "Retrieve a paginated list of custom attributes from Attentive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/attributes/custom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom attributes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_attribute",
+      "title": "Get Attentive custom attribute",
+      "description": "Fetch full details for one Attentive custom attribute by attribute_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/attributes/custom/{attribute_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attribute_id": {
+            "type": "string",
+            "description": "Attentive custom attribute identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "attribute_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_attribute",
+      "title": "Create Attentive custom attribute",
+      "description": "Create a new custom attribute record in Attentive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/attributes/custom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "description": "Phone or email user object"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Custom profile traits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "user",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_attribute",
+      "title": "Update Attentive custom attribute",
+      "description": "Update fields on an existing Attentive custom attribute.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/attributes/custom/{attribute_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attribute_id": {
+            "type": "string",
+            "description": "Attentive custom attribute identifier"
+          },
+          "user": {
+            "type": "object",
+            "description": "Phone or email user object"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Custom profile traits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "attribute_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_product_catalogs",
+      "title": "List Attentive product catalogs",
+      "description": "Retrieve a paginated list of product catalogs from Attentive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/product-catalog/uploads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum product catalogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_product_catalog",
+      "title": "Get Attentive product catalog",
+      "description": "Fetch full details for one Attentive product catalog by upload_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/product-catalog/uploads/{upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "description": "Attentive product catalog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_product_catalog",
+      "title": "Create Attentive product catalog",
+      "description": "Create a new product catalog record in Attentive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/product-catalog/uploads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_url": {
+            "type": "string",
+            "description": "Product feed URL"
+          },
+          "locale": {
+            "type": "string",
+            "description": "Storefront locale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "catalog_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_product_catalog",
+      "title": "Delete Attentive product catalog",
+      "description": "Permanently delete a product catalog from Attentive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/product-catalog/uploads/{upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "description": "Attentive product catalog identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecommerce_events",
+      "title": "List Attentive ecommerce events",
+      "description": "Retrieve a paginated list of ecommerce events from Attentive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/ecommerce"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecommerce events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecommerce_event",
+      "title": "Get Attentive ecommerce event",
+      "description": "Fetch full details for one Attentive ecommerce event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/events/ecommerce/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Attentive ecommerce event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecommerce_event",
+      "title": "Create Attentive ecommerce event",
+      "description": "Create a new ecommerce event record in Attentive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/events/ecommerce"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "add_to_cart, product_view, or purchase"
+          },
+          "user": {
+            "type": "object",
+            "description": "Shopper phone or email"
+          },
+          "items": {
+            "type": "array",
+            "description": "Product item payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "type",
+          "user",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ecommerce_event",
+      "title": "Update Attentive ecommerce event",
+      "description": "Update fields on an existing Attentive ecommerce event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/events/ecommerce/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Attentive ecommerce event identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "add_to_cart, product_view, or purchase"
+          },
+          "user": {
+            "type": "object",
+            "description": "Shopper phone or email"
+          },
+          "items": {
+            "type": "array",
+            "description": "Product item payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "optout_attentive_subscriber",
+      "title": "Unsubscribe Attentive SMS user",
+      "description": "Process an immediate TCPA-compliant SMS/email opt-out in Attentive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions/unsubscribe"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "description": "User phone/email object"
+          },
+          "subscriptions": {
+            "type": "array",
+            "description": "Channel subscriptions to revoke",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com",
+        "required": [
+          "user",
+          "subscriptions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_attentive_eligibility",
+      "title": "Check Attentive subscription status",
+      "description": "Inspect current marketing and transactional SMS/email opt-in state for a user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "description": "E.164 phone number"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.attentivemobile.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

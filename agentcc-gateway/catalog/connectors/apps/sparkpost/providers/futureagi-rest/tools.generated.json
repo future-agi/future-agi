@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.sparkpost.com/api/",
+    "sha256": "fefc7c3bf4e857b8f1ccdf5d595039884b1574a2488cb7cd7bbf8b975a719ec1"
+  },
+  "tools": [
+    {
+      "name": "list_sp_transmissions",
+      "title": "List SparkPost sp transmissions",
+      "description": "Retrieve a paginated list of sp transmissions from SparkPost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/transmissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp transmissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_transmission",
+      "title": "Get SparkPost sp transmission",
+      "description": "Fetch full details for one SparkPost sp transmission by transmission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/transmissions/{transmission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transmission_id": {
+            "type": "string",
+            "description": "SparkPost sp transmission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "transmission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sp_transmission",
+      "title": "Create SparkPost sp transmission",
+      "description": "Create a new sp transmission record in SparkPost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/transmissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipients": {
+            "type": "array",
+            "description": "Recipient email objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "content": {
+            "type": "object",
+            "description": "From, subject, and HTML or template_id"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "recipients",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sp_transmission",
+      "title": "Delete SparkPost sp transmission",
+      "description": "Permanently delete a sp transmission from SparkPost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/transmissions/{transmission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transmission_id": {
+            "type": "string",
+            "description": "SparkPost sp transmission identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "transmission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_email_templates",
+      "title": "List SparkPost email templates",
+      "description": "Retrieve a paginated list of email templates from SparkPost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum email templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_email_template",
+      "title": "Get SparkPost email template",
+      "description": "Fetch full details for one SparkPost email template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "SparkPost email template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_email_template",
+      "title": "Create SparkPost email template",
+      "description": "Create a new email template record in SparkPost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Template slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Template title"
+          },
+          "content": {
+            "type": "object",
+            "description": "From, subject, and HTML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "id",
+          "name",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_email_template",
+      "title": "Update SparkPost email template",
+      "description": "Update fields on an existing SparkPost email template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "SparkPost email template identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Template slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Template title"
+          },
+          "content": {
+            "type": "object",
+            "description": "From, subject, and HTML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_email_template",
+      "title": "Delete SparkPost email template",
+      "description": "Permanently delete a email template from SparkPost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "SparkPost email template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_suppression_entries",
+      "title": "List SparkPost suppression entries",
+      "description": "Retrieve a paginated list of suppression entries from SparkPost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/suppression-list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum suppression entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_suppression_entry",
+      "title": "Get SparkPost suppression entry",
+      "description": "Fetch full details for one SparkPost suppression entry by recipient.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/suppression-list/{recipient}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient": {
+            "type": "string",
+            "description": "SparkPost suppression entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "recipient"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_suppression_entry",
+      "title": "Create SparkPost suppression entry",
+      "description": "Create a new suppression entry record in SparkPost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/suppression-list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient": {
+            "type": "string",
+            "description": "Suppressed email address"
+          },
+          "type": {
+            "type": "string",
+            "description": "transactional or non_transactional"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "recipient",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_suppression_entry",
+      "title": "Delete SparkPost suppression entry",
+      "description": "Permanently delete a suppression entry from SparkPost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/suppression-list/{recipient}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient": {
+            "type": "string",
+            "description": "SparkPost suppression entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "recipient"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sending_domains",
+      "title": "List SparkPost sending domains",
+      "description": "Retrieve a paginated list of sending domains from SparkPost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sending-domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sending domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sending_domain",
+      "title": "Get SparkPost sending domain",
+      "description": "Fetch full details for one SparkPost sending domain by domain_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sending-domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "SparkPost sending domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sending_domain",
+      "title": "Create SparkPost sending domain",
+      "description": "Create a new sending domain record in SparkPost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sending-domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Authenticated DKIM domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sending_domain",
+      "title": "Update SparkPost sending domain",
+      "description": "Update fields on an existing SparkPost sending domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sending-domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "SparkPost sending domain identifier"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Authenticated DKIM domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_sparkpost_domain",
+      "title": "Verify SparkPost DKIM/SPF domain",
+      "description": "Run DNS DKIM and CNAME verification checks on a SparkPost sending domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sending-domains/{domain_name}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "dkim_verify": {
+            "type": "boolean",
+            "description": "Verify DKIM TXT record"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "domain_name",
+          "dkim_verify"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sparkpost_deliverability",
+      "title": "Get SparkPost deliverability metrics",
+      "description": "Retrieve injected, delivered, bounce, and inbox placement metrics over a window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics/deliverability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          },
+          "metrics": {
+            "type": "string",
+            "description": "count_injected,count_delivered,count_bounce"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sparkpost.com",
+        "required": [
+          "from",
+          "metrics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:futureagi:webhooks:v1:epoch.ready_for_review",
+  "title": "epoch.ready_for_review, api_version v1",
+  "allOf": [
+    {
+      "$ref": "urn:futureagi:webhooks:v1:envelope"
+    },
+    {
+      "$ref": "urn:futureagi:webhooks:v1:epoch"
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "type": {
+      "const": "epoch.ready_for_review"
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "epoch": {
+          "type": "object",
+          "properties": {
+            "has_winner": {
+              "const": true
+            }
+          }
+        }
+      }
+    }
+  }
+}

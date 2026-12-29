@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lnbits-mcp"
+version: "1.0.0"
+name: "LNbits Lightning MCP"
+description: "Local stdio MCP server for self-hosted LNbits Lightning wallets and BOLT11 invoices."
+vendor:
+  name: "LNbits"
+  domains:
+    - "lnbits.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "crypto-payments"
+  - "lightning"
+  - "open-source"
+tags:
+  - "lnbits"
+  - "lightning-network"
+  - "wallets"
+  - "sats"
+docsUrl: "https://demo.lnbits.com/docs"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://demo.lnbits.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

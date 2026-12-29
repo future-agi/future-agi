@@ -1,0 +1,192 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.airwallex.com/docs/api",
+    "sha256": "cd3e0568e9ead064aa85efb9a25029b9399c1a00792f3261692ec401f1515b72"
+  },
+  "tools": [
+    {
+      "name": "get_current_balances",
+      "title": "Get Airwallex balances",
+      "description": "Retrieve multi-currency available and pending wallet balances in Airwallex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/balances/current"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.airwallex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_transfers",
+      "title": "List Airwallex payouts",
+      "description": "List international payout transfers in Airwallex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Transfer status filter"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airwallex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_transfer",
+      "title": "Create Airwallex payout",
+      "description": "Initiate a cross-border payout transfer to a beneficiary in Airwallex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/transfers/create"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "beneficiary_id": {
+            "type": "string",
+            "description": "Beneficiary UUID"
+          },
+          "source_currency": {
+            "type": "string",
+            "description": "Source ISO currency"
+          },
+          "transfer_currency": {
+            "type": "string",
+            "description": "Target ISO currency"
+          },
+          "transfer_amount": {
+            "type": "number",
+            "description": "Payout amount"
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Idempotency UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Transfer reason"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "beneficiary_id",
+          "source_currency",
+          "transfer_currency",
+          "transfer_amount",
+          "request_id",
+          "reason"
+        ],
+        "x-origin": "https://api.airwallex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_beneficiaries",
+      "title": "List Airwallex beneficiaries",
+      "description": "List saved global payout beneficiaries in Airwallex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/beneficiaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airwallex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payment_intents",
+      "title": "List Airwallex payment intents",
+      "description": "List online acquiring payment intents in Airwallex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pa/payment_intents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airwallex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

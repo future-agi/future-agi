@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.databox.com",
+    "sha256": "286ba6067ae5ba7529db3c476084fdce912b0744bfcda4be8d8c93a857bf0f8c"
+  },
+  "tools": [
+    {
+      "name": "list_custom_kpis",
+      "title": "List Databox custom kpis",
+      "description": "Retrieve a paginated list of custom kpis from Databox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom kpis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_kpi",
+      "title": "Get Databox custom kpi",
+      "description": "Fetch full details for one Databox custom kpi by custom_kpi_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics/{custom_kpi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_kpi_id": {
+            "type": "string",
+            "description": "Databox custom kpi identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "custom_kpi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_kpi",
+      "title": "Create Databox custom kpi",
+      "description": "Create a new custom kpi record in Databox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Custom metric key"
+          },
+          "value": {
+            "type": "number",
+            "description": "Numeric KPI value"
+          },
+          "date": {
+            "type": "string",
+            "description": "Timestamp ISO-8601"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "key",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_kpi",
+      "title": "Update Databox custom kpi",
+      "description": "Update fields on an existing Databox custom kpi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/metrics/{custom_kpi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_kpi_id": {
+            "type": "string",
+            "description": "Databox custom kpi identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Custom metric key"
+          },
+          "value": {
+            "type": "number",
+            "description": "Numeric KPI value"
+          },
+          "date": {
+            "type": "string",
+            "description": "Timestamp ISO-8601"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "custom_kpi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_kpi",
+      "title": "Delete Databox custom kpi",
+      "description": "Permanently delete a custom kpi from Databox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/metrics/{custom_kpi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_kpi_id": {
+            "type": "string",
+            "description": "Databox custom kpi identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "custom_kpi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_databoards",
+      "title": "List Databox databoards",
+      "description": "Retrieve a paginated list of databoards from Databox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/databoards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum databoards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_databoard",
+      "title": "Get Databox databoard",
+      "description": "Fetch full details for one Databox databoard by databoard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/databoards/{databoard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "databoard_id": {
+            "type": "string",
+            "description": "Databox databoard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "databoard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_databoard",
+      "title": "Create Databox databoard",
+      "description": "Create a new databoard record in Databox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/databoards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Databoard title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_databoard",
+      "title": "Update Databox databoard",
+      "description": "Update fields on an existing Databox databoard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/databoards/{databoard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "databoard_id": {
+            "type": "string",
+            "description": "Databox databoard identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Databoard title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "databoard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kpi_goals",
+      "title": "List Databox kpi goals",
+      "description": "Retrieve a paginated list of kpi goals from Databox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kpi goals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kpi_goal",
+      "title": "Get Databox kpi goal",
+      "description": "Fetch full details for one Databox kpi goal by kpi_goal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/goals/{kpi_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kpi_goal_id": {
+            "type": "string",
+            "description": "Databox kpi goal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "kpi_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kpi_goal",
+      "title": "Create Databox kpi goal",
+      "description": "Create a new kpi goal record in Databox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric_key": {
+            "type": "string",
+            "description": "Target metric key"
+          },
+          "target_value": {
+            "type": "number",
+            "description": "Goal threshold"
+          },
+          "period": {
+            "type": "string",
+            "description": "monthly or quarterly"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "metric_key",
+          "target_value",
+          "period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kpi_goal",
+      "title": "Update Databox kpi goal",
+      "description": "Update fields on an existing Databox kpi goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/goals/{kpi_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kpi_goal_id": {
+            "type": "string",
+            "description": "Databox kpi goal identifier"
+          },
+          "metric_key": {
+            "type": "string",
+            "description": "Target metric key"
+          },
+          "target_value": {
+            "type": "number",
+            "description": "Goal threshold"
+          },
+          "period": {
+            "type": "string",
+            "description": "monthly or quarterly"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "kpi_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scorecard_alerts",
+      "title": "List Databox scorecard alerts",
+      "description": "Retrieve a paginated list of scorecard alerts from Databox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scorecard alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scorecard_alert",
+      "title": "Get Databox scorecard alert",
+      "description": "Fetch full details for one Databox scorecard alert by scorecard_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts/{scorecard_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_alert_id": {
+            "type": "string",
+            "description": "Databox scorecard alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "scorecard_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scorecard_alert",
+      "title": "Create Databox scorecard alert",
+      "description": "Create a new scorecard alert record in Databox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric_key": {
+            "type": "string",
+            "description": "Monitored KPI key"
+          },
+          "condition": {
+            "type": "string",
+            "description": "above or below"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "metric_key",
+          "condition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "push_kpi_batch",
+      "title": "Push Databox KPI batch",
+      "description": "Ingest a batch of custom KPI measurements with dimension attributes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/push"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "description": "Array of key-value KPI entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_kpi_metric",
+      "title": "Purge Databox metric history",
+      "description": "Delete historical measurements for a custom Databox KPI key.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/metrickeys/{metric_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric_key": {
+            "type": "string",
+            "description": "Metric key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://push.databox.com",
+        "required": [
+          "metric_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

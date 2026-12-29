@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "spreedly"
+version: "1.0.1"
+name: "Spreedly"
+description: "Open payment orchestration and PCI-compliant multi-gateway card vault with Account Updater."
+vendor:
+  name: "Spreedly"
+  domains:
+    - "spreedly.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "orchestration"
+  - "vault"
+tags:
+  - "spreedly"
+  - "pci-vault"
+  - "multi-gateway"
+  - "network-tokens"
+docsUrl: "https://docs.spreedly.com/reference/api/v1/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.spreedly.com/reference/api/v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

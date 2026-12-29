@@ -1,0 +1,613 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.trovata.io/",
+    "sha256": "e26f5aefc53419fd8af93867207b9d264d8261277ec889b3a4d613f36482f89f"
+  },
+  "tools": [
+    {
+      "name": "list_trovata_accounts",
+      "title": "List Trovata trovata accounts",
+      "description": "Retrieve a paginated list of trovata accounts from Trovata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trovata accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trovata_account",
+      "title": "Get Trovata trovata account",
+      "description": "Fetch full details for one Trovata trovata account by trovata_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{trovata_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "trovata_account_id": {
+            "type": "string",
+            "description": "Trovata trovata account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "trovata_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_trovata_accounts",
+      "title": "Search Trovata trovata accounts",
+      "description": "Search and filter Trovata trovata accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for trovata accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trovata_bank_txns",
+      "title": "List Trovata trovata bank txns",
+      "description": "Retrieve a paginated list of trovata bank txns from Trovata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Filter by cashflow tag"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trovata bank txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trovata_bank_txn",
+      "title": "Get Trovata trovata bank txn",
+      "description": "Fetch full details for one Trovata trovata bank txn by trovata_bank_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{trovata_bank_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Filter by cashflow tag"
+          },
+          "trovata_bank_txn_id": {
+            "type": "string",
+            "description": "Trovata trovata bank txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "trovata_bank_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_trovata_bank_txns",
+      "title": "Search Trovata trovata bank txns",
+      "description": "Search and filter Trovata trovata bank txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Filter by cashflow tag"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for trovata bank txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trovata_tags",
+      "title": "List Trovata trovata tags",
+      "description": "Retrieve a paginated list of trovata tags from Trovata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Operating/Investing/Financing"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trovata tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trovata_tag",
+      "title": "Get Trovata trovata tag",
+      "description": "Fetch full details for one Trovata trovata tag by trovata_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/{trovata_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Operating/Investing/Financing"
+          },
+          "trovata_tag_id": {
+            "type": "string",
+            "description": "Trovata trovata tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "trovata_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trovata_tag",
+      "title": "Create Trovata trovata tag",
+      "description": "Create a new trovata tag record in Trovata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Operating/Investing/Financing"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cashflow classification tag"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Transaction match rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_trovata_tag",
+      "title": "Delete Trovata trovata tag",
+      "description": "Permanently delete a trovata tag from Trovata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tags/{trovata_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Operating/Investing/Financing"
+          },
+          "trovata_tag_id": {
+            "type": "string",
+            "description": "Trovata trovata tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "trovata_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trovata_forecasts",
+      "title": "List Trovata trovata forecasts",
+      "description": "Retrieve a paginated list of trovata forecasts from Trovata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forecasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/DRAFT"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trovata forecasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trovata_forecast",
+      "title": "Get Trovata trovata forecast",
+      "description": "Fetch full details for one Trovata trovata forecast by trovata_forecast_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forecasts/{trovata_forecast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/DRAFT"
+          },
+          "trovata_forecast_id": {
+            "type": "string",
+            "description": "Trovata trovata forecast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "trovata_forecast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trovata_forecast",
+      "title": "Create Trovata trovata forecast",
+      "description": "Create a new trovata forecast record in Trovata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/forecasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/DRAFT"
+          },
+          "name": {
+            "type": "string",
+            "description": "Treasury forecast name"
+          },
+          "horizon_months": {
+            "type": "integer",
+            "description": "Forecast horizon months"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "name",
+          "horizon_months"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_trovata_forecast",
+      "title": "Delete Trovata trovata forecast",
+      "description": "Permanently delete a trovata forecast from Trovata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/forecasts/{trovata_forecast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/DRAFT"
+          },
+          "trovata_forecast_id": {
+            "type": "string",
+            "description": "Trovata trovata forecast identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "trovata_forecast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_trovata_balances",
+      "title": "Fetch Trovata Multi-Bank Balances",
+      "description": "Retrieve live intraday and prior-day consolidated cash balances.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/balances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "description": "Balance date YYYY-MM-DD"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Reporting currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "initiate_trovata_payment",
+      "title": "Initiate Trovata Bank Transfer",
+      "description": "Submit a direct-to-bank ACH or wire instruction via Trovata rails.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_account_id": {
+            "type": "string",
+            "description": "Source bank UUID"
+          },
+          "beneficiary_id": {
+            "type": "string",
+            "description": "Beneficiary UUID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trovata.io",
+        "required": [
+          "source_account_id",
+          "beneficiary_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.khoros.com/",
+    "sha256": "9dc6d9f54aa450e378874ee0c81b235063445d6fed9460c5b6eed313ef17f8d1"
+  },
+  "tools": [
+    {
+      "name": "list_care_conversations",
+      "title": "List Khoros Care care conversations",
+      "description": "Retrieve a paginated list of care conversations from Khoros Care.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/care/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum care conversations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_care_conversation",
+      "title": "Get Khoros Care care conversation",
+      "description": "Fetch full details for one Khoros Care care conversation by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/care/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Khoros Care care conversation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_care_conversation",
+      "title": "Create Khoros Care care conversation",
+      "description": "Create a new care conversation record in Khoros Care.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/care/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_handle": {
+            "type": "string",
+            "description": "Social or channel handle"
+          },
+          "workqueue_id": {
+            "type": "string",
+            "description": "Assigned workqueue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "author_handle",
+          "workqueue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_care_conversation",
+      "title": "Update Khoros Care care conversation",
+      "description": "Update fields on an existing Khoros Care care conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/care/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Khoros Care care conversation identifier"
+          },
+          "author_handle": {
+            "type": "string",
+            "description": "Social or channel handle"
+          },
+          "workqueue_id": {
+            "type": "string",
+            "description": "Assigned workqueue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_care_workqueues",
+      "title": "List Khoros Care care workqueues",
+      "description": "Retrieve a paginated list of care workqueues from Khoros Care.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/care/v1/workqueues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum care workqueues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_care_workqueue",
+      "title": "Get Khoros Care care workqueue",
+      "description": "Fetch full details for one Khoros Care care workqueue by workqueue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/care/v1/workqueues/{workqueue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workqueue_id": {
+            "type": "string",
+            "description": "Khoros Care care workqueue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "workqueue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_care_workqueue",
+      "title": "Create Khoros Care care workqueue",
+      "description": "Create a new care workqueue record in Khoros Care.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/care/v1/workqueues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Digital care queue name"
+          },
+          "sla_seconds": {
+            "type": "integer",
+            "description": "Target response seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_care_workqueue",
+      "title": "Update Khoros Care care workqueue",
+      "description": "Update fields on an existing Khoros Care care workqueue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/care/v1/workqueues/{workqueue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workqueue_id": {
+            "type": "string",
+            "description": "Khoros Care care workqueue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Digital care queue name"
+          },
+          "sla_seconds": {
+            "type": "integer",
+            "description": "Target response seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "workqueue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_response_tags",
+      "title": "List Khoros Care response tags",
+      "description": "Retrieve a paginated list of response tags from Khoros Care.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/care/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum response tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_response_tag",
+      "title": "Get Khoros Care response tag",
+      "description": "Fetch full details for one Khoros Care response tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/care/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Khoros Care response tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_response_tag",
+      "title": "Create Khoros Care response tag",
+      "description": "Create a new response tag record in Khoros Care.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/care/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Disposition tag name"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Tag group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_response_tag",
+      "title": "Delete Khoros Care response tag",
+      "description": "Permanently delete a response tag from Khoros Care.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/care/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Khoros Care response tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_care_authors",
+      "title": "List Khoros Care care authors",
+      "description": "Retrieve a paginated list of care authors from Khoros Care.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/care/v1/authors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum care authors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_care_author",
+      "title": "Get Khoros Care care author",
+      "description": "Fetch full details for one Khoros Care care author by author_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/care/v1/authors/{author_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_id": {
+            "type": "string",
+            "description": "Khoros Care care author identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "author_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_care_author",
+      "title": "Create Khoros Care care author",
+      "description": "Create a new care author record in Khoros Care.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/care/v1/authors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Customer display name"
+          },
+          "channel_type": {
+            "type": "string",
+            "description": "Social or messaging network"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "display_name",
+          "channel_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_care_author",
+      "title": "Update Khoros Care care author",
+      "description": "Update fields on an existing Khoros Care care author.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/care/v1/authors/{author_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_id": {
+            "type": "string",
+            "description": "Khoros Care care author identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Customer display name"
+          },
+          "channel_type": {
+            "type": "string",
+            "description": "Social or messaging network"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "author_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_care_author",
+      "title": "Delete Khoros Care care author",
+      "description": "Permanently delete a care author from Khoros Care.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/care/v1/authors/{author_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_id": {
+            "type": "string",
+            "description": "Khoros Care care author identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "author_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "route_khoros_workqueue",
+      "title": "Route Khoros conversation to queue",
+      "description": "Transfer a digital care conversation to a specialized escalation workqueue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/care/v1/conversations/{conversation_id}/route"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation ID"
+          },
+          "workqueue_id": {
+            "type": "string",
+            "description": "Destination queue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "conversation_id",
+          "workqueue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_khoros_conversation",
+      "title": "Close Khoros care conversation",
+      "description": "Resolve a social care thread with disposition tags and sentiment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/care/v1/conversations/{conversation_id}/close"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation ID"
+          },
+          "disposition": {
+            "type": "string",
+            "description": "Closing disposition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.khoros.com",
+        "required": [
+          "conversation_id",
+          "disposition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

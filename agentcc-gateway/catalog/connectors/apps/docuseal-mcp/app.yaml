@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "docuseal-mcp"
+version: "1.0.0"
+name: "DocuSeal E-Sign MCP"
+description: "Local stdio MCP server managing templates, submissions, and signed PDFs in self-hosted DocuSeal."
+vendor:
+  name: "DocuSeal"
+  domains:
+    - "docuseal.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "esignature"
+  - "documents"
+  - "open-source"
+tags:
+  - "docuseal"
+  - "self-hosted"
+  - "pdf-forms"
+  - "signing"
+docsUrl: "https://www.docuseal.com/docs/api"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.docuseal.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,74 @@
+# Hand-curated REST tool overlay for confluence/futureagi-rest (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://developer.atlassian.com/cloud/confluence/rest/v2/intro/.
+schema: connector-gen/rest-overlay/v1
+server: https://your-site.atlassian.net
+serverSource: https://developer.atlassian.com/cloud/confluence/rest/v2/intro/
+tools:
+  - name: list_spaces
+    title: "List Confluence spaces"
+    description: "List Confluence Cloud spaces accessible to the user."
+    operation: { method: GET, path: "/wiki/api/v2/spaces" }
+    params:
+      describe:
+        limit: "Page size"
+        cursor: "Pagination cursor"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_pages
+    title: "List Confluence pages"
+    description: "List pages in Confluence Cloud optionally filtered by space ID or title."
+    operation: { method: GET, path: "/wiki/api/v2/pages" }
+    params:
+      describe:
+        space-id: "Space ID filter"
+        title: "Exact page title filter"
+        limit: "Page size"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: get_page
+    title: "Get Confluence page"
+    description: "Retrieve a Confluence page and its storage-format body by ID."
+    operation: { method: GET, path: "/wiki/api/v2/pages/{id}" }
+    params:
+      describe:
+        id: "Page ID"
+        body-format: "Body format"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: create_page
+    title: "Create Confluence page"
+    description: "Publish a new page inside a Confluence space."
+    operation: { method: POST, path: "/wiki/api/v2/pages" }
+    body:
+      fields: ["spaceId", "title", "status", "body"]
+      required: ["spaceId", "title", "body"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: update_page
+    title: "Update Confluence page"
+    description: "Update title, body, and incremented version number of a Confluence page."
+    operation: { method: PUT, path: "/wiki/api/v2/pages/{id}" }
+    params:
+      describe:
+        id: "Page ID"
+    body:
+      fields: ["title", "status", "body", "version"]
+      required: ["title", "body", "version"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: ask
+
+  - name: search_cql
+    title: "Search Confluence (CQL)"
+    description: "Search Confluence content using Confluence Query Language (CQL)."
+    operation: { method: GET, path: "/wiki/rest/api/content/search" }
+    params:
+      required: ["cql"]
+      describe:
+        cql: "CQL expression"
+        limit: "Max results"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto

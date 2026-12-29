@@ -1,0 +1,636 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.gooten.com/api/",
+    "sha256": "93012bc506f0caa51ba91fb30c446faa95646108c50c457f83090b376aebc96b"
+  },
+  "tools": [
+    {
+      "name": "list_gooten_orders",
+      "title": "List Gooten gooten orders",
+      "description": "Retrieve a paginated list of gooten orders from Gooten.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gooten orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gooten_order",
+      "title": "Get Gooten gooten order",
+      "description": "Fetch full details for one Gooten gooten order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Gooten gooten order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gooten_order",
+      "title": "Create Gooten gooten order",
+      "description": "Create a new gooten order record in Gooten.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v/5/source/api/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ship_to_address": {
+            "type": "object",
+            "description": "Recipient address"
+          },
+          "items": {
+            "type": "array",
+            "description": "SKU and artwork specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "ship_to_address",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gooten_order",
+      "title": "Delete Gooten gooten order",
+      "description": "Permanently delete a gooten order from Gooten.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v/5/source/api/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Gooten gooten order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gooten_products",
+      "title": "List Gooten gooten products",
+      "description": "Retrieve a paginated list of gooten products from Gooten.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gooten products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gooten_product",
+      "title": "Get Gooten gooten product",
+      "description": "Fetch full details for one Gooten gooten product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Gooten gooten product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gooten_products",
+      "title": "Search Gooten gooten products",
+      "description": "Search and filter Gooten gooten products by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/products/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gooten products"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gooten_product",
+      "title": "Update Gooten gooten product",
+      "description": "Update fields on an existing Gooten gooten product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v/5/source/api/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Gooten gooten product identifier"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "Destination ISO country"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_product_variants",
+      "title": "List Gooten product variants",
+      "description": "Retrieve a paginated list of product variants from Gooten.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/productvariants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum product variants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_product_variant",
+      "title": "Get Gooten product variant",
+      "description": "Fetch full details for one Gooten product variant by sku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/productvariants/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Gooten product variant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_product_variants",
+      "title": "Search Gooten product variants",
+      "description": "Search and filter Gooten product variants by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/productvariants/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for product variants"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_product_variant",
+      "title": "Update Gooten product variant",
+      "description": "Update fields on an existing Gooten product variant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v/5/source/api/productvariants/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Gooten product variant identifier"
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Base product ID"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_product_previews",
+      "title": "List Gooten product previews",
+      "description": "Retrieve a paginated list of product previews from Gooten.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/productpreview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum product previews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_product_preview",
+      "title": "Get Gooten product preview",
+      "description": "Fetch full details for one Gooten product preview by preview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/productpreview/{preview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "description": "Gooten product preview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "preview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_product_preview",
+      "title": "Create Gooten product preview",
+      "description": "Create a new product preview record in Gooten.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v/5/source/api/productpreview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Variant SKU"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Artwork source URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "sku",
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_product_preview",
+      "title": "Delete Gooten product preview",
+      "description": "Permanently delete a product preview from Gooten.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v/5/source/api/productpreview/{preview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "description": "Gooten product preview identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "preview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_gooten_order_price",
+      "title": "Estimate Gooten production and shipping",
+      "description": "Calculate itemized manufacturing and carrier rates for a Gooten cart.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v/5/source/api/priceestimate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ship_to_address": {
+            "type": "object",
+            "description": "Destination address"
+          },
+          "items": {
+            "type": "array",
+            "description": "Line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "ship_to_address",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gooten_order_status",
+      "title": "Get Gooten production status",
+      "description": "Check printing, quality inspection, and carrier tracking status on an order.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v/5/source/api/orders/{order_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Gooten order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.print.io",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

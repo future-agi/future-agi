@@ -1,0 +1,645 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.project44.com/",
+    "sha256": "d0dbf6ed5a07ccec59228b69a58b270c5875e3c4cdcfa234a0466b52def81238"
+  },
+  "tools": [
+    {
+      "name": "list_tl_shipments",
+      "title": "List project44 tl shipments",
+      "description": "Retrieve a paginated list of tl shipments from project44.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/tl/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tl shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tl_shipment",
+      "title": "Get project44 tl shipment",
+      "description": "Fetch full details for one project44 tl shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/tl/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "project44 tl shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tl_shipment",
+      "title": "Create project44 tl shipment",
+      "description": "Create a new tl shipment record in project44.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/tl/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_scac": {
+            "type": "string",
+            "description": "4-letter carrier SCAC code"
+          },
+          "bill_of_lading": {
+            "type": "string",
+            "description": "BOL tracking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "carrier_scac",
+          "bill_of_lading"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tl_shipment",
+      "title": "Update project44 tl shipment",
+      "description": "Update fields on an existing project44 tl shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/tl/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "project44 tl shipment identifier"
+          },
+          "carrier_scac": {
+            "type": "string",
+            "description": "4-letter carrier SCAC code"
+          },
+          "bill_of_lading": {
+            "type": "string",
+            "description": "BOL tracking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tl_shipment",
+      "title": "Delete project44 tl shipment",
+      "description": "Permanently delete a tl shipment from project44.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/tl/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "project44 tl shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ltl_quotes",
+      "title": "List project44 ltl quotes",
+      "description": "Retrieve a paginated list of ltl quotes from project44.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/ltl/quotes/rates/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ltl quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ltl_quote",
+      "title": "Get project44 ltl quote",
+      "description": "Fetch full details for one project44 ltl quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/ltl/quotes/rates/query/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "project44 ltl quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ltl_quote",
+      "title": "Create project44 ltl quote",
+      "description": "Create a new ltl quote record in project44.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/ltl/quotes/rates/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_zip": {
+            "type": "string",
+            "description": "Origin 5-digit ZIP"
+          },
+          "destination_zip": {
+            "type": "string",
+            "description": "Destination ZIP"
+          },
+          "freight_class": {
+            "type": "string",
+            "description": "NMFC freight class"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "origin_zip",
+          "destination_zip",
+          "freight_class"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ocean_containers",
+      "title": "List project44 ocean containers",
+      "description": "Retrieve a paginated list of ocean containers from project44.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/ocean/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ocean containers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ocean_container",
+      "title": "Get project44 ocean container",
+      "description": "Fetch full details for one project44 ocean container by container_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/ocean/shipments/{container_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "project44 ocean container identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "container_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ocean_container",
+      "title": "Create project44 ocean container",
+      "description": "Create a new ocean container record in project44.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/ocean/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_number": {
+            "type": "string",
+            "description": "ISO 6346 container number"
+          },
+          "master_bol": {
+            "type": "string",
+            "description": "Master bill of lading"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "container_number",
+          "master_bol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ocean_container",
+      "title": "Delete project44 ocean container",
+      "description": "Permanently delete a ocean container from project44.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/ocean/shipments/{container_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "project44 ocean container identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "container_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_yard_appointments",
+      "title": "List project44 yard appointments",
+      "description": "Retrieve a paginated list of yard appointments from project44.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/yard/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yard appointments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yard_appointment",
+      "title": "Get project44 yard appointment",
+      "description": "Fetch full details for one project44 yard appointment by appt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/yard/appointments/{appt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appt_id": {
+            "type": "string",
+            "description": "project44 yard appointment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "appt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yard_appointment",
+      "title": "Create project44 yard appointment",
+      "description": "Create a new yard appointment record in project44.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/yard/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "facility_code": {
+            "type": "string",
+            "description": "Distribution center code"
+          },
+          "window_start": {
+            "type": "string",
+            "description": "ISO dock window start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "facility_code",
+          "window_start"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_yard_appointment",
+      "title": "Update project44 yard appointment",
+      "description": "Update fields on an existing project44 yard appointment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/yard/appointments/{appt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appt_id": {
+            "type": "string",
+            "description": "project44 yard appointment identifier"
+          },
+          "facility_code": {
+            "type": "string",
+            "description": "Distribution center code"
+          },
+          "window_start": {
+            "type": "string",
+            "description": "ISO dock window start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "appt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_predictive_eta",
+      "title": "Fetch project44 predictive ETA",
+      "description": "Retrieve ML-computed arrival timestamp and dwell risk alerts for a load.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/tl/shipments/{shipment_id}/tracking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "project44 shipment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dispatch_ltl_pickup",
+      "title": "Schedule project44 LTL pickup",
+      "description": "Transmit an electronic LTL pickup dispatch to the selected carrier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/ltl/pickups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_scac": {
+            "type": "string",
+            "description": "Carrier SCAC code"
+          },
+          "ready_timestamp": {
+            "type": "string",
+            "description": "ISO dock ready timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://na12.api.project44.com",
+        "required": [
+          "carrier_scac",
+          "ready_timestamp"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

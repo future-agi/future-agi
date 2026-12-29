@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.onsolve.com/",
+    "sha256": "b0f11dd34dd34d3a7aeadc39b0a7df715f3546b24452a76017ce13d2f5dc4a6d"
+  },
+  "tools": [
+    {
+      "name": "list_os_alerts",
+      "title": "List OnSolve os alerts",
+      "description": "Retrieve a paginated list of os alerts from OnSolve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_alert",
+      "title": "Get OnSolve os alert",
+      "description": "Fetch full details for one OnSolve os alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "OnSolve os alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_alert",
+      "title": "Create OnSolve os alert",
+      "description": "Create a new os alert record in OnSolve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Emergency alert subject"
+          },
+          "body": {
+            "type": "string",
+            "description": "Actionable safety instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "title",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_os_alert",
+      "title": "Delete OnSolve os alert",
+      "description": "Permanently delete a os alert from OnSolve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "OnSolve os alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_os_recipients",
+      "title": "List OnSolve os recipients",
+      "description": "Retrieve a paginated list of os recipients from OnSolve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/recipients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os recipients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_recipient",
+      "title": "Get OnSolve os recipient",
+      "description": "Fetch full details for one OnSolve os recipient by recipient_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/recipients/{recipient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_id": {
+            "type": "string",
+            "description": "OnSolve os recipient identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "recipient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_os_recipients",
+      "title": "Search OnSolve os recipients",
+      "description": "Search and filter OnSolve os recipients by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/recipients/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for os recipients"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_recipient",
+      "title": "Create OnSolve os recipient",
+      "description": "Create a new os recipient record in OnSolve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/recipients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Recipient first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Recipient surname"
+          },
+          "sms_phone": {
+            "type": "string",
+            "description": "E.164 mobile phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "sms_phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_os_recipient",
+      "title": "Update OnSolve os recipient",
+      "description": "Update fields on an existing OnSolve os recipient.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/recipients/{recipient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_id": {
+            "type": "string",
+            "description": "OnSolve os recipient identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Recipient first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Recipient surname"
+          },
+          "sms_phone": {
+            "type": "string",
+            "description": "E.164 mobile phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "recipient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_os_recipient",
+      "title": "Delete OnSolve os recipient",
+      "description": "Permanently delete a os recipient from OnSolve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/recipients/{recipient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_id": {
+            "type": "string",
+            "description": "OnSolve os recipient identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "recipient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_os_divisions",
+      "title": "List OnSolve os divisions",
+      "description": "Retrieve a paginated list of os divisions from OnSolve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/divisions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum os divisions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_os_division",
+      "title": "Get OnSolve os division",
+      "description": "Fetch full details for one OnSolve os division by division_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/divisions/{division_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "division_id": {
+            "type": "string",
+            "description": "OnSolve os division identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "division_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_os_division",
+      "title": "Create OnSolve os division",
+      "description": "Create a new os division record in OnSolve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/divisions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Regional emergency division name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_os_division",
+      "title": "Update OnSolve os division",
+      "description": "Update fields on an existing OnSolve os division.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/divisions/{division_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "division_id": {
+            "type": "string",
+            "description": "OnSolve os division identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Regional emergency division name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "division_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_risk_feeds",
+      "title": "List OnSolve risk feeds",
+      "description": "Retrieve a paginated list of risk feeds from OnSolve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/risk-intelligence/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum risk feeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_risk_feed",
+      "title": "Get OnSolve risk feed",
+      "description": "Fetch full details for one OnSolve risk feed by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/risk-intelligence/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "OnSolve risk feed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_risk_feeds",
+      "title": "Search OnSolve risk feeds",
+      "description": "Search and filter OnSolve risk feeds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/risk-intelligence/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for risk feeds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_conference_bridge",
+      "title": "Launch OnSolve crisis bridge",
+      "description": "Dial crisis leadership team simultaneously into an emergency voice bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alerts/bridge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Crisis bridge topic"
+          },
+          "recipient_ids": {
+            "type": "array",
+            "description": "Leader recipient UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "title",
+          "recipient_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_alert_delivery_stats",
+      "title": "Check OnSolve alert delivery",
+      "description": "Retrieve voice, SMS, email, and push delivery confirmation counts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts/{alert_id}/statistics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "OnSolve alert UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onsolve.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

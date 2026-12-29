@@ -1,0 +1,722 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.seqera.io/platform/latest/api/overview",
+    "sha256": "2bdd32f28650ed8071354a1ca0c9ffdc616c1de88017b7f3ee87ac3d0d45b200"
+  },
+  "tools": [
+    {
+      "name": "list_nf_workflows",
+      "title": "List Seqera Platform nf workflows",
+      "description": "Retrieve a paginated list of nf workflows from Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workflow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nf workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nf_workflow",
+      "title": "Get Seqera Platform nf workflow",
+      "description": "Fetch full details for one Seqera Platform nf workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workflow/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Seqera Platform nf workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nf_workflows",
+      "title": "Search Seqera Platform nf workflows",
+      "description": "Search and filter Seqera Platform nf workflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workflow/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for nf workflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nf_workflow",
+      "title": "Delete Seqera Platform nf workflow",
+      "description": "Permanently delete a nf workflow from Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/workflow/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Seqera Platform nf workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_compute_envs",
+      "title": "List Seqera Platform compute envs",
+      "description": "Retrieve a paginated list of compute envs from Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute-envs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum compute envs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_compute_env",
+      "title": "Get Seqera Platform compute env",
+      "description": "Fetch full details for one Seqera Platform compute env by compute_env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute-envs/{compute_env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compute_env_id": {
+            "type": "string",
+            "description": "Seqera Platform compute env identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "compute_env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_compute_env",
+      "title": "Create Seqera Platform compute env",
+      "description": "Create a new compute env record in Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute-envs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cloud or Slurm compute environment name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "aws-batch, google-batch, or slurm"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "name",
+          "platform"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_compute_env",
+      "title": "Update Seqera Platform compute env",
+      "description": "Update fields on an existing Seqera Platform compute env.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/compute-envs/{compute_env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compute_env_id": {
+            "type": "string",
+            "description": "Seqera Platform compute env identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cloud or Slurm compute environment name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "aws-batch, google-batch, or slurm"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "compute_env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_compute_env",
+      "title": "Delete Seqera Platform compute env",
+      "description": "Permanently delete a compute env from Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute-envs/{compute_env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compute_env_id": {
+            "type": "string",
+            "description": "Seqera Platform compute env identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "compute_env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nf_pipelines",
+      "title": "List Seqera Platform nf pipelines",
+      "description": "Retrieve a paginated list of nf pipelines from Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nf pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nf_pipeline",
+      "title": "Get Seqera Platform nf pipeline",
+      "description": "Fetch full details for one Seqera Platform nf pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Seqera Platform nf pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nf_pipeline",
+      "title": "Create Seqera Platform nf pipeline",
+      "description": "Create a new nf pipeline record in Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved nf-core pipeline launchpad name"
+          },
+          "repo_url": {
+            "type": "string",
+            "description": "Git repository URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "name",
+          "repo_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nf_pipeline",
+      "title": "Update Seqera Platform nf pipeline",
+      "description": "Update fields on an existing Seqera Platform nf pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Seqera Platform nf pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Saved nf-core pipeline launchpad name"
+          },
+          "repo_url": {
+            "type": "string",
+            "description": "Git repository URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nf_pipeline",
+      "title": "Delete Seqera Platform nf pipeline",
+      "description": "Permanently delete a nf pipeline from Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Seqera Platform nf pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nf_datasets",
+      "title": "List Seqera Platform nf datasets",
+      "description": "Retrieve a paginated list of nf datasets from Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Seqera workspace numeric ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nf datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nf_dataset",
+      "title": "Get Seqera Platform nf dataset",
+      "description": "Fetch full details for one Seqera Platform nf dataset by dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workspaces/{workspace_id}/datasets/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Seqera workspace numeric ID"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Seqera Platform nf dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "workspace_id",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nf_dataset",
+      "title": "Create Seqera Platform nf dataset",
+      "description": "Create a new nf dataset record in Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workspaces/{workspace_id}/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Seqera workspace numeric ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sample sheet CSV dataset name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "workspace_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nf_dataset",
+      "title": "Delete Seqera Platform nf dataset",
+      "description": "Permanently delete a nf dataset from Seqera Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/workspaces/{workspace_id}/datasets/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Seqera workspace numeric ID"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Seqera Platform nf dataset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "workspace_id",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_nextflow_run",
+      "title": "Launch Nextflow pipeline run",
+      "description": "Submit a parameterized Nextflow genomics workflow onto a compute environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workflow/launch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compute_env_id": {
+            "type": "string",
+            "description": "Target compute environment ID"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Git repo or nf-core pipeline"
+          },
+          "params_text": {
+            "type": "string",
+            "description": "JSON pipeline parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "compute_env_id",
+          "pipeline"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_workflow_metrics",
+      "title": "Get Nextflow task CPU/RAM metrics",
+      "description": "Retrieve per-process compute cost, runtime, and memory efficiency stats.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workflow/{workflow_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Nextflow workflow run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.seqera.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.ibm.com/apidocs/vpc/latest",
+    "sha256": "ee92e7eab1d3a49028425a6d2bfd7d3357204d7a4f259797bdc2d4422295f9dd"
+  },
+  "tools": [
+    {
+      "name": "list_ibm_vsis",
+      "title": "List IBM Cloud VPC ibm vsis",
+      "description": "Retrieve a paginated list of ibm vsis from IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ibm vsis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ibm_vsi",
+      "title": "Get IBM Cloud VPC ibm vsi",
+      "description": "Fetch full details for one IBM Cloud VPC ibm vsi by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "IBM Cloud VPC ibm vsi identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ibm_vsi",
+      "title": "Create IBM Cloud VPC ibm vsi",
+      "description": "Create a new ibm vsi record in IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Virtual server name"
+          },
+          "zone": {
+            "type": "object",
+            "description": "Zone target object"
+          },
+          "profile": {
+            "type": "object",
+            "description": "Compute profile"
+          },
+          "vpc": {
+            "type": "object",
+            "description": "VPC reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "name",
+          "zone",
+          "profile",
+          "vpc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ibm_vsi",
+      "title": "Update IBM Cloud VPC ibm vsi",
+      "description": "Update fields on an existing IBM Cloud VPC ibm vsi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "IBM Cloud VPC ibm vsi identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Virtual server name"
+          },
+          "zone": {
+            "type": "object",
+            "description": "Zone target object"
+          },
+          "profile": {
+            "type": "object",
+            "description": "Compute profile"
+          },
+          "vpc": {
+            "type": "object",
+            "description": "VPC reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ibm_vsi",
+      "title": "Delete IBM Cloud VPC ibm vsi",
+      "description": "Permanently delete a ibm vsi from IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "IBM Cloud VPC ibm vsi identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ibm_vpcs",
+      "title": "List IBM Cloud VPC ibm vpcs",
+      "description": "Retrieve a paginated list of ibm vpcs from IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ibm vpcs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ibm_vpc",
+      "title": "Get IBM Cloud VPC ibm vpc",
+      "description": "Fetch full details for one IBM Cloud VPC ibm vpc by vpc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpc_id": {
+            "type": "string",
+            "description": "IBM Cloud VPC ibm vpc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ibm_vpc",
+      "title": "Create IBM Cloud VPC ibm vpc",
+      "description": "Create a new ibm vpc record in IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "VPC name"
+          },
+          "address_prefix_management": {
+            "type": "string",
+            "description": "auto or manual"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ibm_vpc",
+      "title": "Delete IBM Cloud VPC ibm vpc",
+      "description": "Permanently delete a ibm vpc from IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpc_id": {
+            "type": "string",
+            "description": "IBM Cloud VPC ibm vpc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ibm_vpc_subnets",
+      "title": "List IBM Cloud VPC ibm vpc subnets",
+      "description": "Retrieve a paginated list of ibm vpc subnets from IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subnets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ibm vpc subnets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ibm_vpc_subnet",
+      "title": "Get IBM Cloud VPC ibm vpc subnet",
+      "description": "Fetch full details for one IBM Cloud VPC ibm vpc subnet by subnet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subnets/{subnet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subnet_id": {
+            "type": "string",
+            "description": "IBM Cloud VPC ibm vpc subnet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "subnet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ibm_vpc_subnet",
+      "title": "Create IBM Cloud VPC ibm vpc subnet",
+      "description": "Create a new ibm vpc subnet record in IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subnets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Subnet name"
+          },
+          "vpc": {
+            "type": "object",
+            "description": "Parent VPC reference"
+          },
+          "ipv4_cidr_block": {
+            "type": "string",
+            "description": "CIDR block"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "name",
+          "vpc",
+          "ipv4_cidr_block"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ibm_vpc_subnet",
+      "title": "Delete IBM Cloud VPC ibm vpc subnet",
+      "description": "Permanently delete a ibm vpc subnet from IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subnets/{subnet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subnet_id": {
+            "type": "string",
+            "description": "IBM Cloud VPC ibm vpc subnet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "subnet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ibm_load_balancers",
+      "title": "List IBM Cloud VPC ibm load balancers",
+      "description": "Retrieve a paginated list of ibm load balancers from IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/load_balancers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ibm load balancers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ibm_load_balancer",
+      "title": "Get IBM Cloud VPC ibm load balancer",
+      "description": "Fetch full details for one IBM Cloud VPC ibm load balancer by lb_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/load_balancers/{lb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lb_id": {
+            "type": "string",
+            "description": "IBM Cloud VPC ibm load balancer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "lb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ibm_load_balancer",
+      "title": "Create IBM Cloud VPC ibm load balancer",
+      "description": "Create a new ibm load balancer record in IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/load_balancers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Load balancer name"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Publicly accessible flag"
+          },
+          "subnets": {
+            "type": "array",
+            "description": "Subnet references",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "name",
+          "is_public",
+          "subnets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ibm_load_balancer",
+      "title": "Delete IBM Cloud VPC ibm load balancer",
+      "description": "Permanently delete a ibm load balancer from IBM Cloud VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/load_balancers/{lb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lb_id": {
+            "type": "string",
+            "description": "IBM Cloud VPC ibm load balancer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "lb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_ibm_vsi_action",
+      "title": "Trigger IBM VSI power action",
+      "description": "Start, stop, or reboot an IBM Cloud VPC virtual server instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "VSI UUID"
+          },
+          "type": {
+            "type": "string",
+            "description": "Action type (start/stop/reboot)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "instance_id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ibm_vpc_profiles",
+      "title": "List IBM VPC compute profiles",
+      "description": "Retrieve available CPU, memory, and GPU profiles for IBM VPC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instance/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "API date version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us-south.iaas.cloud.ibm.com",
+        "required": [
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

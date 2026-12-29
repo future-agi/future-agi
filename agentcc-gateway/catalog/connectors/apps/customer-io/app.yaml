@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: customer-io
+version: 1.0.0
+name: Customer.io
+description: "Campaigns, segments, people, templates and metrics in a Customer.io workspace."
+vendor:
+  name: Customer.io
+  domains: [customer.io]
+eeCategory: communication
+group: other
+categories: [marketing, messaging]
+tags: [marketing, email, automation]
+docsUrl: https://docs.customer.io/ai/mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.customer.io/ai/mcp-server
+    fetchedAt: 2026-11-19

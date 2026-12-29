@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://trigger.dev/docs",
+    "sha256": "623d8f5d2b136ceae117e5a453fce5cd9fc9603badf6747eabe0e788224c888b"
+  },
+  "tools": [
+    {
+      "name": "list_trigger_runs",
+      "title": "List Trigger.dev trigger runs",
+      "description": "Retrieve a paginated list of trigger runs from Trigger.dev.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "EXECUTING, COMPLETED, or FAILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trigger runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trigger_run",
+      "title": "Get Trigger.dev trigger run",
+      "description": "Fetch full details for one Trigger.dev trigger run by trigger_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/runs/{trigger_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "EXECUTING, COMPLETED, or FAILED"
+          },
+          "trigger_run_id": {
+            "type": "string",
+            "description": "Trigger.dev trigger run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "trigger_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_trigger_runs",
+      "title": "Search Trigger.dev trigger runs",
+      "description": "Search and filter Trigger.dev trigger runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "EXECUTING, COMPLETED, or FAILED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for trigger runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trigger_schedules",
+      "title": "List Trigger.dev trigger schedules",
+      "description": "Retrieve a paginated list of trigger schedules from Trigger.dev.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trigger schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trigger_schedule",
+      "title": "Get Trigger.dev trigger schedule",
+      "description": "Fetch full details for one Trigger.dev trigger schedule by trigger_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/schedules/{trigger_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_schedule_id": {
+            "type": "string",
+            "description": "Trigger.dev trigger schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "trigger_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trigger_schedule",
+      "title": "Create Trigger.dev trigger schedule",
+      "description": "Create a new trigger schedule record in Trigger.dev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "Task identifier slug"
+          },
+          "cron": {
+            "type": "string",
+            "description": "Cron expression"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Tenant schedule key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "task",
+          "cron"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_trigger_schedule",
+      "title": "Update Trigger.dev trigger schedule",
+      "description": "Update fields on an existing Trigger.dev trigger schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/schedules/{trigger_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_schedule_id": {
+            "type": "string",
+            "description": "Trigger.dev trigger schedule identifier"
+          },
+          "task": {
+            "type": "string",
+            "description": "Task identifier slug"
+          },
+          "cron": {
+            "type": "string",
+            "description": "Cron expression"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Tenant schedule key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "trigger_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_trigger_schedule",
+      "title": "Delete Trigger.dev trigger schedule",
+      "description": "Permanently delete a trigger schedule from Trigger.dev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/schedules/{trigger_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_schedule_id": {
+            "type": "string",
+            "description": "Trigger.dev trigger schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "trigger_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trigger_envvars",
+      "title": "List Trigger.dev trigger envvars",
+      "description": "Retrieve a paginated list of trigger envvars from Trigger.dev.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_ref}/envvars/{env}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "description": "Project ref"
+          },
+          "env": {
+            "type": "string",
+            "description": "dev, staging, or prod"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trigger envvars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "project_ref",
+          "env"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trigger_envvar",
+      "title": "Get Trigger.dev trigger envvar",
+      "description": "Fetch full details for one Trigger.dev trigger envvar by trigger_envvar_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_ref}/envvars/{env}/{trigger_envvar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "description": "Project ref"
+          },
+          "env": {
+            "type": "string",
+            "description": "dev, staging, or prod"
+          },
+          "trigger_envvar_id": {
+            "type": "string",
+            "description": "Trigger.dev trigger envvar identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "project_ref",
+          "env",
+          "trigger_envvar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trigger_envvar",
+      "title": "Create Trigger.dev trigger envvar",
+      "description": "Create a new trigger envvar record in Trigger.dev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_ref}/envvars/{env}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "description": "Project ref"
+          },
+          "env": {
+            "type": "string",
+            "description": "dev, staging, or prod"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment variable name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "project_ref",
+          "env",
+          "name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_trigger_envvar",
+      "title": "Update Trigger.dev trigger envvar",
+      "description": "Update fields on an existing Trigger.dev trigger envvar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_ref}/envvars/{env}/{trigger_envvar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "description": "Project ref"
+          },
+          "env": {
+            "type": "string",
+            "description": "dev, staging, or prod"
+          },
+          "trigger_envvar_id": {
+            "type": "string",
+            "description": "Trigger.dev trigger envvar identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment variable name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "project_ref",
+          "env",
+          "trigger_envvar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_trigger_envvar",
+      "title": "Delete Trigger.dev trigger envvar",
+      "description": "Permanently delete a trigger envvar from Trigger.dev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_ref}/envvars/{env}/{trigger_envvar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ref": {
+            "type": "string",
+            "description": "Project ref"
+          },
+          "env": {
+            "type": "string",
+            "description": "dev, staging, or prod"
+          },
+          "trigger_envvar_id": {
+            "type": "string",
+            "description": "Trigger.dev trigger envvar identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "project_ref",
+          "env",
+          "trigger_envvar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trigger_batches",
+      "title": "List Trigger.dev trigger batches",
+      "description": "Retrieve a paginated list of trigger batches from Trigger.dev.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trigger batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trigger_batch",
+      "title": "Get Trigger.dev trigger batch",
+      "description": "Fetch full details for one Trigger.dev trigger batch by trigger_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/batches/{trigger_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_batch_id": {
+            "type": "string",
+            "description": "Trigger.dev trigger batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "trigger_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trigger_batch",
+      "title": "Create Trigger.dev trigger batch",
+      "description": "Create a new trigger batch record in Trigger.dev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "Array of task trigger payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_task_run",
+      "title": "Trigger Trigger.dev task",
+      "description": "Enqueue an asynchronous background task run with idempotency key.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tasks/{task_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task slug"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Typed task payload"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Deduplication key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "task_id",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "replay_trigger_run",
+      "title": "Replay Trigger.dev run",
+      "description": "Re-execute a previous Trigger.dev run with identical payload.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/runs/{run_id}/replay"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trigger.dev",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

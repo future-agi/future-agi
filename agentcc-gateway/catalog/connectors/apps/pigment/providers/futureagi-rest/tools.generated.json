@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://community.pigment.com/api-documentation",
+    "sha256": "2846f383e60628c6168b892495c84733d24db9c9c7b19635e240e6d2104f8a74"
+  },
+  "tools": [
+    {
+      "name": "list_pigment_apps",
+      "title": "List Pigment pigment apps",
+      "description": "Retrieve a paginated list of pigment apps from Pigment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pigment apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pigment_app",
+      "title": "Get Pigment pigment app",
+      "description": "Fetch full details for one Pigment pigment app by pigment_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications/{pigment_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "pigment_app_id": {
+            "type": "string",
+            "description": "Pigment pigment app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "pigment_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pigment_apps",
+      "title": "Search Pigment pigment apps",
+      "description": "Search and filter Pigment pigment apps by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pigment apps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pigment_metrics",
+      "title": "List Pigment pigment metrics",
+      "description": "Retrieve a paginated list of pigment metrics from Pigment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pigment metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pigment_metric",
+      "title": "Get Pigment pigment metric",
+      "description": "Fetch full details for one Pigment pigment metric by pigment_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics/{pigment_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "pigment_metric_id": {
+            "type": "string",
+            "description": "Pigment pigment metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "pigment_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pigment_metric",
+      "title": "Create Pigment pigment metric",
+      "description": "Create a new pigment metric record in Pigment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Multidimensional metric"
+          },
+          "formula": {
+            "type": "string",
+            "description": "Pigment formula expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "name",
+          "formula"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pigment_metric",
+      "title": "Update Pigment pigment metric",
+      "description": "Update fields on an existing Pigment pigment metric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/metrics/{pigment_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "pigment_metric_id": {
+            "type": "string",
+            "description": "Pigment pigment metric identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Multidimensional metric"
+          },
+          "formula": {
+            "type": "string",
+            "description": "Pigment formula expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "pigment_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pigment_scenarios",
+      "title": "List Pigment pigment scenarios",
+      "description": "Retrieve a paginated list of pigment scenarios from Pigment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pigment scenarios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pigment_scenario",
+      "title": "Get Pigment pigment scenario",
+      "description": "Fetch full details for one Pigment pigment scenario by pigment_scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scenarios/{pigment_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "pigment_scenario_id": {
+            "type": "string",
+            "description": "Pigment pigment scenario identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "pigment_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pigment_scenario",
+      "title": "Create Pigment pigment scenario",
+      "description": "Create a new pigment scenario record in Pigment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Forecast scenario title"
+          },
+          "base_scenario_id": {
+            "type": "string",
+            "description": "Parent scenario UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "name",
+          "base_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pigment_scenario",
+      "title": "Delete Pigment pigment scenario",
+      "description": "Permanently delete a pigment scenario from Pigment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/scenarios/{pigment_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "pigment_scenario_id": {
+            "type": "string",
+            "description": "Pigment pigment scenario identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "pigment_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pigment_import_cfgs",
+      "title": "List Pigment pigment import cfgs",
+      "description": "Retrieve a paginated list of pigment import cfgs from Pigment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/import-configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pigment import cfgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pigment_import_cfg",
+      "title": "Get Pigment pigment import cfg",
+      "description": "Fetch full details for one Pigment pigment import cfg by pigment_import_cfg_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/import-configs/{pigment_import_cfg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "pigment_import_cfg_id": {
+            "type": "string",
+            "description": "Pigment pigment import cfg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "pigment_import_cfg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pigment_import_cfg",
+      "title": "Create Pigment pigment import cfg",
+      "description": "Create a new pigment import cfg record in Pigment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/import-configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Import mapping name"
+          },
+          "target_block_id": {
+            "type": "string",
+            "description": "Target block UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "name",
+          "target_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pigment_import_cfg",
+      "title": "Delete Pigment pigment import cfg",
+      "description": "Permanently delete a pigment import cfg from Pigment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/import-configs/{pigment_import_cfg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Filter by app UUID"
+          },
+          "pigment_import_cfg_id": {
+            "type": "string",
+            "description": "Pigment pigment import cfg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "pigment_import_cfg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "push_pigment_csv_import",
+      "title": "Trigger Pigment Block Import",
+      "description": "Push actuals CSV payload into a configured Pigment import block.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/import/push/csv/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Import config UUID"
+          },
+          "csv_body": {
+            "type": "string",
+            "description": "UTF-8 CSV rows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "config_id",
+          "csv_body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_pigment_view",
+      "title": "Export Pigment Saved View",
+      "description": "Retrieve JSON or CSV output of a formatted FP&A Pigment view.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/export/view/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "Pigment view UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pigment.app",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

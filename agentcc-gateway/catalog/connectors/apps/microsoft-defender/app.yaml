@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "microsoft-defender"
+version: "1.0.1"
+name: "Microsoft Defender XDR"
+description: "Unified Microsoft endpoint and enterprise XDR platform for alerts, incidents, and KQL hunting."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "microsoft.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "edr"
+  - "xdr"
+  - "security"
+tags:
+  - "defender"
+  - "microsoft-security"
+  - "hunting"
+  - "kql"
+docsUrl: "https://learn.microsoft.com/en-us/defender-xdr/api-hello-world"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/defender-xdr/api-hello-world"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

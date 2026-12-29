@@ -1,0 +1,633 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.thinkific.com/api/api-documentation/",
+    "sha256": "ff8f2a91bee9c440f7cc463f2a922d799c464eb02a6c7860e8f24d8836c0f4fc"
+  },
+  "tools": [
+    {
+      "name": "list_th_courses",
+      "title": "List Thinkific th courses",
+      "description": "Retrieve a paginated list of th courses from Thinkific.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum th courses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_th_course",
+      "title": "Get Thinkific th course",
+      "description": "Fetch full details for one Thinkific th course by course_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Thinkific th course identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_th_courses",
+      "title": "Search Thinkific th courses",
+      "description": "Search and filter Thinkific th courses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/courses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for th courses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_th_enrollments",
+      "title": "List Thinkific th enrollments",
+      "description": "Retrieve a paginated list of th enrollments from Thinkific.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum th enrollments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_th_enrollment",
+      "title": "Get Thinkific th enrollment",
+      "description": "Fetch full details for one Thinkific th enrollment by enrollment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Thinkific th enrollment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_th_enrollment",
+      "title": "Create Thinkific th enrollment",
+      "description": "Create a new th enrollment record in Thinkific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "description": "Thinkific learner ID"
+          },
+          "course_id": {
+            "type": "integer",
+            "description": "Target course ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "user_id",
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_th_enrollment",
+      "title": "Update Thinkific th enrollment",
+      "description": "Update fields on an existing Thinkific th enrollment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v1/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Thinkific th enrollment identifier"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Thinkific learner ID"
+          },
+          "course_id": {
+            "type": "integer",
+            "description": "Target course ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_th_coupons",
+      "title": "List Thinkific th coupons",
+      "description": "Retrieve a paginated list of th coupons from Thinkific.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum th coupons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_th_coupon",
+      "title": "Get Thinkific th coupon",
+      "description": "Fetch full details for one Thinkific th coupon by coupon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "description": "Thinkific th coupon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_th_coupon",
+      "title": "Create Thinkific th coupon",
+      "description": "Create a new th coupon record in Thinkific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Promo discount code"
+          },
+          "promotion_id": {
+            "type": "integer",
+            "description": "Parent promotion ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "code",
+          "promotion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_th_coupon",
+      "title": "Update Thinkific th coupon",
+      "description": "Update fields on an existing Thinkific th coupon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v1/coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "description": "Thinkific th coupon identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Promo discount code"
+          },
+          "promotion_id": {
+            "type": "integer",
+            "description": "Parent promotion ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_th_coupon",
+      "title": "Delete Thinkific th coupon",
+      "description": "Permanently delete a th coupon from Thinkific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "description": "Thinkific th coupon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_th_groups",
+      "title": "List Thinkific th groups",
+      "description": "Retrieve a paginated list of th groups from Thinkific.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum th groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_th_group",
+      "title": "Get Thinkific th group",
+      "description": "Fetch full details for one Thinkific th group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Thinkific th group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_th_group",
+      "title": "Create Thinkific th group",
+      "description": "Create a new th group record in Thinkific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "B2B customer learner group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_th_group",
+      "title": "Delete Thinkific th group",
+      "description": "Permanently delete a th group from Thinkific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Thinkific th group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_group_learners",
+      "title": "Assign learners to Thinkific group",
+      "description": "Add a student into a B2B corporate training group for seat reporting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/group_users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "description": "Thinkific user ID"
+          },
+          "group_names": {
+            "type": "array",
+            "description": "Target group names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "user_id",
+          "group_names"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_course_chapters",
+      "title": "List Thinkific course curriculum",
+      "description": "Inspect structured chapters and lesson content IDs inside a course.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/courses/{course_id}/chapters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Thinkific course ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thinkific.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,779 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.maxio.com/docs/api-docs/",
+    "sha256": "428914fc7a6b98b1640b2c012c18b0ee16fdafa10040490bda595503bef142a9"
+  },
+  "tools": [
+    {
+      "name": "list_maxio_subs",
+      "title": "List Maxio maxio subs",
+      "description": "Retrieve a paginated list of maxio subs from Maxio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active/trialing/past_due/canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum maxio subs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_maxio_sub",
+      "title": "Get Maxio maxio sub",
+      "description": "Fetch full details for one Maxio maxio sub by maxio_sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{maxio_sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active/trialing/past_due/canceled"
+          },
+          "maxio_sub_id": {
+            "type": "string",
+            "description": "Maxio maxio sub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "maxio_sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_maxio_subs",
+      "title": "Search Maxio maxio subs",
+      "description": "Search and filter Maxio maxio subs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active/trialing/past_due/canceled"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for maxio subs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_maxio_sub",
+      "title": "Create Maxio maxio sub",
+      "description": "Create a new maxio sub record in Maxio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active/trialing/past_due/canceled"
+          },
+          "product_handle": {
+            "type": "string",
+            "description": "Product catalog handle"
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "product_handle",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_maxio_sub",
+      "title": "Update Maxio maxio sub",
+      "description": "Update fields on an existing Maxio maxio sub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/subscriptions/{maxio_sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active/trialing/past_due/canceled"
+          },
+          "maxio_sub_id": {
+            "type": "string",
+            "description": "Maxio maxio sub identifier"
+          },
+          "product_handle": {
+            "type": "string",
+            "description": "Product catalog handle"
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "maxio_sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_maxio_components",
+      "title": "List Maxio maxio components",
+      "description": "Retrieve a paginated list of maxio components from Maxio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/components"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "metered_component/quantity_based_component"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum maxio components per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_maxio_component",
+      "title": "Get Maxio maxio component",
+      "description": "Fetch full details for one Maxio maxio component by maxio_component_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/components/{maxio_component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "metered_component/quantity_based_component"
+          },
+          "maxio_component_id": {
+            "type": "string",
+            "description": "Maxio maxio component identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "maxio_component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_maxio_component",
+      "title": "Create Maxio maxio component",
+      "description": "Create a new maxio component record in Maxio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/components"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "metered_component/quantity_based_component"
+          },
+          "name": {
+            "type": "string",
+            "description": "Metered or quantity component"
+          },
+          "unit_name": {
+            "type": "string",
+            "description": "Billing unit label"
+          },
+          "pricing_scheme": {
+            "type": "string",
+            "description": "tiered/volume/per_unit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "name",
+          "unit_name",
+          "pricing_scheme"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_maxio_component",
+      "title": "Update Maxio maxio component",
+      "description": "Update fields on an existing Maxio maxio component.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/components/{maxio_component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "metered_component/quantity_based_component"
+          },
+          "maxio_component_id": {
+            "type": "string",
+            "description": "Maxio maxio component identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Metered or quantity component"
+          },
+          "unit_name": {
+            "type": "string",
+            "description": "Billing unit label"
+          },
+          "pricing_scheme": {
+            "type": "string",
+            "description": "tiered/volume/per_unit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "maxio_component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_maxio_invoices",
+      "title": "List Maxio maxio invoices",
+      "description": "Retrieve a paginated list of maxio invoices from Maxio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/voided"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum maxio invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_maxio_invoice",
+      "title": "Get Maxio maxio invoice",
+      "description": "Fetch full details for one Maxio maxio invoice by maxio_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{maxio_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/voided"
+          },
+          "maxio_invoice_id": {
+            "type": "string",
+            "description": "Maxio maxio invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "maxio_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_maxio_invoice",
+      "title": "Create Maxio maxio invoice",
+      "description": "Create a new maxio invoice record in Maxio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/voided"
+          },
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Custom invoice lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "subscription_id",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_maxio_invoice",
+      "title": "Update Maxio maxio invoice",
+      "description": "Update fields on an existing Maxio maxio invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/invoices/{maxio_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/voided"
+          },
+          "maxio_invoice_id": {
+            "type": "string",
+            "description": "Maxio maxio invoice identifier"
+          },
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Custom invoice lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "maxio_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_maxio_coupons",
+      "title": "List Maxio maxio coupons",
+      "description": "Retrieve a paginated list of maxio coupons from Maxio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived coupons"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum maxio coupons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_maxio_coupon",
+      "title": "Get Maxio maxio coupon",
+      "description": "Fetch full details for one Maxio maxio coupon by maxio_coupon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/coupons/{maxio_coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived coupons"
+          },
+          "maxio_coupon_id": {
+            "type": "string",
+            "description": "Maxio maxio coupon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "maxio_coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_maxio_coupon",
+      "title": "Create Maxio maxio coupon",
+      "description": "Create a new maxio coupon record in Maxio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived coupons"
+          },
+          "name": {
+            "type": "string",
+            "description": "Coupon title"
+          },
+          "code": {
+            "type": "string",
+            "description": "Promo code"
+          },
+          "percentage": {
+            "type": "string",
+            "description": "Percent discount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "name",
+          "code",
+          "percentage"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_maxio_coupon",
+      "title": "Delete Maxio maxio coupon",
+      "description": "Permanently delete a maxio coupon from Maxio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/coupons/{maxio_coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived coupons"
+          },
+          "maxio_coupon_id": {
+            "type": "string",
+            "description": "Maxio maxio coupon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "maxio_coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_maxio_usage",
+      "title": "Report Maxio Metered Usage",
+      "description": "Submit metered component usage quantity for a subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions/{sub_id}/components/{comp_id}/usages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Subscription ID"
+          },
+          "comp_id": {
+            "type": "string",
+            "description": "Component ID"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Usage quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "sub_id",
+          "comp_id",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_maxio_invoice",
+      "title": "Void Maxio Open Invoice",
+      "description": "Void an unpaid Maxio B2B invoice with audit reason.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices/{invoice_uid}/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_uid": {
+            "type": "string",
+            "description": "Invoice UID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Void explanation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chargify.com",
+        "required": [
+          "invoice_uid",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

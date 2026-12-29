@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.netskope.com/en/rest-api-v2-overview-312207/",
+    "sha256": "76d6dbd4b65318402ab631f70f04e1c7c9f18ca5da0255058e7d64b534a3a94a"
+  },
+  "tools": [
+    {
+      "name": "list_netskope_dlp_alerts",
+      "title": "List Netskope SSE netskope dlp alerts",
+      "description": "Retrieve a paginated list of netskope dlp alerts from Netskope SSE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/events/data/alert"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "starttime": {
+            "type": "integer",
+            "description": "Start epoch seconds"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum netskope dlp alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_netskope_dlp_alert",
+      "title": "Get Netskope SSE netskope dlp alert",
+      "description": "Fetch full details for one Netskope SSE netskope dlp alert by netskope_dlp_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/events/data/alert/{netskope_dlp_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "starttime": {
+            "type": "integer",
+            "description": "Start epoch seconds"
+          },
+          "netskope_dlp_alert_id": {
+            "type": "string",
+            "description": "Netskope SSE netskope dlp alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "netskope_dlp_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_netskope_dlp_alerts",
+      "title": "Search Netskope SSE netskope dlp alerts",
+      "description": "Search and filter Netskope SSE netskope dlp alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/events/data/alert/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "starttime": {
+            "type": "integer",
+            "description": "Start epoch seconds"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for netskope dlp alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_netskope_url_lists",
+      "title": "List Netskope SSE netskope url lists",
+      "description": "Retrieve a paginated list of netskope url lists from Netskope SSE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/policy/urllist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "boolean",
+            "description": "Include staged edits"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum netskope url lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_netskope_url_list",
+      "title": "Get Netskope SSE netskope url list",
+      "description": "Fetch full details for one Netskope SSE netskope url list by netskope_url_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/policy/urllist/{netskope_url_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "boolean",
+            "description": "Include staged edits"
+          },
+          "netskope_url_list_id": {
+            "type": "string",
+            "description": "Netskope SSE netskope url list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "netskope_url_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_netskope_url_list",
+      "title": "Create Netskope SSE netskope url list",
+      "description": "Create a new netskope url list record in Netskope SSE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/policy/urllist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "boolean",
+            "description": "Include staged edits"
+          },
+          "name": {
+            "type": "string",
+            "description": "URL allow/block list name"
+          },
+          "urls": {
+            "type": "array",
+            "description": "List of URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "name",
+          "urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_netskope_url_list",
+      "title": "Delete Netskope SSE netskope url list",
+      "description": "Permanently delete a netskope url list from Netskope SSE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/policy/urllist/{netskope_url_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "boolean",
+            "description": "Include staged edits"
+          },
+          "netskope_url_list_id": {
+            "type": "string",
+            "description": "Netskope SSE netskope url list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "netskope_url_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_netskope_private_apps",
+      "title": "List Netskope SSE netskope private apps",
+      "description": "Retrieve a paginated list of netskope private apps from Netskope SSE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/steering/apps/private"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reachable": {
+            "type": "boolean",
+            "description": "Filter reachable apps"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum netskope private apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_netskope_private_app",
+      "title": "Get Netskope SSE netskope private app",
+      "description": "Fetch full details for one Netskope SSE netskope private app by netskope_private_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/steering/apps/private/{netskope_private_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reachable": {
+            "type": "boolean",
+            "description": "Filter reachable apps"
+          },
+          "netskope_private_app_id": {
+            "type": "string",
+            "description": "Netskope SSE netskope private app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "netskope_private_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_netskope_private_app",
+      "title": "Create Netskope SSE netskope private app",
+      "description": "Create a new netskope private app record in Netskope SSE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/steering/apps/private"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reachable": {
+            "type": "boolean",
+            "description": "Filter reachable apps"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "ZTNA private app name"
+          },
+          "host": {
+            "type": "string",
+            "description": "Internal host or CIDR"
+          },
+          "protocols": {
+            "type": "array",
+            "description": "TCP/UDP port specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "app_name",
+          "host",
+          "protocols"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_netskope_private_app",
+      "title": "Delete Netskope SSE netskope private app",
+      "description": "Permanently delete a netskope private app from Netskope SSE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/steering/apps/private/{netskope_private_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reachable": {
+            "type": "boolean",
+            "description": "Filter reachable apps"
+          },
+          "netskope_private_app_id": {
+            "type": "string",
+            "description": "Netskope SSE netskope private app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "netskope_private_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_netskope_publishers",
+      "title": "List Netskope SSE netskope publishers",
+      "description": "Retrieve a paginated list of netskope publishers from Netskope SSE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/infrastructure/publishers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "connected or disconnected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum netskope publishers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_netskope_publisher",
+      "title": "Get Netskope SSE netskope publisher",
+      "description": "Fetch full details for one Netskope SSE netskope publisher by netskope_publisher_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/infrastructure/publishers/{netskope_publisher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "connected or disconnected"
+          },
+          "netskope_publisher_id": {
+            "type": "string",
+            "description": "Netskope SSE netskope publisher identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "netskope_publisher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_netskope_publisher",
+      "title": "Create Netskope SSE netskope publisher",
+      "description": "Create a new netskope publisher record in Netskope SSE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/infrastructure/publishers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "connected or disconnected"
+          },
+          "publisher_name": {
+            "type": "string",
+            "description": "ZTNA publisher name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "publisher_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_netskope_publisher",
+      "title": "Update Netskope SSE netskope publisher",
+      "description": "Update fields on an existing Netskope SSE netskope publisher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/infrastructure/publishers/{netskope_publisher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "connected or disconnected"
+          },
+          "netskope_publisher_id": {
+            "type": "string",
+            "description": "Netskope SSE netskope publisher identifier"
+          },
+          "publisher_name": {
+            "type": "string",
+            "description": "ZTNA publisher name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "netskope_publisher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_netskope_policies",
+      "title": "Deploy Pending Netskope Policies",
+      "description": "Push staged URL list and policy updates to Netskope NewEdge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/policy/urllist/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quarantine_netskope_file",
+      "title": "Quarantine Netskope Cloud File",
+      "description": "Move a DLP-violating SaaS file to the Netskope quarantine vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/incidents/dlp/quarantine"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Cloud file identifier"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Quarantine profile ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "file_id",
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_netskope_cci",
+      "title": "Lookup Netskope Cloud Confidence",
+      "description": "Retrieve Netskope Cloud Confidence Index risk rating for a SaaS app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/services/cci/app"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "apps": {
+            "type": "string",
+            "description": "Comma-separated SaaS app names"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goskope.com",
+        "required": [
+          "apps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

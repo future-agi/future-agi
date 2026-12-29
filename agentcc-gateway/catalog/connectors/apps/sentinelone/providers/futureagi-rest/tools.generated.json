@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://usea1.sentinelone.net/api-doc/overview",
+    "sha256": "5d954d83eff45e3be089285a92348484ef49ca9a55aab3f668948cf6f28250c2"
+  },
+  "tools": [
+    {
+      "name": "list_s1_agents",
+      "title": "List SentinelOne Singularity s1 agents",
+      "description": "Retrieve a paginated list of s1 agents from SentinelOne Singularity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/api/v2.1/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_ids": {
+            "type": "string",
+            "description": "Filter by site ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s1 agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s1_agent",
+      "title": "Get SentinelOne Singularity s1 agent",
+      "description": "Fetch full details for one SentinelOne Singularity s1 agent by s1_agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/api/v2.1/agents/{s1_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_ids": {
+            "type": "string",
+            "description": "Filter by site ID"
+          },
+          "s1_agent_id": {
+            "type": "string",
+            "description": "SentinelOne Singularity s1 agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "s1_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_s1_agents",
+      "title": "Search SentinelOne Singularity s1 agents",
+      "description": "Search and filter SentinelOne Singularity s1 agents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/api/v2.1/agents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_ids": {
+            "type": "string",
+            "description": "Filter by site ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for s1 agents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s1_threats",
+      "title": "List SentinelOne Singularity s1 threats",
+      "description": "Retrieve a paginated list of s1 threats from SentinelOne Singularity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/api/v2.1/threats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mitigation_status": {
+            "type": "string",
+            "description": "Filter by mitigation"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s1 threats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s1_threat",
+      "title": "Get SentinelOne Singularity s1 threat",
+      "description": "Fetch full details for one SentinelOne Singularity s1 threat by s1_threat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/api/v2.1/threats/{s1_threat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mitigation_status": {
+            "type": "string",
+            "description": "Filter by mitigation"
+          },
+          "s1_threat_id": {
+            "type": "string",
+            "description": "SentinelOne Singularity s1 threat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "s1_threat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s1_threat",
+      "title": "Create SentinelOne Singularity s1 threat",
+      "description": "Create a new s1 threat record in SentinelOne Singularity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/web/api/v2.1/threats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mitigation_status": {
+            "type": "string",
+            "description": "Filter by mitigation"
+          },
+          "analyst_verdict": {
+            "type": "string",
+            "description": "true_positive or false_positive"
+          },
+          "incident_status": {
+            "type": "string",
+            "description": "unresolved or resolved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "analyst_verdict",
+          "incident_status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s1_threat",
+      "title": "Update SentinelOne Singularity s1 threat",
+      "description": "Update fields on an existing SentinelOne Singularity s1 threat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/web/api/v2.1/threats/{s1_threat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mitigation_status": {
+            "type": "string",
+            "description": "Filter by mitigation"
+          },
+          "s1_threat_id": {
+            "type": "string",
+            "description": "SentinelOne Singularity s1 threat identifier"
+          },
+          "analyst_verdict": {
+            "type": "string",
+            "description": "true_positive or false_positive"
+          },
+          "incident_status": {
+            "type": "string",
+            "description": "unresolved or resolved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "s1_threat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s1_exclusions",
+      "title": "List SentinelOne Singularity s1 exclusions",
+      "description": "Retrieve a paginated list of s1 exclusions from SentinelOne Singularity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/api/v2.1/exclusions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s1 exclusions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s1_exclusion",
+      "title": "Get SentinelOne Singularity s1 exclusion",
+      "description": "Fetch full details for one SentinelOne Singularity s1 exclusion by s1_exclusion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/api/v2.1/exclusions/{s1_exclusion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "s1_exclusion_id": {
+            "type": "string",
+            "description": "SentinelOne Singularity s1 exclusion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "s1_exclusion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s1_exclusion",
+      "title": "Create SentinelOne Singularity s1 exclusion",
+      "description": "Create a new s1 exclusion record in SentinelOne Singularity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/web/api/v2.1/exclusions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Hash or path exclusion"
+          },
+          "os_type": {
+            "type": "string",
+            "description": "windows/macos/linux"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "value",
+          "os_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s1_exclusion",
+      "title": "Delete SentinelOne Singularity s1 exclusion",
+      "description": "Permanently delete a s1 exclusion from SentinelOne Singularity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/web/api/v2.1/exclusions/{s1_exclusion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "s1_exclusion_id": {
+            "type": "string",
+            "description": "SentinelOne Singularity s1 exclusion identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "s1_exclusion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s1_sites",
+      "title": "List SentinelOne Singularity s1 sites",
+      "description": "Retrieve a paginated list of s1 sites from SentinelOne Singularity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/api/v2.1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by site state"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s1 sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s1_site",
+      "title": "Get SentinelOne Singularity s1 site",
+      "description": "Fetch full details for one SentinelOne Singularity s1 site by s1_site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/api/v2.1/sites/{s1_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by site state"
+          },
+          "s1_site_id": {
+            "type": "string",
+            "description": "SentinelOne Singularity s1 site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "s1_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s1_site",
+      "title": "Create SentinelOne Singularity s1 site",
+      "description": "Create a new s1 site record in SentinelOne Singularity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/web/api/v2.1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by site state"
+          },
+          "name": {
+            "type": "string",
+            "description": "Singularity site name"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Parent account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "name",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s1_site",
+      "title": "Delete SentinelOne Singularity s1 site",
+      "description": "Permanently delete a s1 site from SentinelOne Singularity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/web/api/v2.1/sites/{s1_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by site state"
+          },
+          "s1_site_id": {
+            "type": "string",
+            "description": "SentinelOne Singularity s1 site identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "s1_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "disconnect_s1_agent",
+      "title": "Disconnect SentinelOne Agent",
+      "description": "Isolate an infected endpoint from the corporate network.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/web/api/v2.1/agents/actions/disconnect"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_ids": {
+            "type": "array",
+            "description": "SentinelOne agent IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "agent_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mitigate_s1_threat",
+      "title": "Mitigate SentinelOne Threat",
+      "description": "Execute kill, quarantine, or rollback remediation on a threat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/web/api/v2.1/threats/mitigate/{action}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "kill/quarantine/rollback"
+          },
+          "threat_ids": {
+            "type": "array",
+            "description": "Threat UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "action",
+          "threat_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_s1_deep_visibility",
+      "title": "Run Singularity Deep Visibility",
+      "description": "Submit a Deep Visibility telemetry hunting query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/web/api/v2.1/dv/init-query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "S1QL hunting query"
+          },
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO-8601 time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://usea1.sentinelone.net",
+        "required": [
+          "query",
+          "from_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

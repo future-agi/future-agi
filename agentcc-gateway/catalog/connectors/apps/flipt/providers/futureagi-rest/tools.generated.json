@@ -1,0 +1,838 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.flipt.io/reference/overview",
+    "sha256": "2077d4ada8758962ba4c328900c7e3b7aa9b74aa51d8858c33e3eb40b6031631"
+  },
+  "tools": [
+    {
+      "name": "list_flipt_namespaces",
+      "title": "List Flipt flipt namespaces",
+      "description": "Retrieve a paginated list of flipt namespaces from Flipt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flipt namespaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flipt_namespace",
+      "title": "Get Flipt flipt namespace",
+      "description": "Fetch full details for one Flipt flipt namespace by namespace_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces/{namespace_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace_key": {
+            "type": "string",
+            "description": "Flipt flipt namespace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "namespace_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flipt_namespace",
+      "title": "Create Flipt flipt namespace",
+      "description": "Create a new flipt namespace record in Flipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Namespace slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Namespace name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Namespace summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flipt_namespace",
+      "title": "Update Flipt flipt namespace",
+      "description": "Update fields on an existing Flipt flipt namespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/namespaces/{namespace_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace_key": {
+            "type": "string",
+            "description": "Flipt flipt namespace identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Namespace slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Namespace name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Namespace summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "namespace_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flipt_namespace",
+      "title": "Delete Flipt flipt namespace",
+      "description": "Permanently delete a flipt namespace from Flipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/namespaces/{namespace_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace_key": {
+            "type": "string",
+            "description": "Flipt flipt namespace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "namespace_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flipt_flags",
+      "title": "List Flipt flipt flags",
+      "description": "Retrieve a paginated list of flipt flags from Flipt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces/{ns_key}/flags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Flipt namespace key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flipt flags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flipt_flag",
+      "title": "Get Flipt flipt flag",
+      "description": "Fetch full details for one Flipt flipt flag by flag_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces/{ns_key}/flags/{flag_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Flipt namespace key"
+          },
+          "flag_key": {
+            "type": "string",
+            "description": "Flipt flipt flag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "flag_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flipt_flag",
+      "title": "Create Flipt flipt flag",
+      "description": "Create a new flipt flag record in Flipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/namespaces/{ns_key}/flags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Flipt namespace key"
+          },
+          "key": {
+            "type": "string",
+            "description": "Flag slug key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Flag display name"
+          },
+          "type": {
+            "type": "string",
+            "description": "VARIANT_FLAG_TYPE or BOOLEAN_FLAG_TYPE"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Enabled state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "key",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flipt_flag",
+      "title": "Update Flipt flipt flag",
+      "description": "Update fields on an existing Flipt flipt flag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/namespaces/{ns_key}/flags/{flag_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Flipt namespace key"
+          },
+          "flag_key": {
+            "type": "string",
+            "description": "Flipt flipt flag identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Flag slug key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Flag display name"
+          },
+          "type": {
+            "type": "string",
+            "description": "VARIANT_FLAG_TYPE or BOOLEAN_FLAG_TYPE"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Enabled state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "flag_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flipt_flag",
+      "title": "Delete Flipt flipt flag",
+      "description": "Permanently delete a flipt flag from Flipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/namespaces/{ns_key}/flags/{flag_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Flipt namespace key"
+          },
+          "flag_key": {
+            "type": "string",
+            "description": "Flipt flipt flag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "flag_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flipt_segments",
+      "title": "List Flipt flipt segments",
+      "description": "Retrieve a paginated list of flipt segments from Flipt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces/{ns_key}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Flipt namespace key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flipt segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flipt_segment",
+      "title": "Get Flipt flipt segment",
+      "description": "Fetch full details for one Flipt flipt segment by segment_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces/{ns_key}/segments/{segment_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Flipt namespace key"
+          },
+          "segment_key": {
+            "type": "string",
+            "description": "Flipt flipt segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "segment_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flipt_segment",
+      "title": "Create Flipt flipt segment",
+      "description": "Create a new flipt segment record in Flipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/namespaces/{ns_key}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Flipt namespace key"
+          },
+          "key": {
+            "type": "string",
+            "description": "Segment slug key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Segment label"
+          },
+          "matchType": {
+            "type": "string",
+            "description": "ALL_MATCH_TYPE or ANY_MATCH_TYPE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "key",
+          "name",
+          "matchType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flipt_segment",
+      "title": "Delete Flipt flipt segment",
+      "description": "Permanently delete a flipt segment from Flipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/namespaces/{ns_key}/segments/{segment_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Flipt namespace key"
+          },
+          "segment_key": {
+            "type": "string",
+            "description": "Flipt flipt segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "segment_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flipt_rollouts",
+      "title": "List Flipt flipt rollouts",
+      "description": "Retrieve a paginated list of flipt rollouts from Flipt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces/{ns_key}/flags/{flag_key}/rollouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Namespace key"
+          },
+          "flag_key": {
+            "type": "string",
+            "description": "Flag key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flipt rollouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "flag_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flipt_rollout",
+      "title": "Get Flipt flipt rollout",
+      "description": "Fetch full details for one Flipt flipt rollout by rollout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces/{ns_key}/flags/{flag_key}/rollouts/{rollout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Namespace key"
+          },
+          "flag_key": {
+            "type": "string",
+            "description": "Flag key"
+          },
+          "rollout_id": {
+            "type": "string",
+            "description": "Flipt flipt rollout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "flag_key",
+          "rollout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flipt_rollout",
+      "title": "Create Flipt flipt rollout",
+      "description": "Create a new flipt rollout record in Flipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/namespaces/{ns_key}/flags/{flag_key}/rollouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Namespace key"
+          },
+          "flag_key": {
+            "type": "string",
+            "description": "Flag key"
+          },
+          "rank": {
+            "type": "integer",
+            "description": "Evaluation priority rank"
+          },
+          "threshold": {
+            "type": "object",
+            "description": "Percentage threshold value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "flag_key",
+          "rank"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flipt_rollout",
+      "title": "Delete Flipt flipt rollout",
+      "description": "Permanently delete a flipt rollout from Flipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/namespaces/{ns_key}/flags/{flag_key}/rollouts/{rollout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ns_key": {
+            "type": "string",
+            "description": "Namespace key"
+          },
+          "flag_key": {
+            "type": "string",
+            "description": "Flag key"
+          },
+          "rollout_id": {
+            "type": "string",
+            "description": "Flipt flipt rollout identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "ns_key",
+          "flag_key",
+          "rollout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "eval_flipt_boolean",
+      "title": "Evaluate Flipt boolean flag",
+      "description": "Evaluate a Flipt boolean feature flag for an entity context payload.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/evaluate/v1/boolean"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespaceKey": {
+            "type": "string",
+            "description": "Namespace key"
+          },
+          "flagKey": {
+            "type": "string",
+            "description": "Flag key"
+          },
+          "entityId": {
+            "type": "string",
+            "description": "Entity identifier"
+          },
+          "context": {
+            "type": "object",
+            "description": "Evaluation attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "namespaceKey",
+          "flagKey",
+          "entityId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "eval_flipt_batch",
+      "title": "Batch-evaluate Flipt flags",
+      "description": "Evaluate multiple Flipt variant and boolean flags in one request.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/evaluate/v1/batch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requests": {
+            "type": "array",
+            "description": "Array of flag evaluation requests",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flipt.io",
+        "required": [
+          "requests"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: scrapingant
+version: 1.0.0
+name: ScrapingAnt
+description: "Scrape web pages with ScrapingAnt: browser rendering, rotating proxies and AI extraction."
+vendor:
+  name: ScrapingAnt
+  domains: [scrapingant.com]
+eeCategory: research
+group: other
+categories: [research, web-scraping]
+tags: [scraping, proxies, extraction]
+docsUrl: https://docs.scrapingant.com/mcp-server
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.scrapingant.com/mcp-server
+    fetchedAt: 2026-11-21

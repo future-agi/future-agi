@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.nextroll.com/",
+    "sha256": "bd21ec79fee82aa0637a1fa0d25ca89d01cee1a3b53c5c0fd0b7a198fc4ef7dd"
+  },
+  "tools": [
+    {
+      "name": "list_adroll_campaigns",
+      "title": "List AdRoll adroll campaigns",
+      "description": "Retrieve a paginated list of adroll campaigns from AdRoll.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adroll campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adroll_campaign",
+      "title": "Get AdRoll adroll campaign",
+      "description": "Fetch full details for one AdRoll adroll campaign by campaign_eid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/campaign/{campaign_eid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_eid": {
+            "type": "string",
+            "description": "AdRoll adroll campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "campaign_eid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adroll_campaign",
+      "title": "Create AdRoll adroll campaign",
+      "description": "Create a new adroll campaign record in AdRoll.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Retargeting campaign name"
+          },
+          "advertisable": {
+            "type": "string",
+            "description": "Advertisable EID"
+          },
+          "budget": {
+            "type": "number",
+            "description": "Weekly spend budget"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "name",
+          "advertisable",
+          "budget"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adroll_campaign",
+      "title": "Update AdRoll adroll campaign",
+      "description": "Update fields on an existing AdRoll adroll campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/campaign/{campaign_eid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_eid": {
+            "type": "string",
+            "description": "AdRoll adroll campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retargeting campaign name"
+          },
+          "advertisable": {
+            "type": "string",
+            "description": "Advertisable EID"
+          },
+          "budget": {
+            "type": "number",
+            "description": "Weekly spend budget"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "campaign_eid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adroll_adgroups",
+      "title": "List AdRoll adroll adgroups",
+      "description": "Retrieve a paginated list of adroll adgroups from AdRoll.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/adgroup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adroll adgroups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adroll_adgroup",
+      "title": "Get AdRoll adroll adgroup",
+      "description": "Fetch full details for one AdRoll adroll adgroup by adgroup_eid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/adgroup/{adgroup_eid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adgroup_eid": {
+            "type": "string",
+            "description": "AdRoll adroll adgroup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "adgroup_eid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adroll_adgroup",
+      "title": "Create AdRoll adroll adgroup",
+      "description": "Create a new adroll adgroup record in AdRoll.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/adgroup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ad group name"
+          },
+          "campaign": {
+            "type": "string",
+            "description": "Campaign EID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "name",
+          "campaign"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adroll_adgroup",
+      "title": "Update AdRoll adroll adgroup",
+      "description": "Update fields on an existing AdRoll adroll adgroup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/adgroup/{adgroup_eid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adgroup_eid": {
+            "type": "string",
+            "description": "AdRoll adroll adgroup identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group name"
+          },
+          "campaign": {
+            "type": "string",
+            "description": "Campaign EID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "adgroup_eid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_adroll_adgroup",
+      "title": "Delete AdRoll adroll adgroup",
+      "description": "Permanently delete a adroll adgroup from AdRoll.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/adgroup/{adgroup_eid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adgroup_eid": {
+            "type": "string",
+            "description": "AdRoll adroll adgroup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "adgroup_eid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adroll_segments",
+      "title": "List AdRoll adroll segments",
+      "description": "Retrieve a paginated list of adroll segments from AdRoll.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/segment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adroll segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adroll_segment",
+      "title": "Get AdRoll adroll segment",
+      "description": "Fetch full details for one AdRoll adroll segment by segment_eid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/segment/{segment_eid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_eid": {
+            "type": "string",
+            "description": "AdRoll adroll segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "segment_eid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adroll_segment",
+      "title": "Create AdRoll adroll segment",
+      "description": "Create a new adroll segment record in AdRoll.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/segment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Visitor audience segment"
+          },
+          "pattern": {
+            "type": "string",
+            "description": "URL match pattern"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "display_name",
+          "pattern"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adroll_segment",
+      "title": "Update AdRoll adroll segment",
+      "description": "Update fields on an existing AdRoll adroll segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/segment/{segment_eid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_eid": {
+            "type": "string",
+            "description": "AdRoll adroll segment identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Visitor audience segment"
+          },
+          "pattern": {
+            "type": "string",
+            "description": "URL match pattern"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "segment_eid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adroll_ads",
+      "title": "List AdRoll adroll ads",
+      "description": "Retrieve a paginated list of adroll ads from AdRoll.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/ad"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adroll ads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adroll_ad",
+      "title": "Get AdRoll adroll ad",
+      "description": "Fetch full details for one AdRoll adroll ad by ad_eid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/ad/{ad_eid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_eid": {
+            "type": "string",
+            "description": "AdRoll adroll ad identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "ad_eid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adroll_ad",
+      "title": "Create AdRoll adroll ad",
+      "description": "Create a new adroll ad record in AdRoll.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/ad"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display ad creative name"
+          },
+          "destination_url": {
+            "type": "string",
+            "description": "Click URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "name",
+          "destination_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_adroll_ad",
+      "title": "Delete AdRoll adroll ad",
+      "description": "Permanently delete a adroll ad from AdRoll.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/ad/{ad_eid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_eid": {
+            "type": "string",
+            "description": "AdRoll adroll ad identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "ad_eid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adroll_campaign_report",
+      "title": "Get AdRoll campaign report",
+      "description": "Retrieve impressions, clicks, spend, view-through, and click-through conversions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/report/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaigns": {
+            "type": "array",
+            "description": "Campaign EIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "campaigns",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_adroll_campaign",
+      "title": "Pause AdRoll retargeting campaign",
+      "description": "Pause ad delivery on an active AdRoll retargeting campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/campaign/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign": {
+            "type": "string",
+            "description": "Campaign EID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.adroll.com",
+        "required": [
+          "campaign"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

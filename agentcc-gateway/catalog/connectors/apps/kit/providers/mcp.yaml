@@ -1,0 +1,69 @@
+# Kit's hosted MCP server. OAuth is on behalf of the creator, from Kit's own
+# authorization server, which registers clients dynamically (RFC 7591).
+schema: "connector-manifest/v1#provider"
+app: kit
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://app.kit.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://app.kit.com/oauth/authorize
+    tokenUrl: https://app.kit.com/oauth/token
+    scopes: [public]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://api.kit.com/oauth/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [dcr]
+    clientGroup: kit-mcp
+  help: "Available on paid Kit plans. Broadcasts are saved as drafts and are never scheduled or sent."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developers.kit.com/mcp/kit-mcp.md
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://developers.kit.com/mcp/kit-mcp.md
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://developers.kit.com/mcp/kit-mcp.md
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://app.kit.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://app.kit.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://app.kit.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://app.kit.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://app.kit.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://app.kit.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+# DCR only: OSS and EE cannot sign in without a pre-registered client.
+x-omega: { oss: exclude, ee: exclude }

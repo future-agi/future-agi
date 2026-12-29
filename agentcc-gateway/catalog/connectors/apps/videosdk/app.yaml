@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "videosdk"
+version: "1.0.0"
+name: "VideoSDK"
+description: "Real-time audio, video, and interactive livestreaming API built for embedded app calls."
+vendor:
+  name: "VideoSDK"
+  domains:
+    - "videosdk.live"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video-sdk"
+  - "webrtc"
+  - "voice-ai"
+tags:
+  - "meetings"
+  - "hls"
+  - "rtc"
+  - "voice-agents"
+docsUrl: "https://docs.videosdk.live/api-reference/realtime-communication/intro"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.videosdk.live/api-reference/realtime-communication/intro"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

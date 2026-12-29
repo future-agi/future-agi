@@ -1,0 +1,894 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.ecwid.com/api-reference",
+    "sha256": "80c02e3c78de496e82a85710a8f91f68af848e94056f575f3eba96afb4db6684"
+  },
+  "tools": [
+    {
+      "name": "list_ecwid_products",
+      "title": "List Ecwid by Lightspeed ecwid products",
+      "description": "Retrieve a paginated list of ecwid products from Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/{store_id}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecwid products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecwid_product",
+      "title": "Get Ecwid by Lightspeed ecwid product",
+      "description": "Fetch full details for one Ecwid by Lightspeed ecwid product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/{store_id}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecwid_product",
+      "title": "Create Ecwid by Lightspeed ecwid product",
+      "description": "Create a new ecwid product record in Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/{store_id}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product name"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Stock units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "name",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ecwid_product",
+      "title": "Update Ecwid by Lightspeed ecwid product",
+      "description": "Update fields on an existing Ecwid by Lightspeed ecwid product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/{store_id}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product name"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Stock units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecwid_product",
+      "title": "Delete Ecwid by Lightspeed ecwid product",
+      "description": "Permanently delete a ecwid product from Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/{store_id}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecwid_orders",
+      "title": "List Ecwid by Lightspeed ecwid orders",
+      "description": "Retrieve a paginated list of ecwid orders from Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/{store_id}/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecwid orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecwid_order",
+      "title": "Get Ecwid by Lightspeed ecwid order",
+      "description": "Fetch full details for one Ecwid by Lightspeed ecwid order by order_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/{store_id}/orders/{order_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "order_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecwid_order",
+      "title": "Create Ecwid by Lightspeed ecwid order",
+      "description": "Create a new ecwid order record in Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/{store_id}/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Buyer email"
+          },
+          "payment_status": {
+            "type": "string",
+            "description": "PAID or AWAITING_PAYMENT"
+          },
+          "items": {
+            "type": "array",
+            "description": "Order line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "email",
+          "payment_status",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ecwid_order",
+      "title": "Update Ecwid by Lightspeed ecwid order",
+      "description": "Update fields on an existing Ecwid by Lightspeed ecwid order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/{store_id}/orders/{order_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid order identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Buyer email"
+          },
+          "payment_status": {
+            "type": "string",
+            "description": "PAID or AWAITING_PAYMENT"
+          },
+          "items": {
+            "type": "array",
+            "description": "Order line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "order_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecwid_order",
+      "title": "Delete Ecwid by Lightspeed ecwid order",
+      "description": "Permanently delete a ecwid order from Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/{store_id}/orders/{order_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "order_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecwid_coupons",
+      "title": "List Ecwid by Lightspeed ecwid coupons",
+      "description": "Retrieve a paginated list of ecwid coupons from Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/{store_id}/discount_coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecwid coupons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecwid_coupon",
+      "title": "Get Ecwid by Lightspeed ecwid coupon",
+      "description": "Fetch full details for one Ecwid by Lightspeed ecwid coupon by coupon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/{store_id}/discount_coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "coupon_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid coupon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecwid_coupon",
+      "title": "Create Ecwid by Lightspeed ecwid coupon",
+      "description": "Create a new ecwid coupon record in Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/{store_id}/discount_coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Discount name"
+          },
+          "code": {
+            "type": "string",
+            "description": "Checkout coupon code"
+          },
+          "discount_type": {
+            "type": "string",
+            "description": "PERCENT or ABS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "name",
+          "code",
+          "discount_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ecwid_coupon",
+      "title": "Update Ecwid by Lightspeed ecwid coupon",
+      "description": "Update fields on an existing Ecwid by Lightspeed ecwid coupon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/{store_id}/discount_coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "coupon_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid coupon identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Discount name"
+          },
+          "code": {
+            "type": "string",
+            "description": "Checkout coupon code"
+          },
+          "discount_type": {
+            "type": "string",
+            "description": "PERCENT or ABS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecwid_coupon",
+      "title": "Delete Ecwid by Lightspeed ecwid coupon",
+      "description": "Permanently delete a ecwid coupon from Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/{store_id}/discount_coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "coupon_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid coupon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecwid_categories",
+      "title": "List Ecwid by Lightspeed ecwid categories",
+      "description": "Retrieve a paginated list of ecwid categories from Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/{store_id}/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecwid categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecwid_category",
+      "title": "Get Ecwid by Lightspeed ecwid category",
+      "description": "Fetch full details for one Ecwid by Lightspeed ecwid category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/{store_id}/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecwid_category",
+      "title": "Create Ecwid by Lightspeed ecwid category",
+      "description": "Create a new ecwid category record in Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/{store_id}/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Catalog category title"
+          },
+          "parent_id": {
+            "type": "integer",
+            "description": "Parent category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecwid_category",
+      "title": "Delete Ecwid by Lightspeed ecwid category",
+      "description": "Permanently delete a ecwid category from Ecwid by Lightspeed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/{store_id}/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed ecwid category identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "adjust_ecwid_inventory",
+      "title": "Adjust Ecwid SKU stock delta",
+      "description": "Increment or decrement inventory quantity for an Ecwid product or variation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v3/{store_id}/products/{product_id}/inventory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Product ID"
+          },
+          "quantity_delta": {
+            "type": "integer",
+            "description": "Stock change delta"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id",
+          "product_id",
+          "quantity_delta"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecwid_store_stats",
+      "title": "Get Ecwid store profile statistics",
+      "description": "Retrieve storefront product counts, order totals, and currency settings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/{store_id}/profile/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Ecwid by Lightspeed store id parameter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.ecwid.com",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

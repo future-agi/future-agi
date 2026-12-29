@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.datev.de/en/product-detail",
+    "sha256": "2b4a53b5b6b2e7ab4d3f004be389cd41513816ac81bcbad20434fb7d91e76e57"
+  },
+  "tools": [
+    {
+      "name": "list_datev_clients",
+      "title": "List DATEV Accounting datev clients",
+      "description": "Retrieve a paginated list of datev clients from DATEV Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active Mandanten"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum datev clients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_datev_client",
+      "title": "Get DATEV Accounting datev client",
+      "description": "Fetch full details for one DATEV Accounting datev client by datev_client_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/clients/{datev_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active Mandanten"
+          },
+          "datev_client_id": {
+            "type": "string",
+            "description": "DATEV Accounting datev client identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "datev_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_datev_clients",
+      "title": "Search DATEV Accounting datev clients",
+      "description": "Search and filter DATEV Accounting datev clients by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/clients/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active Mandanten"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for datev clients"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_datev_vouchers",
+      "title": "List DATEV Accounting datev vouchers",
+      "description": "Retrieve a paginated list of datev vouchers from DATEV Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/accounting/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum datev vouchers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_datev_voucher",
+      "title": "Get DATEV Accounting datev voucher",
+      "description": "Fetch full details for one DATEV Accounting datev voucher by datev_voucher_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/accounting/documents/{datev_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "datev_voucher_id": {
+            "type": "string",
+            "description": "DATEV Accounting datev voucher identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "datev_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_datev_voucher",
+      "title": "Create DATEV Accounting datev voucher",
+      "description": "Create a new datev voucher record in DATEV Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/platform/v2/accounting/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "DATEV Mandant ID"
+          },
+          "document_type": {
+            "type": "string",
+            "description": "Rechnungseingang/Rechnungsausgang"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Gross EUR amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "client_id",
+          "document_type",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_datev_voucher",
+      "title": "Delete DATEV Accounting datev voucher",
+      "description": "Permanently delete a datev voucher from DATEV Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/platform/v2/accounting/documents/{datev_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "datev_voucher_id": {
+            "type": "string",
+            "description": "DATEV Accounting datev voucher identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "datev_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_datev_posting_batches",
+      "title": "List DATEV Accounting datev posting batches",
+      "description": "Retrieve a paginated list of datev posting batches from DATEV Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/accounting/extf-files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "imported/validated/rejected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum datev posting batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_datev_posting_batch",
+      "title": "Get DATEV Accounting datev posting batch",
+      "description": "Fetch full details for one DATEV Accounting datev posting batch by datev_posting_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/accounting/extf-files/{datev_posting_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "imported/validated/rejected"
+          },
+          "datev_posting_batch_id": {
+            "type": "string",
+            "description": "DATEV Accounting datev posting batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "datev_posting_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_datev_posting_batch",
+      "title": "Create DATEV Accounting datev posting batch",
+      "description": "Create a new datev posting batch record in DATEV Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/platform/v2/accounting/extf-files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "imported/validated/rejected"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Mandant ID"
+          },
+          "batch_name": {
+            "type": "string",
+            "description": "Buchungsstapel title"
+          },
+          "records": {
+            "type": "array",
+            "description": "SKR posting lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "client_id",
+          "batch_name",
+          "records"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_datev_posting_batch",
+      "title": "Update DATEV Accounting datev posting batch",
+      "description": "Update fields on an existing DATEV Accounting datev posting batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/platform/v2/accounting/extf-files/{datev_posting_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "imported/validated/rejected"
+          },
+          "datev_posting_batch_id": {
+            "type": "string",
+            "description": "DATEV Accounting datev posting batch identifier"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Mandant ID"
+          },
+          "batch_name": {
+            "type": "string",
+            "description": "Buchungsstapel title"
+          },
+          "records": {
+            "type": "array",
+            "description": "SKR posting lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "datev_posting_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_datev_gl_accounts",
+      "title": "List DATEV Accounting datev gl accounts",
+      "description": "Retrieve a paginated list of datev gl accounts from DATEV Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/accounting/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Mandant ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum datev gl accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_datev_gl_account",
+      "title": "Get DATEV Accounting datev gl account",
+      "description": "Fetch full details for one DATEV Accounting datev gl account by datev_gl_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/accounting/accounts/{datev_gl_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Mandant ID"
+          },
+          "datev_gl_account_id": {
+            "type": "string",
+            "description": "DATEV Accounting datev gl account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "datev_gl_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_datev_gl_accounts",
+      "title": "Search DATEV Accounting datev gl accounts",
+      "description": "Search and filter DATEV Accounting datev gl accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/accounting/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Mandant ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for datev gl accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_datev_bwa",
+      "title": "Fetch DATEV BWA Financial Report",
+      "description": "Retrieve monthly German BWA business performance report for a client.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/clients/{client_id}/reports/bwa"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "DATEV client ID"
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "month": {
+            "type": "integer",
+            "description": "Reporting month 1-12"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "client_id",
+          "fiscal_year",
+          "month"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_datev_open_items",
+      "title": "Fetch DATEV OPOS Open Items",
+      "description": "Query open accounts payable and receivable OPOS ledger items.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/platform/v2/clients/{client_id}/accounting/open-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "DATEV client ID"
+          },
+          "ledger_type": {
+            "type": "string",
+            "description": "debitors or creditors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "client_id",
+          "ledger_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "retract_datev_batch",
+      "title": "Retract Unprocessed DATEV Batch",
+      "description": "Delete an unimported EXTF posting batch from DATEV cloud staging.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/platform/v2/accounting/extf-files/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Staging batch ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://accounting-documents.api.datev.de",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

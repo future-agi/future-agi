@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "osticket"
+version: "1.0.0"
+name: "osTicket"
+description: "Widely deployed open-source support ticketing server organizing email and web support queues."
+vendor:
+  name: "Enhancesoft"
+  domains:
+    - "osticket.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "open-source-helpdesk"
+  - "ticketing"
+  - "customer-support"
+tags:
+  - "osticket"
+  - "tickets"
+  - "queues"
+  - "self-hosted"
+docsUrl: "https://docs.osticket.com/en/latest/Developer%20Documentation/API%20Docs.html"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.osticket.com/en/latest/Developer%20Documentation/API%20Docs.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

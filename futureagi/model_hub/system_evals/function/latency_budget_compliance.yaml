@@ -1,0 +1,74 @@
+eval_id: 299
+name: latency_budget_compliance
+display_name: "Latency Budget Compliance"
+description: Computes the percentage of spans whose latency meets the configured SLO budget in milliseconds.
+criteria: Measures the fraction of spans within max_latency_ms.
+eval_tags:
+- Trace
+- Performance
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.95
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config:
+    max_latency_ms: 2000
+  config_params_desc:
+    output: JSON list of span objects with latency_ms (or duration_ms), or injected via _spans.
+    max_latency_ms: Latency SLO ceiling in milliseconds.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+
+        max_ms = float(kwargs.get("max_latency_ms", 2000))
+        if max_ms <= 0:
+            raise ValueError("max_latency_ms must be positive")
+
+        raw = kwargs.get("_spans")
+        if raw is None:
+            raw = output
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                raw = []
+            else:
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse spans JSON: {exc}") from exc
+        if not isinstance(raw, list):
+            raw = []
+
+        latencies = []
+        for span in raw:
+            if not isinstance(span, dict):
+                continue
+            val = span.get("latency_ms")
+            if val is None:
+                val = span.get("duration_ms")
+            if val is not None:
+                lat = float(val)
+                if lat < 0:
+                    raise ValueError("Span latency must be non-negative")
+                latencies.append(lat)
+
+        if not latencies:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no span latency values provided",
+            }
+
+        within = sum(1 for lat in latencies if lat <= max_ms)
+        total = len(latencies)
+        rate = within / total
+        return {
+            "score": round(rate, 4),
+            "reason": f"Latency SLO compliance (<= {max_ms:g}ms): {within}/{total} ({rate:.1%})",
+        }

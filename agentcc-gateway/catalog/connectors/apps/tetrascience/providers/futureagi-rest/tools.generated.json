@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.tetrascience.com/reference",
+    "sha256": "23382205665dac50956d48d659464d3a69a304c66696f7e89f2ab2cd15c68b14"
+  },
+  "tools": [
+    {
+      "name": "list_instrument_files",
+      "title": "List TetraScience instrument files",
+      "description": "Retrieve a paginated list of instrument files from TetraScience.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datalake/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instrument files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instrument_file",
+      "title": "Get TetraScience instrument file",
+      "description": "Fetch full details for one TetraScience instrument file by file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datalake/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "TetraScience instrument file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_instrument_files",
+      "title": "Search TetraScience instrument files",
+      "description": "Search and filter TetraScience instrument files by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datalake/files/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for instrument files"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instrument_file",
+      "title": "Delete TetraScience instrument file",
+      "description": "Permanently delete a instrument file from TetraScience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/datalake/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "TetraScience instrument file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tetra_pipelines",
+      "title": "List TetraScience tetra pipelines",
+      "description": "Retrieve a paginated list of tetra pipelines from TetraScience.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipeline"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tetra pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tetra_pipeline",
+      "title": "Get TetraScience tetra pipeline",
+      "description": "Fetch full details for one TetraScience tetra pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipeline/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "TetraScience tetra pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tetra_pipeline",
+      "title": "Create TetraScience tetra pipeline",
+      "description": "Create a new tetra pipeline record in TetraScience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pipeline"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Harmonization pipeline name"
+          },
+          "protocol_slug": {
+            "type": "string",
+            "description": "Master script protocol slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "name",
+          "protocol_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tetra_pipeline",
+      "title": "Update TetraScience tetra pipeline",
+      "description": "Update fields on an existing TetraScience tetra pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pipeline/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "TetraScience tetra pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Harmonization pipeline name"
+          },
+          "protocol_slug": {
+            "type": "string",
+            "description": "Master script protocol slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tetra_pipeline",
+      "title": "Delete TetraScience tetra pipeline",
+      "description": "Permanently delete a tetra pipeline from TetraScience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pipeline/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "TetraScience tetra pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lab_agents",
+      "title": "List TetraScience lab agents",
+      "description": "Retrieve a paginated list of lab agents from TetraScience.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lab agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lab_agent",
+      "title": "Get TetraScience lab agent",
+      "description": "Fetch full details for one TetraScience lab agent by agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "TetraScience lab agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lab_agent",
+      "title": "Create TetraScience lab agent",
+      "description": "Create a new lab agent record in TetraScience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "On-prem lab instrument agent name"
+          },
+          "agent_type": {
+            "type": "string",
+            "description": "Empower, Chromeleon, or File-Log"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "name",
+          "agent_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lab_agent",
+      "title": "Update TetraScience lab agent",
+      "description": "Update fields on an existing TetraScience lab agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "TetraScience lab agent identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "On-prem lab instrument agent name"
+          },
+          "agent_type": {
+            "type": "string",
+            "description": "Empower, Chromeleon, or File-Log"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ids_schemas",
+      "title": "List TetraScience ids schemas",
+      "description": "Retrieve a paginated list of ids schemas from TetraScience.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ids schemas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ids_schema",
+      "title": "Get TetraScience ids schema",
+      "description": "Fetch full details for one TetraScience ids schema by schema_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schemas/{schema_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_slug": {
+            "type": "string",
+            "description": "TetraScience ids schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "schema_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ids_schemas",
+      "title": "Search TetraScience ids schemas",
+      "description": "Search and filter TetraScience ids schemas by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schemas/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ids schemas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_ids_sql",
+      "title": "Run TetraScience Athena SQL query",
+      "description": "Query harmonized Intermediate Data Schema tables across lab instruments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datalake/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": "string",
+            "description": "Read-only SQL query over IDS tables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reprocess_lab_file",
+      "title": "Reprocess raw instrument file",
+      "description": "Re-trigger a Tetra Pipeline IDS conversion on a raw chromatography file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflow/reprocess"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Datalake raw file UUID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Target pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tetrascience.com",
+        "required": [
+          "file_id",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,711 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://mailchimp.com/developer/transactional/api/",
+    "sha256": "42de2db067cc71c44e9c484ea93c6753df968e005f7f280468c82db00596b17e"
+  },
+  "tools": [
+    {
+      "name": "list_md_templates",
+      "title": "List Mandrill (Mailchimp Transactional) md templates",
+      "description": "Retrieve a paginated list of md templates from Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/templates/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum md templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_md_template",
+      "title": "Get Mandrill (Mailchimp Transactional) md template",
+      "description": "Fetch full details for one Mandrill (Mailchimp Transactional) md template by name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/templates/list/{name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Mandrill (Mailchimp Transactional) md template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_md_template",
+      "title": "Create Mandrill (Mailchimp Transactional) md template",
+      "description": "Create a new md template record in Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.0/templates/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Template slug name"
+          },
+          "from_email": {
+            "type": "string",
+            "description": "Default sender email"
+          },
+          "code": {
+            "type": "string",
+            "description": "HTML template markup"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "name",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_md_template",
+      "title": "Update Mandrill (Mailchimp Transactional) md template",
+      "description": "Update fields on an existing Mandrill (Mailchimp Transactional) md template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1.0/templates/list/{name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Template slug name"
+          },
+          "from_email": {
+            "type": "string",
+            "description": "Default sender email"
+          },
+          "code": {
+            "type": "string",
+            "description": "HTML template markup"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_md_template",
+      "title": "Delete Mandrill (Mailchimp Transactional) md template",
+      "description": "Permanently delete a md template from Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1.0/templates/list/{name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Mandrill (Mailchimp Transactional) md template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_md_subaccounts",
+      "title": "List Mandrill (Mailchimp Transactional) md subaccounts",
+      "description": "Retrieve a paginated list of md subaccounts from Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/subaccounts/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum md subaccounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_md_subaccount",
+      "title": "Get Mandrill (Mailchimp Transactional) md subaccount",
+      "description": "Fetch full details for one Mandrill (Mailchimp Transactional) md subaccount by id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/subaccounts/list/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Mandrill (Mailchimp Transactional) md subaccount identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_md_subaccount",
+      "title": "Create Mandrill (Mailchimp Transactional) md subaccount",
+      "description": "Create a new md subaccount record in Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.0/subaccounts/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Subaccount ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display title"
+          },
+          "custom_quota": {
+            "type": "integer",
+            "description": "Hourly sending quota"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_md_subaccount",
+      "title": "Update Mandrill (Mailchimp Transactional) md subaccount",
+      "description": "Update fields on an existing Mandrill (Mailchimp Transactional) md subaccount.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1.0/subaccounts/list/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Subaccount ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display title"
+          },
+          "custom_quota": {
+            "type": "integer",
+            "description": "Hourly sending quota"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_md_subaccount",
+      "title": "Delete Mandrill (Mailchimp Transactional) md subaccount",
+      "description": "Permanently delete a md subaccount from Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1.0/subaccounts/list/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Mandrill (Mailchimp Transactional) md subaccount identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reject_entries",
+      "title": "List Mandrill (Mailchimp Transactional) reject entries",
+      "description": "Retrieve a paginated list of reject entries from Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/rejects/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reject entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reject_entry",
+      "title": "Get Mandrill (Mailchimp Transactional) reject entry",
+      "description": "Fetch full details for one Mandrill (Mailchimp Transactional) reject entry by email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/rejects/list/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Mandrill (Mailchimp Transactional) reject entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reject_entry",
+      "title": "Create Mandrill (Mailchimp Transactional) reject entry",
+      "description": "Create a new reject entry record in Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.0/rejects/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Denylisted email address"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Rejection note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reject_entry",
+      "title": "Delete Mandrill (Mailchimp Transactional) reject entry",
+      "description": "Permanently delete a reject entry from Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1.0/rejects/list/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Mandrill (Mailchimp Transactional) reject entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inbound_domains",
+      "title": "List Mandrill (Mailchimp Transactional) inbound domains",
+      "description": "Retrieve a paginated list of inbound domains from Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/inbound/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inbound domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inbound_domain",
+      "title": "Get Mandrill (Mailchimp Transactional) inbound domain",
+      "description": "Fetch full details for one Mandrill (Mailchimp Transactional) inbound domain by domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/inbound/domains/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Mandrill (Mailchimp Transactional) inbound domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inbound_domain",
+      "title": "Create Mandrill (Mailchimp Transactional) inbound domain",
+      "description": "Create a new inbound domain record in Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.0/inbound/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Inbound email parsing domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_inbound_domain",
+      "title": "Delete Mandrill (Mailchimp Transactional) inbound domain",
+      "description": "Permanently delete a inbound domain from Mandrill (Mailchimp Transactional).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1.0/inbound/domains/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Mandrill (Mailchimp Transactional) inbound domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_mandrill_message",
+      "title": "Send Mandrill transactional message",
+      "description": "Transmit a personalized transactional email with click/open tracking via Mandrill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.0/messages/send.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "object",
+            "description": "From, to, subject, and html object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mandrill_messages",
+      "title": "Search Mandrill sent message logs",
+      "description": "Query delivery status, opens, and SMTP events across recently sent emails.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.0/messages/search.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Lucene search expression"
+          },
+          "date_from": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "date_to": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mandrillapp.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

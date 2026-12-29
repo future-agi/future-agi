@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.certn.co/",
+    "sha256": "cab48891cd30bbc90ad8655cc8a610ba12cfbca153cc567d141f8679eb020cfb"
+  },
+  "tools": [
+    {
+      "name": "list_certn_cases",
+      "title": "List Certn certn cases",
+      "description": "Retrieve a paginated list of certn cases from Certn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum certn cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_certn_case",
+      "title": "Get Certn certn case",
+      "description": "Fetch full details for one Certn certn case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/applications/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Certn certn case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_certn_cases",
+      "title": "Search Certn certn cases",
+      "description": "Search and filter Certn certn cases by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/applications/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for certn cases"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_certn_case",
+      "title": "Create Certn certn case",
+      "description": "Create a new certn case record in Certn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/hr/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Applicant invite email"
+          },
+          "request_enhanced_identity_verification": {
+            "type": "boolean",
+            "description": "Include biometric ID check"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_certn_case",
+      "title": "Update Certn certn case",
+      "description": "Update fields on an existing Certn certn case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/hr/v1/applications/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Certn certn case identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Applicant invite email"
+          },
+          "request_enhanced_identity_verification": {
+            "type": "boolean",
+            "description": "Include biometric ID check"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_certn_case",
+      "title": "Delete Certn certn case",
+      "description": "Permanently delete a certn case from Certn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/hr/v1/applications/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Certn certn case identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reference_checks",
+      "title": "List Certn reference checks",
+      "description": "Retrieve a paginated list of reference checks from Certn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/references"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reference checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reference_check",
+      "title": "Get Certn reference check",
+      "description": "Fetch full details for one Certn reference check by ref_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/references/{ref_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref_id": {
+            "type": "string",
+            "description": "Certn reference check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "ref_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reference_check",
+      "title": "Create Certn reference check",
+      "description": "Create a new reference check record in Certn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/hr/v1/references"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Certn application UUID"
+          },
+          "referee_email": {
+            "type": "string",
+            "description": "Former manager email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "case_id",
+          "referee_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reference_check",
+      "title": "Delete Certn reference check",
+      "description": "Permanently delete a reference check from Certn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/hr/v1/references/{ref_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref_id": {
+            "type": "string",
+            "description": "Certn reference check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "ref_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_credential_checks",
+      "title": "List Certn credential checks",
+      "description": "Retrieve a paginated list of credential checks from Certn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum credential checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_credential_check",
+      "title": "Get Certn credential check",
+      "description": "Fetch full details for one Certn credential check by cred_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/credentials/{cred_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cred_id": {
+            "type": "string",
+            "description": "Certn credential check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "cred_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_credential_check",
+      "title": "Create Certn credential check",
+      "description": "Create a new credential check record in Certn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/hr/v1/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Certn application UUID"
+          },
+          "institution_name": {
+            "type": "string",
+            "description": "Degree or license issuer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "case_id",
+          "institution_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_certn_teams",
+      "title": "List Certn certn teams",
+      "description": "Retrieve a paginated list of certn teams from Certn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum certn teams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_certn_team",
+      "title": "Get Certn certn team",
+      "description": "Fetch full details for one Certn certn team by team_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/teams/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Certn certn team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_certn_team",
+      "title": "Create Certn certn team",
+      "description": "Create a new certn team record in Certn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/hr/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Hiring region team name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_certn_team",
+      "title": "Update Certn certn team",
+      "description": "Update fields on an existing Certn certn team.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/hr/v1/teams/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Certn certn team identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Hiring region team name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "order_quick_screen",
+      "title": "Launch Certn QuickScreen check",
+      "description": "Trigger automated multi-jurisdiction criminal and watchlist screening.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/hr/v1/applications/quick/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "country": {
+            "type": "string",
+            "description": "US, CA, or GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "email",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_certn_summary",
+      "title": "Fetch Certn risk summary JSON",
+      "description": "Retrieve structured pass/review flags across identity, criminal, and credit modules.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v1/applications/{case_id}/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Certn application UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.certn.co",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

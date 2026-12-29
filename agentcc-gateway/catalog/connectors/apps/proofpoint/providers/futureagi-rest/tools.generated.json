@@ -1,0 +1,602 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.proofpoint.com/Threat_Insight_Dashboard/API_Documentation",
+    "sha256": "02e851e72e6c88ea61ac1d40eb17976e8bfee32d891f24ba707243f717959e6f"
+  },
+  "tools": [
+    {
+      "name": "list_pp_siem_clicks",
+      "title": "List Proofpoint Email Security pp siem clicks",
+      "description": "Retrieve a paginated list of pp siem clicks from Proofpoint Email Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/siem/clicks/blocked"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since_seconds": {
+            "type": "integer",
+            "description": "Lookback window seconds"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp siem clicks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_siem_click",
+      "title": "Get Proofpoint Email Security pp siem click",
+      "description": "Fetch full details for one Proofpoint Email Security pp siem click by pp_siem_click_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/siem/clicks/blocked/{pp_siem_click_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since_seconds": {
+            "type": "integer",
+            "description": "Lookback window seconds"
+          },
+          "pp_siem_click_id": {
+            "type": "string",
+            "description": "Proofpoint Email Security pp siem click identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "pp_siem_click_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pp_siem_clicks",
+      "title": "Search Proofpoint Email Security pp siem clicks",
+      "description": "Search and filter Proofpoint Email Security pp siem clicks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/siem/clicks/blocked/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since_seconds": {
+            "type": "integer",
+            "description": "Lookback window seconds"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pp siem clicks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_vap_users",
+      "title": "List Proofpoint Email Security pp vap users",
+      "description": "Retrieve a paginated list of pp vap users from Proofpoint Email Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/people/vap"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "size": {
+            "type": "integer",
+            "description": "Top attacked people count"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp vap users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_vap_user",
+      "title": "Get Proofpoint Email Security pp vap user",
+      "description": "Fetch full details for one Proofpoint Email Security pp vap user by pp_vap_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/people/vap/{pp_vap_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "size": {
+            "type": "integer",
+            "description": "Top attacked people count"
+          },
+          "pp_vap_user_id": {
+            "type": "string",
+            "description": "Proofpoint Email Security pp vap user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "pp_vap_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pp_vap_users",
+      "title": "Search Proofpoint Email Security pp vap users",
+      "description": "Search and filter Proofpoint Email Security pp vap users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/people/vap/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "size": {
+            "type": "integer",
+            "description": "Top attacked people count"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pp vap users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_campaigns",
+      "title": "List Proofpoint Email Security pp campaigns",
+      "description": "Retrieve a paginated list of pp campaigns from Proofpoint Email Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "ISO-8601 time interval"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_campaign",
+      "title": "Get Proofpoint Email Security pp campaign",
+      "description": "Fetch full details for one Proofpoint Email Security pp campaign by pp_campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign/{pp_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "ISO-8601 time interval"
+          },
+          "pp_campaign_id": {
+            "type": "string",
+            "description": "Proofpoint Email Security pp campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "pp_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pp_campaigns",
+      "title": "Search Proofpoint Email Security pp campaigns",
+      "description": "Search and filter Proofpoint Email Security pp campaigns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaign/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "description": "ISO-8601 time interval"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pp campaigns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_url_rewrites",
+      "title": "List Proofpoint Email Security pp url rewrites",
+      "description": "Retrieve a paginated list of pp url rewrites from Proofpoint Email Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/url/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp url rewrites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_url_rewrite",
+      "title": "Get Proofpoint Email Security pp url rewrite",
+      "description": "Fetch full details for one Proofpoint Email Security pp url rewrite by pp_url_rewrite_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/url/rules/{pp_url_rewrite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "pp_url_rewrite_id": {
+            "type": "string",
+            "description": "Proofpoint Email Security pp url rewrite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "pp_url_rewrite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_url_rewrite",
+      "title": "Create Proofpoint Email Security pp url rewrite",
+      "description": "Create a new pp url rewrite record in Proofpoint Email Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/url/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "pattern": {
+            "type": "string",
+            "description": "URL defense pattern"
+          },
+          "action": {
+            "type": "string",
+            "description": "rewrite or bypass"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "pattern",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pp_url_rewrite",
+      "title": "Delete Proofpoint Email Security pp url rewrite",
+      "description": "Permanently delete a pp url rewrite from Proofpoint Email Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/url/rules/{pp_url_rewrite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "pp_url_rewrite_id": {
+            "type": "string",
+            "description": "Proofpoint Email Security pp url rewrite identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "pp_url_rewrite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "decode_pp_defense_urls",
+      "title": "Decode Proofpoint Defense URLs",
+      "description": "Unwrap Proofpoint URL Defense rewritten links to original URLs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/url/decode"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "urls": {
+            "type": "array",
+            "description": "Encoded urldefense links",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pp_forensics",
+      "title": "Fetch Proofpoint Threat Forensics",
+      "description": "Retrieve detailed sandbox forensic indicators for a TAP threat ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/forensics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threat_id": {
+            "type": "string",
+            "description": "TAP threat ID"
+          },
+          "include_campaign_forensics": {
+            "type": "boolean",
+            "description": "Include linked campaign data"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "threat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quarantine_pp_message",
+      "title": "Quarantine Proofpoint Message",
+      "description": "Pull a delivered phishing message from user mailboxes via TRAP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/trap/incidents/{incident_id}/quarantine"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "TRAP incident ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "SOC quarantine note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://tap-api-v2.proofpoint.com",
+        "required": [
+          "incident_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

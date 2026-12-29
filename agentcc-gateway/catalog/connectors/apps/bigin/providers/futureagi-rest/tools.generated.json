@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.bigin.com/developer/docs/apis/",
+    "sha256": "a2ddeca9faf9952155c6b021fb7c29f16414cfc220594f804031e94715dcbf4b"
+  },
+  "tools": [
+    {
+      "name": "list_team_pipelines",
+      "title": "List Bigin by Zoho team pipelines",
+      "description": "Retrieve a paginated list of team pipelines from Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bigin/v2/Pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum team pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_team_pipeline",
+      "title": "Get Bigin by Zoho team pipeline",
+      "description": "Fetch full details for one Bigin by Zoho team pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bigin/v2/Pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Bigin by Zoho team pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_team_pipeline",
+      "title": "Create Bigin by Zoho team pipeline",
+      "description": "Create a new team pipeline record in Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bigin/v2/Pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_name": {
+            "type": "string",
+            "description": "Pipeline card title"
+          },
+          "sub_pipeline": {
+            "type": "string",
+            "description": "Sub-pipeline name"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "deal_name",
+          "sub_pipeline"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_team_pipeline",
+      "title": "Update Bigin by Zoho team pipeline",
+      "description": "Update fields on an existing Bigin by Zoho team pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/bigin/v2/Pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Bigin by Zoho team pipeline identifier"
+          },
+          "deal_name": {
+            "type": "string",
+            "description": "Pipeline card title"
+          },
+          "sub_pipeline": {
+            "type": "string",
+            "description": "Sub-pipeline name"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_team_pipeline",
+      "title": "Delete Bigin by Zoho team pipeline",
+      "description": "Permanently delete a team pipeline from Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/bigin/v2/Pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Bigin by Zoho team pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_contact_cards",
+      "title": "List Bigin by Zoho contact cards",
+      "description": "Retrieve a paginated list of contact cards from Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bigin/v2/Contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum contact cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_contact_card",
+      "title": "Get Bigin by Zoho contact card",
+      "description": "Fetch full details for one Bigin by Zoho contact card by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bigin/v2/Contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Bigin by Zoho contact card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_contact_card",
+      "title": "Create Bigin by Zoho contact card",
+      "description": "Create a new contact card record in Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bigin/v2/Contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_contact_card",
+      "title": "Update Bigin by Zoho contact card",
+      "description": "Update fields on an existing Bigin by Zoho contact card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/bigin/v2/Contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Bigin by Zoho contact card identifier"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bigin_companies",
+      "title": "List Bigin by Zoho bigin companies",
+      "description": "Retrieve a paginated list of bigin companies from Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bigin/v2/Accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bigin companies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bigin_company",
+      "title": "Get Bigin by Zoho bigin company",
+      "description": "Fetch full details for one Bigin by Zoho bigin company by company_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bigin/v2/Accounts/{company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Bigin by Zoho bigin company identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bigin_company",
+      "title": "Create Bigin by Zoho bigin company",
+      "description": "Create a new bigin company record in Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bigin/v2/Accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_name": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "account_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bigin_company",
+      "title": "Update Bigin by Zoho bigin company",
+      "description": "Update fields on an existing Bigin by Zoho bigin company.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/bigin/v2/Accounts/{company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Bigin by Zoho bigin company identifier"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bigin_calls",
+      "title": "List Bigin by Zoho bigin calls",
+      "description": "Retrieve a paginated list of bigin calls from Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bigin/v2/Calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bigin calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bigin_call",
+      "title": "Get Bigin by Zoho bigin call",
+      "description": "Fetch full details for one Bigin by Zoho bigin call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bigin/v2/Calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Bigin by Zoho bigin call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bigin_call",
+      "title": "Create Bigin by Zoho bigin call",
+      "description": "Create a new bigin call record in Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bigin/v2/Calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Call subject"
+          },
+          "call_type": {
+            "type": "string",
+            "description": "Inbound or Outbound"
+          },
+          "call_start_time": {
+            "type": "string",
+            "description": "Call timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "subject",
+          "call_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bigin_call",
+      "title": "Delete Bigin by Zoho bigin call",
+      "description": "Permanently delete a bigin call from Bigin by Zoho.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/bigin/v2/Calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Bigin by Zoho bigin call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bigin_records",
+      "title": "Search Bigin records",
+      "description": "Search Bigin pipelines, contacts, or companies by criteria expression.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bigin/v2/{module}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module": {
+            "type": "string",
+            "description": "Bigin module name"
+          },
+          "criteria": {
+            "type": "string",
+            "description": "Search criteria string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "module",
+          "criteria"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "move_bigin_stage",
+      "title": "Move Bigin pipeline stage",
+      "description": "Transition a Bigin pipeline record to a new sub-pipeline stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/bigin/v2/Pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Record ID"
+          },
+          "stage": {
+            "type": "string",
+            "description": "Target stage name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "pipeline_id",
+          "stage"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

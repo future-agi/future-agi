@@ -1,0 +1,878 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/spanner/docs/reference/rest",
+    "sha256": "0483a64322c7bff1ab795e5108a42827d3c314949d972938e05647fbaa432a0a"
+  },
+  "tools": [
+    {
+      "name": "list_spanner_instances",
+      "title": "List Google Cloud Spanner spanner instances",
+      "description": "Retrieve a paginated list of spanner instances from Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spanner instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spanner_instance",
+      "title": "Get Google Cloud Spanner spanner instance",
+      "description": "Fetch full details for one Google Cloud Spanner spanner instance by instance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud Spanner spanner instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spanner_instance",
+      "title": "Create Google Cloud Spanner spanner instance",
+      "description": "Create a new spanner instance record in Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Spanner instance ID"
+          },
+          "config": {
+            "type": "string",
+            "description": "Regional or multi-region config URI"
+          },
+          "processingUnits": {
+            "type": "integer",
+            "description": "Processing units (100-10000)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instanceId",
+          "config",
+          "processingUnits"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spanner_instance",
+      "title": "Update Google Cloud Spanner spanner instance",
+      "description": "Update fields on an existing Google Cloud Spanner spanner instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud Spanner spanner instance identifier"
+          },
+          "instanceId": {
+            "type": "string",
+            "description": "Spanner instance ID"
+          },
+          "config": {
+            "type": "string",
+            "description": "Regional or multi-region config URI"
+          },
+          "processingUnits": {
+            "type": "integer",
+            "description": "Processing units (100-10000)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spanner_instance",
+      "title": "Delete Google Cloud Spanner spanner instance",
+      "description": "Permanently delete a spanner instance from Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud Spanner spanner instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spanner_databases",
+      "title": "List Google Cloud Spanner spanner databases",
+      "description": "Retrieve a paginated list of spanner databases from Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spanner databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spanner_database",
+      "title": "Get Google Cloud Spanner spanner database",
+      "description": "Fetch full details for one Google Cloud Spanner spanner database by database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Google Cloud Spanner spanner database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spanner_database",
+      "title": "Create Google Cloud Spanner spanner database",
+      "description": "Create a new spanner database record in Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances/{instance}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "createStatement": {
+            "type": "string",
+            "description": "CREATE DATABASE statement"
+          },
+          "databaseDialect": {
+            "type": "string",
+            "description": "GOOGLE_STANDARD_SQL or POSTGRESQL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "createStatement"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spanner_database",
+      "title": "Delete Google Cloud Spanner spanner database",
+      "description": "Permanently delete a spanner database from Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Google Cloud Spanner spanner database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spanner_backups",
+      "title": "List Google Cloud Spanner spanner backups",
+      "description": "Retrieve a paginated list of spanner backups from Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spanner backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spanner_backup",
+      "title": "Get Google Cloud Spanner spanner backup",
+      "description": "Fetch full details for one Google Cloud Spanner spanner backup by backup.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/backups/{backup}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "backup": {
+            "type": "string",
+            "description": "Google Cloud Spanner spanner backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "backup"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spanner_backup",
+      "title": "Create Google Cloud Spanner spanner backup",
+      "description": "Create a new spanner backup record in Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances/{instance}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "backupId": {
+            "type": "string",
+            "description": "Backup identifier"
+          },
+          "database": {
+            "type": "string",
+            "description": "Source database URI"
+          },
+          "expireTime": {
+            "type": "string",
+            "description": "Expiration timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "backupId",
+          "database",
+          "expireTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spanner_backup",
+      "title": "Delete Google Cloud Spanner spanner backup",
+      "description": "Permanently delete a spanner backup from Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/instances/{instance}/backups/{backup}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "backup": {
+            "type": "string",
+            "description": "Google Cloud Spanner spanner backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "backup"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spanner_sessions",
+      "title": "List Google Cloud Spanner spanner sessions",
+      "description": "Retrieve a paginated list of spanner sessions from Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spanner sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spanner_session",
+      "title": "Get Google Cloud Spanner spanner session",
+      "description": "Fetch full details for one Google Cloud Spanner spanner session by session.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}/sessions/{session}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "session": {
+            "type": "string",
+            "description": "Google Cloud Spanner spanner session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database",
+          "session"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spanner_session",
+      "title": "Create Google Cloud Spanner spanner session",
+      "description": "Create a new spanner session record in Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "labels": {
+            "type": "object",
+            "description": "Session metadata labels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spanner_session",
+      "title": "Delete Google Cloud Spanner spanner session",
+      "description": "Permanently delete a spanner session from Google Cloud Spanner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}/sessions/{session}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "session": {
+            "type": "string",
+            "description": "Google Cloud Spanner spanner session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database",
+          "session"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_spanner_sql",
+      "title": "Execute Cloud Spanner SQL",
+      "description": "Run a read-only SQL query against a Google Cloud Spanner session.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}/sessions/{session}:executeSql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "session": {
+            "type": "string",
+            "description": "Session ID"
+          },
+          "sql": {
+            "type": "string",
+            "description": "SQL query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database",
+          "session",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spanner_ddl",
+      "title": "Apply Spanner DDL migration",
+      "description": "Apply schema DDL changes atomically to a Google Cloud Spanner database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}/ddl"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "statements": {
+            "type": "array",
+            "description": "DDL statement list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://spanner.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database",
+          "statements"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

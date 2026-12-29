@@ -1,0 +1,638 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.flexport.com/",
+    "sha256": "74f649df739908544150b01055450a0b618c7dbd31cbac8c661d23fe88459f5d"
+  },
+  "tools": [
+    {
+      "name": "list_ocean_shipments",
+      "title": "List Flexport ocean shipments",
+      "description": "Retrieve a paginated list of ocean shipments from Flexport.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ocean shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ocean_shipment",
+      "title": "Get Flexport ocean shipment",
+      "description": "Fetch full details for one Flexport ocean shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Flexport ocean shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ocean_shipments",
+      "title": "Search Flexport ocean shipments",
+      "description": "Search and filter Flexport ocean shipments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ocean shipments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ocean_shipment",
+      "title": "Update Flexport ocean shipment",
+      "description": "Update fields on an existing Flexport ocean shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Flexport ocean shipment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shipment reference name"
+          },
+          "priority": {
+            "type": "string",
+            "description": "standard or high priority"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_freight_bookings",
+      "title": "List Flexport freight bookings",
+      "description": "Retrieve a paginated list of freight bookings from Flexport.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum freight bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_freight_booking",
+      "title": "Get Flexport freight booking",
+      "description": "Fetch full details for one Flexport freight booking by booking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Flexport freight booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_freight_booking",
+      "title": "Create Flexport freight booking",
+      "description": "Create a new freight booking record in Flexport.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transportation_mode": {
+            "type": "string",
+            "description": "ocean, air, or truck"
+          },
+          "incoterm": {
+            "type": "string",
+            "description": "FOB, EXW, or DDP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "transportation_mode",
+          "incoterm"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_freight_booking",
+      "title": "Update Flexport freight booking",
+      "description": "Update fields on an existing Flexport freight booking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Flexport freight booking identifier"
+          },
+          "transportation_mode": {
+            "type": "string",
+            "description": "ocean, air, or truck"
+          },
+          "incoterm": {
+            "type": "string",
+            "description": "FOB, EXW, or DDP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_freight_booking",
+      "title": "Delete Flexport freight booking",
+      "description": "Permanently delete a freight booking from Flexport.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Flexport freight booking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_commercial_inv",
+      "title": "List Flexport commercial inv",
+      "description": "Retrieve a paginated list of commercial inv from Flexport.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/commercial_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum commercial inv per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_commercial_inv_doc",
+      "title": "Get Flexport commercial inv doc",
+      "description": "Fetch full details for one Flexport commercial inv doc by invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/commercial_invoices/{invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Flexport commercial inv doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_commercial_inv_doc",
+      "title": "Create Flexport commercial inv doc",
+      "description": "Create a new commercial inv doc record in Flexport.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/commercial_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_number": {
+            "type": "string",
+            "description": "Exporter commercial invoice number"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "invoice_number",
+          "currency_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_commercial_inv_doc",
+      "title": "Update Flexport commercial inv doc",
+      "description": "Update fields on an existing Flexport commercial inv doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/commercial_invoices/{invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Flexport commercial inv doc identifier"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Exporter commercial invoice number"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_customs_entries",
+      "title": "List Flexport customs entries",
+      "description": "Retrieve a paginated list of customs entries from Flexport.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customs_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum customs entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_customs_entry",
+      "title": "Get Flexport customs entry",
+      "description": "Fetch full details for one Flexport customs entry by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customs_entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Flexport customs entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_customs_entries",
+      "title": "Search Flexport customs entries",
+      "description": "Search and filter Flexport customs entries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customs_entries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for customs entries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_container_legs",
+      "title": "Get Flexport container legs",
+      "description": "Retrieve multimodal vessel, rail, and drayage milestone legs for a shipment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipments/{shipment_id}/legs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Flexport shipment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "amend_freight_booking",
+      "title": "Submit Flexport booking amendment",
+      "description": "Request cargo weight, carton count, or ready-date updates on a booking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bookings/{booking_id}/amendments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Flexport booking ID"
+          },
+          "cargo_ready_date": {
+            "type": "string",
+            "description": "Updated YYYY-MM-DD ready date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flexport.com",
+        "required": [
+          "booking_id",
+          "cargo_ready_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,621 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.appcircle.io/appcircle-api/api-overview",
+    "sha256": "e737823d2c8a3064e8b94f170cd2f632e595c545f368e48fb1ee851c0e4ffb7b"
+  },
+  "tools": [
+    {
+      "name": "list_acircle_profiles",
+      "title": "List Appcircle acircle profiles",
+      "description": "Retrieve a paginated list of acircle profiles from Appcircle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build/v2/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acircle profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acircle_profile",
+      "title": "Get Appcircle acircle profile",
+      "description": "Fetch full details for one Appcircle acircle profile by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build/v2/profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Appcircle acircle profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acircle_profile",
+      "title": "Create Appcircle acircle profile",
+      "description": "Create a new acircle profile record in Appcircle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/build/v2/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Mobile build profile name"
+          },
+          "os": {
+            "type": "integer",
+            "description": "1=iOS, 2=Android"
+          },
+          "buildPlatformType": {
+            "type": "integer",
+            "description": "Native/Flutter/RN enum"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "name",
+          "os",
+          "buildPlatformType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_acircle_profile",
+      "title": "Update Appcircle acircle profile",
+      "description": "Update fields on an existing Appcircle acircle profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/build/v2/profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Appcircle acircle profile identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mobile build profile name"
+          },
+          "os": {
+            "type": "integer",
+            "description": "1=iOS, 2=Android"
+          },
+          "buildPlatformType": {
+            "type": "integer",
+            "description": "Native/Flutter/RN enum"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_acircle_profile",
+      "title": "Delete Appcircle acircle profile",
+      "description": "Permanently delete a acircle profile from Appcircle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/build/v2/profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Appcircle acircle profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acircle_branches",
+      "title": "List Appcircle acircle branches",
+      "description": "Retrieve a paginated list of acircle branches from Appcircle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build/v2/profiles/{profile_id}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Build profile UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acircle branches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acircle_branch",
+      "title": "Get Appcircle acircle branch",
+      "description": "Fetch full details for one Appcircle acircle branch by branch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build/v2/profiles/{profile_id}/branches/{branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Build profile UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Appcircle acircle branch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "profile_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acircle_dist_profs",
+      "title": "List Appcircle acircle dist profs",
+      "description": "Retrieve a paginated list of acircle dist profs from Appcircle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build/v2/distribution/v2/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acircle dist profs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acircle_dist_prof",
+      "title": "Get Appcircle acircle dist prof",
+      "description": "Fetch full details for one Appcircle acircle dist prof by dist_profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build/v2/distribution/v2/profiles/{dist_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dist_profile_id": {
+            "type": "string",
+            "description": "Appcircle acircle dist prof identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "dist_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acircle_dist_prof",
+      "title": "Create Appcircle acircle dist prof",
+      "description": "Create a new acircle dist prof record in Appcircle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/build/v2/distribution/v2/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Beta tester distribution profile"
+          },
+          "testingGroupIds": {
+            "type": "array",
+            "description": "Tester group UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_acircle_dist_prof",
+      "title": "Delete Appcircle acircle dist prof",
+      "description": "Permanently delete a acircle dist prof from Appcircle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/build/v2/distribution/v2/profiles/{dist_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dist_profile_id": {
+            "type": "string",
+            "description": "Appcircle acircle dist prof identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "dist_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acircle_env_groups",
+      "title": "List Appcircle acircle env groups",
+      "description": "Retrieve a paginated list of acircle env groups from Appcircle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build/v2/variable-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acircle env groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acircle_env_group",
+      "title": "Get Appcircle acircle env group",
+      "description": "Fetch full details for one Appcircle acircle env group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build/v2/variable-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Appcircle acircle env group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acircle_env_group",
+      "title": "Create Appcircle acircle env group",
+      "description": "Create a new acircle env group record in Appcircle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/build/v2/variable-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Env variable group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_acircle_env_group",
+      "title": "Delete Appcircle acircle env group",
+      "description": "Permanently delete a acircle env group from Appcircle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/build/v2/variable-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Appcircle acircle env group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_acircle_build",
+      "title": "Start Appcircle mobile build",
+      "description": "Queue a new iOS or Android build on an Appcircle build profile branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/build/v2/profiles/{profile_id}/branches/{branch_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Build profile UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch UUID"
+          },
+          "workflowId": {
+            "type": "string",
+            "description": "Workflow UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "profile_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_acircle_store",
+      "title": "Submit Appcircle binary to app store",
+      "description": "Promote a signed Appcircle build version to App Store Connect or Play Console.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/build/v2/publish/v2/profiles/{profile_id}/versions/{version_id}/submit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Publish profile UUID"
+          },
+          "version_id": {
+            "type": "string",
+            "description": "Binary version UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appcircle.io",
+        "required": [
+          "profile_id",
+          "version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

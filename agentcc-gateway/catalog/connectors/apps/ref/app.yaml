@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: ref
+version: 1.0.0
+name: Ref
+description: "Search documentation and read pages for coding agents, public and private."
+vendor:
+  name: Ref
+  domains: [ref.tools]
+eeCategory: developer
+group: other
+categories: [developer, knowledge-base]
+tags: [docs, search]
+docsUrl: https://docs.ref.tools/context/install/claude-code.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.ref.tools/context/install/claude-code.md
+    fetchedAt: 2026-11-21

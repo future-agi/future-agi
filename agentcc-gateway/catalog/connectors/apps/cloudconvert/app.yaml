@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: cloudconvert
+version: 1.0.0
+name: CloudConvert
+description: "Convert files between formats, build multi-step jobs and get download links with CloudConvert."
+vendor:
+  name: CloudConvert
+  domains: [cloudconvert.com]
+eeCategory: productivity
+group: other
+categories: [productivity, file-conversion]
+tags: [files, conversion, documents]
+docsUrl: https://cloudconvert.com/docs/integrations/mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://cloudconvert.com/docs/integrations/mcp-server
+    fetchedAt: 2026-11-21

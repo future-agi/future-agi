@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: browser-use
+version: 1.0.0
+name: Browser Use
+description: "Run cloud browser automation tasks."
+vendor:
+  name: Browser Use
+  domains: [browser-use.com]
+eeCategory: developer
+group: other
+categories: [developer, browser-automation]
+tags: [browser, automation]
+docsUrl: https://docs.browser-use.com/cloud/guides/mcp-server.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.browser-use.com/cloud/guides/mcp-server.md
+    fetchedAt: 2026-11-21

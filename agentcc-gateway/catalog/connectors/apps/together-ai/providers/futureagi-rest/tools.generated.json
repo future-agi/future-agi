@@ -1,0 +1,152 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.together.ai/reference/complete",
+    "sha256": "1f8e369f2acf5893db455ef59a3f71bcfba72fc971406d7f5452e7738d7d5081"
+  },
+  "tools": [
+    {
+      "name": "list_models",
+      "title": "List Together AI models",
+      "description": "List serverless and dedicated open-weight models hosted on Together AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.together.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chat_completion",
+      "title": "Run Together AI chat completion",
+      "description": "Run open-weight LLM chat completions on Together AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Together model slug"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Message turns",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "messages"
+        ],
+        "x-origin": "https://api.together.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rerank_documents",
+      "title": "Rerank documents via Together AI",
+      "description": "Rerank RAG candidate passages via Together AI POST /v1/rerank.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rerank"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Reranker model slug"
+          },
+          "query": {
+            "type": "string",
+            "description": "Query text"
+          },
+          "documents": {
+            "type": "array",
+            "description": "Candidate documents",
+            "items": {
+              "type": "string"
+            }
+          },
+          "top_n": {
+            "type": "integer",
+            "description": "Top N",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "query",
+          "documents"
+        ],
+        "x-origin": "https://api.together.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fine_tunes",
+      "title": "List Together AI fine-tuning jobs",
+      "description": "List LoRA and full fine-tuning jobs in Together AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fine-tunes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.together.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

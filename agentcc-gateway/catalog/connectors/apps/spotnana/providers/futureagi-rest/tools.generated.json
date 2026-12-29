@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.spotnana.com/",
+    "sha256": "1a87fafdb973f6a529974d09ea028933cf42a148c1c2ab26ae914fe751104d5e"
+  },
+  "tools": [
+    {
+      "name": "list_corp_trips",
+      "title": "List Spotnana corp trips",
+      "description": "Retrieve a paginated list of corp trips from Spotnana.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/trips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum corp trips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_corp_trip",
+      "title": "Get Spotnana corp trip",
+      "description": "Fetch full details for one Spotnana corp trip by trip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/trips/{trip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trip_id": {
+            "type": "string",
+            "description": "Spotnana corp trip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "trip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_corp_trips",
+      "title": "Search Spotnana corp trips",
+      "description": "Search and filter Spotnana corp trips by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/trips/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for corp trips"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_corp_trip",
+      "title": "Update Spotnana corp trip",
+      "description": "Update fields on an existing Spotnana corp trip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/trips/{trip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trip_id": {
+            "type": "string",
+            "description": "Spotnana corp trip identifier"
+          },
+          "trip_name": {
+            "type": "string",
+            "description": "Business trip title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "trip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_travel_policies",
+      "title": "List Spotnana travel policies",
+      "description": "Retrieve a paginated list of travel policies from Spotnana.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum travel policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_travel_policy",
+      "title": "Get Spotnana travel policy",
+      "description": "Fetch full details for one Spotnana travel policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Spotnana travel policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_travel_policy",
+      "title": "Create Spotnana travel policy",
+      "description": "Create a new travel policy record in Spotnana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Corporate travel policy tier"
+          },
+          "max_hotel_nightly": {
+            "type": "number",
+            "description": "Nightly hotel cap USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "name",
+          "max_hotel_nightly"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_travel_policy",
+      "title": "Update Spotnana travel policy",
+      "description": "Update fields on an existing Spotnana travel policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Spotnana travel policy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Corporate travel policy tier"
+          },
+          "max_hotel_nightly": {
+            "type": "number",
+            "description": "Nightly hotel cap USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_travel_policy",
+      "title": "Delete Spotnana travel policy",
+      "description": "Permanently delete a travel policy from Spotnana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Spotnana travel policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_traveler_profiles",
+      "title": "List Spotnana traveler profiles",
+      "description": "Retrieve a paginated list of traveler profiles from Spotnana.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum traveler profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_traveler_profile",
+      "title": "Get Spotnana traveler profile",
+      "description": "Fetch full details for one Spotnana traveler profile by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Spotnana traveler profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_traveler_profile",
+      "title": "Create Spotnana traveler profile",
+      "description": "Create a new traveler profile record in Spotnana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Corporate traveler email"
+          },
+          "cost_center": {
+            "type": "string",
+            "description": "Accounting cost center"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_traveler_profile",
+      "title": "Update Spotnana traveler profile",
+      "description": "Update fields on an existing Spotnana traveler profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Spotnana traveler profile identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Corporate traveler email"
+          },
+          "cost_center": {
+            "type": "string",
+            "description": "Accounting cost center"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_unused_tickets",
+      "title": "List Spotnana unused tickets",
+      "description": "Retrieve a paginated list of unused tickets from Spotnana.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/unused-tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unused tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unused_ticket",
+      "title": "Get Spotnana unused ticket",
+      "description": "Fetch full details for one Spotnana unused ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/unused-tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Spotnana unused ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_unused_tickets",
+      "title": "Search Spotnana unused tickets",
+      "description": "Search and filter Spotnana unused tickets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/unused-tickets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for unused tickets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_trip_exception",
+      "title": "Approve Spotnana policy exception",
+      "description": "Grant manager approval for an out-of-policy corporate flight or hotel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/approvals/{approval_id}/decision"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "description": "Approval request UUID"
+          },
+          "decision": {
+            "type": "string",
+            "description": "APPROVE or REJECT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com",
+        "required": [
+          "approval_id",
+          "decision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_duty_of_care",
+      "title": "Locate traveling employees live",
+      "description": "Retrieve active traveler cities and airports for corporate duty-of-care alerts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/duty-of-care"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "description": "Optional ISO country filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotnana.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,595 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.amadeus.com/self-service",
+    "sha256": "ca1889279c6db784fdcdc9714857add9312190ef387f89ba6221540dda125607"
+  },
+  "tools": [
+    {
+      "name": "list_flight_offers",
+      "title": "List Amadeus Travel flight offers",
+      "description": "Retrieve a paginated list of flight offers from Amadeus Travel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shopping/flight-offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flight offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flight_offer",
+      "title": "Get Amadeus Travel flight offer",
+      "description": "Fetch full details for one Amadeus Travel flight offer by offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shopping/flight-offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Amadeus Travel flight offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_flight_offers",
+      "title": "Search Amadeus Travel flight offers",
+      "description": "Search and filter Amadeus Travel flight offers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shopping/flight-offers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for flight offers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flight_orders",
+      "title": "List Amadeus Travel flight orders",
+      "description": "Retrieve a paginated list of flight orders from Amadeus Travel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/booking/flight-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flight orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flight_order",
+      "title": "Get Amadeus Travel flight order",
+      "description": "Fetch full details for one Amadeus Travel flight order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/booking/flight-orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Amadeus Travel flight order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flight_order",
+      "title": "Create Amadeus Travel flight order",
+      "description": "Create a new flight order record in Amadeus Travel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/booking/flight-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flight_offer": {
+            "type": "object",
+            "description": "Priced Amadeus flight offer JSON"
+          },
+          "travelers": {
+            "type": "array",
+            "description": "Passenger name and passport objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "flight_offer",
+          "travelers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flight_order",
+      "title": "Delete Amadeus Travel flight order",
+      "description": "Permanently delete a flight order from Amadeus Travel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/booking/flight-orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Amadeus Travel flight order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hotel_offers",
+      "title": "List Amadeus Travel hotel offers",
+      "description": "Retrieve a paginated list of hotel offers from Amadeus Travel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/shopping/hotel-offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hotel offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hotel_offer",
+      "title": "Get Amadeus Travel hotel offer",
+      "description": "Fetch full details for one Amadeus Travel hotel offer by offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/shopping/hotel-offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Amadeus Travel hotel offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hotel_offers",
+      "title": "Search Amadeus Travel hotel offers",
+      "description": "Search and filter Amadeus Travel hotel offers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/shopping/hotel-offers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hotel offers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_transfer_bookings",
+      "title": "List Amadeus Travel transfer bookings",
+      "description": "Retrieve a paginated list of transfer bookings from Amadeus Travel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ordering/transfer-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum transfer bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_transfer_booking",
+      "title": "Get Amadeus Travel transfer booking",
+      "description": "Fetch full details for one Amadeus Travel transfer booking by transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ordering/transfer-orders/{transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Amadeus Travel transfer booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_transfer_booking",
+      "title": "Create Amadeus Travel transfer booking",
+      "description": "Create a new transfer booking record in Amadeus Travel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ordering/transfer-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Airport transfer offer ID"
+          },
+          "passengers": {
+            "type": "array",
+            "description": "Traveler contact details",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "offer_id",
+          "passengers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_transfer_booking",
+      "title": "Delete Amadeus Travel transfer booking",
+      "description": "Permanently delete a transfer booking from Amadeus Travel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/ordering/transfer-orders/{transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Amadeus Travel transfer booking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_flight_price",
+      "title": "Re-price Amadeus flight offer",
+      "description": "Validate real-time airline seat availability and exact fare tax breakdown.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shopping/flight-offers/pricing"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flight_offers": {
+            "type": "array",
+            "description": "Flight offers to confirm",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "flight_offers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_seatmap_layout",
+      "title": "Fetch Amadeus aircraft seatmap",
+      "description": "Retrieve cabin deck layout and paid seat availability for a flight offer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shopping/seatmaps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flight_offer": {
+            "type": "object",
+            "description": "Target flight offer object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "flight_offer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "predict_flight_delay",
+      "title": "Predict Amadeus flight delay risk",
+      "description": "Estimate probability of departure delay using historical airline performance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/travel/predictions/flight-delay"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrierCode": {
+            "type": "string",
+            "description": "2-letter IATA airline code"
+          },
+          "flightNumber": {
+            "type": "string",
+            "description": "Flight number"
+          },
+          "departureDate": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.amadeus.com",
+        "required": [
+          "carrierCode",
+          "flightNumber",
+          "departureDate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

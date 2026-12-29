@@ -1,0 +1,33 @@
+# Cartesia's hosted MCP server with MCP OAuth: the client signs in to the
+# Cartesia Playground in the browser and registers itself dynamically (DCR);
+# the authorization server's metadata lists a registration endpoint. The docs
+# describe no console-issued client, so EE gets no declared oauth2 spec.
+# OSS is left out until omega mcp login can register a client itself (DCR).
+schema: "connector-manifest/v1#provider"
+app: cartesia
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.cartesia.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.cartesia.ai/tools/ai/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.cartesia.ai/tools/ai/mcp
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

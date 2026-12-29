@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.walmart.com/doc/us/mp/",
+    "sha256": "12376f619d6dcf302c7341f34e79738113ab8afb182b7c0d9ecc0ba10147716f"
+  },
+  "tools": [
+    {
+      "name": "list_wm_items",
+      "title": "List Walmart Marketplace wm items",
+      "description": "Retrieve a paginated list of wm items from Walmart Marketplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wm items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wm_item",
+      "title": "Get Walmart Marketplace wm item",
+      "description": "Fetch full details for one Walmart Marketplace wm item by sku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/items/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Walmart Marketplace wm item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wm_item",
+      "title": "Create Walmart Marketplace wm item",
+      "description": "Create a new wm item record in Walmart Marketplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Seller SKU"
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Item title"
+          },
+          "gtin": {
+            "type": "string",
+            "description": "UPC or GTIN code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "sku",
+          "product_name",
+          "gtin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wm_item",
+      "title": "Update Walmart Marketplace wm item",
+      "description": "Update fields on an existing Walmart Marketplace wm item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/items/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Seller SKU"
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Item title"
+          },
+          "gtin": {
+            "type": "string",
+            "description": "UPC or GTIN code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wm_item",
+      "title": "Delete Walmart Marketplace wm item",
+      "description": "Permanently delete a wm item from Walmart Marketplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/items/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Walmart Marketplace wm item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wm_orders",
+      "title": "List Walmart Marketplace wm orders",
+      "description": "Retrieve a paginated list of wm orders from Walmart Marketplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wm orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wm_order",
+      "title": "Get Walmart Marketplace wm order",
+      "description": "Fetch full details for one Walmart Marketplace wm order by purchase_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/orders/{purchase_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_order_id": {
+            "type": "string",
+            "description": "Walmart Marketplace wm order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "purchase_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wm_orders",
+      "title": "Search Walmart Marketplace wm orders",
+      "description": "Search and filter Walmart Marketplace wm orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wm orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wm_order",
+      "title": "Update Walmart Marketplace wm order",
+      "description": "Update fields on an existing Walmart Marketplace wm order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/orders/{purchase_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_order_id": {
+            "type": "string",
+            "description": "Walmart Marketplace wm order identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Created, Acknowledged, or Shipped"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "purchase_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wm_feeds",
+      "title": "List Walmart Marketplace wm feeds",
+      "description": "Retrieve a paginated list of wm feeds from Walmart Marketplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/feeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wm feeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wm_feed",
+      "title": "Get Walmart Marketplace wm feed",
+      "description": "Fetch full details for one Walmart Marketplace wm feed by feed_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/feeds/{feed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "Walmart Marketplace wm feed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wm_feed",
+      "title": "Create Walmart Marketplace wm feed",
+      "description": "Create a new wm feed record in Walmart Marketplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/feeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_type": {
+            "type": "string",
+            "description": "item, inventory, or price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "feed_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wm_feed",
+      "title": "Delete Walmart Marketplace wm feed",
+      "description": "Permanently delete a wm feed from Walmart Marketplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/feeds/{feed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "Walmart Marketplace wm feed identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wm_returns",
+      "title": "List Walmart Marketplace wm returns",
+      "description": "Retrieve a paginated list of wm returns from Walmart Marketplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/returns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wm returns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wm_return",
+      "title": "Get Walmart Marketplace wm return",
+      "description": "Fetch full details for one Walmart Marketplace wm return by return_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/returns/{return_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_order_id": {
+            "type": "string",
+            "description": "Walmart Marketplace wm return identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "return_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wm_returns",
+      "title": "Search Walmart Marketplace wm returns",
+      "description": "Search and filter Walmart Marketplace wm returns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/returns/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wm returns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wm_return",
+      "title": "Update Walmart Marketplace wm return",
+      "description": "Update fields on an existing Walmart Marketplace wm return.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/returns/{return_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_order_id": {
+            "type": "string",
+            "description": "Walmart Marketplace wm return identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "INITIATED or COMPLETED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "return_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "acknowledge_walmart_order",
+      "title": "Acknowledge Walmart purchase order",
+      "description": "Confirm merchant acceptance of a newly released Walmart Marketplace order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/orders/{purchase_order_id}/acknowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_order_id": {
+            "type": "string",
+            "description": "Purchase order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "purchase_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_walmart_sku_inventory",
+      "title": "Update Walmart item inventory",
+      "description": "Push exact available fulfillment quantity for a Walmart Marketplace SKU.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v3/inventory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Seller SKU"
+          },
+          "quantity": {
+            "type": "object",
+            "description": "Unit and amount object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://marketplace.walmartapis.com",
+        "required": [
+          "sku",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

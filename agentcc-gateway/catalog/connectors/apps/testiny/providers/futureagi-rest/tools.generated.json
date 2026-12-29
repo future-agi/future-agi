@@ -1,0 +1,729 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.testiny.io/docs/api/",
+    "sha256": "57becbafdcc49b947317587cb9d941208897103982e1b053eacbad492a309455"
+  },
+  "tools": [
+    {
+      "name": "list_tiny_testcases",
+      "title": "List Testiny tiny testcases",
+      "description": "Retrieve a paginated list of tiny testcases from Testiny.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/testcase"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tiny testcases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tiny_testcase",
+      "title": "Get Testiny tiny testcase",
+      "description": "Fetch full details for one Testiny tiny testcase by testcase_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/testcase/{testcase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testcase_id": {
+            "type": "string",
+            "description": "Testiny tiny testcase identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "testcase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tiny_testcase",
+      "title": "Create Testiny tiny testcase",
+      "description": "Create a new tiny testcase record in Testiny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/testcase"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Testiny project ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test case title"
+          },
+          "testcase_folder_id": {
+            "type": "integer",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "project_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tiny_testcase",
+      "title": "Update Testiny tiny testcase",
+      "description": "Update fields on an existing Testiny tiny testcase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/testcase/{testcase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testcase_id": {
+            "type": "string",
+            "description": "Testiny tiny testcase identifier"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Testiny project ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test case title"
+          },
+          "testcase_folder_id": {
+            "type": "integer",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "testcase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tiny_testcase",
+      "title": "Delete Testiny tiny testcase",
+      "description": "Permanently delete a tiny testcase from Testiny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/testcase/{testcase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testcase_id": {
+            "type": "string",
+            "description": "Testiny tiny testcase identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "testcase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tiny_testruns",
+      "title": "List Testiny tiny testruns",
+      "description": "Retrieve a paginated list of tiny testruns from Testiny.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/testrun"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tiny testruns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tiny_testrun",
+      "title": "Get Testiny tiny testrun",
+      "description": "Fetch full details for one Testiny tiny testrun by testrun_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/testrun/{testrun_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testrun_id": {
+            "type": "string",
+            "description": "Testiny tiny testrun identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "testrun_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tiny_testrun",
+      "title": "Create Testiny tiny testrun",
+      "description": "Create a new tiny testrun record in Testiny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/testrun"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test run title"
+          },
+          "milestone_id": {
+            "type": "integer",
+            "description": "Milestone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "project_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tiny_testrun",
+      "title": "Update Testiny tiny testrun",
+      "description": "Update fields on an existing Testiny tiny testrun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/testrun/{testrun_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testrun_id": {
+            "type": "string",
+            "description": "Testiny tiny testrun identifier"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test run title"
+          },
+          "milestone_id": {
+            "type": "integer",
+            "description": "Milestone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "testrun_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tiny_testrun",
+      "title": "Delete Testiny tiny testrun",
+      "description": "Permanently delete a tiny testrun from Testiny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/testrun/{testrun_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testrun_id": {
+            "type": "string",
+            "description": "Testiny tiny testrun identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "testrun_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tiny_milestones",
+      "title": "List Testiny tiny milestones",
+      "description": "Retrieve a paginated list of tiny milestones from Testiny.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/milestone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tiny milestones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tiny_milestone",
+      "title": "Get Testiny tiny milestone",
+      "description": "Fetch full details for one Testiny tiny milestone by milestone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/milestone/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "milestone_id": {
+            "type": "string",
+            "description": "Testiny tiny milestone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tiny_milestone",
+      "title": "Create Testiny tiny milestone",
+      "description": "Create a new tiny milestone record in Testiny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/milestone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Milestone name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "project_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tiny_milestone",
+      "title": "Delete Testiny tiny milestone",
+      "description": "Permanently delete a tiny milestone from Testiny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/milestone/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "milestone_id": {
+            "type": "string",
+            "description": "Testiny tiny milestone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tiny_folders",
+      "title": "List Testiny tiny folders",
+      "description": "Retrieve a paginated list of tiny folders from Testiny.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/testcase-folder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tiny folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tiny_folder",
+      "title": "Get Testiny tiny folder",
+      "description": "Fetch full details for one Testiny tiny folder by folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/testcase-folder/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Testiny tiny folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tiny_folder",
+      "title": "Create Testiny tiny folder",
+      "description": "Create a new tiny folder record in Testiny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/testcase-folder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "project_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tiny_folder",
+      "title": "Delete Testiny tiny folder",
+      "description": "Permanently delete a tiny folder from Testiny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/testcase-folder/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Testiny tiny folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "find_tiny_testcases",
+      "title": "Query Testiny test cases",
+      "description": "Search Testiny test cases using structured filter and sort expressions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/testcase/find"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "description": "Structured filter criteria"
+          },
+          "sort": {
+            "type": "array",
+            "description": "Sort field directives",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_tiny_testrun",
+      "title": "Close Testiny test run",
+      "description": "Finalize and lock a completed Testiny QA test run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/testrun/{testrun_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testrun_id": {
+            "type": "integer",
+            "description": "Test run ID"
+          },
+          "is_closed": {
+            "type": "boolean",
+            "description": "Close status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.testiny.io",
+        "required": [
+          "testrun_id",
+          "is_closed"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

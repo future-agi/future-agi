@@ -1,0 +1,763 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.dosespot.com/",
+    "sha256": "f9d87419d509b3b92406b456022ec904f0c949bf1444faf9f99313ac7a90011a"
+  },
+  "tools": [
+    {
+      "name": "list_rx_patients",
+      "title": "List DoseSpot rx patients",
+      "description": "Retrieve a paginated list of rx patients from DoseSpot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webapi/v2/api/patients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rx patients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rx_patient",
+      "title": "Get DoseSpot rx patient",
+      "description": "Fetch full details for one DoseSpot rx patient by patient_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webapi/v2/api/patients/{patient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot rx patient identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rx_patients",
+      "title": "Search DoseSpot rx patients",
+      "description": "Search and filter DoseSpot rx patients by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webapi/v2/api/patients/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rx patients"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rx_patient",
+      "title": "Create DoseSpot rx patient",
+      "description": "Create a new rx patient record in DoseSpot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/webapi/v2/api/patients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Patient legal first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Patient surname"
+          },
+          "birth_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "birth_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rx_patient",
+      "title": "Update DoseSpot rx patient",
+      "description": "Update fields on an existing DoseSpot rx patient.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/webapi/v2/api/patients/{patient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot rx patient identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Patient legal first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Patient surname"
+          },
+          "birth_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prescriptions",
+      "title": "List DoseSpot prescriptions",
+      "description": "Retrieve a paginated list of prescriptions from DoseSpot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webapi/v2/api/patients/{patient_id}/prescriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prescriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prescription",
+      "title": "Get DoseSpot prescription",
+      "description": "Fetch full details for one DoseSpot prescription by rx_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webapi/v2/api/patients/{patient_id}/prescriptions/{rx_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "rx_id": {
+            "type": "string",
+            "description": "DoseSpot prescription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "rx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prescription",
+      "title": "Create DoseSpot prescription",
+      "description": "Create a new prescription record in DoseSpot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/webapi/v2/api/patients/{patient_id}/prescriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "dispensable_drug_id": {
+            "type": "integer",
+            "description": "DoseSpot drug catalog ID"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Dispense quantity"
+          },
+          "refills": {
+            "type": "integer",
+            "description": "Authorized refill count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "dispensable_drug_id",
+          "quantity",
+          "refills"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prescription",
+      "title": "Update DoseSpot prescription",
+      "description": "Update fields on an existing DoseSpot prescription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/webapi/v2/api/patients/{patient_id}/prescriptions/{rx_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "rx_id": {
+            "type": "string",
+            "description": "DoseSpot prescription identifier"
+          },
+          "dispensable_drug_id": {
+            "type": "integer",
+            "description": "DoseSpot drug catalog ID"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Dispense quantity"
+          },
+          "refills": {
+            "type": "integer",
+            "description": "Authorized refill count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "rx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prescription",
+      "title": "Delete DoseSpot prescription",
+      "description": "Permanently delete a prescription from DoseSpot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/webapi/v2/api/patients/{patient_id}/prescriptions/{rx_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "rx_id": {
+            "type": "string",
+            "description": "DoseSpot prescription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "rx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_patient_pharmacies",
+      "title": "List DoseSpot patient pharmacies",
+      "description": "Retrieve a paginated list of patient pharmacies from DoseSpot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webapi/v2/api/patients/{patient_id}/pharmacies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum patient pharmacies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_patient_pharmacy",
+      "title": "Get DoseSpot patient pharmacy",
+      "description": "Fetch full details for one DoseSpot patient pharmacy by pharmacy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webapi/v2/api/patients/{patient_id}/pharmacies/{pharmacy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "pharmacy_id": {
+            "type": "string",
+            "description": "DoseSpot patient pharmacy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "pharmacy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_patient_pharmacy",
+      "title": "Create DoseSpot patient pharmacy",
+      "description": "Create a new patient pharmacy record in DoseSpot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/webapi/v2/api/patients/{patient_id}/pharmacies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "pharmacy_id": {
+            "type": "integer",
+            "description": "DoseSpot pharmacy directory ID"
+          },
+          "set_as_primary": {
+            "type": "boolean",
+            "description": "Mark as primary pharmacy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "pharmacy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_patient_pharmacy",
+      "title": "Delete DoseSpot patient pharmacy",
+      "description": "Permanently delete a patient pharmacy from DoseSpot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/webapi/v2/api/patients/{patient_id}/pharmacies/{pharmacy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "pharmacy_id": {
+            "type": "string",
+            "description": "DoseSpot patient pharmacy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "pharmacy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rx_allergies",
+      "title": "List DoseSpot rx allergies",
+      "description": "Retrieve a paginated list of rx allergies from DoseSpot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webapi/v2/api/patients/{patient_id}/allergies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rx allergies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rx_allergy",
+      "title": "Get DoseSpot rx allergy",
+      "description": "Fetch full details for one DoseSpot rx allergy by allergy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/webapi/v2/api/patients/{patient_id}/allergies/{allergy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "allergy_id": {
+            "type": "string",
+            "description": "DoseSpot rx allergy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "allergy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rx_allergy",
+      "title": "Create DoseSpot rx allergy",
+      "description": "Create a new rx allergy record in DoseSpot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/webapi/v2/api/patients/{patient_id}/allergies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "code": {
+            "type": "string",
+            "description": "RxNorm or ingredient allergy code"
+          },
+          "reaction": {
+            "type": "string",
+            "description": "Observed clinical reaction"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_drug_interactions",
+      "title": "Check DoseSpot drug interactions",
+      "description": "Run clinical drug-drug and drug-allergy safety screening before signing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/webapi/v2/api/patients/{patient_id}/interactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "DoseSpot patient ID"
+          },
+          "drug_ids": {
+            "type": "array",
+            "description": "Candidate drug IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "patient_id",
+          "drug_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_refill_request",
+      "title": "Approve pharmacy refill request",
+      "description": "Authorize an incoming pharmacy renewal request for a maintenance medication.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/webapi/v2/api/notifications/refills/{refill_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "refill_id": {
+            "type": "string",
+            "description": "Refill notification ID"
+          },
+          "refills": {
+            "type": "integer",
+            "description": "Approved refill count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.dosespot.com",
+        "required": [
+          "refill_id",
+          "refills"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

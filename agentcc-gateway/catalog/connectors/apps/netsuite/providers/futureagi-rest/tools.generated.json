@@ -1,0 +1,742 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/chapter_1540391670.html",
+    "sha256": "7fa7930438c4bfbf82e8edbab2b3d21380667c57746dab3dfbae003380dc26c9"
+  },
+  "tools": [
+    {
+      "name": "list_ns_journal_entries",
+      "title": "List Oracle NetSuite ns journal entries",
+      "description": "Retrieve a paginated list of ns journal entries from Oracle NetSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/journalEntry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subsidiary": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ns journal entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ns_journal_entry",
+      "title": "Get Oracle NetSuite ns journal entry",
+      "description": "Fetch full details for one Oracle NetSuite ns journal entry by ns_journal_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/journalEntry/{ns_journal_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subsidiary": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "ns_journal_entry_id": {
+            "type": "string",
+            "description": "Oracle NetSuite ns journal entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "ns_journal_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ns_journal_entry",
+      "title": "Create Oracle NetSuite ns journal entry",
+      "description": "Create a new ns journal entry record in Oracle NetSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/rest/record/v1/journalEntry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subsidiary": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "subsidiary_id": {
+            "type": "string",
+            "description": "NetSuite subsidiary ID"
+          },
+          "tran_date": {
+            "type": "string",
+            "description": "Posting date YYYY-MM-DD"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Debit and credit lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "subsidiary_id",
+          "tran_date",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ns_journal_entry",
+      "title": "Delete Oracle NetSuite ns journal entry",
+      "description": "Permanently delete a ns journal entry from Oracle NetSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/services/rest/record/v1/journalEntry/{ns_journal_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subsidiary": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "ns_journal_entry_id": {
+            "type": "string",
+            "description": "Oracle NetSuite ns journal entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "ns_journal_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ns_vendor_bills",
+      "title": "List Oracle NetSuite ns vendor bills",
+      "description": "Retrieve a paginated list of ns vendor bills from Oracle NetSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/vendorBill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_status": {
+            "type": "string",
+            "description": "Approved/PendingApproval"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ns vendor bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ns_vendor_bill",
+      "title": "Get Oracle NetSuite ns vendor bill",
+      "description": "Fetch full details for one Oracle NetSuite ns vendor bill by ns_vendor_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/vendorBill/{ns_vendor_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_status": {
+            "type": "string",
+            "description": "Approved/PendingApproval"
+          },
+          "ns_vendor_bill_id": {
+            "type": "string",
+            "description": "Oracle NetSuite ns vendor bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "ns_vendor_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ns_vendor_bills",
+      "title": "Search Oracle NetSuite ns vendor bills",
+      "description": "Search and filter Oracle NetSuite ns vendor bills by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/vendorBill/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_status": {
+            "type": "string",
+            "description": "Approved/PendingApproval"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ns vendor bills"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ns_vendor_bill",
+      "title": "Create Oracle NetSuite ns vendor bill",
+      "description": "Create a new ns vendor bill record in Oracle NetSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/rest/record/v1/vendorBill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_status": {
+            "type": "string",
+            "description": "Approved/PendingApproval"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Vendor internal ID"
+          },
+          "tran_id": {
+            "type": "string",
+            "description": "Vendor invoice number"
+          },
+          "expense_lines": {
+            "type": "array",
+            "description": "Expense distribution lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "entity_id",
+          "tran_id",
+          "expense_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ns_vendor_bill",
+      "title": "Update Oracle NetSuite ns vendor bill",
+      "description": "Update fields on an existing Oracle NetSuite ns vendor bill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/services/rest/record/v1/vendorBill/{ns_vendor_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_status": {
+            "type": "string",
+            "description": "Approved/PendingApproval"
+          },
+          "ns_vendor_bill_id": {
+            "type": "string",
+            "description": "Oracle NetSuite ns vendor bill identifier"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Vendor internal ID"
+          },
+          "tran_id": {
+            "type": "string",
+            "description": "Vendor invoice number"
+          },
+          "expense_lines": {
+            "type": "array",
+            "description": "Expense distribution lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "ns_vendor_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ns_sales_orders",
+      "title": "List Oracle NetSuite ns sales orders",
+      "description": "Retrieve a paginated list of ns sales orders from Oracle NetSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/salesOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PendingFulfillment/Billed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ns sales orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ns_sales_order",
+      "title": "Get Oracle NetSuite ns sales order",
+      "description": "Fetch full details for one Oracle NetSuite ns sales order by ns_sales_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/salesOrder/{ns_sales_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PendingFulfillment/Billed"
+          },
+          "ns_sales_order_id": {
+            "type": "string",
+            "description": "Oracle NetSuite ns sales order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "ns_sales_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ns_sales_order",
+      "title": "Create Oracle NetSuite ns sales order",
+      "description": "Create a new ns sales order record in Oracle NetSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/rest/record/v1/salesOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PendingFulfillment/Billed"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Customer internal ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Sales order items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "entity_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ns_sales_order",
+      "title": "Update Oracle NetSuite ns sales order",
+      "description": "Update fields on an existing Oracle NetSuite ns sales order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/services/rest/record/v1/salesOrder/{ns_sales_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PendingFulfillment/Billed"
+          },
+          "ns_sales_order_id": {
+            "type": "string",
+            "description": "Oracle NetSuite ns sales order identifier"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Customer internal ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Sales order items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "ns_sales_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ns_subsidiaries",
+      "title": "List Oracle NetSuite ns subsidiaries",
+      "description": "Retrieve a paginated list of ns subsidiaries from Oracle NetSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/subsidiary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_inactive": {
+            "type": "boolean",
+            "description": "Include inactive entities"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ns subsidiaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ns_subsidiary",
+      "title": "Get Oracle NetSuite ns subsidiary",
+      "description": "Fetch full details for one Oracle NetSuite ns subsidiary by ns_subsidiary_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/subsidiary/{ns_subsidiary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_inactive": {
+            "type": "boolean",
+            "description": "Include inactive entities"
+          },
+          "ns_subsidiary_id": {
+            "type": "string",
+            "description": "Oracle NetSuite ns subsidiary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "ns_subsidiary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ns_subsidiaries",
+      "title": "Search Oracle NetSuite ns subsidiaries",
+      "description": "Search and filter Oracle NetSuite ns subsidiaries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/rest/record/v1/subsidiary/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_inactive": {
+            "type": "boolean",
+            "description": "Include inactive entities"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ns subsidiaries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_ns_suiteql",
+      "title": "Execute NetSuite SuiteQL Query",
+      "description": "Run a read-only SuiteQL SQL query across NetSuite ERP tables.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/services/rest/record/v1/services/rest/query/v1/suiteql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "SuiteQL SELECT query"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Row page size",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_ns_bill_payment",
+      "title": "Create NetSuite Vendor Payment",
+      "description": "Apply an AP vendor bill payment against open NetSuite vendor bills.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/rest/record/v1/vendorPayment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Vendor internal ID"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Disbursement bank account"
+          },
+          "apply_bills": {
+            "type": "array",
+            "description": "Bill IDs and amounts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://suitetalk.api.netsuite.com",
+        "required": [
+          "entity_id",
+          "account_id",
+          "apply_bills"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

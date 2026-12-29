@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "espocrm"
+version: "1.0.0"
+name: "EspoCRM"
+description: "Lightweight open-source CRM platform exposing contacts, leads, and sales pipelines locally."
+vendor:
+  name: "EspoCRM"
+  domains:
+    - "espocrm.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "open-source-crm"
+  - "crm"
+  - "sales"
+tags:
+  - "espocrm"
+  - "open-source"
+  - "entities"
+  - "self-hosted"
+docsUrl: "https://docs.espocrm.com/development/api/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.espocrm.com/development/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

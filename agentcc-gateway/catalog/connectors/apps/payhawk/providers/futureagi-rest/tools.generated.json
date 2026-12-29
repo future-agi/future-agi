@@ -1,0 +1,732 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.payhawk.com/reference",
+    "sha256": "c1568f602558d95b3006b4ac5a84a9cbb9d8bb9f7eaa27667ff902ba8f0b8971"
+  },
+  "tools": [
+    {
+      "name": "list_ph_expenses",
+      "title": "List Payhawk ph expenses",
+      "description": "Retrieve a paginated list of ph expenses from Payhawk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/accounts/{account_id}/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Draft/Reviewed/Settled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ph expenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ph_expense",
+      "title": "Get Payhawk ph expense",
+      "description": "Fetch full details for one Payhawk ph expense by ph_expense_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/accounts/{account_id}/expenses/{ph_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Draft/Reviewed/Settled"
+          },
+          "ph_expense_id": {
+            "type": "string",
+            "description": "Payhawk ph expense identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "ph_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ph_expense",
+      "title": "Create Payhawk ph expense",
+      "description": "Create a new ph expense record in Payhawk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/accounts/{account_id}/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Draft/Reviewed/Settled"
+          },
+          "category": {
+            "type": "string",
+            "description": "Expense category code"
+          },
+          "note": {
+            "type": "string",
+            "description": "Business purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ph_expense",
+      "title": "Update Payhawk ph expense",
+      "description": "Update fields on an existing Payhawk ph expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/accounts/{account_id}/expenses/{ph_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Draft/Reviewed/Settled"
+          },
+          "ph_expense_id": {
+            "type": "string",
+            "description": "Payhawk ph expense identifier"
+          },
+          "category": {
+            "type": "string",
+            "description": "Expense category code"
+          },
+          "note": {
+            "type": "string",
+            "description": "Business purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "ph_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ph_cards",
+      "title": "List Payhawk ph cards",
+      "description": "Retrieve a paginated list of ph cards from Payhawk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/accounts/{account_id}/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active/Frozen/Terminated"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ph cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ph_card",
+      "title": "Get Payhawk ph card",
+      "description": "Fetch full details for one Payhawk ph card by ph_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/accounts/{account_id}/cards/{ph_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active/Frozen/Terminated"
+          },
+          "ph_card_id": {
+            "type": "string",
+            "description": "Payhawk ph card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "ph_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ph_card",
+      "title": "Create Payhawk ph card",
+      "description": "Create a new ph card record in Payhawk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/accounts/{account_id}/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active/Frozen/Terminated"
+          },
+          "card_holder_email": {
+            "type": "string",
+            "description": "Employee email"
+          },
+          "limit_amount": {
+            "type": "number",
+            "description": "Monthly card limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "card_holder_email",
+          "limit_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ph_card",
+      "title": "Update Payhawk ph card",
+      "description": "Update fields on an existing Payhawk ph card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/accounts/{account_id}/cards/{ph_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active/Frozen/Terminated"
+          },
+          "ph_card_id": {
+            "type": "string",
+            "description": "Payhawk ph card identifier"
+          },
+          "card_holder_email": {
+            "type": "string",
+            "description": "Employee email"
+          },
+          "limit_amount": {
+            "type": "number",
+            "description": "Monthly card limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "ph_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ph_suppliers",
+      "title": "List Payhawk ph suppliers",
+      "description": "Retrieve a paginated list of ph suppliers from Payhawk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/accounts/{account_id}/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ph suppliers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ph_supplier",
+      "title": "Get Payhawk ph supplier",
+      "description": "Fetch full details for one Payhawk ph supplier by ph_supplier_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/accounts/{account_id}/suppliers/{ph_supplier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "ph_supplier_id": {
+            "type": "string",
+            "description": "Payhawk ph supplier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "ph_supplier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ph_supplier",
+      "title": "Create Payhawk ph supplier",
+      "description": "Create a new ph supplier record in Payhawk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/accounts/{account_id}/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Supplier name"
+          },
+          "vat": {
+            "type": "string",
+            "description": "EU VAT ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ph_supplier",
+      "title": "Delete Payhawk ph supplier",
+      "description": "Permanently delete a ph supplier from Payhawk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/accounts/{account_id}/suppliers/{ph_supplier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "ph_supplier_id": {
+            "type": "string",
+            "description": "Payhawk ph supplier identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "ph_supplier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ph_funds_reqs",
+      "title": "List Payhawk ph funds reqs",
+      "description": "Retrieve a paginated list of ph funds reqs from Payhawk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/accounts/{account_id}/fund-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Pending/Approved/Declined"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ph funds reqs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ph_funds_req",
+      "title": "Get Payhawk ph funds req",
+      "description": "Fetch full details for one Payhawk ph funds req by ph_funds_req_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/accounts/{account_id}/fund-requests/{ph_funds_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Pending/Approved/Declined"
+          },
+          "ph_funds_req_id": {
+            "type": "string",
+            "description": "Payhawk ph funds req identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "ph_funds_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ph_funds_reqs",
+      "title": "Search Payhawk ph funds reqs",
+      "description": "Search and filter Payhawk ph funds reqs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/accounts/{account_id}/fund-requests/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk account id parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Pending/Approved/Declined"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ph funds reqs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "freeze_ph_card",
+      "title": "Freeze Payhawk Corporate Card",
+      "description": "Immediately freeze an active Payhawk corporate Visa card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/accounts/{account_id}/cards/{card_id}/freeze"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Payhawk entity ID"
+          },
+          "card_id": {
+            "type": "string",
+            "description": "Card UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_ph_fund_req",
+      "title": "Approve Payhawk Fund Request",
+      "description": "Approve an employee top-up or limit increase request in Payhawk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/accounts/{account_id}/fund-requests/{req_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Entity ID"
+          },
+          "req_id": {
+            "type": "string",
+            "description": "Request UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payhawk.com",
+        "required": [
+          "account_id",
+          "req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,804 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.seatable.io",
+    "sha256": "37ab1bfefde55e986b08e17070d6f68d116bce1eca2de6cb97ee613370ec8b6e"
+  },
+  "tools": [
+    {
+      "name": "list_st_bases",
+      "title": "List SeaTable st bases",
+      "description": "Retrieve a paginated list of st bases from SeaTable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/workspace/{workspace_id}/dtable"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum st bases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_st_base",
+      "title": "Get SeaTable st base",
+      "description": "Fetch full details for one SeaTable st base by st_base_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/workspace/{workspace_id}/dtable/{st_base_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "st_base_id": {
+            "type": "string",
+            "description": "SeaTable st base identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "workspace_id",
+          "st_base_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_st_base",
+      "title": "Create SeaTable st base",
+      "description": "Create a new st base record in SeaTable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.1/workspace/{workspace_id}/dtable"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Base name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Base icon color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "workspace_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_st_base",
+      "title": "Update SeaTable st base",
+      "description": "Update fields on an existing SeaTable st base.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.1/workspace/{workspace_id}/dtable/{st_base_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "st_base_id": {
+            "type": "string",
+            "description": "SeaTable st base identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Base name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Base icon color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "workspace_id",
+          "st_base_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_st_base",
+      "title": "Delete SeaTable st base",
+      "description": "Permanently delete a st base from SeaTable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.1/workspace/{workspace_id}/dtable/{st_base_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "st_base_id": {
+            "type": "string",
+            "description": "SeaTable st base identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "workspace_id",
+          "st_base_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_st_rows",
+      "title": "List SeaTable st rows",
+      "description": "Retrieve a paginated list of st rows from SeaTable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/rows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum st rows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_st_row",
+      "title": "Get SeaTable st row",
+      "description": "Fetch full details for one SeaTable st row by st_row_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/rows/{st_row_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "st_row_id": {
+            "type": "string",
+            "description": "SeaTable st row identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid",
+          "st_row_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_st_row",
+      "title": "Create SeaTable st row",
+      "description": "Create a new st row record in SeaTable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/rows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "row": {
+            "type": "object",
+            "description": "Column-value object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid",
+          "table_name",
+          "row"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_st_row",
+      "title": "Update SeaTable st row",
+      "description": "Update fields on an existing SeaTable st row.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/rows/{st_row_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "st_row_id": {
+            "type": "string",
+            "description": "SeaTable st row identifier"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "row": {
+            "type": "object",
+            "description": "Column-value object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid",
+          "st_row_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_st_row",
+      "title": "Delete SeaTable st row",
+      "description": "Permanently delete a st row from SeaTable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/rows/{st_row_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "st_row_id": {
+            "type": "string",
+            "description": "SeaTable st row identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid",
+          "st_row_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_st_columns",
+      "title": "List SeaTable st columns",
+      "description": "Retrieve a paginated list of st columns from SeaTable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/columns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum st columns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_st_column",
+      "title": "Get SeaTable st column",
+      "description": "Fetch full details for one SeaTable st column by st_column_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/columns/{st_column_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "st_column_id": {
+            "type": "string",
+            "description": "SeaTable st column identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid",
+          "st_column_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_st_column",
+      "title": "Create SeaTable st column",
+      "description": "Create a new st column record in SeaTable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/columns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "column_name": {
+            "type": "string",
+            "description": "Column name"
+          },
+          "column_type": {
+            "type": "string",
+            "description": "text, number, date, or single-select"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid",
+          "table_name",
+          "column_name",
+          "column_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_st_column",
+      "title": "Update SeaTable st column",
+      "description": "Update fields on an existing SeaTable st column.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/columns/{st_column_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "st_column_id": {
+            "type": "string",
+            "description": "SeaTable st column identifier"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "column_name": {
+            "type": "string",
+            "description": "Column name"
+          },
+          "column_type": {
+            "type": "string",
+            "description": "text, number, date, or single-select"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid",
+          "st_column_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_st_snapshots",
+      "title": "List SeaTable st snapshots",
+      "description": "Retrieve a paginated list of st snapshots from SeaTable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/workspace/{workspace_id}/dtable/{base_name}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "base_name": {
+            "type": "string",
+            "description": "Base name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum st snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "workspace_id",
+          "base_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_st_snapshot",
+      "title": "Get SeaTable st snapshot",
+      "description": "Fetch full details for one SeaTable st snapshot by st_snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/workspace/{workspace_id}/dtable/{base_name}/snapshots/{st_snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "base_name": {
+            "type": "string",
+            "description": "Base name"
+          },
+          "st_snapshot_id": {
+            "type": "string",
+            "description": "SeaTable st snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "workspace_id",
+          "base_name",
+          "st_snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_st_snapshot",
+      "title": "Create SeaTable st snapshot",
+      "description": "Create a new st snapshot record in SeaTable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.1/workspace/{workspace_id}/dtable/{base_name}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "base_name": {
+            "type": "string",
+            "description": "Base name"
+          },
+          "note": {
+            "type": "string",
+            "description": "Snapshot description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "workspace_id",
+          "base_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_seatable_sql",
+      "title": "Query SeaTable base via SQL",
+      "description": "Execute SQL queries across active and big-data SeaTable tables.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/dtable-db/api/v1/query/{base_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "sql": {
+            "type": "string",
+            "description": "SQL query statement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lock_seatable_rows",
+      "title": "Lock SeaTable rows",
+      "description": "Prevent edits on approved rows inside a SeaTable table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/dtable-server/api/v1/dtables/{base_uuid}/lock-rows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_uuid": {
+            "type": "string",
+            "description": "Base UUID"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "row_ids": {
+            "type": "array",
+            "description": "Row UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.seatable.io",
+        "required": [
+          "base_uuid",
+          "table_name",
+          "row_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

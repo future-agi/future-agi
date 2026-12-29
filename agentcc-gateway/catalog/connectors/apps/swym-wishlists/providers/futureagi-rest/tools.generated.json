@@ -1,0 +1,669 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.swym.it/",
+    "sha256": "05d46c75b1c6b3031528a75093dbd33bb7bd9cb6d2857402dbe3f5d13dbcc8c1"
+  },
+  "tools": [
+    {
+      "name": "list_swym_lists",
+      "title": "List Swym swym lists",
+      "description": "Retrieve a paginated list of swym lists from Swym.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storeadmin/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swym lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swym_list",
+      "title": "Get Swym swym list",
+      "description": "Fetch full details for one Swym swym list by lid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storeadmin/v3/lists/{lid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lid": {
+            "type": "string",
+            "description": "Swym swym list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "lid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swym_list",
+      "title": "Create Swym swym list",
+      "description": "Create a new swym list record in Swym.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/storeadmin/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lname": {
+            "type": "string",
+            "description": "Shopper wishlist title"
+          },
+          "regid": {
+            "type": "string",
+            "description": "Shopper regid"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "lname",
+          "regid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_swym_list",
+      "title": "Update Swym swym list",
+      "description": "Update fields on an existing Swym swym list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/storeadmin/v3/lists/{lid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lid": {
+            "type": "string",
+            "description": "Swym swym list identifier"
+          },
+          "lname": {
+            "type": "string",
+            "description": "Shopper wishlist title"
+          },
+          "regid": {
+            "type": "string",
+            "description": "Shopper regid"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "lid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_swym_list",
+      "title": "Delete Swym swym list",
+      "description": "Permanently delete a swym list from Swym.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/storeadmin/v3/lists/{lid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lid": {
+            "type": "string",
+            "description": "Swym swym list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "lid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bis_alerts",
+      "title": "List Swym bis alerts",
+      "description": "Retrieve a paginated list of bis alerts from Swym.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storeadmin/v3/backinstock/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bis alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bis_alert",
+      "title": "Get Swym bis alert",
+      "description": "Fetch full details for one Swym bis alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storeadmin/v3/backinstock/subscriptions/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Swym bis alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bis_alert",
+      "title": "Create Swym bis alert",
+      "description": "Create a new bis alert record in Swym.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/storeadmin/v3/backinstock/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "empi": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "epi": {
+            "type": "string",
+            "description": "Out-of-stock variant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "email",
+          "empi",
+          "epi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bis_alert",
+      "title": "Delete Swym bis alert",
+      "description": "Permanently delete a bis alert from Swym.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/storeadmin/v3/backinstock/subscriptions/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Swym bis alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_saved_for_later",
+      "title": "List Swym saved for later",
+      "description": "Retrieve a paginated list of saved for later from Swym.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storeadmin/v3/saveforlater"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved for later per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_for_later_item",
+      "title": "Get Swym saved for later item",
+      "description": "Fetch full details for one Swym saved for later item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storeadmin/v3/saveforlater/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Swym saved for later item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_for_later_item",
+      "title": "Create Swym saved for later item",
+      "description": "Create a new saved for later item record in Swym.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/storeadmin/v3/saveforlater"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "regid": {
+            "type": "string",
+            "description": "Shopper regid"
+          },
+          "epi": {
+            "type": "string",
+            "description": "Variant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "regid",
+          "epi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_saved_for_later_item",
+      "title": "Delete Swym saved for later item",
+      "description": "Permanently delete a saved for later item from Swym.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/storeadmin/v3/saveforlater/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Swym saved for later item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_price_drop_subs",
+      "title": "List Swym price drop subs",
+      "description": "Retrieve a paginated list of price drop subs from Swym.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storeadmin/v3/pricedrop/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum price drop subs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_price_drop_sub",
+      "title": "Get Swym price drop sub",
+      "description": "Fetch full details for one Swym price drop sub by sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storeadmin/v3/pricedrop/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Swym price drop sub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_price_drop_sub",
+      "title": "Create Swym price drop sub",
+      "description": "Create a new price drop sub record in Swym.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/storeadmin/v3/pricedrop/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "epi": {
+            "type": "string",
+            "description": "Monitored variant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "email",
+          "epi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_price_drop_sub",
+      "title": "Delete Swym price drop sub",
+      "description": "Permanently delete a price drop sub from Swym.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/storeadmin/v3/pricedrop/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Swym price drop sub identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_swym_restock_alert",
+      "title": "Trigger Swym Back-in-Stock dispatch",
+      "description": "Notify subscribed shoppers immediately when an out-of-stock SKU is replenished.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/storeadmin/v3/backinstock/dispatch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "epi": {
+            "type": "string",
+            "description": "Restocked variant ID"
+          },
+          "inventory_qty": {
+            "type": "integer",
+            "description": "Available stock units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com",
+        "required": [
+          "epi",
+          "inventory_qty"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swym_demand_report",
+      "title": "Get Swym out-of-stock demand report",
+      "description": "Fetch top waitlisted out-of-stock SKUs ranked by trapped revenue demand.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storeadmin/v3/backinstock/analytics/demand"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Top N SKUs",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swymrelay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

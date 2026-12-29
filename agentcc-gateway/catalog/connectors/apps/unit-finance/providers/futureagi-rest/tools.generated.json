@@ -1,0 +1,729 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.unit.co/",
+    "sha256": "0e0cfb62f65d1438cc850eb758fa377060aac64d80153cbd623a0c6b5f96d596"
+  },
+  "tools": [
+    {
+      "name": "list_unit_deposit_accts",
+      "title": "List Unit unit deposit accts",
+      "description": "Retrieve a paginated list of unit deposit accts from Unit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Frozen/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unit deposit accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unit_deposit_acct",
+      "title": "Get Unit unit deposit acct",
+      "description": "Fetch full details for one Unit unit deposit acct by unit_deposit_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{unit_deposit_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Frozen/Closed"
+          },
+          "unit_deposit_acct_id": {
+            "type": "string",
+            "description": "Unit unit deposit acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "unit_deposit_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unit_deposit_acct",
+      "title": "Create Unit unit deposit acct",
+      "description": "Create a new unit deposit acct record in Unit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Frozen/Closed"
+          },
+          "deposit_product": {
+            "type": "string",
+            "description": "Checking or savings product"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Unit customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "deposit_product",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_unit_deposit_acct",
+      "title": "Update Unit unit deposit acct",
+      "description": "Update fields on an existing Unit unit deposit acct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{unit_deposit_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Frozen/Closed"
+          },
+          "unit_deposit_acct_id": {
+            "type": "string",
+            "description": "Unit unit deposit acct identifier"
+          },
+          "deposit_product": {
+            "type": "string",
+            "description": "Checking or savings product"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Unit customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "unit_deposit_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_unit_applications",
+      "title": "List Unit unit applications",
+      "description": "Retrieve a paginated list of unit applications from Unit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Approved/PendingReview/Denied"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unit applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unit_application",
+      "title": "Get Unit unit application",
+      "description": "Fetch full details for one Unit unit application by unit_application_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/applications/{unit_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Approved/PendingReview/Denied"
+          },
+          "unit_application_id": {
+            "type": "string",
+            "description": "Unit unit application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "unit_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unit_application",
+      "title": "Create Unit unit application",
+      "description": "Create a new unit application record in Unit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Approved/PendingReview/Denied"
+          },
+          "application_type": {
+            "type": "string",
+            "description": "individualApplication or businessApplication"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Applicant name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "application_type",
+          "full_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_unit_application",
+      "title": "Update Unit unit application",
+      "description": "Update fields on an existing Unit unit application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/applications/{unit_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Approved/PendingReview/Denied"
+          },
+          "unit_application_id": {
+            "type": "string",
+            "description": "Unit unit application identifier"
+          },
+          "application_type": {
+            "type": "string",
+            "description": "individualApplication or businessApplication"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Applicant name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "unit_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_unit_ach_payments",
+      "title": "List Unit unit ach payments",
+      "description": "Retrieve a paginated list of unit ach payments from Unit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Sent/Returned"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unit ach payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unit_ach_payment",
+      "title": "Get Unit unit ach payment",
+      "description": "Fetch full details for one Unit unit ach payment by unit_ach_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{unit_ach_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Sent/Returned"
+          },
+          "unit_ach_payment_id": {
+            "type": "string",
+            "description": "Unit unit ach payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "unit_ach_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unit_ach_payment",
+      "title": "Create Unit unit ach payment",
+      "description": "Create a new unit ach payment record in Unit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Sent/Returned"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Transfer amount in cents"
+          },
+          "direction": {
+            "type": "string",
+            "description": "Credit or Debit"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Deposit account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "amount",
+          "direction",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_unit_ach_payment",
+      "title": "Update Unit unit ach payment",
+      "description": "Update fields on an existing Unit unit ach payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/{unit_ach_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Sent/Returned"
+          },
+          "unit_ach_payment_id": {
+            "type": "string",
+            "description": "Unit unit ach payment identifier"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Transfer amount in cents"
+          },
+          "direction": {
+            "type": "string",
+            "description": "Credit or Debit"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Deposit account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "unit_ach_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_unit_debit_cards",
+      "title": "List Unit unit debit cards",
+      "description": "Retrieve a paginated list of unit debit cards from Unit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Frozen/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unit debit cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unit_debit_card",
+      "title": "Get Unit unit debit card",
+      "description": "Fetch full details for one Unit unit debit card by unit_debit_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards/{unit_debit_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Frozen/Closed"
+          },
+          "unit_debit_card_id": {
+            "type": "string",
+            "description": "Unit unit debit card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "unit_debit_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unit_debit_card",
+      "title": "Create Unit unit debit card",
+      "description": "Create a new unit debit card record in Unit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Frozen/Closed"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Linked deposit account ID"
+          },
+          "card_type": {
+            "type": "string",
+            "description": "virtualDebitCard or individualDebitCard"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "account_id",
+          "card_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_unit_debit_card",
+      "title": "Update Unit unit debit card",
+      "description": "Update fields on an existing Unit unit debit card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cards/{unit_debit_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Frozen/Closed"
+          },
+          "unit_debit_card_id": {
+            "type": "string",
+            "description": "Unit unit debit card identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Linked deposit account ID"
+          },
+          "card_type": {
+            "type": "string",
+            "description": "virtualDebitCard or individualDebitCard"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "unit_debit_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "freeze_unit_account",
+      "title": "Freeze Unit Deposit Account",
+      "description": "Freeze an embedded bank account due to fraud or compliance hold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/freeze"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Deposit account ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Fraud or Other"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "account_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_unit_payment",
+      "title": "Cancel Unit ACH Payment",
+      "description": "Cancel an unbatched ACH payment before FedACH cutoff.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments/{payment_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Payment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.s.unit.sh",
+        "required": [
+          "payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

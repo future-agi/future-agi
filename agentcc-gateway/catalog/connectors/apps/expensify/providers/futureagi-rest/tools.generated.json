@@ -1,0 +1,727 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://integrations.expensify.com/Integration-Server/doc/",
+    "sha256": "c5c13ac2bb3c1c83e6268af755b877117b994368db1f7b84838625231604299e"
+  },
+  "tools": [
+    {
+      "name": "list_exp_reports",
+      "title": "List Expensify exp reports",
+      "description": "Retrieve a paginated list of exp reports from Expensify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Integration-Server/ExpensifyIntegrations/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PROCESSING/APPROVED/REIMBURSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exp reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exp_report",
+      "title": "Get Expensify exp report",
+      "description": "Fetch full details for one Expensify exp report by exp_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Integration-Server/ExpensifyIntegrations/reports/{exp_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PROCESSING/APPROVED/REIMBURSED"
+          },
+          "exp_report_id": {
+            "type": "string",
+            "description": "Expensify exp report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "exp_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exp_report",
+      "title": "Create Expensify exp report",
+      "description": "Create a new exp report record in Expensify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Integration-Server/ExpensifyIntegrations/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PROCESSING/APPROVED/REIMBURSED"
+          },
+          "title": {
+            "type": "string",
+            "description": "Expense report title"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Workspace policy ID"
+          },
+          "employee_email": {
+            "type": "string",
+            "description": "Submitter email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "title",
+          "policy_id",
+          "employee_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exp_report",
+      "title": "Update Expensify exp report",
+      "description": "Update fields on an existing Expensify exp report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Integration-Server/ExpensifyIntegrations/reports/{exp_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PROCESSING/APPROVED/REIMBURSED"
+          },
+          "exp_report_id": {
+            "type": "string",
+            "description": "Expensify exp report identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Expense report title"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Workspace policy ID"
+          },
+          "employee_email": {
+            "type": "string",
+            "description": "Submitter email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "exp_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exp_transactions",
+      "title": "List Expensify exp transactions",
+      "description": "Retrieve a paginated list of exp transactions from Expensify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Integration-Server/ExpensifyIntegrations/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Workspace policy ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exp transactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exp_transaction",
+      "title": "Get Expensify exp transaction",
+      "description": "Fetch full details for one Expensify exp transaction by exp_transaction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Integration-Server/ExpensifyIntegrations/expenses/{exp_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Workspace policy ID"
+          },
+          "exp_transaction_id": {
+            "type": "string",
+            "description": "Expensify exp transaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "exp_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exp_transaction",
+      "title": "Create Expensify exp transaction",
+      "description": "Create a new exp transaction record in Expensify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Integration-Server/ExpensifyIntegrations/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Workspace policy ID"
+          },
+          "merchant": {
+            "type": "string",
+            "description": "Merchant name"
+          },
+          "created": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "merchant",
+          "created",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exp_transaction",
+      "title": "Update Expensify exp transaction",
+      "description": "Update fields on an existing Expensify exp transaction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Integration-Server/ExpensifyIntegrations/expenses/{exp_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Workspace policy ID"
+          },
+          "exp_transaction_id": {
+            "type": "string",
+            "description": "Expensify exp transaction identifier"
+          },
+          "merchant": {
+            "type": "string",
+            "description": "Merchant name"
+          },
+          "created": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "exp_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exp_policies",
+      "title": "List Expensify exp policies",
+      "description": "Retrieve a paginated list of exp policies from Expensify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Integration-Server/ExpensifyIntegrations/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "admin_only": {
+            "type": "boolean",
+            "description": "Filter admin policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exp policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exp_policy",
+      "title": "Get Expensify exp policy",
+      "description": "Fetch full details for one Expensify exp policy by exp_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Integration-Server/ExpensifyIntegrations/policies/{exp_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "admin_only": {
+            "type": "boolean",
+            "description": "Filter admin policies"
+          },
+          "exp_policy_id": {
+            "type": "string",
+            "description": "Expensify exp policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "exp_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exp_policy",
+      "title": "Create Expensify exp policy",
+      "description": "Create a new exp policy record in Expensify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Integration-Server/ExpensifyIntegrations/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "admin_only": {
+            "type": "boolean",
+            "description": "Filter admin policies"
+          },
+          "policy_name": {
+            "type": "string",
+            "description": "Expense workspace title"
+          },
+          "output_currency": {
+            "type": "string",
+            "description": "Workspace currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "policy_name",
+          "output_currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exp_policy",
+      "title": "Update Expensify exp policy",
+      "description": "Update fields on an existing Expensify exp policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Integration-Server/ExpensifyIntegrations/policies/{exp_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "admin_only": {
+            "type": "boolean",
+            "description": "Filter admin policies"
+          },
+          "exp_policy_id": {
+            "type": "string",
+            "description": "Expensify exp policy identifier"
+          },
+          "policy_name": {
+            "type": "string",
+            "description": "Expense workspace title"
+          },
+          "output_currency": {
+            "type": "string",
+            "description": "Workspace currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "exp_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exp_categories",
+      "title": "List Expensify exp categories",
+      "description": "Retrieve a paginated list of exp categories from Expensify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Integration-Server/ExpensifyIntegrations/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exp categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exp_category",
+      "title": "Get Expensify exp category",
+      "description": "Fetch full details for one Expensify exp category by exp_category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Integration-Server/ExpensifyIntegrations/categories/{exp_category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exp_category_id": {
+            "type": "string",
+            "description": "Expensify exp category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "exp_category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exp_category",
+      "title": "Create Expensify exp category",
+      "description": "Create a new exp category record in Expensify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Integration-Server/ExpensifyIntegrations/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Policy ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "GL expense category"
+          },
+          "gl_code": {
+            "type": "string",
+            "description": "Accounting GL code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "policy_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exp_category",
+      "title": "Delete Expensify exp category",
+      "description": "Permanently delete a exp category from Expensify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/Integration-Server/ExpensifyIntegrations/categories/{exp_category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exp_category_id": {
+            "type": "string",
+            "description": "Expensify exp category identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "exp_category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_exp_reports",
+      "title": "Export Expensify Accounting Batch",
+      "description": "Generate formatted CSV/JSON export of approved Expensify reports.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/Integration-Server/ExpensifyIntegrations/reports/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Policy ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "policy_id",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_exp_report",
+      "title": "Approve Expensify Report",
+      "description": "Advance a submitted Expensify report to approved reimbursement state.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Integration-Server/ExpensifyIntegrations/reports/{report_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Expensify report ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://integrations.expensify.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

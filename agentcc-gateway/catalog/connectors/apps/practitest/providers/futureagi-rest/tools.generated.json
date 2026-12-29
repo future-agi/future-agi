@@ -1,0 +1,788 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.practitest.com/api-v2/",
+    "sha256": "af5d989eb72a10d42d426ba603600bbe34d1e80e6226f2fb2ddb4666ccc04907"
+  },
+  "tools": [
+    {
+      "name": "list_pt_tests",
+      "title": "List PractiTest pt tests",
+      "description": "Retrieve a paginated list of pt tests from PractiTest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}/tests.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "PractiTest project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pt tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pt_test",
+      "title": "Get PractiTest pt test",
+      "description": "Fetch full details for one PractiTest pt test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}/tests.json/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "PractiTest project ID"
+          },
+          "test_id": {
+            "type": "string",
+            "description": "PractiTest pt test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pt_test",
+      "title": "Create PractiTest pt test",
+      "description": "Create a new pt test record in PractiTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/projects/{project_id}/tests.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "PractiTest project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test title"
+          },
+          "test-type": {
+            "type": "string",
+            "description": "ScriptedTest or AutomatedTest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "name",
+          "test-type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pt_test",
+      "title": "Update PractiTest pt test",
+      "description": "Update fields on an existing PractiTest pt test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/projects/{project_id}/tests.json/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "PractiTest project ID"
+          },
+          "test_id": {
+            "type": "string",
+            "description": "PractiTest pt test identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test title"
+          },
+          "test-type": {
+            "type": "string",
+            "description": "ScriptedTest or AutomatedTest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pt_test",
+      "title": "Delete PractiTest pt test",
+      "description": "Permanently delete a pt test from PractiTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/projects/{project_id}/tests.json/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "PractiTest project ID"
+          },
+          "test_id": {
+            "type": "string",
+            "description": "PractiTest pt test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pt_test_sets",
+      "title": "List PractiTest pt test sets",
+      "description": "Retrieve a paginated list of pt test sets from PractiTest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}/sets.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pt test sets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pt_test_set",
+      "title": "Get PractiTest pt test set",
+      "description": "Fetch full details for one PractiTest pt test set by set_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}/sets.json/{set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "set_id": {
+            "type": "string",
+            "description": "PractiTest pt test set identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pt_test_set",
+      "title": "Create PractiTest pt test set",
+      "description": "Create a new pt test set record in PractiTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/projects/{project_id}/sets.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test set name"
+          },
+          "priority": {
+            "type": "string",
+            "description": "high, normal, or low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pt_test_set",
+      "title": "Update PractiTest pt test set",
+      "description": "Update fields on an existing PractiTest pt test set.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/projects/{project_id}/sets.json/{set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "set_id": {
+            "type": "string",
+            "description": "PractiTest pt test set identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test set name"
+          },
+          "priority": {
+            "type": "string",
+            "description": "high, normal, or low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pt_test_set",
+      "title": "Delete PractiTest pt test set",
+      "description": "Permanently delete a pt test set from PractiTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/projects/{project_id}/sets.json/{set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "set_id": {
+            "type": "string",
+            "description": "PractiTest pt test set identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pt_runs",
+      "title": "List PractiTest pt runs",
+      "description": "Retrieve a paginated list of pt runs from PractiTest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}/runs.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pt runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pt_run",
+      "title": "Get PractiTest pt run",
+      "description": "Fetch full details for one PractiTest pt run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}/runs.json/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "PractiTest pt run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pt_run",
+      "title": "Create PractiTest pt run",
+      "description": "Create a new pt run record in PractiTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/projects/{project_id}/runs.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "instance-id": {
+            "type": "integer",
+            "description": "Test instance ID"
+          },
+          "exit-code": {
+            "type": "integer",
+            "description": "0 for pass, 1 for fail"
+          },
+          "run-duration": {
+            "type": "string",
+            "description": "HH:MM:SS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "instance-id",
+          "exit-code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pt_requirements",
+      "title": "List PractiTest pt requirements",
+      "description": "Retrieve a paginated list of pt requirements from PractiTest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}/requirements.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pt requirements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pt_requirement",
+      "title": "Get PractiTest pt requirement",
+      "description": "Fetch full details for one PractiTest pt requirement by req_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}/requirements.json/{req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "req_id": {
+            "type": "string",
+            "description": "PractiTest pt requirement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pt_requirement",
+      "title": "Create PractiTest pt requirement",
+      "description": "Create a new pt requirement record in PractiTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/projects/{project_id}/requirements.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Requirement title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Acceptance criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pt_requirement",
+      "title": "Delete PractiTest pt requirement",
+      "description": "Permanently delete a pt requirement from PractiTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/projects/{project_id}/requirements.json/{req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "req_id": {
+            "type": "string",
+            "description": "PractiTest pt requirement identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clone_pt_test_set",
+      "title": "Clone PractiTest test set",
+      "description": "Duplicate a PractiTest test set and its test instances for a new sprint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/projects/{project_id}/sets/{set_id}/clone.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "set_id": {
+            "type": "integer",
+            "description": "Source test set ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cloned set name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "set_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upload_pt_run_log",
+      "title": "Attach CI log to PractiTest run",
+      "description": "Attach a failure trace or screenshot artifact to a PractiTest run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/projects/{project_id}/runs/{run_id}/attachments.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "run_id": {
+            "type": "integer",
+            "description": "Run ID"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Artifact filename"
+          },
+          "content_encoded": {
+            "type": "string",
+            "description": "Base64 payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.practitest.com",
+        "required": [
+          "project_id",
+          "run_id",
+          "filename",
+          "content_encoded"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

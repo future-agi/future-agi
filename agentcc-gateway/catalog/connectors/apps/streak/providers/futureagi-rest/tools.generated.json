@@ -1,0 +1,742 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://streak.readme.io/reference/getting-started",
+    "sha256": "7455ee484e3cfb36b45a01050200ba79e8e48903af99dd89f5184608937ccce6"
+  },
+  "tools": [
+    {
+      "name": "list_crm_boxes",
+      "title": "List Streak crm boxes",
+      "description": "Retrieve a paginated list of crm boxes from Streak.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pipelines/{pipeline_key}/boxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak pipeline key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crm boxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crm_box",
+      "title": "Get Streak crm box",
+      "description": "Fetch full details for one Streak crm box by box_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pipelines/{pipeline_key}/boxes/{box_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak pipeline key parameter"
+          },
+          "box_key": {
+            "type": "string",
+            "description": "Streak crm box identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key",
+          "box_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crm_box",
+      "title": "Create Streak crm box",
+      "description": "Create a new crm box record in Streak.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/pipelines/{pipeline_key}/boxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak pipeline key parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Box deal name"
+          },
+          "stage_key": {
+            "type": "string",
+            "description": "Stage identifier"
+          },
+          "assigned_to_sharing_entries": {
+            "type": "array",
+            "description": "Assignees",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_crm_box",
+      "title": "Update Streak crm box",
+      "description": "Update fields on an existing Streak crm box.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/pipelines/{pipeline_key}/boxes/{box_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak pipeline key parameter"
+          },
+          "box_key": {
+            "type": "string",
+            "description": "Streak crm box identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Box deal name"
+          },
+          "stage_key": {
+            "type": "string",
+            "description": "Stage identifier"
+          },
+          "assigned_to_sharing_entries": {
+            "type": "array",
+            "description": "Assignees",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key",
+          "box_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crm_box",
+      "title": "Delete Streak crm box",
+      "description": "Permanently delete a crm box from Streak.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/pipelines/{pipeline_key}/boxes/{box_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak pipeline key parameter"
+          },
+          "box_key": {
+            "type": "string",
+            "description": "Streak crm box identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key",
+          "box_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_box_pipelines",
+      "title": "List Streak box pipelines",
+      "description": "Retrieve a paginated list of box pipelines from Streak.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum box pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_box_pipeline",
+      "title": "Get Streak box pipeline",
+      "description": "Fetch full details for one Streak box pipeline by pipeline_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pipelines/{pipeline_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak box pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_box_pipeline",
+      "title": "Create Streak box pipeline",
+      "description": "Create a new box pipeline record in Streak.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Pipeline description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_box_pipeline",
+      "title": "Update Streak box pipeline",
+      "description": "Update fields on an existing Streak box pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/pipelines/{pipeline_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak box pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Pipeline description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_box_fields",
+      "title": "List Streak box fields",
+      "description": "Retrieve a paginated list of box fields from Streak.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pipelines/{pipeline_key}/fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak pipeline key parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum box fields per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_box_field",
+      "title": "Get Streak box field",
+      "description": "Fetch full details for one Streak box field by field_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pipelines/{pipeline_key}/fields/{field_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak pipeline key parameter"
+          },
+          "field_key": {
+            "type": "string",
+            "description": "Streak box field identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key",
+          "field_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_box_field",
+      "title": "Create Streak box field",
+      "description": "Create a new box field record in Streak.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/pipelines/{pipeline_key}/fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak pipeline key parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom field name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Field data type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_box_field",
+      "title": "Update Streak box field",
+      "description": "Update fields on an existing Streak box field.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/pipelines/{pipeline_key}/fields/{field_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_key": {
+            "type": "string",
+            "description": "Streak pipeline key parameter"
+          },
+          "field_key": {
+            "type": "string",
+            "description": "Streak box field identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom field name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Field data type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "pipeline_key",
+          "field_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_email_snippets",
+      "title": "List Streak email snippets",
+      "description": "Retrieve a paginated list of email snippets from Streak.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/snippets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum email snippets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_email_snippet",
+      "title": "Get Streak email snippet",
+      "description": "Fetch full details for one Streak email snippet by snippet_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/snippets/{snippet_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snippet_key": {
+            "type": "string",
+            "description": "Streak email snippet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "snippet_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_email_snippet",
+      "title": "Create Streak email snippet",
+      "description": "Create a new email snippet record in Streak.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/snippets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snippet_name": {
+            "type": "string",
+            "description": "Snippet title"
+          },
+          "snippet_text": {
+            "type": "string",
+            "description": "Template body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "snippet_name",
+          "snippet_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_email_snippet",
+      "title": "Delete Streak email snippet",
+      "description": "Permanently delete a email snippet from Streak.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/snippets/{snippet_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snippet_key": {
+            "type": "string",
+            "description": "Streak email snippet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "snippet_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "link_streak_thread",
+      "title": "Link Gmail thread to box",
+      "description": "Associate a Gmail message thread with an existing Streak CRM box.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/boxes/{box_key}/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "box_key": {
+            "type": "string",
+            "description": "Box identifier"
+          },
+          "thread_gmail_id": {
+            "type": "string",
+            "description": "Gmail thread ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "box_key",
+          "thread_gmail_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_streak_boxes",
+      "title": "Search Streak boxes",
+      "description": "Full-text search across Streak CRM boxes, contacts, and pipelines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.streak.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

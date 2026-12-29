@@ -1,0 +1,22 @@
+schema: "connector-manifest/v1#app"
+id: kustomer
+version: 1.0.0
+name: Kustomer
+description: "Read customers, conversations, messages, companies and notes in Kustomer."
+vendor:
+  name: Kustomer
+  domains: [kustomer.com, kustomerapp.com]
+eeCategory: communication
+group: other
+categories: [support, crm]
+tags: [customer-service, conversations]
+docsUrl: https://developer.kustomer.com/docs/ai/mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developer.kustomer.com/docs/ai/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: description
+    url: https://developer.kustomer.com/docs/ai/mcp-server
+    fetchedAt: 2026-11-19

@@ -1,0 +1,38 @@
+# Plivo's hosted MCP server with MCP OAuth: the person signs in to the Plivo
+# console and the server holds a limited token, never the Auth Token. Its
+# authorization server advertises a registration endpoint, so clients
+# register dynamically (DCR).
+schema: "connector-manifest/v1#provider"
+app: plivo
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.plivo.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.plivo.com/docs/faq/developer-tools/mcp-server
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://mcp.plivo.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://www.plivo.com/docs/faq/developer-tools/mcp-server
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp.plivo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { oss: exclude }

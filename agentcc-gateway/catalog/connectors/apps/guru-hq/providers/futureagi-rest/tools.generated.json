@@ -1,0 +1,655 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.getguru.com",
+    "sha256": "eb2cce82dd1bf97febcd8fef94c1fc56089a8d8e08cece30649020b81bc9a846"
+  },
+  "tools": [
+    {
+      "name": "list_guru_cards",
+      "title": "List Guru guru cards",
+      "description": "Retrieve a paginated list of guru cards from Guru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cards/extended"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guru cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guru_card",
+      "title": "Get Guru guru card",
+      "description": "Fetch full details for one Guru guru card by guru_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cards/extended/{guru_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guru_card_id": {
+            "type": "string",
+            "description": "Guru guru card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "guru_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guru_card",
+      "title": "Create Guru guru card",
+      "description": "Create a new guru card record in Guru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cards/extended"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preferred_phrase": {
+            "type": "string",
+            "description": "Card title"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML or Markdown content"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "preferred_phrase",
+          "content",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_guru_card",
+      "title": "Update Guru guru card",
+      "description": "Update fields on an existing Guru guru card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/cards/extended/{guru_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guru_card_id": {
+            "type": "string",
+            "description": "Guru guru card identifier"
+          },
+          "preferred_phrase": {
+            "type": "string",
+            "description": "Card title"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML or Markdown content"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "guru_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_guru_card",
+      "title": "Delete Guru guru card",
+      "description": "Permanently delete a guru card from Guru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/cards/extended/{guru_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guru_card_id": {
+            "type": "string",
+            "description": "Guru guru card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "guru_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guru_collections",
+      "title": "List Guru guru collections",
+      "description": "Retrieve a paginated list of guru collections from Guru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guru collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guru_collection",
+      "title": "Get Guru guru collection",
+      "description": "Fetch full details for one Guru guru collection by guru_collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/collections/{guru_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guru_collection_id": {
+            "type": "string",
+            "description": "Guru guru collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "guru_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guru_collection",
+      "title": "Create Guru guru collection",
+      "description": "Create a new guru collection record in Guru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Collection name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Color hex"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_guru_collection",
+      "title": "Update Guru guru collection",
+      "description": "Update fields on an existing Guru guru collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/collections/{guru_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guru_collection_id": {
+            "type": "string",
+            "description": "Guru guru collection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Collection name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Color hex"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "guru_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guru_folders",
+      "title": "List Guru guru folders",
+      "description": "Retrieve a paginated list of guru folders from Guru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guru folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guru_folder",
+      "title": "Get Guru guru folder",
+      "description": "Fetch full details for one Guru guru folder by guru_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/folders/{guru_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guru_folder_id": {
+            "type": "string",
+            "description": "Guru guru folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "guru_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guru_folder",
+      "title": "Create Guru guru folder",
+      "description": "Create a new guru folder record in Guru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Folder title"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "title",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_guru_folder",
+      "title": "Update Guru guru folder",
+      "description": "Update fields on an existing Guru guru folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/folders/{guru_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guru_folder_id": {
+            "type": "string",
+            "description": "Guru guru folder identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Folder title"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "guru_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guru_tags",
+      "title": "List Guru guru tags",
+      "description": "Retrieve a paginated list of guru tags from Guru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guru tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guru_tag",
+      "title": "Get Guru guru tag",
+      "description": "Fetch full details for one Guru guru tag by guru_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tags/{guru_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guru_tag_id": {
+            "type": "string",
+            "description": "Guru guru tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "guru_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guru_tag",
+      "title": "Create Guru guru tag",
+      "description": "Create a new guru tag record in Guru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Tag value"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Tag category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "value",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_guru_card",
+      "title": "Verify Guru knowledge card",
+      "description": "Renew verification trust timestamp on a Guru knowledge card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cards/{card_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "description": "Card UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_guru_cards",
+      "title": "Search Guru knowledge cards",
+      "description": "Search verified knowledge cards by keyword, tag, or collection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search terms"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getguru.com",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.archbee.com",
+    "sha256": "1681d9ebfd0602e9da89ec3d8e278cbfa7dc50c07c8e2dbde3a0b13162f190b7"
+  },
+  "tools": [
+    {
+      "name": "list_archbee_spaces",
+      "title": "List Archbee archbee spaces",
+      "description": "Retrieve a paginated list of archbee spaces from Archbee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum archbee spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_archbee_space",
+      "title": "Get Archbee archbee space",
+      "description": "Fetch full details for one Archbee archbee space by archbee_space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{archbee_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archbee_space_id": {
+            "type": "string",
+            "description": "Archbee archbee space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "archbee_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_archbee_space",
+      "title": "Create Archbee archbee space",
+      "description": "Create a new archbee space record in Archbee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Documentation space name"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Public docs portal flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_archbee_space",
+      "title": "Update Archbee archbee space",
+      "description": "Update fields on an existing Archbee archbee space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/spaces/{archbee_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archbee_space_id": {
+            "type": "string",
+            "description": "Archbee archbee space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Documentation space name"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Public docs portal flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "archbee_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_archbee_space",
+      "title": "Delete Archbee archbee space",
+      "description": "Permanently delete a archbee space from Archbee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/spaces/{archbee_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archbee_space_id": {
+            "type": "string",
+            "description": "Archbee archbee space identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "archbee_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_archbee_docs",
+      "title": "List Archbee archbee docs",
+      "description": "Retrieve a paginated list of archbee docs from Archbee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{space_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum archbee docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_archbee_doc",
+      "title": "Get Archbee archbee doc",
+      "description": "Fetch full details for one Archbee archbee doc by archbee_doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{space_id}/documents/{archbee_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "archbee_doc_id": {
+            "type": "string",
+            "description": "Archbee archbee doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id",
+          "archbee_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_archbee_doc",
+      "title": "Create Archbee archbee doc",
+      "description": "Create a new archbee doc record in Archbee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spaces/{space_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document page title"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Page markdown content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id",
+          "name",
+          "markdown"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_archbee_doc",
+      "title": "Update Archbee archbee doc",
+      "description": "Update fields on an existing Archbee archbee doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/spaces/{space_id}/documents/{archbee_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "archbee_doc_id": {
+            "type": "string",
+            "description": "Archbee archbee doc identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document page title"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Page markdown content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id",
+          "archbee_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_archbee_doc",
+      "title": "Delete Archbee archbee doc",
+      "description": "Permanently delete a archbee doc from Archbee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/spaces/{space_id}/documents/{archbee_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "archbee_doc_id": {
+            "type": "string",
+            "description": "Archbee archbee doc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id",
+          "archbee_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_openapi_specs",
+      "title": "List Archbee openapi specs",
+      "description": "Retrieve a paginated list of openapi specs from Archbee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{space_id}/openapi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum openapi specs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_openapi_spec",
+      "title": "Get Archbee openapi spec",
+      "description": "Fetch full details for one Archbee openapi spec by openapi_spec_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{space_id}/openapi/{openapi_spec_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "openapi_spec_id": {
+            "type": "string",
+            "description": "Archbee openapi spec identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id",
+          "openapi_spec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_openapi_spec",
+      "title": "Create Archbee openapi spec",
+      "description": "Create a new openapi spec record in Archbee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spaces/{space_id}/openapi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "API reference title"
+          },
+          "spec_url": {
+            "type": "string",
+            "description": "OpenAPI YAML/JSON URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id",
+          "name",
+          "spec_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_doc_snapshots",
+      "title": "List Archbee doc snapshots",
+      "description": "Retrieve a paginated list of doc snapshots from Archbee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{space_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doc snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doc_snapshot",
+      "title": "Get Archbee doc snapshot",
+      "description": "Fetch full details for one Archbee doc snapshot by doc_snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{space_id}/snapshots/{doc_snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "doc_snapshot_id": {
+            "type": "string",
+            "description": "Archbee doc snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id",
+          "doc_snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_doc_snapshot",
+      "title": "Create Archbee doc snapshot",
+      "description": "Create a new doc snapshot record in Archbee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spaces/{space_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "version_label": {
+            "type": "string",
+            "description": "Snapshot version label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id",
+          "version_label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_archbee_space",
+      "title": "Publish Archbee docs site",
+      "description": "Build and deploy the latest documentation space to its custom domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spaces/{space_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ask_archbee_ai",
+      "title": "Ask Archbee docs AI",
+      "description": "Answer a product question grounded in published Archbee docs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spaces/{space_id}/ai/ask"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "question": {
+            "type": "string",
+            "description": "User question"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.archbee.com",
+        "required": [
+          "space_id",
+          "question"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

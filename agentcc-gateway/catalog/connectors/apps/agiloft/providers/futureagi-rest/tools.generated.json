@@ -1,0 +1,685 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://wiki.agiloft.com/display/HELP/REST+Interface",
+    "sha256": "2366b1d517ec11e50b9cb3ad174544c2ebacc346453e4209abe9b27e2de9b4da"
+  },
+  "tools": [
+    {
+      "name": "list_agiloft_contracts",
+      "title": "List Agiloft CLM agiloft contracts",
+      "description": "Retrieve a paginated list of agiloft contracts from Agiloft CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/contract"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Negotiation/Active/Expired"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agiloft contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agiloft_contract",
+      "title": "Get Agiloft CLM agiloft contract",
+      "description": "Fetch full details for one Agiloft CLM agiloft contract by agiloft_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/contract/{agiloft_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Negotiation/Active/Expired"
+          },
+          "agiloft_contract_id": {
+            "type": "string",
+            "description": "Agiloft CLM agiloft contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "agiloft_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_agiloft_contracts",
+      "title": "Search Agiloft CLM agiloft contracts",
+      "description": "Search and filter Agiloft CLM agiloft contracts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/contract/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Negotiation/Active/Expired"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for agiloft contracts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agiloft_contract",
+      "title": "Create Agiloft CLM agiloft contract",
+      "description": "Create a new agiloft contract record in Agiloft CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ewws/EWRest/contract"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Negotiation/Active/Expired"
+          },
+          "contract_title": {
+            "type": "string",
+            "description": "Contract title"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Counterparty name"
+          },
+          "contract_value": {
+            "type": "number",
+            "description": "Contract TCV"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "contract_title",
+          "company_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_agiloft_contract",
+      "title": "Update Agiloft CLM agiloft contract",
+      "description": "Update fields on an existing Agiloft CLM agiloft contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ewws/EWRest/contract/{agiloft_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Negotiation/Active/Expired"
+          },
+          "agiloft_contract_id": {
+            "type": "string",
+            "description": "Agiloft CLM agiloft contract identifier"
+          },
+          "contract_title": {
+            "type": "string",
+            "description": "Contract title"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Counterparty name"
+          },
+          "contract_value": {
+            "type": "number",
+            "description": "Contract TCV"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "agiloft_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agiloft_clauses",
+      "title": "List Agiloft CLM agiloft clauses",
+      "description": "Retrieve a paginated list of agiloft clauses from Agiloft CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/clause_library"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agiloft clauses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agiloft_clause",
+      "title": "Get Agiloft CLM agiloft clause",
+      "description": "Fetch full details for one Agiloft CLM agiloft clause by agiloft_clause_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/clause_library/{agiloft_clause_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agiloft_clause_id": {
+            "type": "string",
+            "description": "Agiloft CLM agiloft clause identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "agiloft_clause_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agiloft_clause",
+      "title": "Create Agiloft CLM agiloft clause",
+      "description": "Create a new agiloft clause record in Agiloft CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ewws/EWRest/clause_library"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clause_title": {
+            "type": "string",
+            "description": "Clause heading"
+          },
+          "clause_category": {
+            "type": "string",
+            "description": "IP/Confidentiality/Warranty"
+          },
+          "clause_text": {
+            "type": "string",
+            "description": "Approved text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "clause_title",
+          "clause_category",
+          "clause_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_agiloft_clause",
+      "title": "Delete Agiloft CLM agiloft clause",
+      "description": "Permanently delete a agiloft clause from Agiloft CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/ewws/EWRest/clause_library/{agiloft_clause_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agiloft_clause_id": {
+            "type": "string",
+            "description": "Agiloft CLM agiloft clause identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "agiloft_clause_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agiloft_companies",
+      "title": "List Agiloft CLM agiloft companies",
+      "description": "Retrieve a paginated list of agiloft companies from Agiloft CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/company"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agiloft companies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agiloft_company",
+      "title": "Get Agiloft CLM agiloft company",
+      "description": "Fetch full details for one Agiloft CLM agiloft company by agiloft_company_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/company/{agiloft_company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agiloft_company_id": {
+            "type": "string",
+            "description": "Agiloft CLM agiloft company identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "agiloft_company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agiloft_company",
+      "title": "Create Agiloft CLM agiloft company",
+      "description": "Create a new agiloft company record in Agiloft CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ewws/EWRest/company"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_name": {
+            "type": "string",
+            "description": "Counterparty legal name"
+          },
+          "relationship_type": {
+            "type": "string",
+            "description": "Customer/Vendor/Partner"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "company_name",
+          "relationship_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_agiloft_company",
+      "title": "Update Agiloft CLM agiloft company",
+      "description": "Update fields on an existing Agiloft CLM agiloft company.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ewws/EWRest/company/{agiloft_company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agiloft_company_id": {
+            "type": "string",
+            "description": "Agiloft CLM agiloft company identifier"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Counterparty legal name"
+          },
+          "relationship_type": {
+            "type": "string",
+            "description": "Customer/Vendor/Partner"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "agiloft_company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agiloft_approvals",
+      "title": "List Agiloft CLM agiloft approvals",
+      "description": "Retrieve a paginated list of agiloft approvals from Agiloft CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/approval"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "Pending/Approved/Rejected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agiloft approvals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agiloft_approval",
+      "title": "Get Agiloft CLM agiloft approval",
+      "description": "Fetch full details for one Agiloft CLM agiloft approval by agiloft_approval_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/approval/{agiloft_approval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "Pending/Approved/Rejected"
+          },
+          "agiloft_approval_id": {
+            "type": "string",
+            "description": "Agiloft CLM agiloft approval identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "agiloft_approval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_agiloft_approvals",
+      "title": "Search Agiloft CLM agiloft approvals",
+      "description": "Search and filter Agiloft CLM agiloft approvals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/approval/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "Pending/Approved/Rejected"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for agiloft approvals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_agiloft_search",
+      "title": "Run Agiloft Saved Search",
+      "description": "Execute a saved KB contract renewal or expiration query in Agiloft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ewws/EWRest/EWSearch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "description": "Agiloft table name"
+          },
+          "search_name": {
+            "type": "string",
+            "description": "Saved search name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "table",
+          "search_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_agiloft_step",
+      "title": "Approve Agiloft Contract Review",
+      "description": "Submit reviewer approval decision on a routed contract record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ewws/EWRest/approval/{approval_id}/decide"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "description": "Approval record ID"
+          },
+          "decision": {
+            "type": "string",
+            "description": "Approved or Rejected"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agiloft.com",
+        "required": [
+          "approval_id",
+          "decision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

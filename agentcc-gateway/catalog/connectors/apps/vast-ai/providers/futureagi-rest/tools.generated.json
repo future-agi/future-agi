@@ -1,0 +1,639 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.vast.ai/api-reference/introduction",
+    "sha256": "17b52b8c56830d80ca38d7faa28c59a7679844df7a872a8c688f53bc6be1bbb1"
+  },
+  "tools": [
+    {
+      "name": "list_vast_instances",
+      "title": "List Vast.ai vast instances",
+      "description": "Retrieve a paginated list of vast instances from Vast.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vast instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vast_instance",
+      "title": "Get Vast.ai vast instance",
+      "description": "Fetch full details for one Vast.ai vast instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Vast.ai vast instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vast_instance",
+      "title": "Update Vast.ai vast instance",
+      "description": "Update fields on an existing Vast.ai vast instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v0/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Vast.ai vast instance identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Instance label"
+          },
+          "state": {
+            "type": "string",
+            "description": "running or stopped"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vast_instance",
+      "title": "Delete Vast.ai vast instance",
+      "description": "Permanently delete a vast instance from Vast.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v0/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Vast.ai vast instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vast_templates",
+      "title": "List Vast.ai vast templates",
+      "description": "Retrieve a paginated list of vast templates from Vast.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vast templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vast_template",
+      "title": "Get Vast.ai vast template",
+      "description": "Fetch full details for one Vast.ai vast template by template_hash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/template/{template_hash}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_hash": {
+            "type": "string",
+            "description": "Vast.ai vast template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "template_hash"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vast_template",
+      "title": "Create Vast.ai vast template",
+      "description": "Create a new vast template record in Vast.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v0/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Template name"
+          },
+          "image": {
+            "type": "string",
+            "description": "Docker image"
+          },
+          "env": {
+            "type": "string",
+            "description": "Env var flags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "name",
+          "image"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vast_template",
+      "title": "Delete Vast.ai vast template",
+      "description": "Permanently delete a vast template from Vast.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v0/template/{template_hash}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_hash": {
+            "type": "string",
+            "description": "Vast.ai vast template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "template_hash"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vast_ssh_keys",
+      "title": "List Vast.ai vast ssh keys",
+      "description": "Retrieve a paginated list of vast ssh keys from Vast.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/ssh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vast ssh keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vast_ssh_key",
+      "title": "Create Vast.ai vast ssh key",
+      "description": "Create a new vast ssh key record in Vast.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v0/ssh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ssh_key": {
+            "type": "string",
+            "description": "Public OpenSSH key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "ssh_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vast_ssh_key",
+      "title": "Delete Vast.ai vast ssh key",
+      "description": "Permanently delete a vast ssh key from Vast.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v0/ssh/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "Vast.ai vast ssh key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vast_endpoints",
+      "title": "List Vast.ai vast endpoints",
+      "description": "Retrieve a paginated list of vast endpoints from Vast.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vast endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vast_endpoint",
+      "title": "Get Vast.ai vast endpoint",
+      "description": "Fetch full details for one Vast.ai vast endpoint by endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Vast.ai vast endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vast_endpoint",
+      "title": "Create Vast.ai vast endpoint",
+      "description": "Create a new vast endpoint record in Vast.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v0/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_name": {
+            "type": "string",
+            "description": "Autoscaler endpoint name"
+          },
+          "min_load": {
+            "type": "number",
+            "description": "Minimum workers"
+          },
+          "max_workers": {
+            "type": "integer",
+            "description": "Maximum workers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "endpoint_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vast_endpoint",
+      "title": "Delete Vast.ai vast endpoint",
+      "description": "Permanently delete a vast endpoint from Vast.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v0/endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Vast.ai vast endpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vast_gpu_offers",
+      "title": "Search Vast.ai GPU offers",
+      "description": "Query available host GPU offers by model, VRAM, bandwidth, and hourly price.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v0/bundles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gpu_name": {
+            "type": "string",
+            "description": "GPU model (e.g. RTX_4090 or H100)"
+          },
+          "num_gpus": {
+            "type": "integer",
+            "description": "GPU count"
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "Verified datacenters only"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rent_vast_gpu_offer",
+      "title": "Rent Vast.ai GPU offer",
+      "description": "Provision a Docker container onto a selected Vast.ai GPU host offer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v0/asks/{offer_id}/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "integer",
+            "description": "Marketplace offer ID"
+          },
+          "image": {
+            "type": "string",
+            "description": "Container image"
+          },
+          "disk": {
+            "type": "number",
+            "description": "Disk allocation GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "offer_id",
+          "image",
+          "disk"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_vast_instance",
+      "title": "Reboot Vast.ai GPU instance",
+      "description": "Restart a running Vast.ai GPU container instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v0/instances/reboot/{instance_id}/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "integer",
+            "description": "Instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.vast.ai",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

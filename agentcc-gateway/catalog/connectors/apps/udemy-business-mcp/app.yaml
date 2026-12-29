@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "udemy-business-mcp"
+version: "1.0.0"
+name: "Udemy Business MCP"
+description: "Search enterprise training courses, assign learning paths, and track seat hours via Udemy MCP."
+vendor:
+  name: "Udemy"
+  domains:
+    - "udemy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "edtech"
+  - "corporate-lms"
+  - "mcp"
+tags:
+  - "udemy"
+  - "upskilling"
+  - "courses"
+  - "mcp"
+docsUrl: "https://business-support.udemy.com/hc/en-us/articles/115012699288"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://business-support.udemy.com/hc/en-us/articles/115012699288"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

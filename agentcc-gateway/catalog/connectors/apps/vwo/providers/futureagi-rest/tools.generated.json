@@ -1,0 +1,798 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.vwo.com",
+    "sha256": "02d7003b603a5d36a7cf0dfdc547e3d2ddc3de0297a681ab31fe10d4fd7394b9"
+  },
+  "tools": [
+    {
+      "name": "list_vwo_campaigns",
+      "title": "List VWO vwo campaigns",
+      "description": "Retrieve a paginated list of vwo campaigns from VWO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/accounts/{account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "VWO account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vwo campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vwo_campaign",
+      "title": "Get VWO vwo campaign",
+      "description": "Fetch full details for one VWO vwo campaign by vwo_campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{vwo_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "VWO account ID"
+          },
+          "vwo_campaign_id": {
+            "type": "string",
+            "description": "VWO vwo campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "vwo_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vwo_campaign",
+      "title": "Create VWO vwo campaign",
+      "description": "Create a new vwo campaign record in VWO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/accounts/{account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "VWO account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "type": {
+            "type": "string",
+            "description": "ab, split, or multivariate"
+          },
+          "primary_url": {
+            "type": "string",
+            "description": "Target landing URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "name",
+          "type",
+          "primary_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vwo_campaign",
+      "title": "Update VWO vwo campaign",
+      "description": "Update fields on an existing VWO vwo campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{vwo_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "VWO account ID"
+          },
+          "vwo_campaign_id": {
+            "type": "string",
+            "description": "VWO vwo campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "type": {
+            "type": "string",
+            "description": "ab, split, or multivariate"
+          },
+          "primary_url": {
+            "type": "string",
+            "description": "Target landing URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "vwo_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vwo_campaign",
+      "title": "Delete VWO vwo campaign",
+      "description": "Permanently delete a vwo campaign from VWO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{vwo_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "VWO account ID"
+          },
+          "vwo_campaign_id": {
+            "type": "string",
+            "description": "VWO vwo campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "vwo_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vwo_goals",
+      "title": "List VWO vwo goals",
+      "description": "Retrieve a paginated list of vwo goals from VWO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vwo goals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vwo_goal",
+      "title": "Get VWO vwo goal",
+      "description": "Fetch full details for one VWO vwo goal by vwo_goal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/goals/{vwo_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "vwo_goal_id": {
+            "type": "string",
+            "description": "VWO vwo goal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id",
+          "vwo_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vwo_goal",
+      "title": "Create VWO vwo goal",
+      "description": "Create a new vwo goal record in VWO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Goal name"
+          },
+          "type": {
+            "type": "string",
+            "description": "pageVisit, click, or revenue"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vwo_goal",
+      "title": "Update VWO vwo goal",
+      "description": "Update fields on an existing VWO vwo goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/goals/{vwo_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "vwo_goal_id": {
+            "type": "string",
+            "description": "VWO vwo goal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Goal name"
+          },
+          "type": {
+            "type": "string",
+            "description": "pageVisit, click, or revenue"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id",
+          "vwo_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vwo_variations",
+      "title": "List VWO vwo variations",
+      "description": "Retrieve a paginated list of vwo variations from VWO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/variations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vwo variations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vwo_variation",
+      "title": "Get VWO vwo variation",
+      "description": "Fetch full details for one VWO vwo variation by vwo_variation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/variations/{vwo_variation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "vwo_variation_id": {
+            "type": "string",
+            "description": "VWO vwo variation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id",
+          "vwo_variation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vwo_variation",
+      "title": "Create VWO vwo variation",
+      "description": "Create a new vwo variation record in VWO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/variations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Variation name"
+          },
+          "percent_split": {
+            "type": "number",
+            "description": "Traffic allocation percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id",
+          "name",
+          "percent_split"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vwo_variation",
+      "title": "Update VWO vwo variation",
+      "description": "Update fields on an existing VWO vwo variation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/variations/{vwo_variation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "vwo_variation_id": {
+            "type": "string",
+            "description": "VWO vwo variation identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Variation name"
+          },
+          "percent_split": {
+            "type": "number",
+            "description": "Traffic allocation percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id",
+          "vwo_variation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vwo_funnels",
+      "title": "List VWO vwo funnels",
+      "description": "Retrieve a paginated list of vwo funnels from VWO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/accounts/{account_id}/funnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vwo funnels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vwo_funnel",
+      "title": "Get VWO vwo funnel",
+      "description": "Fetch full details for one VWO vwo funnel by vwo_funnel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/accounts/{account_id}/funnels/{vwo_funnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "vwo_funnel_id": {
+            "type": "string",
+            "description": "VWO vwo funnel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "vwo_funnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vwo_funnel",
+      "title": "Create VWO vwo funnel",
+      "description": "Create a new vwo funnel record in VWO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/accounts/{account_id}/funnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "CRO funnel name"
+          },
+          "goal_ids": {
+            "type": "array",
+            "description": "Ordered goal IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "name",
+          "goal_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vwo_campaign_status",
+      "title": "Update VWO campaign status",
+      "description": "Start, pause, or stop an active VWO A/B testing campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "RUNNING, PAUSED, or STOPPED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_vwo_campaign_stats",
+      "title": "Fetch VWO campaign results",
+      "description": "Retrieve conversion rates and probability-to-beat-baseline metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/accounts/{account_id}/campaigns/{campaign_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.vwo.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

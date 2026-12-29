@@ -1,0 +1,627 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/",
+    "sha256": "3c3e61816e8b18c4b392c4c3559217506e96b5cc0c1571cc9fe01b1ef6c79e2c"
+  },
+  "tools": [
+    {
+      "name": "list_d365bc_sales_invs",
+      "title": "List Dynamics 365 Business Central d365bc sales invs",
+      "description": "Retrieve a paginated list of d365bc sales invs from Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/salesInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/Paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d365bc sales invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d365bc_sales_inv",
+      "title": "Get Dynamics 365 Business Central d365bc sales inv",
+      "description": "Fetch full details for one Dynamics 365 Business Central d365bc sales inv by d365bc_sales_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/salesInvoices/{d365bc_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/Paid"
+          },
+          "d365bc_sales_inv_id": {
+            "type": "string",
+            "description": "Dynamics 365 Business Central d365bc sales inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "d365bc_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d365bc_sales_inv",
+      "title": "Create Dynamics 365 Business Central d365bc sales inv",
+      "description": "Create a new d365bc sales inv record in Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/production/api/v2.0/salesInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/Paid"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "BC customer UUID"
+          },
+          "posting_date": {
+            "type": "string",
+            "description": "Invoice date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "customer_id",
+          "posting_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d365bc_sales_inv",
+      "title": "Delete Dynamics 365 Business Central d365bc sales inv",
+      "description": "Permanently delete a d365bc sales inv from Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.0/production/api/v2.0/salesInvoices/{d365bc_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/Paid"
+          },
+          "d365bc_sales_inv_id": {
+            "type": "string",
+            "description": "Dynamics 365 Business Central d365bc sales inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "d365bc_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d365bc_purch_invs",
+      "title": "List Dynamics 365 Business Central d365bc purch invs",
+      "description": "Retrieve a paginated list of d365bc purch invs from Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/purchaseInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/Paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d365bc purch invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d365bc_purch_inv",
+      "title": "Get Dynamics 365 Business Central d365bc purch inv",
+      "description": "Fetch full details for one Dynamics 365 Business Central d365bc purch inv by d365bc_purch_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/purchaseInvoices/{d365bc_purch_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/Paid"
+          },
+          "d365bc_purch_inv_id": {
+            "type": "string",
+            "description": "Dynamics 365 Business Central d365bc purch inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "d365bc_purch_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d365bc_purch_inv",
+      "title": "Create Dynamics 365 Business Central d365bc purch inv",
+      "description": "Create a new d365bc purch inv record in Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/production/api/v2.0/purchaseInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/Paid"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "BC vendor UUID"
+          },
+          "vendor_invoice_number": {
+            "type": "string",
+            "description": "Vendor bill number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "vendor_id",
+          "vendor_invoice_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d365bc_purch_inv",
+      "title": "Delete Dynamics 365 Business Central d365bc purch inv",
+      "description": "Permanently delete a d365bc purch inv from Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.0/production/api/v2.0/purchaseInvoices/{d365bc_purch_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Open/Paid"
+          },
+          "d365bc_purch_inv_id": {
+            "type": "string",
+            "description": "Dynamics 365 Business Central d365bc purch inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "d365bc_purch_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d365bc_gl_journals",
+      "title": "List Dynamics 365 Business Central d365bc gl journals",
+      "description": "Retrieve a paginated list of d365bc gl journals from Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/journalLines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d365bc gl journals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d365bc_gl_journal",
+      "title": "Get Dynamics 365 Business Central d365bc gl journal",
+      "description": "Fetch full details for one Dynamics 365 Business Central d365bc gl journal by d365bc_gl_journal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/journalLines/{d365bc_gl_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d365bc_gl_journal_id": {
+            "type": "string",
+            "description": "Dynamics 365 Business Central d365bc gl journal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "d365bc_gl_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d365bc_gl_journal",
+      "title": "Create Dynamics 365 Business Central d365bc gl journal",
+      "description": "Create a new d365bc gl journal record in Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/production/api/v2.0/journalLines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "journal_id": {
+            "type": "string",
+            "description": "Journal batch UUID"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "GL account number"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Signed posting amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "journal_id",
+          "account_number",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d365bc_gl_journal",
+      "title": "Delete Dynamics 365 Business Central d365bc gl journal",
+      "description": "Permanently delete a d365bc gl journal from Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.0/production/api/v2.0/journalLines/{d365bc_gl_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d365bc_gl_journal_id": {
+            "type": "string",
+            "description": "Dynamics 365 Business Central d365bc gl journal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "d365bc_gl_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d365bc_gl_accounts",
+      "title": "List Dynamics 365 Business Central d365bc gl accounts",
+      "description": "Retrieve a paginated list of d365bc gl accounts from Dynamics 365 Business Central.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blocked": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d365bc gl accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d365bc_gl_account",
+      "title": "Get Dynamics 365 Business Central d365bc gl account",
+      "description": "Fetch full details for one Dynamics 365 Business Central d365bc gl account by d365bc_gl_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/accounts/{d365bc_gl_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blocked": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "d365bc_gl_account_id": {
+            "type": "string",
+            "description": "Dynamics 365 Business Central d365bc gl account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "d365bc_gl_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_d365bc_gl_accounts",
+      "title": "Search Dynamics 365 Business Central d365bc gl accounts",
+      "description": "Search and filter Dynamics 365 Business Central d365bc gl accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blocked": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for d365bc gl accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_d365bc_sales_inv",
+      "title": "Post Business Central Invoice",
+      "description": "Post a draft Dynamics 365 Business Central sales invoice to GL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/production/api/v2.0/salesInvoices({invoice_id})/Microsoft.NAV.post"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Sales invoice UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_d365bc_trial_bal",
+      "title": "Fetch Business Central Trial Balance",
+      "description": "Retrieve summarized debit and credit trial balance across GL accounts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/production/api/v2.0/trialBalance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date_filter": {
+            "type": "string",
+            "description": "Date range expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.businesscentral.dynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

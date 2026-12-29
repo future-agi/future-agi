@@ -1,0 +1,733 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.zuora.com/v1-api-reference/introduction/",
+    "sha256": "69a992673a3df70a0aaa3ccc2ba7a1df81ccdb0ce7970a0ff2c5f6940d6b7946"
+  },
+  "tools": [
+    {
+      "name": "list_zuora_accounts",
+      "title": "List Zuora zuora accounts",
+      "description": "Retrieve a paginated list of zuora accounts from Zuora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Draft/Canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zuora accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zuora_account",
+      "title": "Get Zuora zuora account",
+      "description": "Fetch full details for one Zuora zuora account by zuora_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{zuora_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Draft/Canceled"
+          },
+          "zuora_account_id": {
+            "type": "string",
+            "description": "Zuora zuora account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "zuora_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zuora_account",
+      "title": "Create Zuora zuora account",
+      "description": "Create a new zuora account record in Zuora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Draft/Canceled"
+          },
+          "name": {
+            "type": "string",
+            "description": "Billing account name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Account ISO currency"
+          },
+          "bill_cycle_day": {
+            "type": "integer",
+            "description": "Monthly bill day 1-31"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "name",
+          "currency",
+          "bill_cycle_day"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zuora_account",
+      "title": "Delete Zuora zuora account",
+      "description": "Permanently delete a zuora account from Zuora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{zuora_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Draft/Canceled"
+          },
+          "zuora_account_id": {
+            "type": "string",
+            "description": "Zuora zuora account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "zuora_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zuora_orders",
+      "title": "List Zuora zuora orders",
+      "description": "Retrieve a paginated list of zuora orders from Zuora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Completed/Pending/Draft"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zuora orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zuora_order",
+      "title": "Get Zuora zuora order",
+      "description": "Fetch full details for one Zuora zuora order by zuora_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{zuora_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Completed/Pending/Draft"
+          },
+          "zuora_order_id": {
+            "type": "string",
+            "description": "Zuora zuora order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "zuora_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zuora_order",
+      "title": "Create Zuora zuora order",
+      "description": "Create a new zuora order record in Zuora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Completed/Pending/Draft"
+          },
+          "order_date": {
+            "type": "string",
+            "description": "Order date YYYY-MM-DD"
+          },
+          "existing_account_number": {
+            "type": "string",
+            "description": "Account number"
+          },
+          "subscriptions": {
+            "type": "array",
+            "description": "Order actions list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "order_date",
+          "existing_account_number",
+          "subscriptions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zuora_order",
+      "title": "Update Zuora zuora order",
+      "description": "Update fields on an existing Zuora zuora order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orders/{zuora_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Completed/Pending/Draft"
+          },
+          "zuora_order_id": {
+            "type": "string",
+            "description": "Zuora zuora order identifier"
+          },
+          "order_date": {
+            "type": "string",
+            "description": "Order date YYYY-MM-DD"
+          },
+          "existing_account_number": {
+            "type": "string",
+            "description": "Account number"
+          },
+          "subscriptions": {
+            "type": "array",
+            "description": "Order actions list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "zuora_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zuora_invoices",
+      "title": "List Zuora zuora invoices",
+      "description": "Retrieve a paginated list of zuora invoices from Zuora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/Canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zuora invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zuora_invoice",
+      "title": "Get Zuora zuora invoice",
+      "description": "Fetch full details for one Zuora zuora invoice by zuora_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{zuora_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/Canceled"
+          },
+          "zuora_invoice_id": {
+            "type": "string",
+            "description": "Zuora zuora invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "zuora_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zuora_invoice",
+      "title": "Create Zuora zuora invoice",
+      "description": "Create a new zuora invoice record in Zuora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/Canceled"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Billing account ID"
+          },
+          "invoice_date": {
+            "type": "string",
+            "description": "Invoice date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "account_id",
+          "invoice_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zuora_invoice",
+      "title": "Update Zuora zuora invoice",
+      "description": "Update fields on an existing Zuora zuora invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/invoices/{zuora_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/Canceled"
+          },
+          "zuora_invoice_id": {
+            "type": "string",
+            "description": "Zuora zuora invoice identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Billing account ID"
+          },
+          "invoice_date": {
+            "type": "string",
+            "description": "Invoice date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "zuora_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zuora_credit_memos",
+      "title": "List Zuora zuora credit memos",
+      "description": "Retrieve a paginated list of zuora credit memos from Zuora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/credit-memos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/Canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zuora credit memos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zuora_credit_memo",
+      "title": "Get Zuora zuora credit memo",
+      "description": "Fetch full details for one Zuora zuora credit memo by zuora_credit_memo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/credit-memos/{zuora_credit_memo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/Canceled"
+          },
+          "zuora_credit_memo_id": {
+            "type": "string",
+            "description": "Zuora zuora credit memo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "zuora_credit_memo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zuora_credit_memo",
+      "title": "Create Zuora zuora credit memo",
+      "description": "Create a new zuora credit memo record in Zuora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/credit-memos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/Canceled"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Billing account ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Credit line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "account_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zuora_credit_memo",
+      "title": "Update Zuora zuora credit memo",
+      "description": "Update fields on an existing Zuora zuora credit memo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/credit-memos/{zuora_credit_memo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/Canceled"
+          },
+          "zuora_credit_memo_id": {
+            "type": "string",
+            "description": "Zuora zuora credit memo identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Billing account ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Credit line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "zuora_credit_memo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_zuora_invoice",
+      "title": "Post Zuora Draft Invoice",
+      "description": "Finalize and post a draft Zuora billing invoice to the ledger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/invoices/{invoice_id}/post"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Zuora invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_zuora_zoql",
+      "title": "Execute Zuora ZOQL Query",
+      "description": "Run a read-only ZOQL query over Zuora billing objects.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/action/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_string": {
+            "type": "string",
+            "description": "ZOQL SELECT expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.zuora.com",
+        "required": [
+          "query_string"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

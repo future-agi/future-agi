@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.getoutline.com/developers",
+    "sha256": "102ac86aa3171b5e2f8e08a3be951ae37e519dffb86d781b23ea98c59af528f2"
+  },
+  "tools": [
+    {
+      "name": "list_outline_docs",
+      "title": "List Outline outline docs",
+      "description": "Retrieve a paginated list of outline docs from Outline.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum outline docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_outline_doc",
+      "title": "Get Outline outline doc",
+      "description": "Fetch full details for one Outline outline doc by outline_doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/documents/{outline_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outline_doc_id": {
+            "type": "string",
+            "description": "Outline outline doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "outline_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_outline_doc",
+      "title": "Create Outline outline doc",
+      "description": "Create a new outline doc record in Outline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown body"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "title",
+          "text",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_outline_doc",
+      "title": "Update Outline outline doc",
+      "description": "Update fields on an existing Outline outline doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/documents/{outline_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outline_doc_id": {
+            "type": "string",
+            "description": "Outline outline doc identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown body"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Collection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "outline_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_outline_doc",
+      "title": "Delete Outline outline doc",
+      "description": "Permanently delete a outline doc from Outline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/documents/{outline_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outline_doc_id": {
+            "type": "string",
+            "description": "Outline outline doc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "outline_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_outline_collections",
+      "title": "List Outline outline collections",
+      "description": "Retrieve a paginated list of outline collections from Outline.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum outline collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_outline_collection",
+      "title": "Get Outline outline collection",
+      "description": "Fetch full details for one Outline outline collection by outline_collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/collections/{outline_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outline_collection_id": {
+            "type": "string",
+            "description": "Outline outline collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "outline_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_outline_collection",
+      "title": "Create Outline outline collection",
+      "description": "Create a new outline collection record in Outline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Collection name"
+          },
+          "permission": {
+            "type": "string",
+            "description": "read or read_write"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_outline_collection",
+      "title": "Update Outline outline collection",
+      "description": "Update fields on an existing Outline outline collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/collections/{outline_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outline_collection_id": {
+            "type": "string",
+            "description": "Outline outline collection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Collection name"
+          },
+          "permission": {
+            "type": "string",
+            "description": "read or read_write"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "outline_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_outline_shares",
+      "title": "List Outline outline shares",
+      "description": "Retrieve a paginated list of outline shares from Outline.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/shares"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum outline shares per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_outline_share",
+      "title": "Get Outline outline share",
+      "description": "Fetch full details for one Outline outline share by outline_share_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/shares/{outline_share_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outline_share_id": {
+            "type": "string",
+            "description": "Outline outline share identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "outline_share_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_outline_share",
+      "title": "Create Outline outline share",
+      "description": "Create a new outline share record in Outline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/shares"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Public link active"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_outline_share",
+      "title": "Update Outline outline share",
+      "description": "Update fields on an existing Outline outline share.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/shares/{outline_share_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "outline_share_id": {
+            "type": "string",
+            "description": "Outline outline share identifier"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Public link active"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "outline_share_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_doc_revisions",
+      "title": "List Outline doc revisions",
+      "description": "Retrieve a paginated list of doc revisions from Outline.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/revisions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doc revisions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doc_revision",
+      "title": "Get Outline doc revision",
+      "description": "Fetch full details for one Outline doc revision by doc_revision_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/revisions/{doc_revision_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "doc_revision_id": {
+            "type": "string",
+            "description": "Outline doc revision identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "document_id",
+          "doc_revision_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_doc_revisions",
+      "title": "Search Outline doc revisions",
+      "description": "Search and filter Outline doc revisions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/revisions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for doc revisions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "document_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ask_outline_docs",
+      "title": "Ask Outline knowledge base",
+      "description": "Run semantic question answering across Outline team documents.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/documents.answerQuestion"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Question string"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Optional collection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "move_outline_doc",
+      "title": "Move Outline document",
+      "description": "Reparent a wiki document into another collection or parent doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/documents.move"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "collection_id": {
+            "type": "string",
+            "description": "Target collection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.getoutline.com",
+        "required": [
+          "id",
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

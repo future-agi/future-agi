@@ -1,0 +1,47 @@
+name: Issue & PR Alerts to Slack
+
+# Real-time triage alerts: a new issue is filed, an open issue is picked up
+# (assigned), or a PR is opened that closes an open issue. Posts to the same
+# Slack channel as the PR digest via the SLACK_WEBHOOK_URL secret.
+on:
+  issues:
+    types: [opened, assigned]
+  # pull_request_target, not pull_request: external contributors open PRs from
+  # forks, and fork-originated pull_request runs get no secrets, so the
+  # external-only PR alert could never fire. This is safe here because the job
+  # only checks out and runs the base branch's own script; no PR code is
+  # checked out or executed, and the token stays read-only.
+  pull_request_target:
+    types: [opened, reopened]
+
+jobs:
+  alert:
+    # Skip on forks of this repo (no SLACK_WEBHOOK_URL there).
+    if: github.repository == 'future-agi/future-agi'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: read
+      pull-requests: read
+      contents: read
+    steps:
+      # Base-branch checkout only (pull_request_target default); never the PR head.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Post issue/PR alert to Slack
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          # Map the event to the script's three modes. opened/reopened PRs both
+          # mean "a PR was just submitted", so both fall through to pr_opened.
+          EVENT_KIND: >-
+            ${{ (github.event_name == 'issues' && github.event.action == 'opened' && 'issue_opened')
+              || (github.event_name == 'issues' && github.event.action == 'assigned' && 'issue_assigned')
+              || 'pr_opened' }}
+        run: node .github/scripts/issue-alerts.mjs

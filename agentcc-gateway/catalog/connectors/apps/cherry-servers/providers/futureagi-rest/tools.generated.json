@@ -1,0 +1,766 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.cherryservers.com/doc/",
+    "sha256": "1a1f8fdcf269e7f083baefcbe64a9e7f1be7abf4192ff041f5529aeef5153441"
+  },
+  "tools": [
+    {
+      "name": "list_cherry_servers",
+      "title": "List Cherry Servers cherry servers",
+      "description": "Retrieve a paginated list of cherry servers from Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cherry servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cherry_server",
+      "title": "Get Cherry Servers cherry server",
+      "description": "Fetch full details for one Cherry Servers cherry server by server_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "Cherry Servers cherry server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cherry_server",
+      "title": "Create Cherry Servers cherry server",
+      "description": "Create a new cherry server record in Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Server plan slug"
+          },
+          "image": {
+            "type": "string",
+            "description": "OS image slug"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Server hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "plan",
+          "image",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cherry_server",
+      "title": "Update Cherry Servers cherry server",
+      "description": "Update fields on an existing Cherry Servers cherry server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "Cherry Servers cherry server identifier"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Server plan slug"
+          },
+          "image": {
+            "type": "string",
+            "description": "OS image slug"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Server hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cherry_server",
+      "title": "Delete Cherry Servers cherry server",
+      "description": "Permanently delete a cherry server from Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "Cherry Servers cherry server identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cherry_ip_addrs",
+      "title": "List Cherry Servers cherry ip addrs",
+      "description": "Retrieve a paginated list of cherry ip addrs from Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/ips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cherry ip addrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cherry_ip_addr",
+      "title": "Get Cherry Servers cherry ip addr",
+      "description": "Fetch full details for one Cherry Servers cherry ip addr by ip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/ips/{ip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "ip_id": {
+            "type": "string",
+            "description": "Cherry Servers cherry ip addr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "ip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cherry_ip_addr",
+      "title": "Create Cherry Servers cherry ip addr",
+      "description": "Create a new cherry ip addr record in Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/ips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "targeted_to": {
+            "type": "string",
+            "description": "Target server ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cherry_ip_addr",
+      "title": "Delete Cherry Servers cherry ip addr",
+      "description": "Permanently delete a cherry ip addr from Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/ips/{ip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "ip_id": {
+            "type": "string",
+            "description": "Cherry Servers cherry ip addr identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "ip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cherry_storages",
+      "title": "List Cherry Servers cherry storages",
+      "description": "Retrieve a paginated list of cherry storages from Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/storages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cherry storages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cherry_storage",
+      "title": "Get Cherry Servers cherry storage",
+      "description": "Fetch full details for one Cherry Servers cherry storage by storage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/storages/{storage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "storage_id": {
+            "type": "string",
+            "description": "Cherry Servers cherry storage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "storage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cherry_storage",
+      "title": "Create Cherry Servers cherry storage",
+      "description": "Create a new cherry storage record in Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/storages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Block storage GB"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Volume label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "size",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cherry_storage",
+      "title": "Delete Cherry Servers cherry storage",
+      "description": "Permanently delete a cherry storage from Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/storages/{storage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Cherry project ID"
+          },
+          "storage_id": {
+            "type": "string",
+            "description": "Cherry Servers cherry storage identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "project_id",
+          "storage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cherry_ssh_keys",
+      "title": "List Cherry Servers cherry ssh keys",
+      "description": "Retrieve a paginated list of cherry ssh keys from Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ssh-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cherry ssh keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cherry_ssh_key",
+      "title": "Get Cherry Servers cherry ssh key",
+      "description": "Fetch full details for one Cherry Servers cherry ssh key by ssh_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ssh-keys/{ssh_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ssh_key_id": {
+            "type": "string",
+            "description": "Cherry Servers cherry ssh key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "ssh_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cherry_ssh_key",
+      "title": "Create Cherry Servers cherry ssh key",
+      "description": "Create a new cherry ssh key record in Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ssh-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "SSH key label"
+          },
+          "key": {
+            "type": "string",
+            "description": "Public OpenSSH key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "label",
+          "key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cherry_ssh_key",
+      "title": "Delete Cherry Servers cherry ssh key",
+      "description": "Permanently delete a cherry ssh key from Cherry Servers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/ssh-keys/{ssh_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ssh_key_id": {
+            "type": "string",
+            "description": "Cherry Servers cherry ssh key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "ssh_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "power_cycle_cherry_server",
+      "title": "Power cycle Cherry server",
+      "description": "Send a power cycle or IPMI reset command to a Cherry server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/servers/{server_id}/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "Cherry server ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "reboot, power-off, or power-on"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "server_id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enter_cherry_rescue_mode",
+      "title": "Boot Cherry server in rescue mode",
+      "description": "Boot a Cherry Servers bare metal machine into live Linux rescue mode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/servers/{server_id}/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "Cherry server ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "enter-rescue-mode"
+          },
+          "password": {
+            "type": "string",
+            "description": "Temporary rescue password"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cherryservers.com",
+        "required": [
+          "server_id",
+          "type",
+          "password"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

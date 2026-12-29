@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.fireblocks.com/reference/getting-started",
+    "sha256": "4639dc9ce4c2b336e71af0e54bc86c9f34b2699e402f009f421e6992b05a3c1b"
+  },
+  "tools": [
+    {
+      "name": "list_fb_vault_accounts",
+      "title": "List Fireblocks fb vault accounts",
+      "description": "Retrieve a paginated list of fb vault accounts from Fireblocks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vault/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name_prefix": {
+            "type": "string",
+            "description": "Filter by vault prefix"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb vault accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_vault_account",
+      "title": "Get Fireblocks fb vault account",
+      "description": "Fetch full details for one Fireblocks fb vault account by fb_vault_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vault/accounts/{fb_vault_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name_prefix": {
+            "type": "string",
+            "description": "Filter by vault prefix"
+          },
+          "fb_vault_account_id": {
+            "type": "string",
+            "description": "Fireblocks fb vault account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "fb_vault_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_vault_account",
+      "title": "Create Fireblocks fb vault account",
+      "description": "Create a new fb vault account record in Fireblocks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vault/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name_prefix": {
+            "type": "string",
+            "description": "Filter by vault prefix"
+          },
+          "name": {
+            "type": "string",
+            "description": "MPC vault account label"
+          },
+          "auto_fuel": {
+            "type": "boolean",
+            "description": "Enable gas station"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fb_vault_account",
+      "title": "Update Fireblocks fb vault account",
+      "description": "Update fields on an existing Fireblocks fb vault account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/vault/accounts/{fb_vault_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name_prefix": {
+            "type": "string",
+            "description": "Filter by vault prefix"
+          },
+          "fb_vault_account_id": {
+            "type": "string",
+            "description": "Fireblocks fb vault account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "MPC vault account label"
+          },
+          "auto_fuel": {
+            "type": "boolean",
+            "description": "Enable gas station"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "fb_vault_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fb_transactions",
+      "title": "List Fireblocks fb transactions",
+      "description": "Retrieve a paginated list of fb transactions from Fireblocks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/COMPLETED/BLOCKED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb transactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_transaction",
+      "title": "Get Fireblocks fb transaction",
+      "description": "Fetch full details for one Fireblocks fb transaction by fb_transaction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{fb_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/COMPLETED/BLOCKED"
+          },
+          "fb_transaction_id": {
+            "type": "string",
+            "description": "Fireblocks fb transaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "fb_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_transaction",
+      "title": "Create Fireblocks fb transaction",
+      "description": "Create a new fb transaction record in Fireblocks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/COMPLETED/BLOCKED"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "USDC/BTC/ETH asset key"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal transfer amount"
+          },
+          "source": {
+            "type": "object",
+            "description": "Source vault spec"
+          },
+          "destination": {
+            "type": "object",
+            "description": "Destination peer/address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "asset_id",
+          "amount",
+          "source",
+          "destination"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fb_transaction",
+      "title": "Update Fireblocks fb transaction",
+      "description": "Update fields on an existing Fireblocks fb transaction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transactions/{fb_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/COMPLETED/BLOCKED"
+          },
+          "fb_transaction_id": {
+            "type": "string",
+            "description": "Fireblocks fb transaction identifier"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "USDC/BTC/ETH asset key"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal transfer amount"
+          },
+          "source": {
+            "type": "object",
+            "description": "Source vault spec"
+          },
+          "destination": {
+            "type": "object",
+            "description": "Destination peer/address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "fb_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fb_whitelisted_wallets",
+      "title": "List Fireblocks fb whitelisted wallets",
+      "description": "Retrieve a paginated list of fb whitelisted wallets from Fireblocks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/external_wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb whitelisted wallets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_whitelisted_wallet",
+      "title": "Get Fireblocks fb whitelisted wallet",
+      "description": "Fetch full details for one Fireblocks fb whitelisted wallet by fb_whitelisted_wallet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/external_wallets/{fb_whitelisted_wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fb_whitelisted_wallet_id": {
+            "type": "string",
+            "description": "Fireblocks fb whitelisted wallet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "fb_whitelisted_wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_whitelisted_wallet",
+      "title": "Create Fireblocks fb whitelisted wallet",
+      "description": "Create a new fb whitelisted wallet record in Fireblocks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/external_wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Whitelisted wallet name"
+          },
+          "customer_ref_id": {
+            "type": "string",
+            "description": "Compliance reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fb_whitelisted_wallet",
+      "title": "Delete Fireblocks fb whitelisted wallet",
+      "description": "Permanently delete a fb whitelisted wallet from Fireblocks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/external_wallets/{fb_whitelisted_wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fb_whitelisted_wallet_id": {
+            "type": "string",
+            "description": "Fireblocks fb whitelisted wallet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "fb_whitelisted_wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fb_network_conns",
+      "title": "List Fireblocks fb network conns",
+      "description": "Retrieve a paginated list of fb network conns from Fireblocks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/network_connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/WAITING_FOR_APPROVAL"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb network conns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_network_conn",
+      "title": "Get Fireblocks fb network conn",
+      "description": "Fetch full details for one Fireblocks fb network conn by fb_network_conn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/network_connections/{fb_network_conn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/WAITING_FOR_APPROVAL"
+          },
+          "fb_network_conn_id": {
+            "type": "string",
+            "description": "Fireblocks fb network conn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "fb_network_conn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_network_conn",
+      "title": "Create Fireblocks fb network conn",
+      "description": "Create a new fb network conn record in Fireblocks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/network_connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/WAITING_FOR_APPROVAL"
+          },
+          "local_network_id": {
+            "type": "string",
+            "description": "Local routing profile"
+          },
+          "remote_network_id": {
+            "type": "string",
+            "description": "Counterparty network ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "local_network_id",
+          "remote_network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fb_network_conn",
+      "title": "Delete Fireblocks fb network conn",
+      "description": "Permanently delete a fb network conn from Fireblocks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/network_connections/{fb_network_conn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/WAITING_FOR_APPROVAL"
+          },
+          "fb_network_conn_id": {
+            "type": "string",
+            "description": "Fireblocks fb network conn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "fb_network_conn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_fb_transaction",
+      "title": "Cancel Fireblocks Transaction",
+      "description": "Abort a pending Fireblocks MPC transaction prior to broadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions/{tx_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_id": {
+            "type": "string",
+            "description": "Fireblocks transaction UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "tx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "freeze_fb_transaction",
+      "title": "Freeze Fireblocks Transaction",
+      "description": "Temporarily freeze a suspicious digital asset transfer for review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions/{tx_id}/freeze"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_id": {
+            "type": "string",
+            "description": "Fireblocks transaction UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireblocks.io",
+        "required": [
+          "tx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

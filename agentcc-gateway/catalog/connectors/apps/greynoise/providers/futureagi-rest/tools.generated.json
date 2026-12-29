@@ -1,0 +1,642 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.greynoise.io/reference/get_v3-community-ip",
+    "sha256": "7d3edb93d4c024cb94b4f3d08625e829f8e5d14e3ecf3e5e64d9eaf30648b1a5"
+  },
+  "tools": [
+    {
+      "name": "list_gn_ip_contexts",
+      "title": "List GreyNoise Intelligence gn ip contexts",
+      "description": "Retrieve a paginated list of gn ip contexts from GreyNoise Intelligence.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/noise/context"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "classification": {
+            "type": "string",
+            "description": "malicious/benign/unknown"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gn ip contexts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gn_ip_context",
+      "title": "Get GreyNoise Intelligence gn ip context",
+      "description": "Fetch full details for one GreyNoise Intelligence gn ip context by gn_ip_context_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/noise/context/{gn_ip_context_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "classification": {
+            "type": "string",
+            "description": "malicious/benign/unknown"
+          },
+          "gn_ip_context_id": {
+            "type": "string",
+            "description": "GreyNoise Intelligence gn ip context identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "gn_ip_context_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gn_ip_contexts",
+      "title": "Search GreyNoise Intelligence gn ip contexts",
+      "description": "Search and filter GreyNoise Intelligence gn ip contexts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/noise/context/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "classification": {
+            "type": "string",
+            "description": "malicious/benign/unknown"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for gn ip contexts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gn_sensor_tags",
+      "title": "List GreyNoise Intelligence gn sensor tags",
+      "description": "Retrieve a paginated list of gn sensor tags from GreyNoise Intelligence.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/meta/metadata"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "activity/tool/worm/actor"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gn sensor tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gn_sensor_tag",
+      "title": "Get GreyNoise Intelligence gn sensor tag",
+      "description": "Fetch full details for one GreyNoise Intelligence gn sensor tag by gn_sensor_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/meta/metadata/{gn_sensor_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "activity/tool/worm/actor"
+          },
+          "gn_sensor_tag_id": {
+            "type": "string",
+            "description": "GreyNoise Intelligence gn sensor tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "gn_sensor_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gn_sensor_tags",
+      "title": "Search GreyNoise Intelligence gn sensor tags",
+      "description": "Search and filter GreyNoise Intelligence gn sensor tags by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/meta/metadata/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "activity/tool/worm/actor"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for gn sensor tags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gn_alert_monitors",
+      "title": "List GreyNoise Intelligence gn alert monitors",
+      "description": "Retrieve a paginated list of gn alert monitors from GreyNoise Intelligence.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active alerts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gn alert monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gn_alert_monitor",
+      "title": "Get GreyNoise Intelligence gn alert monitor",
+      "description": "Fetch full details for one GreyNoise Intelligence gn alert monitor by gn_alert_monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/alerts/{gn_alert_monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active alerts"
+          },
+          "gn_alert_monitor_id": {
+            "type": "string",
+            "description": "GreyNoise Intelligence gn alert monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "gn_alert_monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gn_alert_monitor",
+      "title": "Create GreyNoise Intelligence gn alert monitor",
+      "description": "Create a new gn alert monitor record in GreyNoise Intelligence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active alerts"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitor alert name"
+          },
+          "gnql_query": {
+            "type": "string",
+            "description": "GNQL filter query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "name",
+          "gnql_query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gn_alert_monitor",
+      "title": "Delete GreyNoise Intelligence gn alert monitor",
+      "description": "Permanently delete a gn alert monitor from GreyNoise Intelligence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/alerts/{gn_alert_monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active alerts"
+          },
+          "gn_alert_monitor_id": {
+            "type": "string",
+            "description": "GreyNoise Intelligence gn alert monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "gn_alert_monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gn_workspace_lists",
+      "title": "List GreyNoise Intelligence gn workspace lists",
+      "description": "Retrieve a paginated list of gn workspace lists from GreyNoise Intelligence.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "Filter by tag"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gn workspace lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gn_workspace_list",
+      "title": "Get GreyNoise Intelligence gn workspace list",
+      "description": "Fetch full details for one GreyNoise Intelligence gn workspace list by gn_workspace_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists/{gn_workspace_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "Filter by tag"
+          },
+          "gn_workspace_list_id": {
+            "type": "string",
+            "description": "GreyNoise Intelligence gn workspace list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "gn_workspace_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gn_workspace_list",
+      "title": "Create GreyNoise Intelligence gn workspace list",
+      "description": "Create a new gn workspace list record in GreyNoise Intelligence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "Filter by tag"
+          },
+          "name": {
+            "type": "string",
+            "description": "IP watch list name"
+          },
+          "ips": {
+            "type": "array",
+            "description": "IPv4 or CIDR entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "name",
+          "ips"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gn_workspace_list",
+      "title": "Delete GreyNoise Intelligence gn workspace list",
+      "description": "Permanently delete a gn workspace list from GreyNoise Intelligence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/lists/{gn_workspace_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "Filter by tag"
+          },
+          "gn_workspace_list_id": {
+            "type": "string",
+            "description": "GreyNoise Intelligence gn workspace list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "gn_workspace_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_gnql_search",
+      "title": "Run GreyNoise GNQL Search",
+      "description": "Query internet scanner telemetry using GreyNoise Query Language.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/experimental/gnql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "GNQL expression"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Max IP records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_gn_riot_ip",
+      "title": "Check GreyNoise RIOT Status",
+      "description": "Verify if an IP belongs to a trusted benign internet service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/riot/{ip}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string",
+            "description": "IPv4 address to check"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "ip"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bulk_lookup_gn_ips",
+      "title": "Bulk Lookup GreyNoise IPs",
+      "description": "Classify up to 1,000 IP addresses in a single GreyNoise query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/noise/multi/quick"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ips": {
+            "type": "array",
+            "description": "List of IPv4 addresses",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.greynoise.io",
+        "required": [
+          "ips"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

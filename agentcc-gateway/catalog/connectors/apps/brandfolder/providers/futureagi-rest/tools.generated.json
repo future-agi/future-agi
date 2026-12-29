@@ -1,0 +1,715 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.brandfolder.com/docs",
+    "sha256": "79c418fba9900b7d280a323d72ab46f2ce618a555dd96cc0d8edf35831f8b87a"
+  },
+  "tools": [
+    {
+      "name": "list_brandfolders",
+      "title": "List Brandfolder brandfolders",
+      "description": "Retrieve a paginated list of brandfolders from Brandfolder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/brandfolders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum brandfolders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brandfolder_portal",
+      "title": "Get Brandfolder brandfolder portal",
+      "description": "Fetch full details for one Brandfolder brandfolder portal by brandfolder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/brandfolders/{brandfolder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder brandfolder portal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_brandfolder_portal",
+      "title": "Update Brandfolder brandfolder portal",
+      "description": "Update fields on an existing Brandfolder brandfolder portal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/brandfolders/{brandfolder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder brandfolder portal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brandfolder portal title"
+          },
+          "tagline": {
+            "type": "string",
+            "description": "Portal subtitle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bf_sections",
+      "title": "List Brandfolder bf sections",
+      "description": "Retrieve a paginated list of bf sections from Brandfolder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bf sections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bf_section",
+      "title": "Get Brandfolder bf section",
+      "description": "Fetch full details for one Brandfolder bf section by section_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "section_id": {
+            "type": "string",
+            "description": "Brandfolder bf section identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id",
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bf_section",
+      "title": "Create Brandfolder bf section",
+      "description": "Create a new bf section record in Brandfolder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Section heading such as Logos"
+          },
+          "default_asset_type": {
+            "type": "string",
+            "description": "Primary asset category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bf_section",
+      "title": "Update Brandfolder bf section",
+      "description": "Update fields on an existing Brandfolder bf section.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "section_id": {
+            "type": "string",
+            "description": "Brandfolder bf section identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Section heading such as Logos"
+          },
+          "default_asset_type": {
+            "type": "string",
+            "description": "Primary asset category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id",
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bf_section",
+      "title": "Delete Brandfolder bf section",
+      "description": "Permanently delete a bf section from Brandfolder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "section_id": {
+            "type": "string",
+            "description": "Brandfolder bf section identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id",
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bf_assets",
+      "title": "List Brandfolder bf assets",
+      "description": "Retrieve a paginated list of bf assets from Brandfolder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bf assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bf_asset",
+      "title": "Get Brandfolder bf asset",
+      "description": "Fetch full details for one Brandfolder bf asset by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Brandfolder bf asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id",
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bf_assets",
+      "title": "Search Brandfolder bf assets",
+      "description": "Search and filter Brandfolder bf assets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/assets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bf assets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bf_asset",
+      "title": "Create Brandfolder bf asset",
+      "description": "Create a new bf asset record in Brandfolder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Collateral asset title"
+          },
+          "section_key": {
+            "type": "string",
+            "description": "Destination section key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id",
+          "name",
+          "section_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bf_asset",
+      "title": "Delete Brandfolder bf asset",
+      "description": "Permanently delete a bf asset from Brandfolder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder portal UUID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Brandfolder bf asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id",
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cdn_attachments",
+      "title": "List Brandfolder cdn attachments",
+      "description": "Retrieve a paginated list of cdn attachments from Brandfolder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/attachments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cdn attachments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cdn_attachment",
+      "title": "Get Brandfolder cdn attachment",
+      "description": "Fetch full details for one Brandfolder cdn attachment by attachment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/attachments/{attachment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attachment_id": {
+            "type": "string",
+            "description": "Brandfolder cdn attachment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "attachment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cdn_attachment",
+      "title": "Update Brandfolder cdn attachment",
+      "description": "Update fields on an existing Brandfolder cdn attachment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/attachments/{attachment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attachment_id": {
+            "type": "string",
+            "description": "Brandfolder cdn attachment identifier"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Attachment filename"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "attachment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cdn_attachment",
+      "title": "Delete Brandfolder cdn attachment",
+      "description": "Permanently delete a cdn attachment from Brandfolder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/attachments/{attachment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attachment_id": {
+            "type": "string",
+            "description": "Brandfolder cdn attachment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "attachment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_bf_asset",
+      "title": "Approve Brandfolder asset",
+      "description": "Transition a pending creative submission to approved publication status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/assets/{asset_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Asset UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bf_custom_fields",
+      "title": "List Brandfolder custom fields",
+      "description": "Read custom metadata keys and controlled vocabularies on a portal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/brandfolders/{brandfolder_id}/custom_field_keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brandfolder_id": {
+            "type": "string",
+            "description": "Brandfolder UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://brandfolder.com",
+        "required": [
+          "brandfolder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

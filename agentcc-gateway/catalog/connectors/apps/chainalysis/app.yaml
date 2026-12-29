@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "chainalysis"
+version: "1.0.1"
+name: "Chainalysis"
+description: "Blockchain compliance API for KYT transaction screening, sanctions checks, and entity intel."
+vendor:
+  name: "Chainalysis"
+  domains:
+    - "chainalysis.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "crypto-compliance"
+  - "aml"
+  - "regtech"
+tags:
+  - "chainalysis"
+  - "kyt"
+  - "sanctions"
+  - "reactor"
+  - "blockchain"
+docsUrl: "https://docs.chainalysis.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.chainalysis.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

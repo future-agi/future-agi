@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.thousandeyes.com/thousandeyes/",
+    "sha256": "13706aef1c30838bdeed51243a1f821caffc24e8beb79b0770e80683e5882bd6"
+  },
+  "tools": [
+    {
+      "name": "list_te_http_tests",
+      "title": "List Cisco ThousandEyes te http tests",
+      "description": "Retrieve a paginated list of te http tests from Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v7/tests/http-server"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum te http tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_te_http_test",
+      "title": "Get Cisco ThousandEyes te http test",
+      "description": "Fetch full details for one Cisco ThousandEyes te http test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v7/tests/http-server/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te http test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_te_http_test",
+      "title": "Create Cisco ThousandEyes te http test",
+      "description": "Create a new te http test record in Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v7/tests/http-server"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testName": {
+            "type": "string",
+            "description": "HTTP test name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target URL"
+          },
+          "interval": {
+            "type": "integer",
+            "description": "Test interval seconds"
+          },
+          "agents": {
+            "type": "array",
+            "description": "Cloud/Enterprise agent IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "testName",
+          "url",
+          "interval",
+          "agents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_te_http_test",
+      "title": "Update Cisco ThousandEyes te http test",
+      "description": "Update fields on an existing Cisco ThousandEyes te http test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v7/tests/http-server/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te http test identifier"
+          },
+          "testName": {
+            "type": "string",
+            "description": "HTTP test name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target URL"
+          },
+          "interval": {
+            "type": "integer",
+            "description": "Test interval seconds"
+          },
+          "agents": {
+            "type": "array",
+            "description": "Cloud/Enterprise agent IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_te_http_test",
+      "title": "Delete Cisco ThousandEyes te http test",
+      "description": "Permanently delete a te http test from Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v7/tests/http-server/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te http test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_te_bgp_tests",
+      "title": "List Cisco ThousandEyes te bgp tests",
+      "description": "Retrieve a paginated list of te bgp tests from Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v7/tests/bgp"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum te bgp tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_te_bgp_test",
+      "title": "Get Cisco ThousandEyes te bgp test",
+      "description": "Fetch full details for one Cisco ThousandEyes te bgp test by bgp_test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v7/tests/bgp/{bgp_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bgp_test_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te bgp test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "bgp_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_te_bgp_test",
+      "title": "Create Cisco ThousandEyes te bgp test",
+      "description": "Create a new te bgp test record in Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v7/tests/bgp"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testName": {
+            "type": "string",
+            "description": "BGP monitor name"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "IPv4/IPv6 CIDR prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "testName",
+          "prefix"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_te_bgp_test",
+      "title": "Delete Cisco ThousandEyes te bgp test",
+      "description": "Permanently delete a te bgp test from Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v7/tests/bgp/{bgp_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bgp_test_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te bgp test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "bgp_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_te_alert_rules",
+      "title": "List Cisco ThousandEyes te alert rules",
+      "description": "Retrieve a paginated list of te alert rules from Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v7/alert-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum te alert rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_te_alert_rule",
+      "title": "Get Cisco ThousandEyes te alert rule",
+      "description": "Fetch full details for one Cisco ThousandEyes te alert rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v7/alert-rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te alert rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_te_alert_rule",
+      "title": "Create Cisco ThousandEyes te alert rule",
+      "description": "Create a new te alert rule record in Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v7/alert-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ruleName": {
+            "type": "string",
+            "description": "Alert rule name"
+          },
+          "alertType": {
+            "type": "string",
+            "description": "http-server, bgp, or network"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Trigger expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "ruleName",
+          "alertType",
+          "expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_te_alert_rule",
+      "title": "Update Cisco ThousandEyes te alert rule",
+      "description": "Update fields on an existing Cisco ThousandEyes te alert rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v7/alert-rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te alert rule identifier"
+          },
+          "ruleName": {
+            "type": "string",
+            "description": "Alert rule name"
+          },
+          "alertType": {
+            "type": "string",
+            "description": "http-server, bgp, or network"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Trigger expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_te_alert_rule",
+      "title": "Delete Cisco ThousandEyes te alert rule",
+      "description": "Permanently delete a te alert rule from Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v7/alert-rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te alert rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_te_agents",
+      "title": "List Cisco ThousandEyes te agents",
+      "description": "Retrieve a paginated list of te agents from Cisco ThousandEyes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v7/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum te agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_te_agent",
+      "title": "Get Cisco ThousandEyes te agent",
+      "description": "Fetch full details for one Cisco ThousandEyes te agent by agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v7/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_te_agent",
+      "title": "Update Cisco ThousandEyes te agent",
+      "description": "Update fields on an existing Cisco ThousandEyes te agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v7/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Cisco ThousandEyes te agent identifier"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "Enterprise agent name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Agent enabled flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_te_path_vis",
+      "title": "Fetch ThousandEyes path visualization",
+      "description": "Retrieve hop-by-hop network path latency and packet loss traces.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v7/test-results/{test_id}/path-vis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          },
+          "window": {
+            "type": "string",
+            "description": "Time window e.g. 1h"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_te_instant_test",
+      "title": "Run ThousandEyes instant test",
+      "description": "Execute an immediate one-off synthetic probe across chosen agents.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v7/tests/{test_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.thousandeyes.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

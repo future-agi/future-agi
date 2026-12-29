@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.reamaze.com/api",
+    "sha256": "4002f37aac58d8b88d8b71074c3c625e7d84567d0393d75052785d6c96bc3f15"
+  },
+  "tools": [
+    {
+      "name": "list_reamaze_threads",
+      "title": "List Re:amaze reamaze threads",
+      "description": "Retrieve a paginated list of reamaze threads from Re:amaze.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reamaze threads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reamaze_thread",
+      "title": "Get Re:amaze reamaze thread",
+      "description": "Fetch full details for one Re:amaze reamaze thread by slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Re:amaze reamaze thread identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reamaze_thread",
+      "title": "Create Re:amaze reamaze thread",
+      "description": "Create a new reamaze thread record in Re:amaze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Thread subject"
+          },
+          "category": {
+            "type": "string",
+            "description": "Channel slug"
+          },
+          "message_body": {
+            "type": "string",
+            "description": "Initial body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "subject",
+          "category",
+          "message_body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_reamaze_thread",
+      "title": "Update Re:amaze reamaze thread",
+      "description": "Update fields on an existing Re:amaze reamaze thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/conversations/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Re:amaze reamaze thread identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Thread subject"
+          },
+          "category": {
+            "type": "string",
+            "description": "Channel slug"
+          },
+          "message_body": {
+            "type": "string",
+            "description": "Initial body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reamaze_thread",
+      "title": "Delete Re:amaze reamaze thread",
+      "description": "Permanently delete a reamaze thread from Re:amaze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/conversations/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Re:amaze reamaze thread identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_response_templates",
+      "title": "List Re:amaze response templates",
+      "description": "Retrieve a paginated list of response templates from Re:amaze.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/response_templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum response templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_response_template",
+      "title": "Get Re:amaze response template",
+      "description": "Fetch full details for one Re:amaze response template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/response_templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Re:amaze response template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_response_template",
+      "title": "Create Re:amaze response template",
+      "description": "Create a new response template record in Re:amaze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/response_templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Canned response title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Template text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "name",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_response_template",
+      "title": "Update Re:amaze response template",
+      "description": "Update fields on an existing Re:amaze response template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/response_templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Re:amaze response template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Canned response title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Template text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kb_articles",
+      "title": "List Re:amaze kb articles",
+      "description": "Retrieve a paginated list of kb articles from Re:amaze.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kb articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kb_article",
+      "title": "Get Re:amaze kb article",
+      "description": "Fetch full details for one Re:amaze kb article by article_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/articles/{article_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_slug": {
+            "type": "string",
+            "description": "Re:amaze kb article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "article_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kb_article",
+      "title": "Create Re:amaze kb article",
+      "description": "Create a new kb article record in Re:amaze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "FAQ article title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Article HTML"
+          },
+          "topic_slug": {
+            "type": "string",
+            "description": "FAQ topic slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "title",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kb_article",
+      "title": "Delete Re:amaze kb article",
+      "description": "Permanently delete a kb article from Re:amaze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/articles/{article_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_slug": {
+            "type": "string",
+            "description": "Re:amaze kb article identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "article_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_store_contacts",
+      "title": "List Re:amaze store contacts",
+      "description": "Retrieve a paginated list of store contacts from Re:amaze.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum store contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_store_contact",
+      "title": "Get Re:amaze store contact",
+      "description": "Fetch full details for one Re:amaze store contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Re:amaze store contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_store_contact",
+      "title": "Create Re:amaze store contact",
+      "description": "Create a new store contact record in Re:amaze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shopper name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_store_contact",
+      "title": "Update Re:amaze store contact",
+      "description": "Update fields on an existing Re:amaze store contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Re:amaze store contact identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shopper name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_reamaze_reply",
+      "title": "Post reply to Re:amaze thread",
+      "description": "Send a customer-facing message or internal staff note on a Re:amaze thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{slug}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Conversation slug"
+          },
+          "body": {
+            "type": "string",
+            "description": "Message content"
+          },
+          "visibility": {
+            "type": "integer",
+            "description": "0 public, 1 internal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "slug",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reamaze_staff_metrics",
+      "title": "Get Re:amaze staff metrics",
+      "description": "Retrieve average response time and resolution volume across support staff.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/response_time"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.reamaze.io",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

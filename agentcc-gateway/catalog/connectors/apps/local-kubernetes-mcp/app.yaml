@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-kubernetes-mcp"
+version: "1.0.0"
+name: "Kubernetes Local MCP"
+description: "Local stdio MCP server connecting to kubeconfig contexts to inspect pods, deployments, and logs."
+vendor:
+  name: "Flux159"
+  domains:
+    - "kubernetes.io"
+    - "github.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "containers"
+  - "mcp"
+tags:
+  - "k8s"
+  - "kubectl"
+  - "pods"
+  - "stdio"
+docsUrl: "https://github.com/Flux159/mcp-server-kubernetes"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/Flux159/mcp-server-kubernetes"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

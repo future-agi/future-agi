@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/looker/docs",
+    "sha256": "359142e4dd690fa965e05f28acbee310315818f89331951839de788b2adb0548"
+  },
+  "tools": [
+    {
+      "name": "list_looker_looks",
+      "title": "List Looker looker looks",
+      "description": "Retrieve a paginated list of looker looks from Looker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/4.0/looks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum looker looks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_looker_look",
+      "title": "Get Looker looker look",
+      "description": "Fetch full details for one Looker looker look by looker_look_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/4.0/looks/{looker_look_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "looker_look_id": {
+            "type": "string",
+            "description": "Looker looker look identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "looker_look_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_looker_look",
+      "title": "Create Looker looker look",
+      "description": "Create a new looker look record in Looker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/4.0/looks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Look title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder ID"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "Underlying query ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "title",
+          "folder_id",
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_looker_look",
+      "title": "Update Looker looker look",
+      "description": "Update fields on an existing Looker looker look.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/4.0/looks/{looker_look_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "looker_look_id": {
+            "type": "string",
+            "description": "Looker looker look identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Look title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder ID"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "Underlying query ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "looker_look_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_looker_look",
+      "title": "Delete Looker looker look",
+      "description": "Permanently delete a looker look from Looker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/4.0/looks/{looker_look_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "looker_look_id": {
+            "type": "string",
+            "description": "Looker looker look identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "looker_look_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_looker_dashboards",
+      "title": "List Looker looker dashboards",
+      "description": "Retrieve a paginated list of looker dashboards from Looker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/4.0/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum looker dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_looker_dashboard",
+      "title": "Get Looker looker dashboard",
+      "description": "Fetch full details for one Looker looker dashboard by looker_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/4.0/dashboards/{looker_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "looker_dashboard_id": {
+            "type": "string",
+            "description": "Looker looker dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "looker_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_looker_dashboard",
+      "title": "Create Looker looker dashboard",
+      "description": "Create a new looker dashboard record in Looker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/4.0/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "title",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_looker_dashboard",
+      "title": "Update Looker looker dashboard",
+      "description": "Update fields on an existing Looker looker dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/4.0/dashboards/{looker_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "looker_dashboard_id": {
+            "type": "string",
+            "description": "Looker looker dashboard identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "looker_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lookml_models",
+      "title": "List Looker lookml models",
+      "description": "Retrieve a paginated list of lookml models from Looker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/4.0/lookml_models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "LookML project name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lookml models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lookml_model",
+      "title": "Get Looker lookml model",
+      "description": "Fetch full details for one Looker lookml model by lookml_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/4.0/lookml_models/{lookml_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "LookML project name"
+          },
+          "lookml_model_id": {
+            "type": "string",
+            "description": "Looker lookml model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "lookml_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lookml_models",
+      "title": "Search Looker lookml models",
+      "description": "Search and filter Looker lookml models by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/4.0/lookml_models/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "LookML project name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lookml models"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scheduled_plans",
+      "title": "List Looker scheduled plans",
+      "description": "Retrieve a paginated list of scheduled plans from Looker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/4.0/scheduled_plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scheduled plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scheduled_plan",
+      "title": "Get Looker scheduled plan",
+      "description": "Fetch full details for one Looker scheduled plan by scheduled_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/4.0/scheduled_plans/{scheduled_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scheduled_plan_id": {
+            "type": "string",
+            "description": "Looker scheduled plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "scheduled_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scheduled_plan",
+      "title": "Create Looker scheduled plan",
+      "description": "Create a new scheduled plan record in Looker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/4.0/scheduled_plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Delivery schedule name"
+          },
+          "look_id": {
+            "type": "string",
+            "description": "Look ID"
+          },
+          "crontab": {
+            "type": "string",
+            "description": "Delivery cron"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "name",
+          "crontab"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scheduled_plan",
+      "title": "Update Looker scheduled plan",
+      "description": "Update fields on an existing Looker scheduled plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/4.0/scheduled_plans/{scheduled_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scheduled_plan_id": {
+            "type": "string",
+            "description": "Looker scheduled plan identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Delivery schedule name"
+          },
+          "look_id": {
+            "type": "string",
+            "description": "Look ID"
+          },
+          "crontab": {
+            "type": "string",
+            "description": "Delivery cron"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "scheduled_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_inline_looker_query",
+      "title": "Run inline Looker query",
+      "description": "Execute an ad-hoc LookML Explore query and return JSON rows.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/4.0/queries/run/json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "LookML model name"
+          },
+          "view": {
+            "type": "string",
+            "description": "Explore view name"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Dimension and measure fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "model",
+          "view",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_lookml_project",
+      "title": "Validate LookML project",
+      "description": "Run LookML validator to check model syntax and reference errors.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/4.0/projects/{project_id}/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "LookML project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.looker.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

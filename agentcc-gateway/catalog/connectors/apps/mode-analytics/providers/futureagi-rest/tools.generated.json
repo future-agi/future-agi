@@ -1,0 +1,797 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://mode.com/developer",
+    "sha256": "be72efe31484e4dcdc79174d78f3abcbea040e158dcc8386e69731db4f99b365"
+  },
+  "tools": [
+    {
+      "name": "list_mode_reports",
+      "title": "List Mode mode reports",
+      "description": "Retrieve a paginated list of mode reports from Mode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mode reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mode_report",
+      "title": "Get Mode mode report",
+      "description": "Fetch full details for one Mode mode report by mode_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/reports/{mode_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "mode_report_id": {
+            "type": "string",
+            "description": "Mode mode report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "mode_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mode_report",
+      "title": "Create Mode mode report",
+      "description": "Create a new mode report record in Mode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{workspace}/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Report name"
+          },
+          "space_token": {
+            "type": "string",
+            "description": "Collection token"
+          },
+          "description": {
+            "type": "string",
+            "description": "Report description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "name",
+          "space_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mode_report",
+      "title": "Update Mode mode report",
+      "description": "Update fields on an existing Mode mode report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/{workspace}/reports/{mode_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "mode_report_id": {
+            "type": "string",
+            "description": "Mode mode report identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Report name"
+          },
+          "space_token": {
+            "type": "string",
+            "description": "Collection token"
+          },
+          "description": {
+            "type": "string",
+            "description": "Report description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "mode_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mode_report",
+      "title": "Delete Mode mode report",
+      "description": "Permanently delete a mode report from Mode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/{workspace}/reports/{mode_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "mode_report_id": {
+            "type": "string",
+            "description": "Mode mode report identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "mode_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mode_queries",
+      "title": "List Mode mode queries",
+      "description": "Retrieve a paginated list of mode queries from Mode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/reports/{report_token}/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mode queries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "report_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mode_query",
+      "title": "Get Mode mode query",
+      "description": "Fetch full details for one Mode mode query by mode_query_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/reports/{report_token}/queries/{mode_query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          },
+          "mode_query_id": {
+            "type": "string",
+            "description": "Mode mode query identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "report_token",
+          "mode_query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mode_query",
+      "title": "Create Mode mode query",
+      "description": "Create a new mode query record in Mode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{workspace}/reports/{report_token}/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          },
+          "name": {
+            "type": "string",
+            "description": "Query name"
+          },
+          "raw_query": {
+            "type": "string",
+            "description": "SQL query text"
+          },
+          "data_source_id": {
+            "type": "integer",
+            "description": "Warehouse connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "report_token",
+          "name",
+          "raw_query",
+          "data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mode_query",
+      "title": "Update Mode mode query",
+      "description": "Update fields on an existing Mode mode query.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/{workspace}/reports/{report_token}/queries/{mode_query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          },
+          "mode_query_id": {
+            "type": "string",
+            "description": "Mode mode query identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Query name"
+          },
+          "raw_query": {
+            "type": "string",
+            "description": "SQL query text"
+          },
+          "data_source_id": {
+            "type": "integer",
+            "description": "Warehouse connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "report_token",
+          "mode_query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mode_datasets",
+      "title": "List Mode mode datasets",
+      "description": "Retrieve a paginated list of mode datasets from Mode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mode datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mode_dataset",
+      "title": "Get Mode mode dataset",
+      "description": "Fetch full details for one Mode mode dataset by mode_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/datasets/{mode_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "mode_dataset_id": {
+            "type": "string",
+            "description": "Mode mode dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "mode_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mode_dataset",
+      "title": "Create Mode mode dataset",
+      "description": "Create a new mode dataset record in Mode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{workspace}/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reusable dataset name"
+          },
+          "raw_query": {
+            "type": "string",
+            "description": "Dataset SQL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "name",
+          "raw_query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mode_dataset",
+      "title": "Update Mode mode dataset",
+      "description": "Update fields on an existing Mode mode dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/{workspace}/datasets/{mode_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "mode_dataset_id": {
+            "type": "string",
+            "description": "Mode mode dataset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reusable dataset name"
+          },
+          "raw_query": {
+            "type": "string",
+            "description": "Dataset SQL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "mode_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_report_runs",
+      "title": "List Mode report runs",
+      "description": "Retrieve a paginated list of report runs from Mode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/reports/{report_token}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum report runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "report_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_report_run",
+      "title": "Get Mode report run",
+      "description": "Fetch full details for one Mode report run by report_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/reports/{report_token}/runs/{report_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          },
+          "report_run_id": {
+            "type": "string",
+            "description": "Mode report run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "report_token",
+          "report_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_report_runs",
+      "title": "Search Mode report runs",
+      "description": "Search and filter Mode report runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/reports/{report_token}/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for report runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "report_token",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_mode_report",
+      "title": "Run Mode report",
+      "description": "Execute all SQL queries in a Mode report with parameter values.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{workspace}/reports/{report_token}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Report parameter map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "report_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_mode_csv",
+      "title": "Download Mode query CSV",
+      "description": "Fetch CSV results from a completed Mode query run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{workspace}/reports/{report_token}/runs/{run_token}/results/content.csv"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace slug"
+          },
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          },
+          "run_token": {
+            "type": "string",
+            "description": "Run token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mode.com",
+        "required": [
+          "workspace",
+          "report_token",
+          "run_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

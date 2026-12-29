@@ -1,0 +1,10 @@
+# F6's outbound client can reach app:8000 and app:4318 on the internal network.
+# Do not configure callback URLs, advertise native tests or start native-runtime.
+services:
+  app:
+    # Keep the agentcc-gateway alias from docker-compose.standalone-e2e.yml.
+    networks: !override
+      default:
+        aliases: [agentcc-gateway]
+      link-public: {}
+      native-net: {}

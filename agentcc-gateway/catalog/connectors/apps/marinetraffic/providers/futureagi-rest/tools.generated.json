@@ -1,0 +1,556 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.marinetraffic.com/en/ais-api-services",
+    "sha256": "58dd0b67c486fd9527585ee28e8dd36cbeb9ccae3d20b572ffe320c17251e23b"
+  },
+  "tools": [
+    {
+      "name": "list_ais_vessels",
+      "title": "List MarineTraffic ais vessels",
+      "description": "Retrieve a paginated list of ais vessels from MarineTraffic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/exportvessel/v:5"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ais vessels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ais_vessel",
+      "title": "Get MarineTraffic ais vessel",
+      "description": "Fetch full details for one MarineTraffic ais vessel by mmsi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/exportvessel/v:5/{mmsi}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mmsi": {
+            "type": "string",
+            "description": "MarineTraffic ais vessel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "mmsi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ais_vessels",
+      "title": "Search MarineTraffic ais vessels",
+      "description": "Search and filter MarineTraffic ais vessels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/exportvessel/v:5/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ais vessels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_port_calls",
+      "title": "List MarineTraffic port calls",
+      "description": "Retrieve a paginated list of port calls from MarineTraffic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/portcalls/v:4"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum port calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_port_call",
+      "title": "Get MarineTraffic port call",
+      "description": "Fetch full details for one MarineTraffic port call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/portcalls/v:4/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "MarineTraffic port call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_port_calls",
+      "title": "Search MarineTraffic port calls",
+      "description": "Search and filter MarineTraffic port calls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/portcalls/v:4/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for port calls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vessel_fleets",
+      "title": "List MarineTraffic vessel fleets",
+      "description": "Retrieve a paginated list of vessel fleets from MarineTraffic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fleets/v:1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vessel fleets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vessel_fleet",
+      "title": "Get MarineTraffic vessel fleet",
+      "description": "Fetch full details for one MarineTraffic vessel fleet by fleet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fleets/v:1/{fleet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fleet_id": {
+            "type": "string",
+            "description": "MarineTraffic vessel fleet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "fleet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vessel_fleet",
+      "title": "Create MarineTraffic vessel fleet",
+      "description": "Create a new vessel fleet record in MarineTraffic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/fleets/v:1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Monitored vessel watchlist name"
+          },
+          "imo_list": {
+            "type": "array",
+            "description": "Vessel IMO numbers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "name",
+          "imo_list"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vessel_fleet",
+      "title": "Update MarineTraffic vessel fleet",
+      "description": "Update fields on an existing MarineTraffic vessel fleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/fleets/v:1/{fleet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fleet_id": {
+            "type": "string",
+            "description": "MarineTraffic vessel fleet identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitored vessel watchlist name"
+          },
+          "imo_list": {
+            "type": "array",
+            "description": "Vessel IMO numbers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "fleet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vessel_fleet",
+      "title": "Delete MarineTraffic vessel fleet",
+      "description": "Permanently delete a vessel fleet from MarineTraffic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/fleets/v:1/{fleet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fleet_id": {
+            "type": "string",
+            "description": "MarineTraffic vessel fleet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "fleet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_expected_arrivals",
+      "title": "List MarineTraffic expected arrivals",
+      "description": "Retrieve a paginated list of expected arrivals from MarineTraffic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/expectedarrivals/v:3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum expected arrivals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_expected_arrival",
+      "title": "Get MarineTraffic expected arrival",
+      "description": "Fetch full details for one MarineTraffic expected arrival by arrival_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/expectedarrivals/v:3/{arrival_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "arrival_id": {
+            "type": "string",
+            "description": "MarineTraffic expected arrival identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "arrival_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_expected_arrivals",
+      "title": "Search MarineTraffic expected arrivals",
+      "description": "Search and filter MarineTraffic expected arrivals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/expectedarrivals/v:3/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for expected arrivals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_vessel_track",
+      "title": "Fetch vessel historical AIS track",
+      "description": "Retrieve timestamped satellite AIS track waypoints for a vessel voyage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/exportvesseltrack/v:2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mmsi": {
+            "type": "string",
+            "description": "Vessel MMSI"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Lookback days up to 30"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "mmsi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "predict_port_eta",
+      "title": "Predict vessel arrival ETA",
+      "description": "Compute maritime route distance and weather-adjusted port arrival ETA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/voyageforecast/v:2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "imo": {
+            "type": "string",
+            "description": "Vessel IMO number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.marinetraffic.com",
+        "required": [
+          "imo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

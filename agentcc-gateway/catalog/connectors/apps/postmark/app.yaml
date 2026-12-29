@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "postmark"
+version: "1.0.1"
+name: "Postmark"
+description: "Send transactional emails, templated emails, and inspect outbound delivery stats and bounces."
+vendor:
+  name: "Postmark"
+  domains:
+    - "postmarkapp.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "email"
+  - "communication"
+tags:
+  - "communication"
+  - "email"
+  - "marketing"
+docsUrl: "https://postmarkapp.com/developer"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://postmarkapp.com/developer"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://postmarkapp.com/developer"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

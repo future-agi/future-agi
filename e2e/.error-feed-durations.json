@@ -1,0 +1,12 @@
+{
+  "flows/error-feed/automatic-escalation-recovery.spec.ts": 162,
+  "flows/error-feed/creation-defaults.spec.ts": 279,
+  "flows/error-feed/escalation-presets.spec.ts": 3,
+  "flows/error-feed/escalation-settings-scope.spec.ts": 21,
+  "flows/error-feed/escalation-settings.spec.ts": 5,
+  "flows/error-feed/manual-status-protection.spec.ts": 173,
+  "flows/error-feed/membership-revisions.spec.ts": 215,
+  "flows/error-feed/settings-conflicts.spec.ts": 8,
+  "flows/error-feed/settings-reevaluation.spec.ts": 171,
+  "harness/error-feed-source.spec.ts": 41
+}

@@ -1,0 +1,720 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.mailersend.com/",
+    "sha256": "ad37b90791b4882752d63c0b719210d6383aea102ea30bde92fd001f1e432ec8"
+  },
+  "tools": [
+    {
+      "name": "list_ms_domains",
+      "title": "List MailerSend ms domains",
+      "description": "Retrieve a paginated list of ms domains from MailerSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ms domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ms_domain",
+      "title": "Get MailerSend ms domain",
+      "description": "Fetch full details for one MailerSend ms domain by domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "MailerSend ms domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ms_domain",
+      "title": "Create MailerSend ms domain",
+      "description": "Create a new ms domain record in MailerSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sending domain name"
+          },
+          "return_path_subdomain": {
+            "type": "string",
+            "description": "Custom return-path prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ms_domain",
+      "title": "Update MailerSend ms domain",
+      "description": "Update fields on an existing MailerSend ms domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "MailerSend ms domain identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sending domain name"
+          },
+          "return_path_subdomain": {
+            "type": "string",
+            "description": "Custom return-path prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ms_domain",
+      "title": "Delete MailerSend ms domain",
+      "description": "Permanently delete a ms domain from MailerSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "MailerSend ms domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ms_templates",
+      "title": "List MailerSend ms templates",
+      "description": "Retrieve a paginated list of ms templates from MailerSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ms templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ms_template",
+      "title": "Get MailerSend ms template",
+      "description": "Fetch full details for one MailerSend ms template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "MailerSend ms template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ms_templates",
+      "title": "Search MailerSend ms templates",
+      "description": "Search and filter MailerSend ms templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ms templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ms_template",
+      "title": "Delete MailerSend ms template",
+      "description": "Permanently delete a ms template from MailerSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "MailerSend ms template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inbound_routes",
+      "title": "List MailerSend inbound routes",
+      "description": "Retrieve a paginated list of inbound routes from MailerSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inbound"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inbound routes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inbound_route",
+      "title": "Get MailerSend inbound route",
+      "description": "Fetch full details for one MailerSend inbound route by inbound_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inbound/{inbound_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbound_id": {
+            "type": "string",
+            "description": "MailerSend inbound route identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "inbound_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inbound_route",
+      "title": "Create MailerSend inbound route",
+      "description": "Create a new inbound route record in MailerSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inbound"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Domain ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Inbound email route title"
+          },
+          "domain_enabled": {
+            "type": "boolean",
+            "description": "Catch-all enabled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "domain_id",
+          "name",
+          "domain_enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inbound_route",
+      "title": "Update MailerSend inbound route",
+      "description": "Update fields on an existing MailerSend inbound route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/inbound/{inbound_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbound_id": {
+            "type": "string",
+            "description": "MailerSend inbound route identifier"
+          },
+          "domain_id": {
+            "type": "string",
+            "description": "Domain ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Inbound email route title"
+          },
+          "domain_enabled": {
+            "type": "boolean",
+            "description": "Catch-all enabled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "inbound_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_inbound_route",
+      "title": "Delete MailerSend inbound route",
+      "description": "Permanently delete a inbound route from MailerSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/inbound/{inbound_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbound_id": {
+            "type": "string",
+            "description": "MailerSend inbound route identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "inbound_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sms_numbers",
+      "title": "List MailerSend sms numbers",
+      "description": "Retrieve a paginated list of sms numbers from MailerSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sms-numbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sms numbers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sms_number",
+      "title": "Get MailerSend sms number",
+      "description": "Fetch full details for one MailerSend sms number by sms_number_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sms-numbers/{sms_number_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sms_number_id": {
+            "type": "string",
+            "description": "MailerSend sms number identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "sms_number_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sms_number",
+      "title": "Update MailerSend sms number",
+      "description": "Update fields on an existing MailerSend sms number.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sms-numbers/{sms_number_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sms_number_id": {
+            "type": "string",
+            "description": "MailerSend sms number identifier"
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Pause outbound SMS sending"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "sms_number_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sms_number",
+      "title": "Delete MailerSend sms number",
+      "description": "Permanently delete a sms number from MailerSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sms-numbers/{sms_number_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sms_number_id": {
+            "type": "string",
+            "description": "MailerSend sms number identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "sms_number_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_mailersend_email",
+      "title": "Send transactional email via MailerSend",
+      "description": "Dispatch a dynamic template or HTML transactional email with attachments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/email"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "description": "Sender email and name"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient email objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "html": {
+            "type": "string",
+            "description": "HTML body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "from",
+          "to",
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_mailersend_email",
+      "title": "Verify recipient email via MailerSend",
+      "description": "Validate email syntax, MX record, and disposable risk before sending.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/email-verification/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Recipient email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailersend.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+schema: "connector-manifest/v1#app"
+id: buffer
+version: 1.0.1
+name: Buffer
+description: "Manage social channels, schedule posts, organize ideas, and retrieve post analytics."
+vendor:
+  name: Buffer
+  domains: [buffer.com]
+eeCategory: communication
+group: other
+categories: [communication, social]
+tags: [posts, messages]
+docsUrl: https://developers.buffer.com/guides/integrations/mcp
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#231F20" d="M1.371 5.476L11.943 0l10.686 5.476-10.686 5.495zm3.36 4.81l7.212 3.547 7.288-3.547 3.398 1.655-10.686 5.202L1.371 11.94zm0 6.171l7.212 3.911 7.288-3.91 3.398 1.815L11.943 24 1.371 18.273z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M1.371 5.476L11.943 0l10.686 5.476-10.686 5.495zm3.36 4.81l7.212 3.547 7.288-3.547 3.398 1.655-10.686 5.202L1.371 11.94zm0 6.171l7.212 3.911 7.288-3.91 3.398 1.815L11.943 24 1.371 18.273z"/></svg>'
+  color: '#231F20'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/buffer.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.buffer.com/guides/integrations/mcp
+    fetchedAt: 2026-11-09

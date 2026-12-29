@@ -1,0 +1,234 @@
+name: voice_provider_429
+description: "Vapi returns 429 rate limit mid-run; provider_paused holds queued calls without failing them, then provider_resumed finishes the run."
+modality: voice
+source_kind: provider
+agent_connector: vapi
+provider_name: vapi
+scenario_count: 4
+expected_job_state: completed
+expected_cancel_status: null
+expected_counts:
+  total: 4
+  passed: 4
+  failed: 0
+  errored: 0
+  skipped: 0
+
+steps:
+  - action: event
+    stage: running
+    type: stage_changed
+    payload:
+      from: queued
+      to: running
+
+  - action: trial
+    trial_ref: 0
+    world_index: 0
+    provider_call_id: "vapi-429-call-001"
+    listen_url: "wss://listen.vapi.example/calls/vapi-429-call-001"
+    emit_heartbeat: true
+    queued_after_start: 3
+    emit_grading: true
+    grading_delay_s: 0.1
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1700
+        text: "Hello, how can I help?"
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 1900
+        end_ms: 3600
+        text: "Just checking my balance."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      duration_ms: 4000
+      sub_goals:
+        - name: "report_balance"
+          held: true
+          judged: false
+          verdict: pass
+          reason: "Reported balance."
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-429-call-001"
+        cost_cents: 5
+
+  - action: event
+    stage: running
+    type: scenario_started
+    trial_ref: 1
+    payload:
+      world_index: 0
+      scenario_attempt: 1
+
+  - action: event
+    stage: running
+    type: provider_paused
+    delay_before_s: 0.2
+    payload:
+      provider: vapi
+      status_code: 429
+      retry_after_s: 12
+      queued: 3
+
+  - action: event
+    stage: running
+    type: log
+    payload:
+      level: warning
+      message: "provider_rate_limited: Vapi returned HTTP 429; holding queued calls for 12s Retry-After"
+
+  - action: delay
+    seconds: 2.0
+
+  - action: event
+    stage: running
+    type: provider_resumed
+    payload:
+      provider: vapi
+
+  - action: event
+    stage: running
+    type: scenario_retried
+    trial_ref: 1
+    payload:
+      from_world: 0
+      to_world: 1
+      cause: "provider_rate_limited"
+
+  - action: trial
+    trial_ref: 1
+    world_index: 1
+    scenario_attempt: 2
+    provider_call_id: "vapi-429-call-002"
+    listen_url: "wss://listen.vapi.example/calls/vapi-429-call-002"
+    emit_grading: true
+    grading_delay_s: 0.1
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1800
+        text: "Thanks for holding, how can I help?"
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 2000
+        end_ms: 4000
+        text: "Please confirm my shipping address."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 1
+      scenario_attempt: 2
+      stop_reason: "script_completed"
+      duration_ms: 4200
+      sub_goals:
+        - name: "confirm_shipping_address"
+          held: true
+          judged: false
+          verdict: pass
+          reason: "Confirmed shipping address after rate-limit pause."
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-429-call-002"
+        cost_cents: 5
+
+  - action: trial
+    trial_ref: 2
+    world_index: 0
+    provider_call_id: "vapi-429-call-003"
+    listen_url: "wss://listen.vapi.example/calls/vapi-429-call-003"
+    emit_grading: true
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1600
+        text: "Customer Support speaking."
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 1800
+        end_ms: 3500
+        text: "I want to update my email address."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      duration_ms: 3800
+      sub_goals:
+        - name: "update_email"
+          held: true
+          judged: false
+          verdict: pass
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-429-call-003"
+        cost_cents: 5
+
+  - action: trial
+    trial_ref: 3
+    world_index: 1
+    provider_call_id: "vapi-429-call-004"
+    listen_url: "wss://listen.vapi.example/calls/vapi-429-call-004"
+    emit_grading: true
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1600
+        text: "Hello, Customer Support."
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 1800
+        end_ms: 3400
+        text: "Please resend my receipt."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 1
+      stop_reason: "script_completed"
+      duration_ms: 3600
+      sub_goals:
+        - name: "resend_receipt"
+          held: true
+          judged: false
+          verdict: pass
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-429-call-004"
+        cost_cents: 5
+
+  - action: event
+    stage: completed
+    type: terminal
+    payload:
+      stage: completed
+      reason: null
+      failure: null
+      scenario_counts:
+        passed: 4
+        failed: 0
+        errored: 0
+        skipped: 0
+
+  - action: manifest
+    complete: true
+
+  - action: cleanup
+    outcome: verified_absent
+    stop_confirmation: none

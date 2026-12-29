@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://tyk.io/docs/tyk-apis/",
+    "sha256": "74548dff9a52683a34b46e110d1a04a8973abc4907d954bbc7f16eed393d062b"
+  },
+  "tools": [
+    {
+      "name": "list_tyk_apis",
+      "title": "List Tyk API Gateway tyk apis",
+      "description": "Retrieve a paginated list of tyk apis from Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tyk apis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tyk_api",
+      "title": "Get Tyk API Gateway tyk api",
+      "description": "Fetch full details for one Tyk API Gateway tyk api by api_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/apis/{api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk api identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tyk_api",
+      "title": "Create Tyk API Gateway tyk api",
+      "description": "Create a new tyk api record in Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tyk/apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "API definition name"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Unique API slug"
+          },
+          "proxy": {
+            "type": "object",
+            "description": "Listen path and target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "name",
+          "slug",
+          "proxy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tyk_api",
+      "title": "Update Tyk API Gateway tyk api",
+      "description": "Update fields on an existing Tyk API Gateway tyk api.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/tyk/apis/{api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk api identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "API definition name"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Unique API slug"
+          },
+          "proxy": {
+            "type": "object",
+            "description": "Listen path and target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tyk_api",
+      "title": "Delete Tyk API Gateway tyk api",
+      "description": "Permanently delete a tyk api from Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tyk/apis/{api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk api identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tyk_keys",
+      "title": "List Tyk API Gateway tyk keys",
+      "description": "Retrieve a paginated list of tyk keys from Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tyk keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tyk_key",
+      "title": "Get Tyk API Gateway tyk key",
+      "description": "Fetch full details for one Tyk API Gateway tyk key by key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tyk_key",
+      "title": "Create Tyk API Gateway tyk key",
+      "description": "Create a new tyk key record in Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tyk/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "allowance": {
+            "type": "integer",
+            "description": "Rate limit allowance"
+          },
+          "rate": {
+            "type": "integer",
+            "description": "Requests per window"
+          },
+          "apply_policies": {
+            "type": "array",
+            "description": "Attached policy IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "allowance",
+          "rate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tyk_key",
+      "title": "Update Tyk API Gateway tyk key",
+      "description": "Update fields on an existing Tyk API Gateway tyk key.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/tyk/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk key identifier"
+          },
+          "allowance": {
+            "type": "integer",
+            "description": "Rate limit allowance"
+          },
+          "rate": {
+            "type": "integer",
+            "description": "Requests per window"
+          },
+          "apply_policies": {
+            "type": "array",
+            "description": "Attached policy IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tyk_key",
+      "title": "Delete Tyk API Gateway tyk key",
+      "description": "Permanently delete a tyk key from Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tyk/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tyk_policies",
+      "title": "List Tyk API Gateway tyk policies",
+      "description": "Retrieve a paginated list of tyk policies from Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tyk policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tyk_policy",
+      "title": "Get Tyk API Gateway tyk policy",
+      "description": "Fetch full details for one Tyk API Gateway tyk policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tyk_policy",
+      "title": "Create Tyk API Gateway tyk policy",
+      "description": "Create a new tyk policy record in Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tyk/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Access policy name"
+          },
+          "rate": {
+            "type": "integer",
+            "description": "Max RPS"
+          },
+          "access_rights": {
+            "type": "object",
+            "description": "Permitted API definitions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "name",
+          "rate",
+          "access_rights"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tyk_policy",
+      "title": "Delete Tyk API Gateway tyk policy",
+      "description": "Permanently delete a tyk policy from Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tyk/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tyk_certs",
+      "title": "List Tyk API Gateway tyk certs",
+      "description": "Retrieve a paginated list of tyk certs from Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/certs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tyk certs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tyk_cert",
+      "title": "Get Tyk API Gateway tyk cert",
+      "description": "Fetch full details for one Tyk API Gateway tyk cert by cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/certs/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk cert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tyk_cert",
+      "title": "Create Tyk API Gateway tyk cert",
+      "description": "Create a new tyk cert record in Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tyk/certs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert": {
+            "type": "string",
+            "description": "PEM certificate bundle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "cert"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tyk_cert",
+      "title": "Delete Tyk API Gateway tyk cert",
+      "description": "Permanently delete a tyk cert from Tyk API Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tyk/certs/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "string",
+            "description": "Tyk API Gateway tyk cert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io",
+        "required": [
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reload_tyk_gateway",
+      "title": "Hot-reload Tyk API Gateway",
+      "description": "Trigger a zero-downtime hot reload across all Tyk gateway cluster nodes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/reload/group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tyk_liveness",
+      "title": "Check Tyk gateway liveness",
+      "description": "Inspect Redis storage, upstream health, and worker readiness on Tyk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tyk/hello"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://admin.cloud-ara.tyk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

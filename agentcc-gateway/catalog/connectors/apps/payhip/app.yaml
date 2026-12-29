@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "payhip"
+version: "1.0.0"
+name: "Payhip"
+description: "Digital ecommerce storefront handling EU VAT, license key verification, and instant downloads."
+vendor:
+  name: "Payhip"
+  domains:
+    - "payhip.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "digital-storefront"
+  - "ecommerce"
+  - "creator-retail"
+tags:
+  - "digital-downloads"
+  - "licenses"
+  - "courses"
+  - "storefront"
+docsUrl: "https://help.payhip.com/article/114-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.payhip.com/article/114-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

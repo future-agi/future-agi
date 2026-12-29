@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.docebo.com",
+    "sha256": "620cf0937b8e05c551599c5b4684c50480c2cb88d6990447b20ba6fc4ead845d"
+  },
+  "tools": [
+    {
+      "name": "list_lms_courses",
+      "title": "List Docebo lms courses",
+      "description": "Retrieve a paginated list of lms courses from Docebo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lms courses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lms_course",
+      "title": "Get Docebo lms course",
+      "description": "Fetch full details for one Docebo lms course by lms_course_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/v1/courses/{lms_course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lms_course_id": {
+            "type": "string",
+            "description": "Docebo lms course identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "lms_course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lms_course",
+      "title": "Create Docebo lms course",
+      "description": "Create a new lms course record in Docebo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/learn/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Course code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Course title"
+          },
+          "course_type": {
+            "type": "string",
+            "description": "elearning or classroom"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "code",
+          "name",
+          "course_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lms_course",
+      "title": "Update Docebo lms course",
+      "description": "Update fields on an existing Docebo lms course.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/learn/v1/courses/{lms_course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lms_course_id": {
+            "type": "string",
+            "description": "Docebo lms course identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Course code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Course title"
+          },
+          "course_type": {
+            "type": "string",
+            "description": "elearning or classroom"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "lms_course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lms_course",
+      "title": "Delete Docebo lms course",
+      "description": "Permanently delete a lms course from Docebo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/learn/v1/courses/{lms_course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lms_course_id": {
+            "type": "string",
+            "description": "Docebo lms course identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "lms_course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_course_enrollments",
+      "title": "List Docebo course enrollments",
+      "description": "Retrieve a paginated list of course enrollments from Docebo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/v1/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum course enrollments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_course_enrollment",
+      "title": "Get Docebo course enrollment",
+      "description": "Fetch full details for one Docebo course enrollment by course_enrollment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/v1/enrollments/{course_enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_enrollment_id": {
+            "type": "string",
+            "description": "Docebo course enrollment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "course_enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_course_enrollment",
+      "title": "Create Docebo course enrollment",
+      "description": "Create a new course enrollment record in Docebo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/learn/v1/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "integer",
+            "description": "Course ID"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Learner user ID"
+          },
+          "level": {
+            "type": "string",
+            "description": "student or instructor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "course_id",
+          "user_id",
+          "level"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_course_enrollment",
+      "title": "Update Docebo course enrollment",
+      "description": "Update fields on an existing Docebo course enrollment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/learn/v1/enrollments/{course_enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_enrollment_id": {
+            "type": "string",
+            "description": "Docebo course enrollment identifier"
+          },
+          "course_id": {
+            "type": "integer",
+            "description": "Course ID"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Learner user ID"
+          },
+          "level": {
+            "type": "string",
+            "description": "student or instructor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "course_enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_course_enrollment",
+      "title": "Delete Docebo course enrollment",
+      "description": "Permanently delete a course enrollment from Docebo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/learn/v1/enrollments/{course_enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_enrollment_id": {
+            "type": "string",
+            "description": "Docebo course enrollment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "course_enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_learning_plans",
+      "title": "List Docebo learning plans",
+      "description": "Retrieve a paginated list of learning plans from Docebo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learningplan/v1/learningplans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum learning plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_learning_plan",
+      "title": "Get Docebo learning plan",
+      "description": "Fetch full details for one Docebo learning plan by learning_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learningplan/v1/learningplans/{learning_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "learning_plan_id": {
+            "type": "string",
+            "description": "Docebo learning plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "learning_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_learning_plan",
+      "title": "Create Docebo learning plan",
+      "description": "Create a new learning plan record in Docebo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/learningplan/v1/learningplans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Plan code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Learning plan title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "code",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_learning_plan",
+      "title": "Update Docebo learning plan",
+      "description": "Update fields on an existing Docebo learning plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/learningplan/v1/learningplans/{learning_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "learning_plan_id": {
+            "type": "string",
+            "description": "Docebo learning plan identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Plan code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Learning plan title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "learning_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lms_certifications",
+      "title": "List Docebo lms certifications",
+      "description": "Retrieve a paginated list of lms certifications from Docebo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/v1/certification"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lms certifications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lms_certification",
+      "title": "Get Docebo lms certification",
+      "description": "Fetch full details for one Docebo lms certification by lms_certification_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/v1/certification/{lms_certification_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lms_certification_id": {
+            "type": "string",
+            "description": "Docebo lms certification identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "lms_certification_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lms_certification",
+      "title": "Create Docebo lms certification",
+      "description": "Create a new lms certification record in Docebo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/learn/v1/certification"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Certification code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Certification title"
+          },
+          "duration_days": {
+            "type": "integer",
+            "description": "Validity days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "code",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_lms_certificate",
+      "title": "Issue Docebo course certificate",
+      "description": "Award a completion certification to a learner in Docebo LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/learn/v1/certification/{cert_id}/award"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "integer",
+            "description": "Certification ID"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Learner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "cert_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_learner_transcript",
+      "title": "Fetch Docebo learner transcript",
+      "description": "Retrieve completed courses, quiz scores, and compliance deadlines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/v1/users/{user_id}/transcript"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "description": "Learner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.docebo.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

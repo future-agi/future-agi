@@ -1,0 +1,73 @@
+# Mollie's hosted MCP server with OAuth from my.mollie.com, which accepts a
+# client ID metadata document or dynamic registration. The server advertises no
+# scopes; the approval screen shows what is requested. Its clients are not
+# Mollie OAuth apps, so it is its own client group.
+schema: "connector-manifest/v1#provider"
+app: mollie
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.mollie.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://my.mollie.com/oauth2/authorize
+    tokenUrl: https://api.mollie.com/oauth2/tokens
+    scopes: []
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://api.mollie.com/oauth2/tokens
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [cimd, dcr]
+    clientGroup: mollie-mcp
+  help: "What FA can do is capped by the signed-in member's Mollie role, and actions are attributed to that member."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.mollie.com/docs/mollie-mcp-server
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://docs.mollie.com/docs/mollie-mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://mcp.mollie.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://my.mollie.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://my.mollie.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.mollie.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://my.mollie.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://my.mollie.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://my.mollie.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://docs.mollie.com/docs/mollie-mcp-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

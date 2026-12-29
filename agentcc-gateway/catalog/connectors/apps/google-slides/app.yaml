@@ -1,0 +1,30 @@
+schema: connector-manifest/v1#app
+id: google-slides
+version: 1.0.1
+name: Google Slides
+description: Read complete presentations and create or edit app-authorized slide objects.
+vendor:
+  name: Google
+  domains:
+    - googleapis.com
+eeCategory: productivity
+group: google
+categories:
+  - productivity
+docsUrl: https://developers.google.com/workspace/slides/api/reference/rest
+archetype: workspace-docs
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FBBC04" d="M16.09 15.273H7.91v-4.637h8.18v4.637zm1.728-8.523h2.91v15.614c0 .904-.733 1.636-1.637 1.636H4.909a1.636 1.636 0 0 1-1.636-1.636V1.636C3.273.732 4.005 0 4.909 0h9.068v6.75h3.841zm-.363 2.523H6.545v7.363h10.91V9.273zm-2.728-5.979V6h6.001l-6-6v3.294z"/></svg>'
+  color: '#FBBC04'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/googleslides.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: futureagi-rest
+lifecycle:
+  status: active
+sources:
+  - fact: vendor.domains
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/slides/v1/slides-api.json
+    fetchedAt: "2026-10-28"

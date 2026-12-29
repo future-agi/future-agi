@@ -1,0 +1,673 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.collibra.com",
+    "sha256": "02bfaf4b57e2f2d439683d4c37bbce2279036ab6bd679cd107fda5f18f7670d7"
+  },
+  "tools": [
+    {
+      "name": "list_collibra_communities",
+      "title": "List Collibra collibra communities",
+      "description": "Retrieve a paginated list of collibra communities from Collibra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/2.0/communities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum collibra communities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_collibra_community",
+      "title": "Get Collibra collibra community",
+      "description": "Fetch full details for one Collibra collibra community by collibra_community_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/2.0/communities/{collibra_community_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collibra_community_id": {
+            "type": "string",
+            "description": "Collibra collibra community identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "collibra_community_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_collibra_community",
+      "title": "Create Collibra collibra community",
+      "description": "Create a new collibra community record in Collibra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/2.0/communities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Community name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent community UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_collibra_community",
+      "title": "Update Collibra collibra community",
+      "description": "Update fields on an existing Collibra collibra community.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/2.0/communities/{collibra_community_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collibra_community_id": {
+            "type": "string",
+            "description": "Collibra collibra community identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Community name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent community UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "collibra_community_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_collibra_community",
+      "title": "Delete Collibra collibra community",
+      "description": "Permanently delete a collibra community from Collibra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/2.0/communities/{collibra_community_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collibra_community_id": {
+            "type": "string",
+            "description": "Collibra collibra community identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "collibra_community_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_collibra_domains",
+      "title": "List Collibra collibra domains",
+      "description": "Retrieve a paginated list of collibra domains from Collibra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/2.0/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum collibra domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_collibra_domain",
+      "title": "Get Collibra collibra domain",
+      "description": "Fetch full details for one Collibra collibra domain by collibra_domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/2.0/domains/{collibra_domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collibra_domain_id": {
+            "type": "string",
+            "description": "Collibra collibra domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "collibra_domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_collibra_domain",
+      "title": "Create Collibra collibra domain",
+      "description": "Create a new collibra domain record in Collibra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/2.0/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "community_id": {
+            "type": "string",
+            "description": "Parent community UUID"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Domain type UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "name",
+          "community_id",
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_collibra_domain",
+      "title": "Update Collibra collibra domain",
+      "description": "Update fields on an existing Collibra collibra domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/2.0/domains/{collibra_domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collibra_domain_id": {
+            "type": "string",
+            "description": "Collibra collibra domain identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "community_id": {
+            "type": "string",
+            "description": "Parent community UUID"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Domain type UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "collibra_domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_governed_assets",
+      "title": "List Collibra governed assets",
+      "description": "Retrieve a paginated list of governed assets from Collibra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/2.0/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum governed assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_governed_asset",
+      "title": "Get Collibra governed asset",
+      "description": "Fetch full details for one Collibra governed asset by governed_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/2.0/assets/{governed_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "governed_asset_id": {
+            "type": "string",
+            "description": "Collibra governed asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "governed_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_governed_asset",
+      "title": "Create Collibra governed asset",
+      "description": "Create a new governed asset record in Collibra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/2.0/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Asset name"
+          },
+          "domain_id": {
+            "type": "string",
+            "description": "Domain UUID"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Asset type UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "name",
+          "domain_id",
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_governed_asset",
+      "title": "Update Collibra governed asset",
+      "description": "Update fields on an existing Collibra governed asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/2.0/assets/{governed_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "governed_asset_id": {
+            "type": "string",
+            "description": "Collibra governed asset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Asset name"
+          },
+          "domain_id": {
+            "type": "string",
+            "description": "Domain UUID"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Asset type UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "governed_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_asset_relations",
+      "title": "List Collibra asset relations",
+      "description": "Retrieve a paginated list of asset relations from Collibra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/2.0/relations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum asset relations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_asset_relation",
+      "title": "Get Collibra asset relation",
+      "description": "Fetch full details for one Collibra asset relation by asset_relation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/2.0/relations/{asset_relation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_relation_id": {
+            "type": "string",
+            "description": "Collibra asset relation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "asset_relation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_asset_relation",
+      "title": "Create Collibra asset relation",
+      "description": "Create a new asset relation record in Collibra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/2.0/relations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Source asset UUID"
+          },
+          "target_id": {
+            "type": "string",
+            "description": "Target asset UUID"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Relation type UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "source_id",
+          "target_id",
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_governance_workflow",
+      "title": "Start Collibra governance workflow",
+      "description": "Launch an approval or stewardship workflow on governed assets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/2.0/workflowInstances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_definition_id": {
+            "type": "string",
+            "description": "Workflow definition UUID"
+          },
+          "business_item_ids": {
+            "type": "array",
+            "description": "Asset UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "workflow_definition_id",
+          "business_item_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_collibra_view",
+      "title": "Export Collibra catalog view",
+      "description": "Export filtered governance assets as JSON or CSV.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/2.0/outputModule/export/json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_config": {
+            "type": "object",
+            "description": "Output module view spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.collibra.com",
+        "required": [
+          "view_config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

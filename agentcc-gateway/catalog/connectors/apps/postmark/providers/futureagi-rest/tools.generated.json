@@ -1,0 +1,179 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://postmarkapp.com/developer",
+    "sha256": "2936f5338cc46be714bd8a476b02ef978db142b2565b0cf2d82147a29e27d879"
+  },
+  "tools": [
+    {
+      "name": "send_email",
+      "title": "Send Postmark transactional email",
+      "description": "Deliver a transactional email through Postmark.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/email"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "From": {
+            "type": "string",
+            "description": "Verified sender address"
+          },
+          "To": {
+            "type": "string",
+            "description": "Recipient address"
+          },
+          "Subject": {
+            "type": "string",
+            "description": "Subject line"
+          },
+          "HtmlBody": {
+            "type": "string",
+            "description": "HTML content"
+          },
+          "TextBody": {
+            "type": "string",
+            "description": "Plain text content"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "From",
+          "To",
+          "Subject"
+        ],
+        "x-origin": "https://api.postmarkapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_email_with_template",
+      "title": "Send Postmark templated email",
+      "description": "Send a transactional email using a Postmark template ID or alias.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/email/withTemplate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "From": {
+            "type": "string",
+            "description": "Sender email"
+          },
+          "To": {
+            "type": "string",
+            "description": "Recipient email"
+          },
+          "TemplateAlias": {
+            "type": "string",
+            "description": "Template alias"
+          },
+          "TemplateModel": {
+            "type": "object",
+            "description": "Template variable values",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "From",
+          "To",
+          "TemplateAlias",
+          "TemplateModel"
+        ],
+        "x-origin": "https://api.postmarkapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_outbound_messages",
+      "title": "Search Postmark outbound messages",
+      "description": "Search sent outbound transactional emails in Postmark.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/messages/outbound"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Offset",
+            "minimum": 0
+          },
+          "recipient": {
+            "type": "string",
+            "description": "Recipient email filter"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "offset"
+        ],
+        "x-origin": "https://api.postmarkapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delivery_stats",
+      "title": "Get Postmark delivery stats",
+      "description": "Inspect aggregate bounce counts and inactive recipients for a Postmark server.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/deliverystats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.postmarkapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

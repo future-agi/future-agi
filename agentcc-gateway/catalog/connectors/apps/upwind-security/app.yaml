@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "upwind-security"
+version: "1.0.0"
+name: "Upwind Security"
+description: "Runtime-first CNAPP combining eBPF sensor context with cloud posture and API threat detection."
+vendor:
+  name: "Upwind"
+  domains:
+    - "upwind.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cnapp"
+  - "runtime-security"
+  - "security"
+tags:
+  - "upwind"
+  - "ebpf"
+  - "cloud-runtime"
+  - "api-sec"
+docsUrl: "https://docs.upwind.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.upwind.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

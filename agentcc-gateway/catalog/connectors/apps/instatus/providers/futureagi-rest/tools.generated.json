@@ -1,0 +1,824 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://instatus.com/help/api",
+    "sha256": "22ffa60a18c433cba2b0480bf86253e98d64ef3baed42a2c5f2ed51a86240095"
+  },
+  "tools": [
+    {
+      "name": "list_instatus_pages",
+      "title": "List Instatus instatus pages",
+      "description": "Retrieve a paginated list of instatus pages from Instatus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instatus pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instatus_page",
+      "title": "Get Instatus instatus page",
+      "description": "Fetch full details for one Instatus instatus page by page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Instatus instatus page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instatus_page",
+      "title": "Create Instatus instatus page",
+      "description": "Create a new instatus page record in Instatus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Status page name"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Instatus subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "name",
+          "subdomain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_instatus_page",
+      "title": "Update Instatus instatus page",
+      "description": "Update fields on an existing Instatus instatus page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Instatus instatus page identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Status page name"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Instatus subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_instatus_components",
+      "title": "List Instatus instatus components",
+      "description": "Retrieve a paginated list of instatus components from Instatus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{page_id}/components"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instatus components per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instatus_component",
+      "title": "Get Instatus instatus component",
+      "description": "Fetch full details for one Instatus instatus component by component_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{page_id}/components/{component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Instatus instatus component identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instatus_component",
+      "title": "Create Instatus instatus component",
+      "description": "Create a new instatus component record in Instatus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{page_id}/components"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Component name"
+          },
+          "status": {
+            "type": "string",
+            "description": "OPERATIONAL, DEGRADEDPERFORMANCE, or MAJOROUTAGE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "name",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_instatus_component",
+      "title": "Update Instatus instatus component",
+      "description": "Update fields on an existing Instatus instatus component.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/{page_id}/components/{component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Instatus instatus component identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Component name"
+          },
+          "status": {
+            "type": "string",
+            "description": "OPERATIONAL, DEGRADEDPERFORMANCE, or MAJOROUTAGE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instatus_component",
+      "title": "Delete Instatus instatus component",
+      "description": "Permanently delete a instatus component from Instatus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/{page_id}/components/{component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Instatus instatus component identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_instatus_incidents",
+      "title": "List Instatus instatus incidents",
+      "description": "Retrieve a paginated list of instatus incidents from Instatus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{page_id}/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instatus incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instatus_incident",
+      "title": "Get Instatus instatus incident",
+      "description": "Fetch full details for one Instatus instatus incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{page_id}/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Instatus instatus incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instatus_incident",
+      "title": "Create Instatus instatus incident",
+      "description": "Create a new instatus incident record in Instatus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{page_id}/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Incident title"
+          },
+          "message": {
+            "type": "string",
+            "description": "Customer update message"
+          },
+          "status": {
+            "type": "string",
+            "description": "INVESTIGATING, IDENTIFIED, or RESOLVED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "name",
+          "message",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_instatus_incident",
+      "title": "Update Instatus instatus incident",
+      "description": "Update fields on an existing Instatus instatus incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/{page_id}/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Instatus instatus incident identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Incident title"
+          },
+          "message": {
+            "type": "string",
+            "description": "Customer update message"
+          },
+          "status": {
+            "type": "string",
+            "description": "INVESTIGATING, IDENTIFIED, or RESOLVED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instatus_incident",
+      "title": "Delete Instatus instatus incident",
+      "description": "Permanently delete a instatus incident from Instatus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/{page_id}/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Instatus instatus incident identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_instatus_metrics",
+      "title": "List Instatus instatus metrics",
+      "description": "Retrieve a paginated list of instatus metrics from Instatus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{page_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instatus metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instatus_metric",
+      "title": "Get Instatus instatus metric",
+      "description": "Fetch full details for one Instatus instatus metric by metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{page_id}/metrics/{metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "metric_id": {
+            "type": "string",
+            "description": "Instatus instatus metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instatus_metric",
+      "title": "Create Instatus instatus metric",
+      "description": "Create a new instatus metric record in Instatus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{page_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Chart metric name"
+          },
+          "suffix": {
+            "type": "string",
+            "description": "Unit suffix (e.g. ms)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "name",
+          "suffix"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instatus_metric",
+      "title": "Delete Instatus instatus metric",
+      "description": "Permanently delete a instatus metric from Instatus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/{page_id}/metrics/{metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Status page ID"
+          },
+          "metric_id": {
+            "type": "string",
+            "description": "Instatus instatus metric identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_instatus_datapoint",
+      "title": "Post Instatus metric datapoint",
+      "description": "Record a real-time latency or error-rate point on an Instatus status page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{page_id}/metrics/{metric_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Page ID"
+          },
+          "metric_id": {
+            "type": "string",
+            "description": "Metric ID"
+          },
+          "timestamp": {
+            "type": "integer",
+            "description": "Unix epoch ms"
+          },
+          "value": {
+            "type": "number",
+            "description": "Measured value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "metric_id",
+          "timestamp",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_instatus_incident_upd",
+      "title": "Add Instatus incident update",
+      "description": "Publish a follow-up timeline message on an open Instatus incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{page_id}/incidents/{incident_id}/incident-updates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Page ID"
+          },
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Update text"
+          },
+          "status": {
+            "type": "string",
+            "description": "MONITORING or RESOLVED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instatus.com",
+        "required": [
+          "page_id",
+          "incident_id",
+          "message",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,826 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.configcat.com/docs/",
+    "sha256": "ee0d61723fa2a30193c980280a491ad9c09fa8be0d085d94ec3f0ee42530e64c"
+  },
+  "tools": [
+    {
+      "name": "list_ccat_configs",
+      "title": "List ConfigCat ccat configs",
+      "description": "Retrieve a paginated list of ccat configs from ConfigCat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_id}/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "ConfigCat product UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ccat configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ccat_config",
+      "title": "Get ConfigCat ccat config",
+      "description": "Fetch full details for one ConfigCat ccat config by config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_id}/configs/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "ConfigCat product UUID"
+          },
+          "config_id": {
+            "type": "string",
+            "description": "ConfigCat ccat config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ccat_config",
+      "title": "Create ConfigCat ccat config",
+      "description": "Create a new ccat config record in ConfigCat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/{product_id}/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "ConfigCat product UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Config file name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Config description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ccat_config",
+      "title": "Update ConfigCat ccat config",
+      "description": "Update fields on an existing ConfigCat ccat config.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/products/{product_id}/configs/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "ConfigCat product UUID"
+          },
+          "config_id": {
+            "type": "string",
+            "description": "ConfigCat ccat config identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Config file name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Config description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ccat_config",
+      "title": "Delete ConfigCat ccat config",
+      "description": "Permanently delete a ccat config from ConfigCat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/products/{product_id}/configs/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "ConfigCat product UUID"
+          },
+          "config_id": {
+            "type": "string",
+            "description": "ConfigCat ccat config identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ccat_settings",
+      "title": "List ConfigCat ccat settings",
+      "description": "Retrieve a paginated list of ccat settings from ConfigCat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configs/{config_id}/settings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ccat settings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ccat_setting",
+      "title": "Get ConfigCat ccat setting",
+      "description": "Fetch full details for one ConfigCat ccat setting by setting_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configs/{config_id}/settings/{setting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config UUID"
+          },
+          "setting_id": {
+            "type": "string",
+            "description": "ConfigCat ccat setting identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "config_id",
+          "setting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ccat_setting",
+      "title": "Create ConfigCat ccat setting",
+      "description": "Create a new ccat setting record in ConfigCat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/configs/{config_id}/settings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config UUID"
+          },
+          "key": {
+            "type": "string",
+            "description": "Flag key identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable name"
+          },
+          "settingType": {
+            "type": "string",
+            "description": "boolean, string, int, or double"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "config_id",
+          "key",
+          "name",
+          "settingType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ccat_setting",
+      "title": "Update ConfigCat ccat setting",
+      "description": "Update fields on an existing ConfigCat ccat setting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/configs/{config_id}/settings/{setting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config UUID"
+          },
+          "setting_id": {
+            "type": "string",
+            "description": "ConfigCat ccat setting identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Flag key identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable name"
+          },
+          "settingType": {
+            "type": "string",
+            "description": "boolean, string, int, or double"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "config_id",
+          "setting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ccat_setting",
+      "title": "Delete ConfigCat ccat setting",
+      "description": "Permanently delete a ccat setting from ConfigCat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/configs/{config_id}/settings/{setting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config UUID"
+          },
+          "setting_id": {
+            "type": "string",
+            "description": "ConfigCat ccat setting identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "config_id",
+          "setting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ccat_environments",
+      "title": "List ConfigCat ccat environments",
+      "description": "Retrieve a paginated list of ccat environments from ConfigCat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_id}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ccat environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ccat_environment",
+      "title": "Get ConfigCat ccat environment",
+      "description": "Fetch full details for one ConfigCat ccat environment by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_id}/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product UUID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "ConfigCat ccat environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ccat_environment",
+      "title": "Create ConfigCat ccat environment",
+      "description": "Create a new ccat environment record in ConfigCat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/{product_id}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "color": {
+            "type": "string",
+            "description": "UI badge hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ccat_environment",
+      "title": "Delete ConfigCat ccat environment",
+      "description": "Permanently delete a ccat environment from ConfigCat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/products/{product_id}/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product UUID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "ConfigCat ccat environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ccat_segments",
+      "title": "List ConfigCat ccat segments",
+      "description": "Retrieve a paginated list of ccat segments from ConfigCat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ccat segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ccat_segment",
+      "title": "Get ConfigCat ccat segment",
+      "description": "Fetch full details for one ConfigCat ccat segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product UUID"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "ConfigCat ccat segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ccat_segment",
+      "title": "Create ConfigCat ccat segment",
+      "description": "Create a new ccat segment record in ConfigCat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/{product_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "User segment name"
+          },
+          "comparisonAttribute": {
+            "type": "string",
+            "description": "User attribute"
+          },
+          "comparator": {
+            "type": "string",
+            "description": "sensitiveIsOneOf or contains"
+          },
+          "comparisonValue": {
+            "type": "string",
+            "description": "Match value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "name",
+          "comparisonAttribute",
+          "comparator",
+          "comparisonValue"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ccat_segment",
+      "title": "Delete ConfigCat ccat segment",
+      "description": "Permanently delete a ccat segment from ConfigCat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/products/{product_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product UUID"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "ConfigCat ccat segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ccat_setting_val",
+      "title": "Update ConfigCat flag value",
+      "description": "Modify a feature flag's default value and percentage rollout in an env.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/environments/{env_id}/settings/{setting_id}/value"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "setting_id": {
+            "type": "integer",
+            "description": "Setting ID"
+          },
+          "value": {
+            "type": "object",
+            "description": "Typed flag value payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "env_id",
+          "setting_id",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ccat_audit_logs",
+      "title": "Fetch ConfigCat audit trail",
+      "description": "Inspect who toggled flags or edited targeting rules in a ConfigCat product.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_id}/auditlogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.configcat.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

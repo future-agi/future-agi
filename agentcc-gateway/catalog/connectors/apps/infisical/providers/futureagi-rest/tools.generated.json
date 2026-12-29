@@ -1,0 +1,685 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://infisical.com/docs/api-reference/overview/introduction",
+    "sha256": "d293f50783365d72cb97378b609965d13e08e9c2a1122de64525813e8292d89b"
+  },
+  "tools": [
+    {
+      "name": "list_infisical_secrets",
+      "title": "List Infisical infisical secrets",
+      "description": "Retrieve a paginated list of infisical secrets from Infisical.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/secrets/raw"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "description": "Environment slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum infisical secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_infisical_secret",
+      "title": "Get Infisical infisical secret",
+      "description": "Fetch full details for one Infisical infisical secret by infisical_secret_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/secrets/raw/{infisical_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "description": "Environment slug"
+          },
+          "infisical_secret_id": {
+            "type": "string",
+            "description": "Infisical infisical secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "infisical_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_infisical_secret",
+      "title": "Create Infisical infisical secret",
+      "description": "Create a new infisical secret record in Infisical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/secrets/raw"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "description": "Environment slug"
+          },
+          "secret_key": {
+            "type": "string",
+            "description": "Secret key name"
+          },
+          "secret_value": {
+            "type": "string",
+            "description": "Secret value string"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Project workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "secret_key",
+          "secret_value",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_infisical_secret",
+      "title": "Delete Infisical infisical secret",
+      "description": "Permanently delete a infisical secret from Infisical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/secrets/raw/{infisical_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "description": "Environment slug"
+          },
+          "infisical_secret_id": {
+            "type": "string",
+            "description": "Infisical infisical secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "infisical_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_infisical_identities",
+      "title": "List Infisical infisical identities",
+      "description": "Retrieve a paginated list of infisical identities from Infisical.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum infisical identities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_infisical_identity",
+      "title": "Get Infisical infisical identity",
+      "description": "Fetch full details for one Infisical infisical identity by infisical_identity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/identities/{infisical_identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "infisical_identity_id": {
+            "type": "string",
+            "description": "Infisical infisical identity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "infisical_identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_infisical_identity",
+      "title": "Create Infisical infisical identity",
+      "description": "Create a new infisical identity record in Infisical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Machine identity name"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "name",
+          "organization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_infisical_identity",
+      "title": "Delete Infisical infisical identity",
+      "description": "Permanently delete a infisical identity from Infisical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/identities/{infisical_identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "infisical_identity_id": {
+            "type": "string",
+            "description": "Infisical infisical identity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "infisical_identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_infisical_kms_keys",
+      "title": "List Infisical infisical kms keys",
+      "description": "Retrieve a paginated list of infisical kms keys from Infisical.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/kms/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum infisical kms keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_infisical_kms_key",
+      "title": "Get Infisical infisical kms key",
+      "description": "Fetch full details for one Infisical infisical kms key by infisical_kms_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/kms/keys/{infisical_kms_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "infisical_kms_key_id": {
+            "type": "string",
+            "description": "Infisical infisical kms key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "infisical_kms_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_infisical_kms_key",
+      "title": "Create Infisical infisical kms key",
+      "description": "Create a new infisical kms key record in Infisical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/kms/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "KMS key name"
+          },
+          "encryption_algorithm": {
+            "type": "string",
+            "description": "AES-256-GCM algorithm"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "name",
+          "encryption_algorithm"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_infisical_kms_key",
+      "title": "Delete Infisical infisical kms key",
+      "description": "Permanently delete a infisical kms key from Infisical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/kms/keys/{infisical_kms_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "infisical_kms_key_id": {
+            "type": "string",
+            "description": "Infisical infisical kms key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "infisical_kms_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_infisical_secret_folders",
+      "title": "List Infisical infisical secret folders",
+      "description": "Retrieve a paginated list of infisical secret folders from Infisical.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum infisical secret folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_infisical_secret_folder",
+      "title": "Get Infisical infisical secret folder",
+      "description": "Fetch full details for one Infisical infisical secret folder by infisical_secret_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/folders/{infisical_secret_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "infisical_secret_folder_id": {
+            "type": "string",
+            "description": "Infisical infisical secret folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "infisical_secret_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_infisical_secret_folder",
+      "title": "Create Infisical infisical secret folder",
+      "description": "Create a new infisical secret folder record in Infisical.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Folder name"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Target environment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "name",
+          "environment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_infisical_secret_folder",
+      "title": "Update Infisical infisical secret folder",
+      "description": "Update fields on an existing Infisical infisical secret folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/folders/{infisical_secret_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "infisical_secret_folder_id": {
+            "type": "string",
+            "description": "Infisical infisical secret folder identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Folder name"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Target environment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "infisical_secret_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rotate_infisical_secret",
+      "title": "Trigger Infisical Secret Rotation",
+      "description": "Rotate a managed secret via configured rotation provider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/secret-rotations/{rotation_id}/rotate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rotation_id": {
+            "type": "string",
+            "description": "Secret rotation ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "rotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "encrypt_infisical_payload",
+      "title": "Encrypt Data With Infisical KMS",
+      "description": "Encrypt plaintext bytes using an Infisical KMS customer key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/kms/keys/{key_id}/encrypt"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "KMS key UUID"
+          },
+          "plaintext": {
+            "type": "string",
+            "description": "Base64 plaintext payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.infisical.com",
+        "required": [
+          "key_id",
+          "plaintext"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

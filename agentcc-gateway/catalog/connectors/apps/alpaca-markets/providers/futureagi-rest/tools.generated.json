@@ -1,0 +1,628 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.alpaca.markets/reference/",
+    "sha256": "49252faacd94a2523bacff916476ceae6907dd7ef3072c842ca91e622185161e"
+  },
+  "tools": [
+    {
+      "name": "list_alpaca_orders",
+      "title": "List Alpaca Trading alpaca orders",
+      "description": "Retrieve a paginated list of alpaca orders from Alpaca Trading.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/closed/all"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alpaca orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alpaca_order",
+      "title": "Get Alpaca Trading alpaca order",
+      "description": "Fetch full details for one Alpaca Trading alpaca order by alpaca_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/orders/{alpaca_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/closed/all"
+          },
+          "alpaca_order_id": {
+            "type": "string",
+            "description": "Alpaca Trading alpaca order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "alpaca_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alpaca_order",
+      "title": "Create Alpaca Trading alpaca order",
+      "description": "Create a new alpaca order record in Alpaca Trading.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/closed/all"
+          },
+          "symbol": {
+            "type": "string",
+            "description": "Ticker symbol e.g. AAPL"
+          },
+          "qty": {
+            "type": "string",
+            "description": "Share quantity"
+          },
+          "side": {
+            "type": "string",
+            "description": "buy or sell"
+          },
+          "type": {
+            "type": "string",
+            "description": "market/limit/stop"
+          },
+          "time_in_force": {
+            "type": "string",
+            "description": "day/gtc/ioc"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "symbol",
+          "qty",
+          "side",
+          "type",
+          "time_in_force"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alpaca_order",
+      "title": "Delete Alpaca Trading alpaca order",
+      "description": "Permanently delete a alpaca order from Alpaca Trading.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/orders/{alpaca_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/closed/all"
+          },
+          "alpaca_order_id": {
+            "type": "string",
+            "description": "Alpaca Trading alpaca order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "alpaca_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alpaca_positions",
+      "title": "List Alpaca Trading alpaca positions",
+      "description": "Retrieve a paginated list of alpaca positions from Alpaca Trading.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/positions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "us_equity/us_option/crypto"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alpaca positions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alpaca_position",
+      "title": "Get Alpaca Trading alpaca position",
+      "description": "Fetch full details for one Alpaca Trading alpaca position by alpaca_position_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/positions/{alpaca_position_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "us_equity/us_option/crypto"
+          },
+          "alpaca_position_id": {
+            "type": "string",
+            "description": "Alpaca Trading alpaca position identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "alpaca_position_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alpaca_position",
+      "title": "Delete Alpaca Trading alpaca position",
+      "description": "Permanently delete a alpaca position from Alpaca Trading.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/positions/{alpaca_position_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "us_equity/us_option/crypto"
+          },
+          "alpaca_position_id": {
+            "type": "string",
+            "description": "Alpaca Trading alpaca position identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "alpaca_position_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alpaca_watchlists",
+      "title": "List Alpaca Trading alpaca watchlists",
+      "description": "Retrieve a paginated list of alpaca watchlists from Alpaca Trading.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alpaca watchlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alpaca_watchlist",
+      "title": "Get Alpaca Trading alpaca watchlist",
+      "description": "Fetch full details for one Alpaca Trading alpaca watchlist by alpaca_watchlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/watchlists/{alpaca_watchlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alpaca_watchlist_id": {
+            "type": "string",
+            "description": "Alpaca Trading alpaca watchlist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "alpaca_watchlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alpaca_watchlist",
+      "title": "Create Alpaca Trading alpaca watchlist",
+      "description": "Create a new alpaca watchlist record in Alpaca Trading.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Watchlist title"
+          },
+          "symbols": {
+            "type": "array",
+            "description": "Ticker symbol list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "name",
+          "symbols"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alpaca_watchlist",
+      "title": "Delete Alpaca Trading alpaca watchlist",
+      "description": "Permanently delete a alpaca watchlist from Alpaca Trading.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/watchlists/{alpaca_watchlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alpaca_watchlist_id": {
+            "type": "string",
+            "description": "Alpaca Trading alpaca watchlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "alpaca_watchlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alpaca_assets",
+      "title": "List Alpaca Trading alpaca assets",
+      "description": "Retrieve a paginated list of alpaca assets from Alpaca Trading.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active or inactive"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alpaca assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alpaca_asset",
+      "title": "Get Alpaca Trading alpaca asset",
+      "description": "Fetch full details for one Alpaca Trading alpaca asset by alpaca_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assets/{alpaca_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active or inactive"
+          },
+          "alpaca_asset_id": {
+            "type": "string",
+            "description": "Alpaca Trading alpaca asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "alpaca_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_alpaca_assets",
+      "title": "Search Alpaca Trading alpaca assets",
+      "description": "Search and filter Alpaca Trading alpaca assets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active or inactive"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for alpaca assets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_alpaca_account",
+      "title": "Fetch Alpaca Account Buying Power",
+      "description": "Retrieve cash, margin buying power, equity, and PDT status.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_alpaca_bars",
+      "title": "Fetch Alpaca Historical Bars",
+      "description": "Pull OHLCV intraday or daily market bars for equities or crypto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/stocks/{symbol}/bars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Ticker symbol"
+          },
+          "timeframe": {
+            "type": "string",
+            "description": "1Min/1Hour/1Day"
+          },
+          "start": {
+            "type": "string",
+            "description": "RFC3339 start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets",
+        "required": [
+          "symbol",
+          "timeframe",
+          "start"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_all_alpaca_orders",
+      "title": "Cancel All Open Alpaca Orders",
+      "description": "Emergency cancel every open working order on the brokerage account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.alpaca.markets"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.paycor.com",
+    "sha256": "54a596d920fe27d4daa1efd53d2a1db0a8b2e5c060637609d280fde3432e8bf7"
+  },
+  "tools": [
+    {
+      "name": "list_paycor_employees",
+      "title": "List Paycor paycor employees",
+      "description": "Retrieve a paginated list of paycor employees from Paycor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/legalentities/{legal_entity_id}/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legal_entity_id": {
+            "type": "integer",
+            "description": "Legal entity ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paycor employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "legal_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paycor_employee",
+      "title": "Get Paycor paycor employee",
+      "description": "Fetch full details for one Paycor paycor employee by paycor_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/legalentities/{legal_entity_id}/employees/{paycor_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legal_entity_id": {
+            "type": "integer",
+            "description": "Legal entity ID"
+          },
+          "paycor_employee_id": {
+            "type": "string",
+            "description": "Paycor paycor employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "legal_entity_id",
+          "paycor_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paycor_employee",
+      "title": "Create Paycor paycor employee",
+      "description": "Create a new paycor employee record in Paycor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/legalentities/{legal_entity_id}/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legal_entity_id": {
+            "type": "integer",
+            "description": "Legal entity ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "hire_date": {
+            "type": "string",
+            "description": "Hire date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "legal_entity_id",
+          "first_name",
+          "last_name",
+          "hire_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_paycor_employee",
+      "title": "Update Paycor paycor employee",
+      "description": "Update fields on an existing Paycor paycor employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/legalentities/{legal_entity_id}/employees/{paycor_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legal_entity_id": {
+            "type": "integer",
+            "description": "Legal entity ID"
+          },
+          "paycor_employee_id": {
+            "type": "string",
+            "description": "Paycor paycor employee identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "hire_date": {
+            "type": "string",
+            "description": "Hire date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "legal_entity_id",
+          "paycor_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_paycor_employee",
+      "title": "Delete Paycor paycor employee",
+      "description": "Permanently delete a paycor employee from Paycor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/legalentities/{legal_entity_id}/employees/{paycor_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legal_entity_id": {
+            "type": "integer",
+            "description": "Legal entity ID"
+          },
+          "paycor_employee_id": {
+            "type": "string",
+            "description": "Paycor paycor employee identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "legal_entity_id",
+          "paycor_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paycor_payrates",
+      "title": "List Paycor paycor payrates",
+      "description": "Retrieve a paginated list of paycor payrates from Paycor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/{employee_id}/payrates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paycor payrates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paycor_payrate",
+      "title": "Get Paycor paycor payrate",
+      "description": "Fetch full details for one Paycor paycor payrate by paycor_payrate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/{employee_id}/payrates/{paycor_payrate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "paycor_payrate_id": {
+            "type": "string",
+            "description": "Paycor paycor payrate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "employee_id",
+          "paycor_payrate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paycor_payrate",
+      "title": "Create Paycor paycor payrate",
+      "description": "Create a new paycor payrate record in Paycor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees/{employee_id}/payrates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "pay_rate": {
+            "type": "number",
+            "description": "Hourly or salary rate"
+          },
+          "effective_start_date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "employee_id",
+          "pay_rate",
+          "effective_start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_paycor_payrate",
+      "title": "Update Paycor paycor payrate",
+      "description": "Update fields on an existing Paycor paycor payrate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/employees/{employee_id}/payrates/{paycor_payrate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "paycor_payrate_id": {
+            "type": "string",
+            "description": "Paycor paycor payrate identifier"
+          },
+          "pay_rate": {
+            "type": "number",
+            "description": "Hourly or salary rate"
+          },
+          "effective_start_date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "employee_id",
+          "paycor_payrate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paycor_timecards",
+      "title": "List Paycor paycor timecards",
+      "description": "Retrieve a paginated list of paycor timecards from Paycor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/{employee_id}/timecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paycor timecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paycor_timecard",
+      "title": "Get Paycor paycor timecard",
+      "description": "Fetch full details for one Paycor paycor timecard by paycor_timecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/{employee_id}/timecards/{paycor_timecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "paycor_timecard_id": {
+            "type": "string",
+            "description": "Paycor paycor timecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "employee_id",
+          "paycor_timecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paycor_timecard",
+      "title": "Create Paycor paycor timecard",
+      "description": "Create a new paycor timecard record in Paycor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees/{employee_id}/timecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Work date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Worked hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "employee_id",
+          "date",
+          "hours"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_legal_entities",
+      "title": "List Paycor legal entities",
+      "description": "Retrieve a paginated list of legal entities from Paycor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/legalentities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum legal entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_legal_entity",
+      "title": "Get Paycor legal entity",
+      "description": "Fetch full details for one Paycor legal entity by legal_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/legalentities/{legal_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legal_entity_id": {
+            "type": "string",
+            "description": "Paycor legal entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "legal_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_legal_entities",
+      "title": "Search Paycor legal entities",
+      "description": "Search and filter Paycor legal entities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/legalentities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for legal entities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_paycor_gl",
+      "title": "Export Paycor general ledger",
+      "description": "Retrieve journal entry payroll allocations by department for a pay run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/legalentities/{legal_entity_id}/generalledger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legal_entity_id": {
+            "type": "integer",
+            "description": "Legal entity ID"
+          },
+          "check_date": {
+            "type": "string",
+            "description": "Pay check date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "legal_entity_id",
+          "check_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_paycor_pto",
+      "title": "Submit Paycor time-off request",
+      "description": "Create a paid time-off request for an employee in Paycor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees/{employee_id}/timeoffrequests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Requested hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.paycor.com",
+        "required": [
+          "employee_id",
+          "start_date",
+          "hours"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,656 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://redash.io/help",
+    "sha256": "2d444cef37cab4e0dbcef2fe9919d35ef7036c2b8e3f62924323bfc042cad824"
+  },
+  "tools": [
+    {
+      "name": "list_redash_queries",
+      "title": "List Redash redash queries",
+      "description": "Retrieve a paginated list of redash queries from Redash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum redash queries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_redash_query",
+      "title": "Get Redash redash query",
+      "description": "Fetch full details for one Redash redash query by redash_query_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/queries/{redash_query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redash_query_id": {
+            "type": "string",
+            "description": "Redash redash query identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "redash_query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_redash_query",
+      "title": "Create Redash redash query",
+      "description": "Create a new redash query record in Redash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Query name"
+          },
+          "query": {
+            "type": "string",
+            "description": "SQL query text"
+          },
+          "data_source_id": {
+            "type": "integer",
+            "description": "Data source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "name",
+          "query",
+          "data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_redash_query",
+      "title": "Update Redash redash query",
+      "description": "Update fields on an existing Redash redash query.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/queries/{redash_query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redash_query_id": {
+            "type": "string",
+            "description": "Redash redash query identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Query name"
+          },
+          "query": {
+            "type": "string",
+            "description": "SQL query text"
+          },
+          "data_source_id": {
+            "type": "integer",
+            "description": "Data source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "redash_query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_redash_query",
+      "title": "Delete Redash redash query",
+      "description": "Permanently delete a redash query from Redash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/queries/{redash_query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redash_query_id": {
+            "type": "string",
+            "description": "Redash redash query identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "redash_query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_redash_dashboards",
+      "title": "List Redash redash dashboards",
+      "description": "Retrieve a paginated list of redash dashboards from Redash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum redash dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_redash_dashboard",
+      "title": "Get Redash redash dashboard",
+      "description": "Fetch full details for one Redash redash dashboard by redash_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/dashboards/{redash_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redash_dashboard_id": {
+            "type": "string",
+            "description": "Redash redash dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "redash_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_redash_dashboard",
+      "title": "Create Redash redash dashboard",
+      "description": "Create a new redash dashboard record in Redash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dashboard name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_redash_dashboard",
+      "title": "Update Redash redash dashboard",
+      "description": "Update fields on an existing Redash redash dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/dashboards/{redash_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redash_dashboard_id": {
+            "type": "string",
+            "description": "Redash redash dashboard identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dashboard name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "redash_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_redash_alerts",
+      "title": "List Redash redash alerts",
+      "description": "Retrieve a paginated list of redash alerts from Redash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum redash alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_redash_alert",
+      "title": "Get Redash redash alert",
+      "description": "Fetch full details for one Redash redash alert by redash_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alerts/{redash_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redash_alert_id": {
+            "type": "string",
+            "description": "Redash redash alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "redash_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_redash_alert",
+      "title": "Create Redash redash alert",
+      "description": "Create a new redash alert record in Redash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Alert name"
+          },
+          "query_id": {
+            "type": "integer",
+            "description": "Query ID"
+          },
+          "options": {
+            "type": "object",
+            "description": "Threshold condition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "name",
+          "query_id",
+          "options"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_redash_alert",
+      "title": "Update Redash redash alert",
+      "description": "Update fields on an existing Redash redash alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/alerts/{redash_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redash_alert_id": {
+            "type": "string",
+            "description": "Redash redash alert identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Alert name"
+          },
+          "query_id": {
+            "type": "integer",
+            "description": "Query ID"
+          },
+          "options": {
+            "type": "object",
+            "description": "Threshold condition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "redash_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_redash_widgets",
+      "title": "List Redash redash widgets",
+      "description": "Retrieve a paginated list of redash widgets from Redash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum redash widgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_redash_widget",
+      "title": "Get Redash redash widget",
+      "description": "Fetch full details for one Redash redash widget by redash_widget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/widgets/{redash_widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redash_widget_id": {
+            "type": "string",
+            "description": "Redash redash widget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "redash_widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_redash_widget",
+      "title": "Create Redash redash widget",
+      "description": "Create a new redash widget record in Redash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "integer",
+            "description": "Dashboard ID"
+          },
+          "visualization_id": {
+            "type": "integer",
+            "description": "Visualization ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "dashboard_id",
+          "visualization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_redash_query",
+      "title": "Refresh Redash query results",
+      "description": "Trigger a fresh execution of a saved Redash query with params.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/queries/{query_id}/results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_id": {
+            "type": "integer",
+            "description": "Query ID"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Query parameter overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_query_result_json",
+      "title": "Fetch Redash query result",
+      "description": "Retrieve the cached JSON table for a Redash query result ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/query_results/{result_id}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result_id": {
+            "type": "integer",
+            "description": "Query result ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.redash.io",
+        "required": [
+          "result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

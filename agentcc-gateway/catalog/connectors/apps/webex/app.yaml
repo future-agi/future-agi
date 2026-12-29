@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: webex
+version: 1.0.0
+name: Webex
+description: "Meetings, summaries, recordings, transcripts, spaces and messages across the Webex Suite."
+vendor:
+  name: Cisco Webex
+  domains: [webex.com, webexapis.com]
+eeCategory: communication
+group: other
+categories: [communication, meetings]
+tags: [meetings, messaging, recordings]
+docsUrl: https://developer.webex.com/mcp/docs/webex-suite-mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developer.webex.com/mcp/docs/webex-suite-mcp-server
+    fetchedAt: 2026-11-19

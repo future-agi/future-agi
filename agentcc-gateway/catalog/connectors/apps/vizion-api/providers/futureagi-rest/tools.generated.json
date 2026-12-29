@@ -1,0 +1,560 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.vizionapi.com/",
+    "sha256": "50ea535505dae6fe05791433660ec4e52d2fafa8934ac12eb5db88204b5983f3"
+  },
+  "tools": [
+    {
+      "name": "list_viz_references",
+      "title": "List Vizion viz references",
+      "description": "Retrieve a paginated list of viz references from Vizion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/references"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum viz references per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_viz_reference",
+      "title": "Get Vizion viz reference",
+      "description": "Fetch full details for one Vizion viz reference by reference_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/references/{reference_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Vizion viz reference identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "reference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_viz_reference",
+      "title": "Create Vizion viz reference",
+      "description": "Create a new viz reference record in Vizion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/references"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "ISO 6346 container number"
+          },
+          "carrier_code": {
+            "type": "string",
+            "description": "SCAC ocean line code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "container_id",
+          "carrier_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_viz_reference",
+      "title": "Delete Vizion viz reference",
+      "description": "Permanently delete a viz reference from Vizion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/references/{reference_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Vizion viz reference identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "reference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ocean_carriers",
+      "title": "List Vizion ocean carriers",
+      "description": "Retrieve a paginated list of ocean carriers from Vizion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/carriers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ocean carriers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ocean_carrier",
+      "title": "Get Vizion ocean carrier",
+      "description": "Fetch full details for one Vizion ocean carrier by carrier_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/carriers/{carrier_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_code": {
+            "type": "string",
+            "description": "Vizion ocean carrier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "carrier_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ocean_carriers",
+      "title": "Search Vizion ocean carriers",
+      "description": "Search and filter Vizion ocean carriers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/carriers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ocean carriers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bol_trackings",
+      "title": "List Vizion bol trackings",
+      "description": "Retrieve a paginated list of bol trackings from Vizion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/references/bol"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bol trackings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bol_tracking",
+      "title": "Get Vizion bol tracking",
+      "description": "Fetch full details for one Vizion bol tracking by bol_ref_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/references/bol/{bol_ref_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bol_ref_id": {
+            "type": "string",
+            "description": "Vizion bol tracking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "bol_ref_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bol_tracking",
+      "title": "Create Vizion bol tracking",
+      "description": "Create a new bol tracking record in Vizion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/references/bol"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bill_of_lading": {
+            "type": "string",
+            "description": "Master bill of lading number"
+          },
+          "carrier_code": {
+            "type": "string",
+            "description": "Carrier SCAC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "bill_of_lading",
+          "carrier_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bol_tracking",
+      "title": "Delete Vizion bol tracking",
+      "description": "Permanently delete a bol tracking from Vizion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/references/bol/{bol_ref_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bol_ref_id": {
+            "type": "string",
+            "description": "Vizion bol tracking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "bol_ref_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_viz_updates",
+      "title": "List Vizion viz updates",
+      "description": "Retrieve a paginated list of viz updates from Vizion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/references/{reference_id}/updates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Vizion reference UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum viz updates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "reference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_viz_update",
+      "title": "Get Vizion viz update",
+      "description": "Fetch full details for one Vizion viz update by update_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/references/{reference_id}/updates/{update_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Vizion reference UUID"
+          },
+          "update_id": {
+            "type": "string",
+            "description": "Vizion viz update identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "reference_id",
+          "update_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_viz_updates",
+      "title": "Search Vizion viz updates",
+      "description": "Search and filter Vizion viz updates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/references/{reference_id}/updates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Vizion reference UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for viz updates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "reference_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "force_viz_refresh",
+      "title": "Force refresh container milestones",
+      "description": "Request an immediate scrape of carrier terminal and AIS feeds for a container.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/references/{reference_id}/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Vizion reference UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "reference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_viz_emissions",
+      "title": "Estimate container voyage CO2",
+      "description": "Retrieve vessel-specific tank-to-wake carbon footprint for an ocean box.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/references/{reference_id}/emissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Vizion reference UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://prod.vizionapi.com",
+        "required": [
+          "reference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

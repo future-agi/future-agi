@@ -1,0 +1,5 @@
+{
+  "description": "Explicitly tracked legacy fixable CRITICAL/HIGH advisories in futureagi/ee/requirements.txt. Any new or bumped vulnerable pin fails CI immediately.",
+  "unfixed_upstream_notes": [],
+  "exceptions": []
+}

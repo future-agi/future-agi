@@ -1,0 +1,553 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.skyscanner.net/docs/intro",
+    "sha256": "3ae3e620e86ef177081e541fe85f25c097f0cdc7f2b41ebccaeb73ef076210f0"
+  },
+  "tools": [
+    {
+      "name": "list_flight_sessions",
+      "title": "List Skyscanner flight sessions",
+      "description": "Retrieve a paginated list of flight sessions from Skyscanner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/flights/live/search/create"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flight sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flight_session",
+      "title": "Get Skyscanner flight session",
+      "description": "Fetch full details for one Skyscanner flight session by session_token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/flights/live/search/create/{session_token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_token": {
+            "type": "string",
+            "description": "Skyscanner flight session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "session_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flight_session",
+      "title": "Create Skyscanner flight session",
+      "description": "Create a new flight session record in Skyscanner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apiservices/v3/flights/live/search/create"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_legs": {
+            "type": "array",
+            "description": "Origin, destination, and date legs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "market": {
+            "type": "string",
+            "description": "2-letter market country"
+          },
+          "currency": {
+            "type": "string",
+            "description": "3-letter ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "query_legs",
+          "market",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_indicative_fares",
+      "title": "List Skyscanner indicative fares",
+      "description": "Retrieve a paginated list of indicative fares from Skyscanner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/flights/indicative/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum indicative fares per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_indicative_fare",
+      "title": "Get Skyscanner indicative fare",
+      "description": "Fetch full details for one Skyscanner indicative fare by fare_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/flights/indicative/search/{fare_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fare_id": {
+            "type": "string",
+            "description": "Skyscanner indicative fare identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "fare_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_indicative_fares",
+      "title": "Search Skyscanner indicative fares",
+      "description": "Search and filter Skyscanner indicative fares by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/flights/indicative/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for indicative fares"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_geo_airports",
+      "title": "List Skyscanner geo airports",
+      "description": "Retrieve a paginated list of geo airports from Skyscanner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/geo/hierarchy/flights/en-US"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum geo airports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_geo_airport",
+      "title": "Get Skyscanner geo airport",
+      "description": "Fetch full details for one Skyscanner geo airport by entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/geo/hierarchy/flights/en-US/{entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Skyscanner geo airport identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_geo_airports",
+      "title": "Search Skyscanner geo airports",
+      "description": "Search and filter Skyscanner geo airports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/geo/hierarchy/flights/en-US/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for geo airports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_travel_carriers",
+      "title": "List Skyscanner travel carriers",
+      "description": "Retrieve a paginated list of travel carriers from Skyscanner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/flights/carriers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum travel carriers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_travel_carrier",
+      "title": "Get Skyscanner travel carrier",
+      "description": "Fetch full details for one Skyscanner travel carrier by carrier_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/flights/carriers/{carrier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_id": {
+            "type": "string",
+            "description": "Skyscanner travel carrier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "carrier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_travel_carriers",
+      "title": "Search Skyscanner travel carriers",
+      "description": "Search and filter Skyscanner travel carriers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/flights/carriers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for travel carriers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "poll_flight_session",
+      "title": "Poll Skyscanner live flight results",
+      "description": "Fetch streaming priced airline and OTA itineraries for an active search token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/apiservices/v3/flights/live/search/poll/{session_token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_token": {
+            "type": "string",
+            "description": "Skyscanner live search session token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "session_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "autosuggest_travel_place",
+      "title": "Autosuggest Skyscanner airports",
+      "description": "Resolve partial city or airport text into Skyscanner entity IDs and IATA codes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/apiservices/v3/autosuggest/flights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_term": {
+            "type": "string",
+            "description": "User typed city or airport"
+          },
+          "market": {
+            "type": "string",
+            "description": "ISO country market"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "search_term",
+          "market"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_supported_markets",
+      "title": "List Skyscanner supported markets",
+      "description": "Retrieve available regional storefronts, locales, and currency codes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiservices/v3/culture/markets/en-US"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cheapest_month",
+      "title": "Find cheapest flight dates",
+      "description": "Retrieve lowest cached daily fares across an entire calendar month.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/apiservices/v3/flights/indicative/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_iata": {
+            "type": "string",
+            "description": "Origin IATA"
+          },
+          "dest_iata": {
+            "type": "string",
+            "description": "Destination IATA"
+          },
+          "month": {
+            "type": "integer",
+            "description": "Calendar month 1-12"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://partners.api.skyscanner.net",
+        "required": [
+          "origin_iata",
+          "dest_iata",
+          "month"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

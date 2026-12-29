@@ -1,0 +1,749 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.pinterest.com/docs/api/v5/",
+    "sha256": "25561024d230965e6a15fc4cd38a36c7c8492220b33c360dab161d05c52d9ca2"
+  },
+  "tools": [
+    {
+      "name": "list_pinterest_pins",
+      "title": "List Pinterest pinterest pins",
+      "description": "Retrieve a paginated list of pinterest pins from Pinterest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/pins"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pinterest pins per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pinterest_pin",
+      "title": "Get Pinterest pinterest pin",
+      "description": "Fetch full details for one Pinterest pinterest pin by pin_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/pins/{pin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pin_id": {
+            "type": "string",
+            "description": "Pinterest pinterest pin identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "pin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pinterest_pin",
+      "title": "Create Pinterest pinterest pin",
+      "description": "Create a new pinterest pin record in Pinterest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/pins"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Target Board ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Pin title"
+          },
+          "media_source": {
+            "type": "object",
+            "description": "Image or video source spec"
+          },
+          "link": {
+            "type": "string",
+            "description": "Destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "board_id",
+          "title",
+          "media_source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pinterest_pin",
+      "title": "Update Pinterest pinterest pin",
+      "description": "Update fields on an existing Pinterest pinterest pin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v5/pins/{pin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pin_id": {
+            "type": "string",
+            "description": "Pinterest pinterest pin identifier"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Target Board ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Pin title"
+          },
+          "media_source": {
+            "type": "object",
+            "description": "Image or video source spec"
+          },
+          "link": {
+            "type": "string",
+            "description": "Destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "pin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pinterest_pin",
+      "title": "Delete Pinterest pinterest pin",
+      "description": "Permanently delete a pinterest pin from Pinterest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v5/pins/{pin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pin_id": {
+            "type": "string",
+            "description": "Pinterest pinterest pin identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "pin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pinterest_boards",
+      "title": "List Pinterest pinterest boards",
+      "description": "Retrieve a paginated list of pinterest boards from Pinterest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/boards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pinterest boards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pinterest_board",
+      "title": "Get Pinterest pinterest board",
+      "description": "Fetch full details for one Pinterest pinterest board by board_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Pinterest pinterest board identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pinterest_board",
+      "title": "Create Pinterest pinterest board",
+      "description": "Create a new pinterest board record in Pinterest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/boards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Board title"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "PUBLIC, PROTECTED, or SECRET"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pinterest_board",
+      "title": "Update Pinterest pinterest board",
+      "description": "Update fields on an existing Pinterest pinterest board.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v5/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Pinterest pinterest board identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Board title"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "PUBLIC, PROTECTED, or SECRET"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pinterest_board",
+      "title": "Delete Pinterest pinterest board",
+      "description": "Permanently delete a pinterest board from Pinterest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v5/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Pinterest pinterest board identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_board_sections",
+      "title": "List Pinterest board sections",
+      "description": "Retrieve a paginated list of board sections from Pinterest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/boards/{board_id}/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Pinterest board id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum board sections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_board_section",
+      "title": "Get Pinterest board section",
+      "description": "Fetch full details for one Pinterest board section by section_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/boards/{board_id}/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Pinterest board id parameter"
+          },
+          "section_id": {
+            "type": "string",
+            "description": "Pinterest board section identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "board_id",
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_board_section",
+      "title": "Create Pinterest board section",
+      "description": "Create a new board section record in Pinterest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/boards/{board_id}/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Pinterest board id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Board section name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "board_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_board_section",
+      "title": "Delete Pinterest board section",
+      "description": "Permanently delete a board section from Pinterest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v5/boards/{board_id}/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Pinterest board id parameter"
+          },
+          "section_id": {
+            "type": "string",
+            "description": "Pinterest board section identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "board_id",
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pin_media",
+      "title": "List Pinterest pin media",
+      "description": "Retrieve a paginated list of pin media from Pinterest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pin media per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pin_media_upload",
+      "title": "Get Pinterest pin media upload",
+      "description": "Fetch full details for one Pinterest pin media upload by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Pinterest pin media upload identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pin_media_upload",
+      "title": "Create Pinterest pin media upload",
+      "description": "Create a new pin media upload record in Pinterest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_type": {
+            "type": "string",
+            "description": "video"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "media_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pin_media_upload",
+      "title": "Delete Pinterest pin media upload",
+      "description": "Permanently delete a pin media upload from Pinterest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v5/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Pinterest pin media upload identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pinterest_pin_analytics",
+      "title": "Get Pinterest Pin analytics",
+      "description": "Fetch impressions, saves, pin clicks, and outbound clicks for an organic Pin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/pins/{pin_id}/analytics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pin_id": {
+            "type": "string",
+            "description": "Pin ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "metric_types": {
+            "type": "string",
+            "description": "IMPRESSION,SAVE,OUTBOUND_CLICK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "pin_id",
+          "start_date",
+          "end_date",
+          "metric_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "save_pin_to_board",
+      "title": "Save Pin to another board",
+      "description": "Repin an existing Pinterest Pin into a curated board or section.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/pins/{pin_id}/save"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pin_id": {
+            "type": "string",
+            "description": "Pin ID"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Destination board ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "pin_id",
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

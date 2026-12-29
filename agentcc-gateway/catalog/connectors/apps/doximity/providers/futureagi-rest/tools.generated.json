@@ -1,0 +1,586 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.doximity.com/developers",
+    "sha256": "62c73f1aca01cabe51319c9428b18b8839fafb779bf47fcb3cbf9900fef700ef"
+  },
+  "tools": [
+    {
+      "name": "list_clinician_profiles",
+      "title": "List Doximity clinician profiles",
+      "description": "Retrieve a paginated list of clinician profiles from Doximity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clinician profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clinician_profile",
+      "title": "Get Doximity clinician profile",
+      "description": "Fetch full details for one Doximity clinician profile by npi_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/users/{npi_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "npi_number": {
+            "type": "string",
+            "description": "Doximity clinician profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "npi_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_clinician_profiles",
+      "title": "Search Doximity clinician profiles",
+      "description": "Search and filter Doximity clinician profiles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for clinician profiles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hipaa_faxes",
+      "title": "List Doximity hipaa faxes",
+      "description": "Retrieve a paginated list of hipaa faxes from Doximity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/faxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hipaa faxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hipaa_fax",
+      "title": "Get Doximity hipaa fax",
+      "description": "Fetch full details for one Doximity hipaa fax by fax_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/faxes/{fax_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fax_id": {
+            "type": "string",
+            "description": "Doximity hipaa fax identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "fax_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hipaa_fax",
+      "title": "Create Doximity hipaa fax",
+      "description": "Create a new hipaa fax record in Doximity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/faxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_fax": {
+            "type": "string",
+            "description": "Destination E.164 fax number"
+          },
+          "document_url": {
+            "type": "string",
+            "description": "Signed PDF URL to transmit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "recipient_fax",
+          "document_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hipaa_fax",
+      "title": "Delete Doximity hipaa fax",
+      "description": "Permanently delete a hipaa fax from Doximity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/faxes/{fax_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fax_id": {
+            "type": "string",
+            "description": "Doximity hipaa fax identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "fax_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dialer_calls",
+      "title": "List Doximity dialer calls",
+      "description": "Retrieve a paginated list of dialer calls from Doximity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dialer/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dialer calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dialer_call",
+      "title": "Get Doximity dialer call",
+      "description": "Fetch full details for one Doximity dialer call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dialer/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Doximity dialer call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dialer_call",
+      "title": "Create Doximity dialer call",
+      "description": "Create a new dialer call record in Doximity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dialer/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_phone": {
+            "type": "string",
+            "description": "Patient callback phone number"
+          },
+          "caller_id_mask": {
+            "type": "string",
+            "description": "Clinic display number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "patient_phone",
+          "caller_id_mask"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_colleague_threads",
+      "title": "List Doximity colleague threads",
+      "description": "Retrieve a paginated list of colleague threads from Doximity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum colleague threads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_colleague_thread",
+      "title": "Get Doximity colleague thread",
+      "description": "Fetch full details for one Doximity colleague thread by thread_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/messages/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Doximity colleague thread identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_colleague_thread",
+      "title": "Create Doximity colleague thread",
+      "description": "Create a new colleague thread record in Doximity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_npi": {
+            "type": "string",
+            "description": "Colleague physician NPI"
+          },
+          "body": {
+            "type": "string",
+            "description": "Encrypted clinical message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "recipient_npi",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_colleague_thread",
+      "title": "Delete Doximity colleague thread",
+      "description": "Permanently delete a colleague thread from Doximity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/messages/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Doximity colleague thread identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_physician_npi",
+      "title": "Verify physician NPI credentials",
+      "description": "Validate active medical license, DEA status, and specialty via Doximity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/verify/npi/{npi_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "npi_number": {
+            "type": "string",
+            "description": "10-digit physician NPI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "npi_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_dialer_video_link",
+      "title": "Send Doximity Video SMS",
+      "description": "Text a one-tap HIPAA telehealth video invitation to a patient phone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dialer/video_invites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_phone": {
+            "type": "string",
+            "description": "Patient mobile number"
+          },
+          "clinician_npi": {
+            "type": "string",
+            "description": "Initiating clinician NPI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "patient_phone",
+          "clinician_npi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resend_failed_fax",
+      "title": "Retry failed Doximity eFax",
+      "description": "Requeue transmission of a busy or timed-out clinical eFax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/faxes/{fax_id}/retry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fax_id": {
+            "type": "string",
+            "description": "Doximity fax ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.doximity.com",
+        "required": [
+          "fax_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

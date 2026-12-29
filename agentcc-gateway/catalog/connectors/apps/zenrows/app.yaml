@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: zenrows
+version: 1.0.0
+name: ZenRows
+description: "Scrape, crawl and extract live web pages, including protected sites, with ZenRows."
+vendor:
+  name: ZenRows
+  domains: [zenrows.com]
+eeCategory: data
+group: other
+categories: [web-scraping, data-extraction]
+tags: [scraping, crawl, extract]
+docsUrl: https://docs.zenrows.com/mcp/overview.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.zenrows.com/mcp/overview.md
+    fetchedAt: 2026-11-21

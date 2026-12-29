@@ -1,0 +1,23 @@
+[
+  "components/custom-model-tools/__tests__/ShowModelTools.test.jsx -> ./EditTool",
+  "pages/dashboard/error-feed/__tests__/ErrorFeedTable.lst.test.jsx -> src/utils/telemetry",
+  "sections/auth/jwt/__tests__/jwt-login-return-path.test.jsx -> ../RightSectionAuth",
+  "sections/auth/jwt/__tests__/jwt-register-return-path.test.jsx -> ../RightSectionAuth",
+  "sections/auth/jwt/__tests__/password-success-navigation.test.jsx -> ../RightSectionAuth",
+  "sections/auth/jwt/__tests__/setup-org-member-return.test.jsx -> ../RightSectionAuth",
+  "sections/auth/jwt/__tests__/signup-feedback.test.jsx -> ../RightSectionAuth",
+  "sections/auth/jwt/__tests__/social-signup.test.jsx -> ../RightSectionAuth",
+  "sections/auth/jwt/__tests__/two-factor-return-path.test.jsx -> ../RightSectionAuth",
+  "sections/common/DevelopCellRenderer/EvaluateCellRenderer/__tests__/score-direction-colour.test.jsx -> src/sections/develop-detail/DataTab/DataGrid/CellChrome",
+  "sections/common/DevelopCellRenderer/EvaluateCellRenderer/__tests__/unscored-cell.test.jsx -> src/sections/develop-detail/DataTab/DataGrid/CellChrome",
+  "sections/evals/components/__tests__/TestPlayground.invalidJson.test.jsx -> ../hooks/useCompositeEval",
+  "sections/evals/components/__tests__/TestPlayground.invalidJson.test.jsx -> src/hooks/useCreditExhaustion",
+  "sections/experiment-detail/results/__tests__/selection-bar-assign-not-offered.test.jsx -> src/sections/common/export/exportSelection",
+  "sections/experiment-detail/results/__tests__/selection-bar-hide-empty-more.test.jsx -> src/sections/common/export/exportSelection",
+  "sections/experiment-detail/results/__tests__/selection-bar-hide-empty-settles.test.jsx -> src/sections/common/export/exportSelection",
+  "sections/experiment-detail/results/__tests__/selection-bar-settles.test.jsx -> src/sections/common/export/exportSelection",
+  "sections/falcon-ai/components/__tests__/FalconAIFab.placement.test.jsx -> ../store/useFalconStore",
+  "sections/simulate/environments/workspace/runs/detail/__tests__/RunDetail.evalActions.test.jsx -> ../StopRunControl",
+  "sections/skills/library/__tests__/SkillsLibraryView.toolbar.test.jsx -> src/sections/skills/components/CreateSkillDialog",
+  "sections/workbench/createPrompt/__tests__/CreatePrompt.viewer-empty-state.test.jsx -> ../../../components/custom-audio/context-provider/AudioPlaybackContext"
+]

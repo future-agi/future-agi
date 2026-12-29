@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.starburst.io",
+    "sha256": "506fad765d240508d01cce3c911a691d41bdcebbe4a542ccbe8e16fcd31636ac"
+  },
+  "tools": [
+    {
+      "name": "list_trino_clusters",
+      "title": "List Starburst Galaxy trino clusters",
+      "description": "Retrieve a paginated list of trino clusters from Starburst Galaxy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trino clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trino_cluster",
+      "title": "Get Starburst Galaxy trino cluster",
+      "description": "Fetch full details for one Starburst Galaxy trino cluster by trino_cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/clusters/{trino_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trino_cluster_id": {
+            "type": "string",
+            "description": "Starburst Galaxy trino cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "trino_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trino_cluster",
+      "title": "Create Starburst Galaxy trino cluster",
+      "description": "Create a new trino cluster record in Starburst Galaxy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "cloud_region_id": {
+            "type": "string",
+            "description": "Region identifier"
+          },
+          "min_workers": {
+            "type": "integer",
+            "description": "Minimum worker count"
+          },
+          "max_workers": {
+            "type": "integer",
+            "description": "Maximum worker count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "name",
+          "cloud_region_id",
+          "min_workers",
+          "max_workers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_trino_cluster",
+      "title": "Update Starburst Galaxy trino cluster",
+      "description": "Update fields on an existing Starburst Galaxy trino cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/v1/clusters/{trino_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trino_cluster_id": {
+            "type": "string",
+            "description": "Starburst Galaxy trino cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "cloud_region_id": {
+            "type": "string",
+            "description": "Region identifier"
+          },
+          "min_workers": {
+            "type": "integer",
+            "description": "Minimum worker count"
+          },
+          "max_workers": {
+            "type": "integer",
+            "description": "Maximum worker count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "trino_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_trino_cluster",
+      "title": "Delete Starburst Galaxy trino cluster",
+      "description": "Permanently delete a trino cluster from Starburst Galaxy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/api/v1/clusters/{trino_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trino_cluster_id": {
+            "type": "string",
+            "description": "Starburst Galaxy trino cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "trino_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_galaxy_catalogs",
+      "title": "List Starburst Galaxy galaxy catalogs",
+      "description": "Retrieve a paginated list of galaxy catalogs from Starburst Galaxy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum galaxy catalogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_galaxy_catalog",
+      "title": "Get Starburst Galaxy galaxy catalog",
+      "description": "Fetch full details for one Starburst Galaxy galaxy catalog by galaxy_catalog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/catalogs/{galaxy_catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "galaxy_catalog_id": {
+            "type": "string",
+            "description": "Starburst Galaxy galaxy catalog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "galaxy_catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_galaxy_catalog",
+      "title": "Create Starburst Galaxy galaxy catalog",
+      "description": "Create a new galaxy catalog record in Starburst Galaxy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Catalog name"
+          },
+          "catalog_type": {
+            "type": "string",
+            "description": "s3, iceberg, snowflake, or postgres"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "name",
+          "catalog_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_galaxy_catalog",
+      "title": "Update Starburst Galaxy galaxy catalog",
+      "description": "Update fields on an existing Starburst Galaxy galaxy catalog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/v1/catalogs/{galaxy_catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "galaxy_catalog_id": {
+            "type": "string",
+            "description": "Starburst Galaxy galaxy catalog identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Catalog name"
+          },
+          "catalog_type": {
+            "type": "string",
+            "description": "s3, iceberg, snowflake, or postgres"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "galaxy_catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_access_grants",
+      "title": "List Starburst Galaxy access grants",
+      "description": "Retrieve a paginated list of access grants from Starburst Galaxy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/roles/{role_id}/grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "description": "Role ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum access grants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_access_grant",
+      "title": "Get Starburst Galaxy access grant",
+      "description": "Fetch full details for one Starburst Galaxy access grant by access_grant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/roles/{role_id}/grants/{access_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "description": "Role ID"
+          },
+          "access_grant_id": {
+            "type": "string",
+            "description": "Starburst Galaxy access grant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "role_id",
+          "access_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_access_grant",
+      "title": "Create Starburst Galaxy access grant",
+      "description": "Create a new access grant record in Starburst Galaxy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/roles/{role_id}/grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "description": "Role ID"
+          },
+          "entity_kind": {
+            "type": "string",
+            "description": "Table, Schema, or Catalog"
+          },
+          "privilege": {
+            "type": "string",
+            "description": "SELECT, INSERT, or CREATE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "role_id",
+          "entity_kind",
+          "privilege"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_access_grant",
+      "title": "Delete Starburst Galaxy access grant",
+      "description": "Permanently delete a access grant from Starburst Galaxy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/api/v1/roles/{role_id}/grants/{access_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "description": "Role ID"
+          },
+          "access_grant_id": {
+            "type": "string",
+            "description": "Starburst Galaxy access grant identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "role_id",
+          "access_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_query_histories",
+      "title": "List Starburst Galaxy query histories",
+      "description": "Retrieve a paginated list of query histories from Starburst Galaxy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum query histories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_query_history",
+      "title": "Get Starburst Galaxy query history",
+      "description": "Fetch full details for one Starburst Galaxy query history by query_history_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/queries/{query_history_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "query_history_id": {
+            "type": "string",
+            "description": "Starburst Galaxy query history identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "query_history_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_query_histories",
+      "title": "Search Starburst Galaxy query histories",
+      "description": "Search and filter Starburst Galaxy query histories by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/queries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for query histories"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suspend_trino_cluster",
+      "title": "Suspend Starburst cluster",
+      "description": "Suspend compute workers on a Starburst Galaxy cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/clusters/{cluster_id}/suspend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_trino_cluster",
+      "title": "Resume Starburst cluster",
+      "description": "Resume a suspended Starburst Galaxy Trino cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/clusters/{cluster_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.starburst.io",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

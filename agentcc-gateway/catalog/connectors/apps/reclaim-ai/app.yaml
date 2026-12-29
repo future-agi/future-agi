@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "reclaim-ai"
+version: "1.0.0"
+name: "Reclaim.ai"
+description: "AI calendar scheduling automatically defending focus time, habits, and task blocks."
+vendor:
+  name: "Dropbox"
+  domains:
+    - "reclaim.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ai-scheduling"
+  - "calendars"
+  - "time-blocking"
+tags:
+  - "reclaim"
+  - "time-blocking"
+  - "habits"
+  - "smart-meetings"
+docsUrl: "https://docs.reclaim.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.reclaim.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

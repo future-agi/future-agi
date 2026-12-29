@@ -1,0 +1,37 @@
+schema: "connector-manifest/v1#provider"
+app: "local-filesystem-mcp"
+id: "local"
+version: "1.0.0"
+kind: "vendor_local"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "stdio"
+  command: "npx"
+  args:
+    - "-y"
+    - "@modelcontextprotocol/server-filesystem"
+hosted: false
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "local_setup"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "kind"
+    url: "https://github.com/modelcontextprotocol/servers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

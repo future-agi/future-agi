@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "papaya-global"
+version: "1.0.1"
+name: "Papaya Global"
+description: "Global workforce payments, multi-country payroll cycles, and EOR management."
+vendor:
+  name: "Papaya Global"
+  domains:
+    - "papayaglobal.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "global-payroll"
+  - "eor"
+  - "workforce-payments"
+tags:
+  - "papaya"
+  - "global-payroll"
+  - "eor"
+  - "contractors"
+docsUrl: "https://docs.papayaglobal.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.papayaglobal.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,649 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.yousign.com/reference",
+    "sha256": "17416415b05f729b4fa976aa375aabba41607899babb6dc90dd0360146dc8f07"
+  },
+  "tools": [
+    {
+      "name": "list_ys_sig_requests",
+      "title": "List Yousign ys sig requests",
+      "description": "Retrieve a paginated list of ys sig requests from Yousign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/signature_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/ongoing/done/canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ys sig requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ys_sig_request",
+      "title": "Get Yousign ys sig request",
+      "description": "Fetch full details for one Yousign ys sig request by ys_sig_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/signature_requests/{ys_sig_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/ongoing/done/canceled"
+          },
+          "ys_sig_request_id": {
+            "type": "string",
+            "description": "Yousign ys sig request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "ys_sig_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ys_sig_request",
+      "title": "Create Yousign ys sig request",
+      "description": "Create a new ys sig request record in Yousign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/signature_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/ongoing/done/canceled"
+          },
+          "name": {
+            "type": "string",
+            "description": "Signature request label"
+          },
+          "delivery_mode": {
+            "type": "string",
+            "description": "email or none"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "name",
+          "delivery_mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ys_sig_request",
+      "title": "Delete Yousign ys sig request",
+      "description": "Permanently delete a ys sig request from Yousign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/signature_requests/{ys_sig_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/ongoing/done/canceled"
+          },
+          "ys_sig_request_id": {
+            "type": "string",
+            "description": "Yousign ys sig request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "ys_sig_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ys_electronic_seals",
+      "title": "List Yousign ys electronic seals",
+      "description": "Retrieve a paginated list of ys electronic seals from Yousign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/electronic_seals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/done"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ys electronic seals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ys_electronic_seal",
+      "title": "Get Yousign ys electronic seal",
+      "description": "Fetch full details for one Yousign ys electronic seal by ys_electronic_seal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/electronic_seals/{ys_electronic_seal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/done"
+          },
+          "ys_electronic_seal_id": {
+            "type": "string",
+            "description": "Yousign ys electronic seal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "ys_electronic_seal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ys_electronic_seal",
+      "title": "Create Yousign ys electronic seal",
+      "description": "Create a new ys electronic seal record in Yousign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/electronic_seals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/done"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "PDF document UUID"
+          },
+          "signature_level": {
+            "type": "string",
+            "description": "electronic_seal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "document_id",
+          "signature_level"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ys_electronic_seal",
+      "title": "Update Yousign ys electronic seal",
+      "description": "Update fields on an existing Yousign ys electronic seal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/electronic_seals/{ys_electronic_seal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/done"
+          },
+          "ys_electronic_seal_id": {
+            "type": "string",
+            "description": "Yousign ys electronic seal identifier"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "PDF document UUID"
+          },
+          "signature_level": {
+            "type": "string",
+            "description": "electronic_seal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "ys_electronic_seal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ys_templates",
+      "title": "List Yousign ys templates",
+      "description": "Retrieve a paginated list of ys templates from Yousign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/active"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ys templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ys_template",
+      "title": "Get Yousign ys template",
+      "description": "Fetch full details for one Yousign ys template by ys_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/templates/{ys_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/active"
+          },
+          "ys_template_id": {
+            "type": "string",
+            "description": "Yousign ys template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "ys_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ys_templates",
+      "title": "Search Yousign ys templates",
+      "description": "Search and filter Yousign ys templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/active"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ys templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ys_workspaces",
+      "title": "List Yousign ys workspaces",
+      "description": "Retrieve a paginated list of ys workspaces from Yousign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_default": {
+            "type": "boolean",
+            "description": "Filter default workspace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ys workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ys_workspace",
+      "title": "Get Yousign ys workspace",
+      "description": "Fetch full details for one Yousign ys workspace by ys_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/workspaces/{ys_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_default": {
+            "type": "boolean",
+            "description": "Filter default workspace"
+          },
+          "ys_workspace_id": {
+            "type": "string",
+            "description": "Yousign ys workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "ys_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ys_workspace",
+      "title": "Create Yousign ys workspace",
+      "description": "Create a new ys workspace record in Yousign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_default": {
+            "type": "boolean",
+            "description": "Filter default workspace"
+          },
+          "name": {
+            "type": "string",
+            "description": "Legal workspace title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ys_workspace",
+      "title": "Delete Yousign ys workspace",
+      "description": "Permanently delete a ys workspace from Yousign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/workspaces/{ys_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_default": {
+            "type": "boolean",
+            "description": "Filter default workspace"
+          },
+          "ys_workspace_id": {
+            "type": "string",
+            "description": "Yousign ys workspace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "ys_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_ys_request",
+      "title": "Activate Yousign Request",
+      "description": "Launch a draft Yousign signature request to all configured signers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/signature_requests/{req_id}/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "req_id": {
+            "type": "string",
+            "description": "Signature request UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_ys_request",
+      "title": "Cancel Yousign Request",
+      "description": "Cancel an ongoing eIDAS signature request with statutory reason.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/signature_requests/{req_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "req_id": {
+            "type": "string",
+            "description": "Signature request UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "contractual_reason or other"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.yousign.app",
+        "required": [
+          "req_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

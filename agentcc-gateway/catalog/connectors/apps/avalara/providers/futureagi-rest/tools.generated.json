@@ -1,0 +1,783 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.avalara.com/api-reference/avatax/rest/v2/",
+    "sha256": "5dfd8123e872a87dc39c59c84ffe0fa83161c29f77dc39ac1cb2d64c2bad149d"
+  },
+  "tools": [
+    {
+      "name": "list_avatax_txns",
+      "title": "List Avalara AvaTax avatax txns",
+      "description": "Retrieve a paginated list of avatax txns from Avalara AvaTax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_code}/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Saved/Committed/Voided"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum avatax txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_avatax_txn",
+      "title": "Get Avalara AvaTax avatax txn",
+      "description": "Fetch full details for one Avalara AvaTax avatax txn by avatax_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_code}/transactions/{avatax_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Saved/Committed/Voided"
+          },
+          "avatax_txn_id": {
+            "type": "string",
+            "description": "Avalara AvaTax avatax txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "avatax_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_avatax_txn",
+      "title": "Create Avalara AvaTax avatax txn",
+      "description": "Create a new avatax txn record in Avalara AvaTax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_code}/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Saved/Committed/Voided"
+          },
+          "type": {
+            "type": "string",
+            "description": "SalesOrder or SalesInvoice"
+          },
+          "customer_code": {
+            "type": "string",
+            "description": "Customer code"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Taxable line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "type",
+          "customer_code",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_avatax_txn",
+      "title": "Update Avalara AvaTax avatax txn",
+      "description": "Update fields on an existing Avalara AvaTax avatax txn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/companies/{company_code}/transactions/{avatax_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "status": {
+            "type": "string",
+            "description": "Saved/Committed/Voided"
+          },
+          "avatax_txn_id": {
+            "type": "string",
+            "description": "Avalara AvaTax avatax txn identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "SalesOrder or SalesInvoice"
+          },
+          "customer_code": {
+            "type": "string",
+            "description": "Customer code"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Taxable line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "avatax_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_avatax_certs",
+      "title": "List Avalara AvaTax avatax certs",
+      "description": "Retrieve a paginated list of avatax certs from Avalara AvaTax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_code}/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum avatax certs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_avatax_cert",
+      "title": "Get Avalara AvaTax avatax cert",
+      "description": "Fetch full details for one Avalara AvaTax avatax cert by avatax_cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_code}/certificates/{avatax_cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "avatax_cert_id": {
+            "type": "string",
+            "description": "Avalara AvaTax avatax cert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "avatax_cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_avatax_cert",
+      "title": "Create Avalara AvaTax avatax cert",
+      "description": "Create a new avatax cert record in Avalara AvaTax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_code}/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "exemption_reason": {
+            "type": "string",
+            "description": "Resale/Nonprofit/Gov"
+          },
+          "exposure_zone": {
+            "type": "string",
+            "description": "US state jurisdiction"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "exemption_reason",
+          "exposure_zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_avatax_cert",
+      "title": "Delete Avalara AvaTax avatax cert",
+      "description": "Permanently delete a avatax cert from Avalara AvaTax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/companies/{company_code}/certificates/{avatax_cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "avatax_cert_id": {
+            "type": "string",
+            "description": "Avalara AvaTax avatax cert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "avatax_cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_avatax_nexus",
+      "title": "List Avalara AvaTax avatax nexus",
+      "description": "Retrieve a paginated list of avatax nexus from Avalara AvaTax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_code}/nexus"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum avatax nexus per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_avatax_nexus_rule",
+      "title": "Get Avalara AvaTax avatax nexus rule",
+      "description": "Fetch full details for one Avalara AvaTax avatax nexus rule by avatax_nexus_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_code}/nexus/{avatax_nexus_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "avatax_nexus_rule_id": {
+            "type": "string",
+            "description": "Avalara AvaTax avatax nexus rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "avatax_nexus_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_avatax_nexus_rule",
+      "title": "Create Avalara AvaTax avatax nexus rule",
+      "description": "Create a new avatax nexus rule record in Avalara AvaTax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_code}/nexus"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "region": {
+            "type": "string",
+            "description": "State/province code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "country",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_avatax_nexus_rule",
+      "title": "Delete Avalara AvaTax avatax nexus rule",
+      "description": "Permanently delete a avatax nexus rule from Avalara AvaTax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/companies/{company_code}/nexus/{avatax_nexus_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "avatax_nexus_rule_id": {
+            "type": "string",
+            "description": "Avalara AvaTax avatax nexus rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "avatax_nexus_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_avatax_filings",
+      "title": "List Avalara AvaTax avatax filings",
+      "description": "Retrieve a paginated list of avatax filings from Avalara AvaTax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_code}/filings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "year": {
+            "type": "integer",
+            "description": "Filing tax year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum avatax filings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_avatax_filing",
+      "title": "Get Avalara AvaTax avatax filing",
+      "description": "Fetch full details for one Avalara AvaTax avatax filing by avatax_filing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_code}/filings/{avatax_filing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "year": {
+            "type": "integer",
+            "description": "Filing tax year"
+          },
+          "avatax_filing_id": {
+            "type": "string",
+            "description": "Avalara AvaTax avatax filing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "avatax_filing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_avatax_filings",
+      "title": "Search Avalara AvaTax avatax filings",
+      "description": "Search and filter Avalara AvaTax avatax filings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/companies/{company_code}/filings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Avalara AvaTax company code parameter"
+          },
+          "year": {
+            "type": "integer",
+            "description": "Filing tax year"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for avatax filings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "commit_avatax_txn",
+      "title": "Commit AvaTax Transaction",
+      "description": "Commit a finalized invoice transaction for statutory sales tax filing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_code}/transactions/{tx_code}/commit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Company code"
+          },
+          "tx_code": {
+            "type": "string",
+            "description": "Transaction code"
+          },
+          "commit": {
+            "type": "boolean",
+            "description": "True to commit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "tx_code",
+          "commit"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_avatax_txn",
+      "title": "Void AvaTax Transaction",
+      "description": "Void a committed or saved AvaTax document after order cancellation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/companies/{company_code}/transactions/{tx_code}/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_code": {
+            "type": "string",
+            "description": "Company code"
+          },
+          "tx_code": {
+            "type": "string",
+            "description": "Transaction code"
+          },
+          "code": {
+            "type": "string",
+            "description": "DocVoided or DocDeleted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "company_code",
+          "tx_code",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_avatax_address",
+      "title": "Validate Tax Jurisdiction Address",
+      "description": "Resolve postal address to exact Avalara tax jurisdiction coordinates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/addresses/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line1": {
+            "type": "string",
+            "description": "Street address"
+          },
+          "city": {
+            "type": "string",
+            "description": "City"
+          },
+          "region": {
+            "type": "string",
+            "description": "State code"
+          },
+          "postal_code": {
+            "type": "string",
+            "description": "ZIP/postal code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.avatax.com",
+        "required": [
+          "line1",
+          "city",
+          "region",
+          "postal_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sylius"
+version: "1.0.0"
+name: "Sylius"
+description: "Open-source Symfony headless ecommerce platform built for bespoke mid-market online stores."
+vendor:
+  name: "Sylius"
+  domains:
+    - "sylius.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "open-source-ecommerce"
+  - "headless-commerce"
+  - "european-retail"
+tags:
+  - "sylius"
+  - "symfony"
+  - "b2b-commerce"
+  - "orders"
+docsUrl: "https://docs.sylius.com/en/latest/book/api/introduction.html"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sylius.com/en/latest/book/api/introduction.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

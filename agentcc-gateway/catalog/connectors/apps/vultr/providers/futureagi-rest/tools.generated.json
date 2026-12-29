@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.vultr.com/api/",
+    "sha256": "18370394c0145399e47e745d08424a4fe4e5a6a9245ca8cce50268553775ebf3"
+  },
+  "tools": [
+    {
+      "name": "list_vultr_instances",
+      "title": "List Vultr vultr instances",
+      "description": "Retrieve a paginated list of vultr instances from Vultr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vultr instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vultr_instance",
+      "title": "Get Vultr vultr instance",
+      "description": "Fetch full details for one Vultr vultr instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Vultr vultr instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vultr_instance",
+      "title": "Create Vultr vultr instance",
+      "description": "Create a new vultr instance record in Vultr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Vultr region code"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Compute plan slug"
+          },
+          "os_id": {
+            "type": "integer",
+            "description": "Operating system ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Instance label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "region",
+          "plan"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vultr_instance",
+      "title": "Update Vultr vultr instance",
+      "description": "Update fields on an existing Vultr vultr instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Vultr vultr instance identifier"
+          },
+          "region": {
+            "type": "string",
+            "description": "Vultr region code"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Compute plan slug"
+          },
+          "os_id": {
+            "type": "integer",
+            "description": "Operating system ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Instance label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vultr_instance",
+      "title": "Delete Vultr vultr instance",
+      "description": "Permanently delete a vultr instance from Vultr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Vultr vultr instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vultr_bare_metals",
+      "title": "List Vultr vultr bare metals",
+      "description": "Retrieve a paginated list of vultr bare metals from Vultr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bare-metals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vultr bare metals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vultr_bare_metal",
+      "title": "Get Vultr vultr bare metal",
+      "description": "Fetch full details for one Vultr vultr bare metal by baremetal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bare-metals/{baremetal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "baremetal_id": {
+            "type": "string",
+            "description": "Vultr vultr bare metal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "baremetal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vultr_bare_metal",
+      "title": "Create Vultr vultr bare metal",
+      "description": "Create a new vultr bare metal record in Vultr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bare-metals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Bare metal plan"
+          },
+          "os_id": {
+            "type": "integer",
+            "description": "OS identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "region",
+          "plan",
+          "os_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vultr_bare_metal",
+      "title": "Delete Vultr vultr bare metal",
+      "description": "Permanently delete a vultr bare metal from Vultr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/bare-metals/{baremetal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "baremetal_id": {
+            "type": "string",
+            "description": "Vultr vultr bare metal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "baremetal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vultr_blocks",
+      "title": "List Vultr vultr blocks",
+      "description": "Retrieve a paginated list of vultr blocks from Vultr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vultr blocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vultr_block",
+      "title": "Get Vultr vultr block",
+      "description": "Fetch full details for one Vultr vultr block by block_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/blocks/{block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "description": "Vultr vultr block identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vultr_block",
+      "title": "Create Vultr vultr block",
+      "description": "Create a new vultr block record in Vultr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/blocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "size_gb": {
+            "type": "integer",
+            "description": "Storage size in GB"
+          },
+          "label": {
+            "type": "string",
+            "description": "Block label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "region",
+          "size_gb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vultr_block",
+      "title": "Delete Vultr vultr block",
+      "description": "Permanently delete a vultr block from Vultr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/blocks/{block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "description": "Vultr vultr block identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vpc2_networks",
+      "title": "List Vultr vpc2 networks",
+      "description": "Retrieve a paginated list of vpc2 networks from Vultr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/vpc2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vpc2 networks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vpc2_network",
+      "title": "Get Vultr vpc2 network",
+      "description": "Fetch full details for one Vultr vpc2 network by vpc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/vpc2/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpc_id": {
+            "type": "string",
+            "description": "Vultr vpc2 network identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vpc2_network",
+      "title": "Create Vultr vpc2 network",
+      "description": "Create a new vpc2 network record in Vultr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/vpc2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "description": {
+            "type": "string",
+            "description": "VPC 2.0 description"
+          },
+          "ip_block": {
+            "type": "string",
+            "description": "CIDR block"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vpc2_network",
+      "title": "Delete Vultr vpc2 network",
+      "description": "Permanently delete a vpc2 network from Vultr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/vpc2/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpc_id": {
+            "type": "string",
+            "description": "Vultr vpc2 network identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "halt_vultr_instance",
+      "title": "Halt Vultr instance",
+      "description": "Power off a running Vultr cloud compute instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/instances/{instance_id}/halt"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Vultr instance UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reinstall_vultr_bare_metal",
+      "title": "Reinstall Vultr bare metal",
+      "description": "Wipe and reinstall the OS on a Vultr bare metal server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bare-metals/{baremetal_id}/reinstall"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "baremetal_id": {
+            "type": "string",
+            "description": "Bare metal UUID"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "New server hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vultr.com",
+        "required": [
+          "baremetal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

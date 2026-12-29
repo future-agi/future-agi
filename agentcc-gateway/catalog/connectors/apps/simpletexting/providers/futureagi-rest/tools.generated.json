@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-doc.simpletexting.com/",
+    "sha256": "e9bf08c6712de34585692a0e84a0acbf8a5ee6b04409ff6cea2fcb1d08e6e1cf"
+  },
+  "tools": [
+    {
+      "name": "list_st_messages",
+      "title": "List SimpleTexting st messages",
+      "description": "Retrieve a paginated list of st messages from SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum st messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_st_message",
+      "title": "Get SimpleTexting st message",
+      "description": "Fetch full details for one SimpleTexting st message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "SimpleTexting st message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_st_message",
+      "title": "Create SimpleTexting st message",
+      "description": "Create a new st message record in SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/api/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_phone": {
+            "type": "string",
+            "description": "Recipient phone"
+          },
+          "account_phone": {
+            "type": "string",
+            "description": "Sender business line"
+          },
+          "text": {
+            "type": "string",
+            "description": "SMS body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "contact_phone",
+          "account_phone",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_st_message",
+      "title": "Delete SimpleTexting st message",
+      "description": "Permanently delete a st message from SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/api/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "SimpleTexting st message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_st_contacts",
+      "title": "List SimpleTexting st contacts",
+      "description": "Retrieve a paginated list of st contacts from SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum st contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_st_contact",
+      "title": "Get SimpleTexting st contact",
+      "description": "Fetch full details for one SimpleTexting st contact by contact_phone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/contacts/{contact_phone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_phone": {
+            "type": "string",
+            "description": "SimpleTexting st contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "contact_phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_st_contact",
+      "title": "Create SimpleTexting st contact",
+      "description": "Create a new st contact record in SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/api/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_phone": {
+            "type": "string",
+            "description": "Contact phone"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "list_ids": {
+            "type": "array",
+            "description": "Assigned list names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "contact_phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_st_contact",
+      "title": "Update SimpleTexting st contact",
+      "description": "Update fields on an existing SimpleTexting st contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/api/contacts/{contact_phone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_phone": {
+            "type": "string",
+            "description": "Contact phone"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "list_ids": {
+            "type": "array",
+            "description": "Assigned list names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "contact_phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_st_contact",
+      "title": "Delete SimpleTexting st contact",
+      "description": "Permanently delete a st contact from SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/api/contacts/{contact_phone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_phone": {
+            "type": "string",
+            "description": "SimpleTexting st contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "contact_phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_st_campaigns",
+      "title": "List SimpleTexting st campaigns",
+      "description": "Retrieve a paginated list of st campaigns from SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum st campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_st_campaign",
+      "title": "Get SimpleTexting st campaign",
+      "description": "Fetch full details for one SimpleTexting st campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "SimpleTexting st campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_st_campaign",
+      "title": "Create SimpleTexting st campaign",
+      "description": "Create a new st campaign record in SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/api/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Text alert campaign title"
+          },
+          "text": {
+            "type": "string",
+            "description": "SMS copy"
+          },
+          "list_ids": {
+            "type": "array",
+            "description": "Target lists",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "title",
+          "text",
+          "list_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_st_campaign",
+      "title": "Delete SimpleTexting st campaign",
+      "description": "Permanently delete a st campaign from SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/api/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "SimpleTexting st campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_st_lists",
+      "title": "List SimpleTexting st lists",
+      "description": "Retrieve a paginated list of st lists from SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/contact-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum st lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_st_list",
+      "title": "Get SimpleTexting st list",
+      "description": "Fetch full details for one SimpleTexting st list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/contact-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "SimpleTexting st list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_st_list",
+      "title": "Create SimpleTexting st list",
+      "description": "Create a new st list record in SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/api/contact-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Subscriber phone list title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_st_list",
+      "title": "Delete SimpleTexting st list",
+      "description": "Permanently delete a st list from SimpleTexting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/api/contact-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "SimpleTexting st list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_simpletexting_credits",
+      "title": "Check SimpleTexting message credits",
+      "description": "Retrieve remaining SMS/MMS credit balance and billing cycle details.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/account/credits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_simpletexting_optouts",
+      "title": "List SimpleTexting STOP opt-outs",
+      "description": "Fetch mobile numbers that replied STOP to opt out of business texting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/api/unsubscribes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "size": {
+            "type": "integer",
+            "description": "Page size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-app2.simpletexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

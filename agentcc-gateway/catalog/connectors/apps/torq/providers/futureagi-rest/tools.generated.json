@@ -1,0 +1,673 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.torq.io/en/articles/5047717-torq-api",
+    "sha256": "5f19ab558469411067f29bdd00a4bc5749e301d7bc51976dbdf04b461920f1df"
+  },
+  "tools": [
+    {
+      "name": "list_torq_workflows",
+      "title": "List Torq torq workflows",
+      "description": "Retrieve a paginated list of torq workflows from Torq.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter published/draft"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum torq workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_torq_workflow",
+      "title": "Get Torq torq workflow",
+      "description": "Fetch full details for one Torq torq workflow by torq_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/workflows/{torq_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter published/draft"
+          },
+          "torq_workflow_id": {
+            "type": "string",
+            "description": "Torq torq workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "torq_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_torq_workflow",
+      "title": "Create Torq torq workflow",
+      "description": "Create a new torq workflow record in Torq.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v1alpha/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter published/draft"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workflow title"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_torq_workflow",
+      "title": "Delete Torq torq workflow",
+      "description": "Permanently delete a torq workflow from Torq.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/v1alpha/workflows/{torq_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter published/draft"
+          },
+          "torq_workflow_id": {
+            "type": "string",
+            "description": "Torq torq workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "torq_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_torq_sec_cases",
+      "title": "List Torq torq sec cases",
+      "description": "Retrieve a paginated list of torq sec cases from Torq.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by case status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum torq sec cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_torq_sec_case",
+      "title": "Get Torq torq sec case",
+      "description": "Fetch full details for one Torq torq sec case by torq_sec_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/cases/{torq_sec_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by case status"
+          },
+          "torq_sec_case_id": {
+            "type": "string",
+            "description": "Torq torq sec case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "torq_sec_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_torq_sec_cases",
+      "title": "Search Torq torq sec cases",
+      "description": "Search and filter Torq torq sec cases by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/cases/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by case status"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for torq sec cases"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_torq_sec_case",
+      "title": "Create Torq torq sec case",
+      "description": "Create a new torq sec case record in Torq.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v1alpha/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by case status"
+          },
+          "title": {
+            "type": "string",
+            "description": "Case title"
+          },
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL/HIGH/MEDIUM/LOW"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "title",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_torq_sec_case",
+      "title": "Update Torq torq sec case",
+      "description": "Update fields on an existing Torq torq sec case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/v1alpha/cases/{torq_sec_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by case status"
+          },
+          "torq_sec_case_id": {
+            "type": "string",
+            "description": "Torq torq sec case identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Case title"
+          },
+          "severity": {
+            "type": "string",
+            "description": "CRITICAL/HIGH/MEDIUM/LOW"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "torq_sec_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_torq_integrations",
+      "title": "List Torq torq integrations",
+      "description": "Retrieve a paginated list of torq integrations from Torq.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum torq integrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_torq_integration",
+      "title": "Get Torq torq integration",
+      "description": "Fetch full details for one Torq torq integration by torq_integration_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/integrations/{torq_integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "torq_integration_id": {
+            "type": "string",
+            "description": "Torq torq integration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "torq_integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_torq_integration",
+      "title": "Create Torq torq integration",
+      "description": "Create a new torq integration record in Torq.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v1alpha/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Integration instance name"
+          },
+          "vendor_type": {
+            "type": "string",
+            "description": "Connector vendor key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "name",
+          "vendor_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_torq_integration",
+      "title": "Delete Torq torq integration",
+      "description": "Permanently delete a torq integration from Torq.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/v1alpha/integrations/{torq_integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "torq_integration_id": {
+            "type": "string",
+            "description": "Torq torq integration identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "torq_integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_torq_executions",
+      "title": "List Torq torq executions",
+      "description": "Retrieve a paginated list of torq executions from Torq.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by run status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum torq executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_torq_execution",
+      "title": "Get Torq torq execution",
+      "description": "Fetch full details for one Torq torq execution by torq_execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/executions/{torq_execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by run status"
+          },
+          "torq_execution_id": {
+            "type": "string",
+            "description": "Torq torq execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "torq_execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_torq_executions",
+      "title": "Search Torq torq executions",
+      "description": "Search and filter Torq torq executions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1alpha/executions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by run status"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for torq executions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_torq_workflow",
+      "title": "Invoke Torq Workflow",
+      "description": "Trigger a Torq automation workflow asynchronously with parameters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v1alpha/workflows/{workflow_id}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow UUID"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Workflow input payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_torq_execution",
+      "title": "Cancel Torq Workflow Run",
+      "description": "Abort an in-progress Torq workflow execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v1alpha/executions/{execution_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.torq.io",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

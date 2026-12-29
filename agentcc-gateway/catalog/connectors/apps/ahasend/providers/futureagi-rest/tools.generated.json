@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ahasend.com/docs/api",
+    "sha256": "6f23e7638bcbec5a6de0dd1693a35a968469e02421312917c36118f79833b9d3"
+  },
+  "tools": [
+    {
+      "name": "list_aha_domains",
+      "title": "List AhaSend aha domains",
+      "description": "Retrieve a paginated list of aha domains from AhaSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aha domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aha_domain",
+      "title": "Get AhaSend aha domain",
+      "description": "Fetch full details for one AhaSend aha domain by domain_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "AhaSend aha domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aha_domain",
+      "title": "Create AhaSend aha domain",
+      "description": "Create a new aha domain record in AhaSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Sending domain name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aha_domain",
+      "title": "Delete AhaSend aha domain",
+      "description": "Permanently delete a aha domain from AhaSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "AhaSend aha domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aha_webhooks",
+      "title": "List AhaSend aha webhooks",
+      "description": "Retrieve a paginated list of aha webhooks from AhaSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aha webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aha_webhook",
+      "title": "Get AhaSend aha webhook",
+      "description": "Fetch full details for one AhaSend aha webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "AhaSend aha webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aha_webhook",
+      "title": "Create AhaSend aha webhook",
+      "description": "Create a new aha webhook record in AhaSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Event webhook HTTPS URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "delivered, bounced, or opened",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "url",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aha_webhook",
+      "title": "Update AhaSend aha webhook",
+      "description": "Update fields on an existing AhaSend aha webhook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "AhaSend aha webhook identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Event webhook HTTPS URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "delivered, bounced, or opened",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aha_webhook",
+      "title": "Delete AhaSend aha webhook",
+      "description": "Permanently delete a aha webhook from AhaSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "AhaSend aha webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aha_suppressions",
+      "title": "List AhaSend aha suppressions",
+      "description": "Retrieve a paginated list of aha suppressions from AhaSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suppressions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aha suppressions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aha_suppression",
+      "title": "Get AhaSend aha suppression",
+      "description": "Fetch full details for one AhaSend aha suppression by email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suppressions/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "AhaSend aha suppression identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aha_suppression",
+      "title": "Create AhaSend aha suppression",
+      "description": "Create a new aha suppression record in AhaSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/suppressions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Suppressed email address"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Sending domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "email",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aha_suppression",
+      "title": "Delete AhaSend aha suppression",
+      "description": "Permanently delete a aha suppression from AhaSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/suppressions/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "AhaSend aha suppression identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aha_routes",
+      "title": "List AhaSend aha routes",
+      "description": "Retrieve a paginated list of aha routes from AhaSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aha routes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aha_route",
+      "title": "Get AhaSend aha route",
+      "description": "Fetch full details for one AhaSend aha route by route_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/routes/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "description": "AhaSend aha route identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aha_route",
+      "title": "Create AhaSend aha route",
+      "description": "Create a new aha route record in AhaSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expression": {
+            "type": "string",
+            "description": "Inbound recipient match rule"
+          },
+          "forward_url": {
+            "type": "string",
+            "description": "Webhook endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "expression",
+          "forward_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aha_route",
+      "title": "Update AhaSend aha route",
+      "description": "Update fields on an existing AhaSend aha route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/routes/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "description": "AhaSend aha route identifier"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Inbound recipient match rule"
+          },
+          "forward_url": {
+            "type": "string",
+            "description": "Webhook endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_ahasend_email",
+      "title": "Send transactional email via AhaSend",
+      "description": "Transmit one or more transactional emails with custom headers and attachments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/email/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "description": "Sender email object"
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Recipient email objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "content": {
+            "type": "object",
+            "description": "Subject and HTML/text body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "from",
+          "recipients",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ahasend_delivery_stats",
+      "title": "Get AhaSend domain delivery metrics",
+      "description": "Fetch sent, delivered, soft-bounce, and hard-bounce counts for a domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/domains/{domain_name}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Lookback days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ahasend.com",
+        "required": [
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

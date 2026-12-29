@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "nilus-treasury"
+version: "1.0.1"
+name: "Nilus AI Treasury"
+description: "AI treasury OS unifying bank accounts, PSP payouts, cash reconciliation, and liquidity."
+vendor:
+  name: "Nilus"
+  domains:
+    - "nilus.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "treasury"
+  - "cash-mgmt"
+  - "ai-finance"
+tags:
+  - "nilus"
+  - "cash-reconciliation"
+  - "liquidity"
+  - "psp-reconcile"
+docsUrl: "https://docs.nilus.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nilus.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

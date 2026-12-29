@@ -1,0 +1,822 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://hygraph.com/docs/api-reference",
+    "sha256": "0d35379438888eb09f3df9f583a4be9c89030cd1ce2a4b7d8fed2bf451c3f726"
+  },
+  "tools": [
+    {
+      "name": "list_hg_models",
+      "title": "List Hygraph hg models",
+      "description": "Retrieve a paginated list of hg models from Hygraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/environments/{env_id}/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hg models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hg_model",
+      "title": "Get Hygraph hg model",
+      "description": "Fetch full details for one Hygraph hg model by model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/environments/{env_id}/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Hygraph hg model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hg_model",
+      "title": "Create Hygraph hg model",
+      "description": "Create a new hg model record in Hygraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/environments/{env_id}/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "Content model API ID"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Model display title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "api_id",
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hg_model",
+      "title": "Update Hygraph hg model",
+      "description": "Update fields on an existing Hygraph hg model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/environments/{env_id}/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Hygraph hg model identifier"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "Content model API ID"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Model display title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hg_model",
+      "title": "Delete Hygraph hg model",
+      "description": "Permanently delete a hg model from Hygraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/environments/{env_id}/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Hygraph hg model identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hg_stages",
+      "title": "List Hygraph hg stages",
+      "description": "Retrieve a paginated list of hg stages from Hygraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/environments/{env_id}/stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hg stages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hg_stage",
+      "title": "Get Hygraph hg stage",
+      "description": "Fetch full details for one Hygraph hg stage by stage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/environments/{env_id}/stages/{stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "stage_id": {
+            "type": "string",
+            "description": "Hygraph hg stage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hg_stage",
+      "title": "Create Hygraph hg stage",
+      "description": "Create a new hg stage record in Hygraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/environments/{env_id}/stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "Stage API key e.g. QA"
+          },
+          "name": {
+            "type": "string",
+            "description": "Publishing stage title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "api_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hg_stage",
+      "title": "Update Hygraph hg stage",
+      "description": "Update fields on an existing Hygraph hg stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/environments/{env_id}/stages/{stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "stage_id": {
+            "type": "string",
+            "description": "Hygraph hg stage identifier"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "Stage API key e.g. QA"
+          },
+          "name": {
+            "type": "string",
+            "description": "Publishing stage title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_remote_sources",
+      "title": "List Hygraph remote sources",
+      "description": "Retrieve a paginated list of remote sources from Hygraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/environments/{env_id}/remote-sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum remote sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_remote_source",
+      "title": "Get Hygraph remote source",
+      "description": "Fetch full details for one Hygraph remote source by source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/environments/{env_id}/remote-sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Hygraph remote source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_remote_source",
+      "title": "Create Hygraph remote source",
+      "description": "Create a new remote source record in Hygraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/environments/{env_id}/remote-sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Federated schema prefix"
+          },
+          "url": {
+            "type": "string",
+            "description": "Remote API base URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "prefix",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_remote_source",
+      "title": "Delete Hygraph remote source",
+      "description": "Permanently delete a remote source from Hygraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/environments/{env_id}/remote-sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Hygraph remote source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hg_entries",
+      "title": "List Hygraph hg entries",
+      "description": "Retrieve a paginated list of hg entries from Hygraph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/environments/{env_id}/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hg entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hg_entry",
+      "title": "Get Hygraph hg entry",
+      "description": "Fetch full details for one Hygraph hg entry by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/environments/{env_id}/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Hygraph hg entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hg_entry",
+      "title": "Create Hygraph hg entry",
+      "description": "Create a new hg entry record in Hygraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/environments/{env_id}/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "model_api_id": {
+            "type": "string",
+            "description": "Target model ID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Entry field data"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "model_api_id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hg_entry",
+      "title": "Update Hygraph hg entry",
+      "description": "Update fields on an existing Hygraph hg entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/environments/{env_id}/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Hygraph hg entry identifier"
+          },
+          "model_api_id": {
+            "type": "string",
+            "description": "Target model ID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Entry field data"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hg_entry",
+      "title": "Delete Hygraph hg entry",
+      "description": "Permanently delete a hg entry from Hygraph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/environments/{env_id}/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Hygraph env id parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Hygraph hg entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_hygraph_entry",
+      "title": "Publish Hygraph entry to stage",
+      "description": "Promote a Hygraph content entry from DRAFT to PUBLISHED or custom stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/environments/{env_id}/entries/{entry_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Entry ID"
+          },
+          "to_stage": {
+            "type": "string",
+            "description": "Target stage name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "entry_id",
+          "to_stage"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clone_hygraph_environment",
+      "title": "Clone Hygraph CMS environment",
+      "description": "Spin up a sandbox CMS schema environment branched from master.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/environments/{env_id}/clone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Source environment ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "New environment name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.hygraph.com",
+        "required": [
+          "env_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

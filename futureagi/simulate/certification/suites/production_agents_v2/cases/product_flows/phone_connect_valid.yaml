@@ -1,0 +1,19 @@
+case_key: phone_connect_valid
+name: Phone connect-only preflight validation (valid E.164, zero dial)
+tiers:
+- quick
+- full
+source:
+  kind: provider
+agent:
+  connector: phone
+  mode: connect_only
+  credentials: []
+  config:
+    phone_number: '+14155551234'
+    target_system_prompt: You are a clinic appointment scheduling voice assistant. Verify the caller's
+      name and appointment date, then confirm or reschedule.
+verify: preflight
+authorization: futureagi
+expect:
+  outcome: completed

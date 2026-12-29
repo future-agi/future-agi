@@ -1,0 +1,752 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.meistertask.com",
+    "sha256": "90329d1753372dfeadbd0515dec92f553cc43226935fa52bf77a6bf4760bdc0b"
+  },
+  "tools": [
+    {
+      "name": "list_mt_projects",
+      "title": "List MeisterTask mt projects",
+      "description": "Retrieve a paginated list of mt projects from MeisterTask.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mt projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mt_project",
+      "title": "Get MeisterTask mt project",
+      "description": "Fetch full details for one MeisterTask mt project by mt_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects/{mt_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mt_project_id": {
+            "type": "string",
+            "description": "MeisterTask mt project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "mt_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mt_project",
+      "title": "Create MeisterTask mt project",
+      "description": "Create a new mt project record in MeisterTask.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project board name"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Board description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mt_project",
+      "title": "Update MeisterTask mt project",
+      "description": "Update fields on an existing MeisterTask mt project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/projects/{mt_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mt_project_id": {
+            "type": "string",
+            "description": "MeisterTask mt project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project board name"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Board description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "mt_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mt_project",
+      "title": "Delete MeisterTask mt project",
+      "description": "Permanently delete a mt project from MeisterTask.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/projects/{mt_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mt_project_id": {
+            "type": "string",
+            "description": "MeisterTask mt project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "mt_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mt_sections",
+      "title": "List MeisterTask mt sections",
+      "description": "Retrieve a paginated list of mt sections from MeisterTask.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects/{project_id}/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mt sections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mt_section",
+      "title": "Get MeisterTask mt section",
+      "description": "Fetch full details for one MeisterTask mt section by mt_section_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects/{project_id}/sections/{mt_section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "mt_section_id": {
+            "type": "string",
+            "description": "MeisterTask mt section identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "project_id",
+          "mt_section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mt_section",
+      "title": "Create MeisterTask mt section",
+      "description": "Create a new mt section record in MeisterTask.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/projects/{project_id}/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Kanban column title"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mt_section",
+      "title": "Update MeisterTask mt section",
+      "description": "Update fields on an existing MeisterTask mt section.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/projects/{project_id}/sections/{mt_section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "mt_section_id": {
+            "type": "string",
+            "description": "MeisterTask mt section identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Kanban column title"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "project_id",
+          "mt_section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mt_tasks",
+      "title": "List MeisterTask mt tasks",
+      "description": "Retrieve a paginated list of mt tasks from MeisterTask.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sections/{section_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Section ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mt tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mt_task",
+      "title": "Get MeisterTask mt task",
+      "description": "Fetch full details for one MeisterTask mt task by mt_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sections/{section_id}/tasks/{mt_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Section ID"
+          },
+          "mt_task_id": {
+            "type": "string",
+            "description": "MeisterTask mt task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "section_id",
+          "mt_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mt_task",
+      "title": "Create MeisterTask mt task",
+      "description": "Create a new mt task record in MeisterTask.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sections/{section_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Section ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Task notes"
+          },
+          "due": {
+            "type": "string",
+            "description": "Due ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "section_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mt_task",
+      "title": "Update MeisterTask mt task",
+      "description": "Update fields on an existing MeisterTask mt task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sections/{section_id}/tasks/{mt_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Section ID"
+          },
+          "mt_task_id": {
+            "type": "string",
+            "description": "MeisterTask mt task identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Task notes"
+          },
+          "due": {
+            "type": "string",
+            "description": "Due ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "section_id",
+          "mt_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mt_task",
+      "title": "Delete MeisterTask mt task",
+      "description": "Permanently delete a mt task from MeisterTask.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sections/{section_id}/tasks/{mt_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Section ID"
+          },
+          "mt_task_id": {
+            "type": "string",
+            "description": "MeisterTask mt task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "section_id",
+          "mt_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mt_checklists",
+      "title": "List MeisterTask mt checklists",
+      "description": "Retrieve a paginated list of mt checklists from MeisterTask.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tasks/{task_id}/checklists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Task ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mt checklists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mt_checklist",
+      "title": "Get MeisterTask mt checklist",
+      "description": "Fetch full details for one MeisterTask mt checklist by mt_checklist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tasks/{task_id}/checklists/{mt_checklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Task ID"
+          },
+          "mt_checklist_id": {
+            "type": "string",
+            "description": "MeisterTask mt checklist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "task_id",
+          "mt_checklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mt_checklist",
+      "title": "Create MeisterTask mt checklist",
+      "description": "Create a new mt checklist record in MeisterTask.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tasks/{task_id}/checklists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Task ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Checklist title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "task_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "move_mt_task_section",
+      "title": "Move MeisterTask to section",
+      "description": "Move a Kanban task card into a different board column section.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Task ID"
+          },
+          "section_id": {
+            "type": "integer",
+            "description": "Destination section ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "task_id",
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_mt_task_comment",
+      "title": "Comment on MeisterTask card",
+      "description": "Post a status update comment on a MeisterTask task card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tasks/{task_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "description": "Task ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Comment text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.meistertask.com",
+        "required": [
+          "task_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

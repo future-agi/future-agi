@@ -1,0 +1,603 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.tryterra.co/",
+    "sha256": "a51a192b5c3f2f19324f9e506485dee1e709aa82c2a18c0d2cbf766c002e149e"
+  },
+  "tools": [
+    {
+      "name": "list_terra_connections",
+      "title": "List Terra terra connections",
+      "description": "Retrieve a paginated list of terra connections from Terra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum terra connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_terra_connection",
+      "title": "Get Terra terra connection",
+      "description": "Fetch full details for one Terra terra connection by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/subscriptions/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra terra connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_terra_connection",
+      "title": "Delete Terra terra connection",
+      "description": "Permanently delete a terra connection from Terra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/subscriptions/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra terra connection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_activity_workouts",
+      "title": "List Terra activity workouts",
+      "description": "Retrieve a paginated list of activity workouts from Terra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/activity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum activity workouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_activity_workout",
+      "title": "Get Terra activity workout",
+      "description": "Fetch full details for one Terra activity workout by activity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/activity/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "activity_id": {
+            "type": "string",
+            "description": "Terra activity workout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id",
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_activity_workouts",
+      "title": "Search Terra activity workouts",
+      "description": "Search and filter Terra activity workouts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/activity/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for activity workouts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_daily_biometrics",
+      "title": "List Terra daily biometrics",
+      "description": "Retrieve a paginated list of daily biometrics from Terra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/daily"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum daily biometrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daily_biometric",
+      "title": "Get Terra daily biometric",
+      "description": "Fetch full details for one Terra daily biometric by daily_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/daily/{daily_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "daily_id": {
+            "type": "string",
+            "description": "Terra daily biometric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id",
+          "daily_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_daily_biometrics",
+      "title": "Search Terra daily biometrics",
+      "description": "Search and filter Terra daily biometrics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/daily/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for daily biometrics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nutrition_logs",
+      "title": "List Terra nutrition logs",
+      "description": "Retrieve a paginated list of nutrition logs from Terra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/nutrition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nutrition logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nutrition_log",
+      "title": "Get Terra nutrition log",
+      "description": "Fetch full details for one Terra nutrition log by log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/nutrition/{log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "log_id": {
+            "type": "string",
+            "description": "Terra nutrition log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id",
+          "log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nutrition_log",
+      "title": "Create Terra nutrition log",
+      "description": "Create a new nutrition log record in Terra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/nutrition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "macros": {
+            "type": "object",
+            "description": "Calories, protein, carbs, fat grams"
+          },
+          "logged_at": {
+            "type": "string",
+            "description": "ISO meal timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id",
+          "macros",
+          "logged_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nutrition_log",
+      "title": "Delete Terra nutrition log",
+      "description": "Permanently delete a nutrition log from Terra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/nutrition/{log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra connected user ID"
+          },
+          "log_id": {
+            "type": "string",
+            "description": "Terra nutrition log identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id",
+          "log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_terra_widget",
+      "title": "Generate Terra widget session",
+      "description": "Create a hosted OAuth widget URL for connecting Garmin, Whoop, or Fitbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/auth/generateWidgetSession"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "External user reference ID"
+          },
+          "providers": {
+            "type": "string",
+            "description": "Comma-separated wearable slugs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "reference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_body_metrics",
+      "title": "Fetch Terra body composition",
+      "description": "Retrieve weight, body fat percentage, VO2 max, and temperature history.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/body"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra user ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deauthenticate_terra_user",
+      "title": "Disconnect Terra wearable user",
+      "description": "Revoke OAuth tokens and halt webhook streaming for a wearable user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/auth/deauthenticateUser"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Terra user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryterra.co",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://snov.io/api",
+    "sha256": "2a7f0163e81b1e0f4d8c42041239b7e39a18de2b6bdcd634f890db1c33bfa4e1"
+  },
+  "tools": [
+    {
+      "name": "list_snov_lists",
+      "title": "List Snov.io snov lists",
+      "description": "Retrieve a paginated list of snov lists from Snov.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum snov lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_snov_list",
+      "title": "Get Snov.io snov list",
+      "description": "Fetch full details for one Snov.io snov list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Snov.io snov list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_snov_list",
+      "title": "Create Snov.io snov list",
+      "description": "Create a new snov list record in Snov.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Prospect list title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_snov_list",
+      "title": "Update Snov.io snov list",
+      "description": "Update fields on an existing Snov.io snov list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Snov.io snov list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Prospect list title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_snov_list",
+      "title": "Delete Snov.io snov list",
+      "description": "Permanently delete a snov list from Snov.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Snov.io snov list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_verified_prospects",
+      "title": "List Snov.io verified prospects",
+      "description": "Retrieve a paginated list of verified prospects from Snov.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/prospects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum verified prospects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_verified_prospect",
+      "title": "Get Snov.io verified prospect",
+      "description": "Fetch full details for one Snov.io verified prospect by prospect_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/prospects/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Snov.io verified prospect identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_verified_prospect",
+      "title": "Create Snov.io verified prospect",
+      "description": "Create a new verified prospect record in Snov.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/prospects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "list_id": {
+            "type": "integer",
+            "description": "Target list ID"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "email",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_verified_prospect",
+      "title": "Update Snov.io verified prospect",
+      "description": "Update fields on an existing Snov.io verified prospect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/prospects/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Snov.io verified prospect identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "list_id": {
+            "type": "integer",
+            "description": "Target list ID"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drip_campaigns",
+      "title": "List Snov.io drip campaigns",
+      "description": "Retrieve a paginated list of drip campaigns from Snov.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/drip-campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drip campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drip_campaign",
+      "title": "Get Snov.io drip campaign",
+      "description": "Fetch full details for one Snov.io drip campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/drip-campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Snov.io drip campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drip_campaign",
+      "title": "Create Snov.io drip campaign",
+      "description": "Create a new drip campaign record in Snov.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/drip-campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Drip campaign name"
+          },
+          "list_id": {
+            "type": "integer",
+            "description": "Source prospect list"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drip_campaign",
+      "title": "Update Snov.io drip campaign",
+      "description": "Update fields on an existing Snov.io drip campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/drip-campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Snov.io drip campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Drip campaign name"
+          },
+          "list_id": {
+            "type": "integer",
+            "description": "Source prospect list"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_domain_searches",
+      "title": "List Snov.io domain searches",
+      "description": "Retrieve a paginated list of domain searches from Snov.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/domain-search/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum domain searches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_domain_search",
+      "title": "Get Snov.io domain search",
+      "description": "Fetch full details for one Snov.io domain search by task_hash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/domain-search/jobs/{task_hash}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_hash": {
+            "type": "string",
+            "description": "Snov.io domain search identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "task_hash"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_domain_search",
+      "title": "Create Snov.io domain search",
+      "description": "Create a new domain search record in Snov.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/domain-search/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Target company domain"
+          },
+          "positions": {
+            "type": "array",
+            "description": "Job title filters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_domain_search",
+      "title": "Delete Snov.io domain search",
+      "description": "Permanently delete a domain search from Snov.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/domain-search/jobs/{task_hash}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_hash": {
+            "type": "string",
+            "description": "Snov.io domain search identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "task_hash"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_snov_email",
+      "title": "Verify email deliverability",
+      "description": "Run SMTP and MX verification on a prospect email address via Snov.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/email-verifier/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "emails": {
+            "type": "array",
+            "description": "Email addresses to verify",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "emails"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "find_snov_email_by_name",
+      "title": "Find prospect email by name",
+      "description": "Discover a B2B work email from first name, last name, and domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/emails-finder/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Company domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.snov.io",
+        "required": [
+          "first_name",
+          "last_name",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

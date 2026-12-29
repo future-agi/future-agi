@@ -1,0 +1,652 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.surveymonkey.com/v3/docs",
+    "sha256": "1e26bab3ce33aff8127364ea652f86e5423461a8f661dd514ee09119d79d5681"
+  },
+  "tools": [
+    {
+      "name": "list_sm_surveys",
+      "title": "List SurveyMonkey sm surveys",
+      "description": "Retrieve a paginated list of sm surveys from SurveyMonkey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sm surveys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sm_survey",
+      "title": "Get SurveyMonkey sm survey",
+      "description": "Fetch full details for one SurveyMonkey sm survey by sm_survey_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys/{sm_survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sm_survey_id": {
+            "type": "string",
+            "description": "SurveyMonkey sm survey identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "sm_survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sm_survey",
+      "title": "Create SurveyMonkey sm survey",
+      "description": "Create a new sm survey record in SurveyMonkey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Survey title"
+          },
+          "language": {
+            "type": "string",
+            "description": "ISO language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sm_survey",
+      "title": "Update SurveyMonkey sm survey",
+      "description": "Update fields on an existing SurveyMonkey sm survey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/surveys/{sm_survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sm_survey_id": {
+            "type": "string",
+            "description": "SurveyMonkey sm survey identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Survey title"
+          },
+          "language": {
+            "type": "string",
+            "description": "ISO language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "sm_survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sm_survey",
+      "title": "Delete SurveyMonkey sm survey",
+      "description": "Permanently delete a sm survey from SurveyMonkey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/surveys/{sm_survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sm_survey_id": {
+            "type": "string",
+            "description": "SurveyMonkey sm survey identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "sm_survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_survey_collectors",
+      "title": "List SurveyMonkey survey collectors",
+      "description": "Retrieve a paginated list of survey collectors from SurveyMonkey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys/{survey_id}/collectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum survey collectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_survey_collector",
+      "title": "Get SurveyMonkey survey collector",
+      "description": "Fetch full details for one SurveyMonkey survey collector by survey_collector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys/{survey_id}/collectors/{survey_collector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "survey_collector_id": {
+            "type": "string",
+            "description": "SurveyMonkey survey collector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id",
+          "survey_collector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_survey_collector",
+      "title": "Create SurveyMonkey survey collector",
+      "description": "Create a new survey collector record in SurveyMonkey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/surveys/{survey_id}/collectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Collector label"
+          },
+          "type": {
+            "type": "string",
+            "description": "weblink or email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_survey_collector",
+      "title": "Update SurveyMonkey survey collector",
+      "description": "Update fields on an existing SurveyMonkey survey collector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/surveys/{survey_id}/collectors/{survey_collector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "survey_collector_id": {
+            "type": "string",
+            "description": "SurveyMonkey survey collector identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Collector label"
+          },
+          "type": {
+            "type": "string",
+            "description": "weblink or email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id",
+          "survey_collector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sm_responses",
+      "title": "List SurveyMonkey sm responses",
+      "description": "Retrieve a paginated list of sm responses from SurveyMonkey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys/{survey_id}/responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sm responses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sm_response",
+      "title": "Get SurveyMonkey sm response",
+      "description": "Fetch full details for one SurveyMonkey sm response by sm_response_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys/{survey_id}/responses/{sm_response_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "sm_response_id": {
+            "type": "string",
+            "description": "SurveyMonkey sm response identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id",
+          "sm_response_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sm_responses",
+      "title": "Search SurveyMonkey sm responses",
+      "description": "Search and filter SurveyMonkey sm responses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys/{survey_id}/responses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sm responses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sm_pages",
+      "title": "List SurveyMonkey sm pages",
+      "description": "Retrieve a paginated list of sm pages from SurveyMonkey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys/{survey_id}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sm pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sm_page",
+      "title": "Get SurveyMonkey sm page",
+      "description": "Fetch full details for one SurveyMonkey sm page by sm_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys/{survey_id}/pages/{sm_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "sm_page_id": {
+            "type": "string",
+            "description": "SurveyMonkey sm page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id",
+          "sm_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sm_page",
+      "title": "Create SurveyMonkey sm page",
+      "description": "Create a new sm page record in SurveyMonkey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/surveys/{survey_id}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Survey page title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_survey_rollups",
+      "title": "Fetch SurveyMonkey rollups",
+      "description": "Retrieve aggregated question-level response counts and averages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/surveys/{survey_id}/rollups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_collector_invites",
+      "title": "Send SurveyMonkey email invites",
+      "description": "Dispatch survey invitation emails through an email collector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/collectors/{collector_id}/messages/{message_id}/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collector_id": {
+            "type": "string",
+            "description": "Collector ID"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Message ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.surveymonkey.com",
+        "required": [
+          "collector_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

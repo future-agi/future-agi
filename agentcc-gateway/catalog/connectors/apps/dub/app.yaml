@@ -1,0 +1,32 @@
+# Vendor evidence, fetched 2026-11-16: https://dub.co/docs/mcp-server.md
+# "You can manage your partner program, review applications, update commissions, and track attribution using natural language."
+# The same page documents the vendor's hosted endpoint under mcp.dub.sh.
+# IDs, taxonomy, version, default provider, and lifecycle are catalog metadata.
+schema: "connector-manifest/v1#app"
+id: dub
+version: 1.0.0
+name: Dub
+description: "Manage partner programs, applications, commissions, and attribution."
+vendor:
+  name: Dub
+  domains: [dub.co, dub.sh]
+eeCategory: productivity
+group: other
+categories: [marketing, analytics]
+tags: [partners, attribution]
+docsUrl: https://dub.co/docs/mcp-server.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: name
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: description
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: vendor.name
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: vendor.domains
+    url: https://dub.co/docs/mcp-server.md
+    fetchedAt: 2026-11-16

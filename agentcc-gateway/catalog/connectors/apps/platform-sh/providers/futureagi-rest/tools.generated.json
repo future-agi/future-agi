@@ -1,0 +1,750 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.platform.sh/docs/",
+    "sha256": "9e4785b5c6737f9d11fdf90e28c8f74986fea86072da5098800569052f071958"
+  },
+  "tools": [
+    {
+      "name": "list_psh_projects",
+      "title": "List Platform.sh psh projects",
+      "description": "Retrieve a paginated list of psh projects from Platform.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum psh projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_psh_project",
+      "title": "Get Platform.sh psh project",
+      "description": "Fetch full details for one Platform.sh psh project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Platform.sh psh project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_psh_project",
+      "title": "Update Platform.sh psh project",
+      "description": "Update fields on an existing Platform.sh psh project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Platform.sh psh project identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Project title"
+          },
+          "default_domain": {
+            "type": "string",
+            "description": "Primary domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_psh_environments",
+      "title": "List Platform.sh psh environments",
+      "description": "Retrieve a paginated list of psh environments from Platform.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Platform.sh project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum psh environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_psh_environment",
+      "title": "Get Platform.sh psh environment",
+      "description": "Fetch full details for one Platform.sh psh environment by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Platform.sh project ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Platform.sh psh environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_psh_environment",
+      "title": "Update Platform.sh psh environment",
+      "description": "Update fields on an existing Platform.sh psh environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Platform.sh project ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Platform.sh psh environment identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Branch environment title"
+          },
+          "enable_smtp": {
+            "type": "boolean",
+            "description": "Enable outbound SMTP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_psh_environment",
+      "title": "Delete Platform.sh psh environment",
+      "description": "Permanently delete a psh environment from Platform.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Platform.sh project ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Platform.sh psh environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_psh_backups",
+      "title": "List Platform.sh psh backups",
+      "description": "Retrieve a paginated list of psh backups from Platform.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/environments/{env_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum psh backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_psh_backup",
+      "title": "Get Platform.sh psh backup",
+      "description": "Fetch full details for one Platform.sh psh backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/environments/{env_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment slug"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Platform.sh psh backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "env_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_psh_backup",
+      "title": "Create Platform.sh psh backup",
+      "description": "Create a new psh backup record in Platform.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/environments/{env_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment slug"
+          },
+          "safe": {
+            "type": "boolean",
+            "description": "Pause writes for consistent backup"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_psh_backup",
+      "title": "Delete Platform.sh psh backup",
+      "description": "Permanently delete a psh backup from Platform.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/environments/{env_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment slug"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Platform.sh psh backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "env_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_psh_variables",
+      "title": "List Platform.sh psh variables",
+      "description": "Retrieve a paginated list of psh variables from Platform.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum psh variables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_psh_variable",
+      "title": "Get Platform.sh psh variable",
+      "description": "Fetch full details for one Platform.sh psh variable by var_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/variables/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "var_id": {
+            "type": "string",
+            "description": "Platform.sh psh variable identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_psh_variable",
+      "title": "Create Platform.sh psh variable",
+      "description": "Create a new psh variable record in Platform.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Variable name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "is_sensitive": {
+            "type": "boolean",
+            "description": "Mask variable value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_psh_variable",
+      "title": "Update Platform.sh psh variable",
+      "description": "Update fields on an existing Platform.sh psh variable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/variables/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "var_id": {
+            "type": "string",
+            "description": "Platform.sh psh variable identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Variable name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "is_sensitive": {
+            "type": "boolean",
+            "description": "Mask variable value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_psh_variable",
+      "title": "Delete Platform.sh psh variable",
+      "description": "Permanently delete a psh variable from Platform.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/variables/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "var_id": {
+            "type": "string",
+            "description": "Platform.sh psh variable identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "branch_psh_env",
+      "title": "Branch Platform.sh environment",
+      "description": "Clone data and services from a parent environment into a new Git branch env.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/environments/{env_id}/branch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Parent environment slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "New branch name"
+          },
+          "title": {
+            "type": "string",
+            "description": "Display title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "env_id",
+          "name",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_psh_env",
+      "title": "Sync Platform.sh environment",
+      "description": "Synchronize database and code state from parent into a child branch env.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/environments/{env_id}/synchronize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Child environment slug"
+          },
+          "synchronize_data": {
+            "type": "boolean",
+            "description": "Sync database volumes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sh",
+        "required": [
+          "project_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

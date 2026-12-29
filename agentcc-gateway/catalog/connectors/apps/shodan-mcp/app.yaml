@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shodan-mcp"
+version: "1.0.0"
+name: "Shodan Intel MCP"
+description: "Local stdio MCP server querying Shodan internet-facing host banners, exposed ports, and CVE matches."
+vendor:
+  name: "Shodan"
+  domains:
+    - "shodan.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "threat-intel"
+  - "asm"
+  - "security"
+tags:
+  - "shodan"
+  - "port-scan"
+  - "banners"
+  - "osint"
+docsUrl: "https://developer.shodan.io/api"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.shodan.io/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

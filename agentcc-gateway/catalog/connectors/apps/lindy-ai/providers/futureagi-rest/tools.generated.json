@@ -1,0 +1,646 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.lindy.ai",
+    "sha256": "7521f7e9f6ed752e2efcb5c00b642c616f4b9ed917dd9a138ddea22bba65fd0a"
+  },
+  "tools": [
+    {
+      "name": "list_lindy_agents",
+      "title": "List Lindy lindy agents",
+      "description": "Retrieve a paginated list of lindy agents from Lindy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lindies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lindy agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lindy_agent",
+      "title": "Get Lindy lindy agent",
+      "description": "Fetch full details for one Lindy lindy agent by lindy_agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lindies/{lindy_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_agent_id": {
+            "type": "string",
+            "description": "Lindy lindy agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lindy_agent",
+      "title": "Create Lindy lindy agent",
+      "description": "Create a new lindy agent record in Lindy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lindies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lindy assistant name"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Workflow instructions"
+          },
+          "trigger_type": {
+            "type": "string",
+            "description": "webhook, email, or schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "name",
+          "instructions",
+          "trigger_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lindy_agent",
+      "title": "Update Lindy lindy agent",
+      "description": "Update fields on an existing Lindy lindy agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/lindies/{lindy_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_agent_id": {
+            "type": "string",
+            "description": "Lindy lindy agent identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lindy assistant name"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Workflow instructions"
+          },
+          "trigger_type": {
+            "type": "string",
+            "description": "webhook, email, or schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lindy_agent",
+      "title": "Delete Lindy lindy agent",
+      "description": "Permanently delete a lindy agent from Lindy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/lindies/{lindy_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_agent_id": {
+            "type": "string",
+            "description": "Lindy lindy agent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lindy_tasks",
+      "title": "List Lindy lindy tasks",
+      "description": "Retrieve a paginated list of lindy tasks from Lindy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lindies/{lindy_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_id": {
+            "type": "string",
+            "description": "Lindy agent ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lindy tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lindy_task",
+      "title": "Get Lindy lindy task",
+      "description": "Fetch full details for one Lindy lindy task by lindy_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lindies/{lindy_id}/tasks/{lindy_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_id": {
+            "type": "string",
+            "description": "Lindy agent ID"
+          },
+          "lindy_task_id": {
+            "type": "string",
+            "description": "Lindy lindy task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_id",
+          "lindy_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lindy_tasks",
+      "title": "Search Lindy lindy tasks",
+      "description": "Search and filter Lindy lindy tasks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lindies/{lindy_id}/tasks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_id": {
+            "type": "string",
+            "description": "Lindy agent ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lindy tasks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lindy_memories",
+      "title": "List Lindy lindy memories",
+      "description": "Retrieve a paginated list of lindy memories from Lindy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lindies/{lindy_id}/memories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_id": {
+            "type": "string",
+            "description": "Lindy agent ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lindy memories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lindy_memory",
+      "title": "Get Lindy lindy memory",
+      "description": "Fetch full details for one Lindy lindy memory by lindy_memory_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lindies/{lindy_id}/memories/{lindy_memory_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_id": {
+            "type": "string",
+            "description": "Lindy agent ID"
+          },
+          "lindy_memory_id": {
+            "type": "string",
+            "description": "Lindy lindy memory identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_id",
+          "lindy_memory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lindy_memory",
+      "title": "Create Lindy lindy memory",
+      "description": "Create a new lindy memory record in Lindy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lindies/{lindy_id}/memories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_id": {
+            "type": "string",
+            "description": "Lindy agent ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Persistent rule or preference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_id",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lindy_memory",
+      "title": "Update Lindy lindy memory",
+      "description": "Update fields on an existing Lindy lindy memory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/lindies/{lindy_id}/memories/{lindy_memory_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_id": {
+            "type": "string",
+            "description": "Lindy agent ID"
+          },
+          "lindy_memory_id": {
+            "type": "string",
+            "description": "Lindy lindy memory identifier"
+          },
+          "content": {
+            "type": "string",
+            "description": "Persistent rule or preference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_id",
+          "lindy_memory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lindy_webhooks",
+      "title": "List Lindy lindy webhooks",
+      "description": "Retrieve a paginated list of lindy webhooks from Lindy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lindy webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lindy_webhook",
+      "title": "Get Lindy lindy webhook",
+      "description": "Fetch full details for one Lindy lindy webhook by lindy_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{lindy_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_webhook_id": {
+            "type": "string",
+            "description": "Lindy lindy webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lindy_webhook",
+      "title": "Create Lindy lindy webhook",
+      "description": "Create a new lindy webhook record in Lindy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_id": {
+            "type": "string",
+            "description": "Lindy agent ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Webhook trigger name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_id",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_lindy_webhook",
+      "title": "Trigger Lindy AI assistant",
+      "description": "Send an event payload to invoke a Lindy AI workflow assistant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lindies/{lindy_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lindy_id": {
+            "type": "string",
+            "description": "Lindy agent ID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Input JSON event"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "lindy_id",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_lindy_action",
+      "title": "Approve Lindy pending action",
+      "description": "Confirm a paused Lindy email or calendar action before execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks/{task_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "approved": {
+            "type": "boolean",
+            "description": "Approval flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lindy.ai",
+        "required": [
+          "task_id",
+          "approved"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

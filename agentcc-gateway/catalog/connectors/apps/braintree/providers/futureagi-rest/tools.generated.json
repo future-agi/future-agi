@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.paypal.com/braintree/docs/reference/overview",
+    "sha256": "98982b549270682d06ca2a864dcffba54dbfb64943c4e6a39a7b1d810aca238f"
+  },
+  "tools": [
+    {
+      "name": "list_bt_transactions",
+      "title": "List Braintree bt transactions",
+      "description": "Retrieve a paginated list of bt transactions from Braintree.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "submitted_for_settlement/settled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt transactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_transaction",
+      "title": "Get Braintree bt transaction",
+      "description": "Fetch full details for one Braintree bt transaction by bt_transaction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{bt_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "submitted_for_settlement/settled"
+          },
+          "bt_transaction_id": {
+            "type": "string",
+            "description": "Braintree bt transaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "bt_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bt_transactions",
+      "title": "Search Braintree bt transactions",
+      "description": "Search and filter Braintree bt transactions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "submitted_for_settlement/settled"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bt transactions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_transaction",
+      "title": "Create Braintree bt transaction",
+      "description": "Create a new bt transaction record in Braintree.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "submitted_for_settlement/settled"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal transaction amount"
+          },
+          "payment_method_nonce": {
+            "type": "string",
+            "description": "Client payment nonce"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "amount",
+          "payment_method_nonce"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bt_transaction",
+      "title": "Update Braintree bt transaction",
+      "description": "Update fields on an existing Braintree bt transaction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transactions/{bt_transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "submitted_for_settlement/settled"
+          },
+          "bt_transaction_id": {
+            "type": "string",
+            "description": "Braintree bt transaction identifier"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal transaction amount"
+          },
+          "payment_method_nonce": {
+            "type": "string",
+            "description": "Client payment nonce"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "bt_transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bt_vault_tokens",
+      "title": "List Braintree bt vault tokens",
+      "description": "Retrieve a paginated list of bt vault tokens from Braintree.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment-methods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt vault tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_vault_token",
+      "title": "Get Braintree bt vault token",
+      "description": "Fetch full details for one Braintree bt vault token by bt_vault_token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment-methods/{bt_vault_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bt_vault_token_id": {
+            "type": "string",
+            "description": "Braintree bt vault token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "bt_vault_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_vault_token",
+      "title": "Create Braintree bt vault token",
+      "description": "Create a new bt vault token record in Braintree.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payment-methods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Braintree customer ID"
+          },
+          "payment_method_nonce": {
+            "type": "string",
+            "description": "Payment nonce"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "customer_id",
+          "payment_method_nonce"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bt_vault_token",
+      "title": "Delete Braintree bt vault token",
+      "description": "Permanently delete a bt vault token from Braintree.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/payment-methods/{bt_vault_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bt_vault_token_id": {
+            "type": "string",
+            "description": "Braintree bt vault token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "bt_vault_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bt_sub_merchants",
+      "title": "List Braintree bt sub merchants",
+      "description": "Retrieve a paginated list of bt sub merchants from Braintree.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/merchant-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/suspended"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt sub merchants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_sub_merchant",
+      "title": "Get Braintree bt sub merchant",
+      "description": "Fetch full details for one Braintree bt sub merchant by bt_sub_merchant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/merchant-accounts/{bt_sub_merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/suspended"
+          },
+          "bt_sub_merchant_id": {
+            "type": "string",
+            "description": "Braintree bt sub merchant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "bt_sub_merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_sub_merchant",
+      "title": "Create Braintree bt sub merchant",
+      "description": "Create a new bt sub merchant record in Braintree.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/merchant-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/suspended"
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Sub-merchant legal name"
+          },
+          "currency_iso_code": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "legal_name",
+          "currency_iso_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bt_sub_merchant",
+      "title": "Update Braintree bt sub merchant",
+      "description": "Update fields on an existing Braintree bt sub merchant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/merchant-accounts/{bt_sub_merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/suspended"
+          },
+          "bt_sub_merchant_id": {
+            "type": "string",
+            "description": "Braintree bt sub merchant identifier"
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Sub-merchant legal name"
+          },
+          "currency_iso_code": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "bt_sub_merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bt_disputes",
+      "title": "List Braintree bt disputes",
+      "description": "Retrieve a paginated list of bt disputes from Braintree.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disputes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/won/lost"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt disputes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_dispute",
+      "title": "Get Braintree bt dispute",
+      "description": "Fetch full details for one Braintree bt dispute by bt_dispute_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disputes/{bt_dispute_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/won/lost"
+          },
+          "bt_dispute_id": {
+            "type": "string",
+            "description": "Braintree bt dispute identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "bt_dispute_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bt_disputes",
+      "title": "Search Braintree bt disputes",
+      "description": "Search and filter Braintree bt disputes by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disputes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/won/lost"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bt disputes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_bt_transaction",
+      "title": "Void Braintree Transaction",
+      "description": "Void an unsettled Braintree payment authorization.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/transactions/{transaction_id}/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Braintree transaction ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "settle_bt_transaction",
+      "title": "Submit Braintree Settlement",
+      "description": "Capture and submit an authorized transaction for settlement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/transactions/{transaction_id}/submit_for_settlement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Braintree transaction ID"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Capture amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://payments.braintree-api.com",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,629 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://app.delighted.com/docs/api",
+    "sha256": "7fd3ea67e657dab843c4dee08f8dce45f45eb7d3549ee3e6d95ebe0de9a24edb"
+  },
+  "tools": [
+    {
+      "name": "list_survey_people",
+      "title": "List Delighted survey people",
+      "description": "Retrieve a paginated list of survey people from Delighted.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum survey people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_survey_person",
+      "title": "Get Delighted survey person",
+      "description": "Fetch full details for one Delighted survey person by person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Delighted survey person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_survey_person",
+      "title": "Create Delighted survey person",
+      "description": "Create a new survey person record in Delighted.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          },
+          "delay": {
+            "type": "integer",
+            "description": "Seconds before survey send"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_survey_person",
+      "title": "Delete Delighted survey person",
+      "description": "Permanently delete a survey person from Delighted.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Delighted survey person identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_survey_responses",
+      "title": "List Delighted survey responses",
+      "description": "Retrieve a paginated list of survey responses from Delighted.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/survey_responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum survey responses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_survey_response",
+      "title": "Get Delighted survey response",
+      "description": "Fetch full details for one Delighted survey response by response_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/survey_responses/{response_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "response_id": {
+            "type": "string",
+            "description": "Delighted survey response identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "response_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_survey_response",
+      "title": "Create Delighted survey response",
+      "description": "Create a new survey response record in Delighted.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/survey_responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person": {
+            "type": "string",
+            "description": "Person ID"
+          },
+          "score": {
+            "type": "integer",
+            "description": "Numeric survey score"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Customer verbatim"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "person",
+          "score"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_survey_response",
+      "title": "Update Delighted survey response",
+      "description": "Update fields on an existing Delighted survey response.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/survey_responses/{response_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "response_id": {
+            "type": "string",
+            "description": "Delighted survey response identifier"
+          },
+          "person": {
+            "type": "string",
+            "description": "Person ID"
+          },
+          "score": {
+            "type": "integer",
+            "description": "Numeric survey score"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Customer verbatim"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "response_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_unsubscribed_people",
+      "title": "List Delighted unsubscribed people",
+      "description": "Retrieve a paginated list of unsubscribed people from Delighted.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/unsubscribes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unsubscribed people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unsubscribed_person",
+      "title": "Get Delighted unsubscribed person",
+      "description": "Fetch full details for one Delighted unsubscribed person by email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/unsubscribes/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Delighted unsubscribed person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unsubscribed_person",
+      "title": "Create Delighted unsubscribed person",
+      "description": "Create a new unsubscribed person record in Delighted.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/unsubscribes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_email": {
+            "type": "string",
+            "description": "Unsubscribed email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "person_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_unsubscribed_person",
+      "title": "Delete Delighted unsubscribed person",
+      "description": "Permanently delete a unsubscribed person from Delighted.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/unsubscribes/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Delighted unsubscribed person identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bounced_emails",
+      "title": "List Delighted bounced emails",
+      "description": "Retrieve a paginated list of bounced emails from Delighted.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bounces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bounced emails per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bounced_email",
+      "title": "Get Delighted bounced email",
+      "description": "Fetch full details for one Delighted bounced email by bounce_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bounces/{bounce_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bounce_id": {
+            "type": "string",
+            "description": "Delighted bounced email identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "bounce_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bounced_emails",
+      "title": "Search Delighted bounced emails",
+      "description": "Search and filter Delighted bounced emails by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bounces/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bounced emails"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bounced_email",
+      "title": "Delete Delighted bounced email",
+      "description": "Permanently delete a bounced email from Delighted.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/bounces/{bounce_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bounce_id": {
+            "type": "string",
+            "description": "Delighted bounced email identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "bounce_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delighted_metrics",
+      "title": "Get Delighted NPS/CSAT metrics",
+      "description": "Fetch aggregated NPS, promoter/detractor breakdown, and response rates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "integer",
+            "description": "Unix start timestamp"
+          },
+          "trend": {
+            "type": "string",
+            "description": "Trend segment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_delighted_pending",
+      "title": "Cancel pending Delighted survey",
+      "description": "Suppress a queued survey invitation before delivery to a customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/people/{email}/survey_requests/pending.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delighted.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

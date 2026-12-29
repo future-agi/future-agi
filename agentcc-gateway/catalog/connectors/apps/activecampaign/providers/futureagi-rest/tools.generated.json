@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.activecampaign.com/openapi/v3.json",
+    "sha256": "ebcd21fd933847eeaec7e104acbcd6f1dde1eac556bd90dbd0e6f7ce83416629"
+  },
+  "tools": [
+    {
+      "name": "get_current_user",
+      "title": "Get the current user",
+      "description": "Get the ActiveCampaign user that owns the API key. Use it to confirm the connection works.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/users/me"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_contacts",
+      "title": "List contacts",
+      "description": "Search and list contacts, 20 per page by default. Filter by email, free text search, list, tag or list status, and page with limit and offset. Example: search=jane or email=jane@example.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 100,
+            "description": "Number of contacts to return per request. Defaults to 20; the maximum is 100, and asking for more is capped at 100."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Number of contacts to skip before returning results. Use with limit to page through contacts. For walking a large set, filtering with id_greater is more reliable than a growing offset."
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address of the contact you want to get"
+          },
+          "listid": {
+            "type": "string",
+            "description": "Filter contacts associated with the given list"
+          },
+          "search": {
+            "type": "string",
+            "default": "null",
+            "description": "Search contacts. A full email address matches the contact's email exactly; any other value is matched against email, first name, last name, phone, and account name. q is accepted as an alias. When search is set it takes precedence over email_like and filters[email_hash]."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [-1, 0, 1, 2, 3],
+            "default": -1,
+            "description": "Filter contacts by list-membership status: -1 any (the default), 0 unconfirmed, 1 active, 2 unsubscribed, 3 bounced. Combine with listid to check the status on one list. Values above 3 match nothing and return an empty result with total 0 rather than an error; values below -1 behave as \"on at least one list, any status\" (or \"on the given listid, any status\" when listid is set); a non-numeric value is read as 0 (unconfirmed)."
+          },
+          "tagid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Filter contacts associated with the given tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_contact",
+      "title": "Get a contact",
+      "description": "Get one contact by its numeric id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/contacts/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "ID of the contact"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_contact_tags",
+      "title": "List a contact's tags",
+      "description": "List the tag associations of a contact, by contact id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/contacts/{id}/contactTags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The contact id."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_contact_lists",
+      "title": "List a contact's list memberships",
+      "description": "List the lists a contact is subscribed to or unsubscribed from, by contact id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/contacts/{id}/contactLists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "ID of the contact"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_lists",
+      "title": "List lists",
+      "description": "List the lists in the account, with paging (limit, offset).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 100,
+            "description": "Number of lists to return per request. Defaults to 20; the maximum is 100, and asking for more is capped at 100."
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "description": "Number of lists to skip before returning results. Use with limit to page through the lists."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_list",
+      "title": "Get a list",
+      "description": "Get one list by its numeric id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/lists/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID of the lists to retrieve"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_tags",
+      "title": "List tags",
+      "description": "List or search tags by name (search), with paging (limit, offset).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Filters tags by name. Partial matches are included (a contains match), within the selected type only. If both search and filters[search] are sent, search wins and filters[search] is ignored. The characters % and _ in the value act as SQL wildcards, and a value of 0 is ignored."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Number of results to return. Default 20. Values above 100 are capped to 100; the literal value null raises the cap to 1000 for that request."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Number of results to skip. Use with limit to page through results."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_deals",
+      "title": "List deals",
+      "description": "List deals in the account, newest first by default.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/deals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_deal",
+      "title": "Get a deal",
+      "description": "Get one deal by its numeric id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/deals/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The Deal's id"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_campaigns",
+      "title": "List campaigns",
+      "description": "List email campaigns with their status and send statistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_campaign",
+      "title": "Get a campaign",
+      "description": "Get one campaign by its numeric id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/campaigns/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "ID of campaign to retrieve"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_campaign_report_totals",
+      "title": "Get a campaign's report totals",
+      "description": "Get a campaign's send, open, click and bounce totals, optionally for one message or a date range.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/campaigns/{campaignId}/reportTotals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaignId": {
+            "type": "integer",
+            "pattern": "^(?:\\d+)$",
+            "description": "ID of the campaign to report on"
+          },
+          "messageId": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "examples": [0],
+            "description": "Restrict the totals to one message of a split campaign. 0, the default, reports the whole campaign."
+          },
+          "startDate": {
+            "type": "string",
+            "examples": ["2026-09-01"],
+            "description": "Start of the date window, as Y-m-d, Y-m-d H:i:s or Y-m-d\\TH:i:s; a date alone starts at midnight. Send together with endDate."
+          },
+          "endDate": {
+            "type": "string",
+            "examples": ["2026-09-30 23:59:59"],
+            "description": "End of the date window, in the same formats as startDate; may not be earlier than startDate. Send together with startDate."
+          },
+          "includeBots": {
+            "type": "string",
+            "enum": ["true", "false"],
+            "default": "true",
+            "examples": ["false"],
+            "description": "true, the default, counts clicks identified as bot clicks; false leaves them out of the click counters. Only true or false is accepted."
+          }
+        },
+        "required": ["campaignId"],
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_automations",
+      "title": "List automations",
+      "description": "List automations with their status, with paging (limit, offset) and a name search.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/automations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "default": 20,
+            "maximum": 100,
+            "description": "Number of automations to return. Defaults to 20, and values above 100 are reduced to 100."
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int32",
+            "default": 0,
+            "description": "Number of automations to skip, for paging."
+          },
+          "search": {
+            "type": "string",
+            "description": "Return only automations whose name contains this text."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_accounts",
+      "title": "List accounts",
+      "description": "List CRM accounts (organizations), optionally searched by name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Search by name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "create_contact",
+      "title": "Create a contact",
+      "description": "Create a contact. The email must be valid and unique. Fails with 422 when a contact with that email exists; use update_contact then.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/3/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "contact": {
+                "type": "object",
+                "description": "The contact to create.",
+                "properties": {
+                  "email": {
+                    "type": ["string", "null"],
+                    "description": "The contact's email address. Line breaks are removed, and so are spaces at either end. It must be valid and no other contact may have it, or the request fails with 422. Required on create, unless allowNullEmail applies. On update, leave it out to keep the current address.",
+                    "examples": ["johndoe@example.com"]
+                  },
+                  "firstName": {
+                    "type": "string",
+                    "description": "The contact's first name."
+                  },
+                  "lastName": {
+                    "type": "string",
+                    "description": "The contact's last name."
+                  },
+                  "phone": {
+                    "type": "string",
+                    "description": "The contact's phone number. Must be a string; a number fails with 422.",
+                    "examples": ["7223224241"]
+                  }
+                },
+                "additionalProperties": false,
+                "required": ["email"]
+              }
+            },
+            "required": ["contact"],
+            "additionalProperties": false,
+            "description": "The contact fields to save."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "update_contact",
+      "title": "Update a contact",
+      "description": "Update the listed fields of a contact by id. Only the fields sent change.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/3/contacts/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "ID of the contact to update"
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "contact": {
+                "type": "object",
+                "description": "The fields to change.",
+                "properties": {
+                  "email": {
+                    "type": ["string", "null"],
+                    "description": "The contact's email address. Line breaks are removed, and so are spaces at either end. It must be valid and no other contact may have it, or the request fails with 422. Required on create, unless allowNullEmail applies. On update, leave it out to keep the current address.",
+                    "examples": ["johndoe@example.com"]
+                  },
+                  "firstName": {
+                    "type": "string",
+                    "description": "The contact's first name."
+                  },
+                  "lastName": {
+                    "type": "string",
+                    "description": "The contact's last name."
+                  },
+                  "phone": {
+                    "type": "string",
+                    "description": "The contact's phone number. Must be a string; a number fails with 422.",
+                    "examples": ["7223224241"]
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": ["contact"],
+            "additionalProperties": false,
+            "description": "The contact fields to save."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+        "x-origin": "https://youraccountname.api-us1.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    }
+  ]
+}

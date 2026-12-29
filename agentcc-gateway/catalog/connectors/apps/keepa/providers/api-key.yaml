@@ -1,0 +1,43 @@
+# Keepa's hosted MCP server with the API access key as a bearer token. The
+# vendor's page also offers OAuth sign-in for assistants with a connector
+# screen.
+# Pages cited (saved bytes):
+#   https://keepa.com/api-docs/mcp.html  sha256 a244a219300939a89d0e361cea0b11a93da33548b31b33bf5b5050a1e55292d8  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: keepa
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://keepa.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Keepa API key
+      help: "Your Keepa API access key. Calls use your Keepa token allowance."
+      helpUrl: https://keepa.com/api-docs/mcp.html
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://keepa.com/api-docs/mcp.html
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://keepa.com/api-docs/mcp.html
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://keepa.com/api-docs/mcp.html
+    fetchedAt: 2026-11-21

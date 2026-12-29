@@ -1,0 +1,628 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.cubesoftware.com/",
+    "sha256": "1cafcd3430bba47df4fc47eb25c0709d4fa817011c93895dd4b0424298067f8b"
+  },
+  "tools": [
+    {
+      "name": "list_cube_dimensions",
+      "title": "List Cube FP&A cube dimensions",
+      "description": "Retrieve a paginated list of cube dimensions from Cube FP&A.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dimensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cube dimensions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cube_dimension",
+      "title": "Get Cube FP&A cube dimension",
+      "description": "Fetch full details for one Cube FP&A cube dimension by cube_dimension_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dimensions/{cube_dimension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_dimension_id": {
+            "type": "string",
+            "description": "Cube FP&A cube dimension identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "cube_dimension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cube_dimension",
+      "title": "Create Cube FP&A cube dimension",
+      "description": "Create a new cube dimension record in Cube FP&A.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dimensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dimension hierarchy name"
+          },
+          "dimension_type": {
+            "type": "string",
+            "description": "Account/Department/Entity/Time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "name",
+          "dimension_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cube_dimension",
+      "title": "Delete Cube FP&A cube dimension",
+      "description": "Permanently delete a cube dimension from Cube FP&A.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/dimensions/{cube_dimension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_dimension_id": {
+            "type": "string",
+            "description": "Cube FP&A cube dimension identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "cube_dimension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cube_scenarios",
+      "title": "List Cube FP&A cube scenarios",
+      "description": "Retrieve a paginated list of cube scenarios from Cube FP&A.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cube scenarios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cube_scenario",
+      "title": "Get Cube FP&A cube scenario",
+      "description": "Fetch full details for one Cube FP&A cube scenario by cube_scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scenarios/{cube_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_scenario_id": {
+            "type": "string",
+            "description": "Cube FP&A cube scenario identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "cube_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cube_scenario",
+      "title": "Create Cube FP&A cube scenario",
+      "description": "Create a new cube scenario record in Cube FP&A.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Budget or forecast version"
+          },
+          "is_locked": {
+            "type": "boolean",
+            "description": "Lock writes flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cube_scenario",
+      "title": "Delete Cube FP&A cube scenario",
+      "description": "Permanently delete a cube scenario from Cube FP&A.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/scenarios/{cube_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_scenario_id": {
+            "type": "string",
+            "description": "Cube FP&A cube scenario identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "cube_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cube_data_ranges",
+      "title": "List Cube FP&A cube data ranges",
+      "description": "Retrieve a paginated list of cube data ranges from Cube FP&A.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ranges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cube data ranges per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cube_data_range",
+      "title": "Get Cube FP&A cube data range",
+      "description": "Fetch full details for one Cube FP&A cube data range by cube_data_range_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ranges/{cube_data_range_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_data_range_id": {
+            "type": "string",
+            "description": "Cube FP&A cube data range identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "cube_data_range_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cube_data_range",
+      "title": "Create Cube FP&A cube data range",
+      "description": "Create a new cube data range record in Cube FP&A.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ranges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario UUID"
+          },
+          "dimensions": {
+            "type": "object",
+            "description": "Slice filter mapping"
+          },
+          "values": {
+            "type": "array",
+            "description": "Numeric cell grid",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "scenario_id",
+          "dimensions",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cube_data_range",
+      "title": "Update Cube FP&A cube data range",
+      "description": "Update fields on an existing Cube FP&A cube data range.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ranges/{cube_data_range_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_data_range_id": {
+            "type": "string",
+            "description": "Cube FP&A cube data range identifier"
+          },
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario UUID"
+          },
+          "dimensions": {
+            "type": "object",
+            "description": "Slice filter mapping"
+          },
+          "values": {
+            "type": "array",
+            "description": "Numeric cell grid",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "cube_data_range_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cube_rollups",
+      "title": "List Cube FP&A cube rollups",
+      "description": "Retrieve a paginated list of cube rollups from Cube FP&A.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rollups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active rollups"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cube rollups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cube_rollup",
+      "title": "Get Cube FP&A cube rollup",
+      "description": "Fetch full details for one Cube FP&A cube rollup by cube_rollup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rollups/{cube_rollup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active rollups"
+          },
+          "cube_rollup_id": {
+            "type": "string",
+            "description": "Cube FP&A cube rollup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "cube_rollup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cube_rollups",
+      "title": "Search Cube FP&A cube rollups",
+      "description": "Search and filter Cube FP&A cube rollups by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rollups/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active rollups"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cube rollups"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_cube_range",
+      "title": "Publish Cube Financial Values",
+      "description": "Write updated budget cells into a Cube FP&A scenario slice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ranges/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Target scenario UUID"
+          },
+          "cells": {
+            "type": "array",
+            "description": "Dimension-keyed cell entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "scenario_id",
+          "cells"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cube_variance",
+      "title": "Fetch Cube Variance Report",
+      "description": "Compare two Cube scenarios across account and department dimensions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reports/variance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base_scenario_id": {
+            "type": "string",
+            "description": "Baseline scenario UUID"
+          },
+          "compare_scenario_id": {
+            "type": "string",
+            "description": "Actuals scenario UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cubesoftware.com",
+        "required": [
+          "base_scenario_id",
+          "compare_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rockerbox"
+version: "1.0.0"
+name: "Rockerbox"
+description: "Unified marketing measurement combining MTA, MMM, and incrementality lift tests."
+vendor:
+  name: "Rockerbox"
+  domains:
+    - "rockerbox.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "marketing-attribution"
+  - "mmm"
+  - "incrementality"
+tags:
+  - "rockerbox"
+  - "mta"
+  - "mmm"
+  - "attribution"
+docsUrl: "https://docs.rockerbox.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rockerbox.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

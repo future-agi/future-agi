@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.site24x7.com/help/api/",
+    "sha256": "b45aea7c4525da9196001091d2a8969867ad4da6b1388b843c49cb2904ef944f"
+  },
+  "tools": [
+    {
+      "name": "list_s247_monitors",
+      "title": "List Site24x7 s247 monitors",
+      "description": "Retrieve a paginated list of s247 monitors from Site24x7.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s247 monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s247_monitor",
+      "title": "Get Site24x7 s247 monitor",
+      "description": "Fetch full details for one Site24x7 s247 monitor by monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Site24x7 s247 monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s247_monitor",
+      "title": "Create Site24x7 s247 monitor",
+      "description": "Create a new s247 monitor record in Site24x7.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Monitor display name"
+          },
+          "type": {
+            "type": "string",
+            "description": "URL, PORT, DNS, or SERVER"
+          },
+          "website": {
+            "type": "string",
+            "description": "Target URL or host"
+          },
+          "check_frequency": {
+            "type": "string",
+            "description": "Check interval minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "display_name",
+          "type",
+          "website",
+          "check_frequency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s247_monitor",
+      "title": "Update Site24x7 s247 monitor",
+      "description": "Update fields on an existing Site24x7 s247 monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Site24x7 s247 monitor identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Monitor display name"
+          },
+          "type": {
+            "type": "string",
+            "description": "URL, PORT, DNS, or SERVER"
+          },
+          "website": {
+            "type": "string",
+            "description": "Target URL or host"
+          },
+          "check_frequency": {
+            "type": "string",
+            "description": "Check interval minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s247_monitor",
+      "title": "Delete Site24x7 s247 monitor",
+      "description": "Permanently delete a s247 monitor from Site24x7.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Site24x7 s247 monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s247_monitor_groups",
+      "title": "List Site24x7 s247 monitor groups",
+      "description": "Retrieve a paginated list of s247 monitor groups from Site24x7.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitor_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s247 monitor groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s247_monitor_group",
+      "title": "Get Site24x7 s247 monitor group",
+      "description": "Fetch full details for one Site24x7 s247 monitor group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitor_groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Site24x7 s247 monitor group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s247_monitor_group",
+      "title": "Create Site24x7 s247 monitor group",
+      "description": "Create a new s247 monitor group record in Site24x7.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/monitor_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Group name"
+          },
+          "monitors": {
+            "type": "array",
+            "description": "Member monitor IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "display_name",
+          "monitors"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s247_monitor_group",
+      "title": "Delete Site24x7 s247 monitor group",
+      "description": "Permanently delete a s247 monitor group from Site24x7.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/monitor_groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Site24x7 s247 monitor group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s247_thresholds",
+      "title": "List Site24x7 s247 thresholds",
+      "description": "Retrieve a paginated list of s247 thresholds from Site24x7.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/threshold_profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s247 thresholds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s247_threshold",
+      "title": "Get Site24x7 s247 threshold",
+      "description": "Fetch full details for one Site24x7 s247 threshold by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/threshold_profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Site24x7 s247 threshold identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s247_threshold",
+      "title": "Create Site24x7 s247 threshold",
+      "description": "Create a new s247 threshold record in Site24x7.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/threshold_profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_name": {
+            "type": "string",
+            "description": "Threshold profile name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Monitor type"
+          },
+          "down_location_threshold": {
+            "type": "integer",
+            "description": "Locations before down"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "profile_name",
+          "type",
+          "down_location_threshold"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s247_threshold",
+      "title": "Delete Site24x7 s247 threshold",
+      "description": "Permanently delete a s247 threshold from Site24x7.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/threshold_profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Site24x7 s247 threshold identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s247_automations",
+      "title": "List Site24x7 s247 automations",
+      "description": "Retrieve a paginated list of s247 automations from Site24x7.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/it_automation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s247 automations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s247_automation",
+      "title": "Get Site24x7 s247 automation",
+      "description": "Fetch full details for one Site24x7 s247 automation by action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/it_automation/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "Site24x7 s247 automation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s247_automation",
+      "title": "Create Site24x7 s247 automation",
+      "description": "Create a new s247 automation record in Site24x7.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/it_automation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_name": {
+            "type": "string",
+            "description": "Remediation action name"
+          },
+          "action_type": {
+            "type": "integer",
+            "description": "Webhook/script action type"
+          },
+          "action_url": {
+            "type": "string",
+            "description": "Target endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "action_name",
+          "action_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s247_automation",
+      "title": "Delete Site24x7 s247 automation",
+      "description": "Permanently delete a s247 automation from Site24x7.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/it_automation/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "Site24x7 s247 automation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suspend_s247_monitor",
+      "title": "Suspend Site24x7 monitor",
+      "description": "Pause polling and alerts on a Site24x7 monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/monitors/suspend/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Monitor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_s247_current_status",
+      "title": "Fetch Site24x7 current status",
+      "description": "Retrieve real-time UP/DOWN/TROUBLE state across all Site24x7 monitors.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/current_status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "apm_required": {
+            "type": "boolean",
+            "description": "Include APM Insight apps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.site24x7.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

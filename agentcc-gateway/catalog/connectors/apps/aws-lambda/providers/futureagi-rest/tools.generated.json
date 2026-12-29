@@ -1,0 +1,199 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/lambda/latest/api/welcome.html",
+    "sha256": "03aec40b0707076df4ee9669d48fb7327de8af18462481320805f457892aec99"
+  },
+  "tools": [
+    {
+      "name": "list_functions",
+      "title": "List AWS Lambda functions",
+      "description": "List Lambda functions deployed in the region.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2015-03-31/functions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "MaxItems": {
+            "type": "integer",
+            "description": "Max functions",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "Marker": {
+            "type": "string",
+            "description": "Pagination marker"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lambda.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_function",
+      "title": "Get AWS Lambda function",
+      "description": "Retrieve configuration, runtime, memory, and code location for a Lambda function.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2015-03-31/functions/{FunctionName}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "FunctionName": {
+            "type": "string",
+            "description": "Function name or ARN"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "FunctionName"
+        ],
+        "x-origin": "https://lambda.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_function",
+      "title": "Invoke AWS Lambda function",
+      "description": "Invoke a Lambda function synchronously or asynchronously with a JSON payload.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2015-03-31/functions/{FunctionName}/invocations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "FunctionName": {
+            "type": "string",
+            "description": "Function name or ARN"
+          },
+          "payload": {
+            "type": "object",
+            "description": "JSON event payload",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "FunctionName"
+        ],
+        "x-origin": "https://lambda.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_function_configuration",
+      "title": "Update AWS Lambda config",
+      "description": "Update timeout, memory size, or environment variables of a Lambda function.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/2015-03-31/functions/{FunctionName}/configuration"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "FunctionName": {
+            "type": "string",
+            "description": "Function name or ARN"
+          },
+          "MemorySize": {
+            "type": "integer",
+            "description": "Memory MB",
+            "minimum": 128,
+            "maximum": 10240
+          },
+          "Timeout": {
+            "type": "integer",
+            "description": "Timeout seconds",
+            "minimum": 1,
+            "maximum": 900
+          },
+          "Environment": {
+            "type": "object",
+            "description": "Environment Variables map",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "FunctionName"
+        ],
+        "x-origin": "https://lambda.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_function",
+      "title": "Delete AWS Lambda function",
+      "description": "Delete a Lambda function or specific version.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2015-03-31/functions/{FunctionName}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "FunctionName": {
+            "type": "string",
+            "description": "Function name or ARN"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "FunctionName"
+        ],
+        "x-origin": "https://lambda.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

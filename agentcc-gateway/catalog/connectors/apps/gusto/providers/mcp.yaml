@@ -1,0 +1,61 @@
+# Gusto's hosted MCP server with OAuth from its own authorization server, which
+# registers clients dynamically. A connection acts as the Gusto user who signs in; the company and data categories are chosen while authorizing. The scopes are the ones the
+# server advertises. EE reads a pre-registered client from its environment and
+# cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: gusto
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.api.gusto.com
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.api.gusto.com/oauth/authorize
+    tokenUrl: https://mcp.api.gusto.com/oauth/token
+    scopes: [companies:read, employees:read, contractors:read, payrolls:read, payrolls:write, payrolls:run, time_sheet:read, time_sheet:write, public]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+    clientGroup: gusto-mcp
+  help: "Choose the company and the data categories to share while signing in."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.gusto.com/app-integrations/docs/mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://docs.gusto.com/app-integrations/docs/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://docs.gusto.com/app-integrations/docs/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.api.gusto.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.api.gusto.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.api.gusto.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.api.gusto.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.api.gusto.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude }

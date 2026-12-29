@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.facebook.com/docs/instagram-platform/",
+    "sha256": "bb689c90421737359d7713e5ed12f0d93adcd85d406eb64069395c245435e2c1"
+  },
+  "tools": [
+    {
+      "name": "list_ig_media",
+      "title": "List Instagram Graph ig media",
+      "description": "Retrieve a paginated list of ig media from Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{ig_user_id}/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_user_id": {
+            "type": "string",
+            "description": "Instagram Graph ig user id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ig media per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "ig_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ig_media_item",
+      "title": "Get Instagram Graph ig media item",
+      "description": "Fetch full details for one Instagram Graph ig media item by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{ig_user_id}/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_user_id": {
+            "type": "string",
+            "description": "Instagram Graph ig user id parameter"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "Instagram Graph ig media item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "ig_user_id",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ig_media_item",
+      "title": "Create Instagram Graph ig media item",
+      "description": "Create a new ig media item record in Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v21.0/{ig_user_id}/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_user_id": {
+            "type": "string",
+            "description": "Instagram Graph ig user id parameter"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Public media URL"
+          },
+          "video_url": {
+            "type": "string",
+            "description": "Reels video URL"
+          },
+          "caption": {
+            "type": "string",
+            "description": "Post caption"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "ig_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ig_media_item",
+      "title": "Delete Instagram Graph ig media item",
+      "description": "Permanently delete a ig media item from Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v21.0/{ig_user_id}/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_user_id": {
+            "type": "string",
+            "description": "Instagram Graph ig user id parameter"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "Instagram Graph ig media item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "ig_user_id",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ig_comments",
+      "title": "List Instagram Graph ig comments",
+      "description": "Retrieve a paginated list of ig comments from Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{media_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Instagram Graph media id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ig comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ig_comment",
+      "title": "Get Instagram Graph ig comment",
+      "description": "Fetch full details for one Instagram Graph ig comment by comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{media_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Instagram Graph media id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Instagram Graph ig comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "media_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ig_comment",
+      "title": "Create Instagram Graph ig comment",
+      "description": "Create a new ig comment record in Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v21.0/{media_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Instagram Graph media id parameter"
+          },
+          "message": {
+            "type": "string",
+            "description": "Comment reply text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "media_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ig_comment",
+      "title": "Delete Instagram Graph ig comment",
+      "description": "Permanently delete a ig comment from Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v21.0/{media_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Instagram Graph media id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Instagram Graph ig comment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "media_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ig_stories",
+      "title": "List Instagram Graph ig stories",
+      "description": "Retrieve a paginated list of ig stories from Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{ig_user_id}/stories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_user_id": {
+            "type": "string",
+            "description": "Instagram Graph ig user id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ig stories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "ig_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ig_story",
+      "title": "Get Instagram Graph ig story",
+      "description": "Fetch full details for one Instagram Graph ig story by story_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{ig_user_id}/stories/{story_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_user_id": {
+            "type": "string",
+            "description": "Instagram Graph ig user id parameter"
+          },
+          "story_id": {
+            "type": "string",
+            "description": "Instagram Graph ig story identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "ig_user_id",
+          "story_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ig_story",
+      "title": "Create Instagram Graph ig story",
+      "description": "Create a new ig story record in Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v21.0/{ig_user_id}/stories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_user_id": {
+            "type": "string",
+            "description": "Instagram Graph ig user id parameter"
+          },
+          "media_type": {
+            "type": "string",
+            "description": "STORIES"
+          },
+          "image_url": {
+            "type": "string",
+            "description": "Story image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "ig_user_id",
+          "media_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ig_story",
+      "title": "Delete Instagram Graph ig story",
+      "description": "Permanently delete a ig story from Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v21.0/{ig_user_id}/stories/{story_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_user_id": {
+            "type": "string",
+            "description": "Instagram Graph ig user id parameter"
+          },
+          "story_id": {
+            "type": "string",
+            "description": "Instagram Graph ig story identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "ig_user_id",
+          "story_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ig_hashtags",
+      "title": "List Instagram Graph ig hashtags",
+      "description": "Retrieve a paginated list of ig hashtags from Instagram Graph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/ig_hashtag_search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ig hashtags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ig_hashtag",
+      "title": "Get Instagram Graph ig hashtag",
+      "description": "Fetch full details for one Instagram Graph ig hashtag by hashtag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/ig_hashtag_search/{hashtag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashtag_id": {
+            "type": "string",
+            "description": "Instagram Graph ig hashtag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "hashtag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ig_hashtags",
+      "title": "Search Instagram Graph ig hashtags",
+      "description": "Search and filter Instagram Graph ig hashtags by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/ig_hashtag_search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ig hashtags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ig_hashtag",
+      "title": "Update Instagram Graph ig hashtag",
+      "description": "Update fields on an existing Instagram Graph ig hashtag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v21.0/ig_hashtag_search/{hashtag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hashtag_id": {
+            "type": "string",
+            "description": "Instagram Graph ig hashtag identifier"
+          },
+          "q": {
+            "type": "string",
+            "description": "Hashtag term"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "hashtag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_ig_container",
+      "title": "Publish Instagram media container",
+      "description": "Publish a staged Instagram photo, Reel, or carousel container to the feed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v21.0/{ig_user_id}/media_publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_user_id": {
+            "type": "string",
+            "description": "Instagram Business ID"
+          },
+          "creation_id": {
+            "type": "string",
+            "description": "Staged container ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "ig_user_id",
+          "creation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ig_media_insights",
+      "title": "Get Instagram media insights",
+      "description": "Fetch reach, saved, shares, plays, and total interactions for a Reel or post.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{media_id}/insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "IG Media ID"
+          },
+          "metric": {
+            "type": "string",
+            "description": "reach,saved,shares,likes,comments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "media_id",
+          "metric"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

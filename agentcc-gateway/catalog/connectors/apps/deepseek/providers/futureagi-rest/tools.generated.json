@@ -1,0 +1,106 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.deepseek.com/",
+    "sha256": "05dba985c6f435104fb1f27e90ea353e2ba3817d8e583212e35e31941c6c8e8e"
+  },
+  "tools": [
+    {
+      "name": "list_models",
+      "title": "List DeepSeek models",
+      "description": "List available DeepSeek chat and reasoner models.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.deepseek.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chat_completion",
+      "title": "Run DeepSeek completion",
+      "description": "Generate chat or chain-of-thought reasoning via DeepSeek POST /chat/completions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model ID (e.g. deepseek-chat, deepseek-reasoner)"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Message turns",
+            "items": {
+              "type": "object"
+            }
+          },
+          "max_tokens": {
+            "type": "integer",
+            "description": "Max tokens",
+            "minimum": 1,
+            "maximum": 65536
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "messages"
+        ],
+        "x-origin": "https://api.deepseek.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_user_balance",
+      "title": "Get DeepSeek API balance",
+      "description": "Retrieve remaining prepaid and granted API balance on DeepSeek.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/user/balance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.deepseek.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

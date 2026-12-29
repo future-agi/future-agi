@@ -1,0 +1,651 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.imgix.com/apis/management",
+    "sha256": "5ac68322a329696cb7f372cb6df1acfb19ff741fee9e93101135de69dddcc865"
+  },
+  "tools": [
+    {
+      "name": "list_imgix_sources",
+      "title": "List imgix imgix sources",
+      "description": "Retrieve a paginated list of imgix sources from imgix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum imgix sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_imgix_source",
+      "title": "Get imgix imgix source",
+      "description": "Fetch full details for one imgix imgix source by source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "imgix imgix source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_imgix_source",
+      "title": "Create imgix imgix source",
+      "description": "Create a new imgix source record in imgix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "imgix CDN source label"
+          },
+          "deployment_type": {
+            "type": "string",
+            "description": "s3, gcs, or webProxy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "name",
+          "deployment_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_imgix_source",
+      "title": "Update imgix imgix source",
+      "description": "Update fields on an existing imgix imgix source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "imgix imgix source identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "imgix CDN source label"
+          },
+          "deployment_type": {
+            "type": "string",
+            "description": "s3, gcs, or webProxy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_imgix_source",
+      "title": "Delete imgix imgix source",
+      "description": "Permanently delete a imgix source from imgix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "imgix imgix source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_origin_assets",
+      "title": "List imgix origin assets",
+      "description": "Retrieve a paginated list of origin assets from imgix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "imgix source ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum origin assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_origin_asset",
+      "title": "Get imgix origin asset",
+      "description": "Fetch full details for one imgix origin asset by asset_path.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets/{source_id}/{asset_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "imgix source ID"
+          },
+          "asset_path": {
+            "type": "string",
+            "description": "imgix origin asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "source_id",
+          "asset_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_origin_assets",
+      "title": "Search imgix origin assets",
+      "description": "Search and filter imgix origin assets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets/{source_id}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "imgix source ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for origin assets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "source_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_origin_asset",
+      "title": "Update imgix origin asset",
+      "description": "Update fields on an existing imgix origin asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/assets/{source_id}/{asset_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "imgix source ID"
+          },
+          "asset_path": {
+            "type": "string",
+            "description": "imgix origin asset identifier"
+          },
+          "custom_fields": {
+            "type": "object",
+            "description": "Asset tagging metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "source_id",
+          "asset_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_purge_requests",
+      "title": "List imgix purge requests",
+      "description": "Retrieve a paginated list of purge requests from imgix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/purge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum purge requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_purge_request",
+      "title": "Get imgix purge request",
+      "description": "Fetch full details for one imgix purge request by purge_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/purge/{purge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purge_id": {
+            "type": "string",
+            "description": "imgix purge request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "purge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_purge_request",
+      "title": "Create imgix purge request",
+      "description": "Create a new purge request record in imgix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/purge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Full imgix asset URL to invalidate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_source_api_keys",
+      "title": "List imgix source api keys",
+      "description": "Retrieve a paginated list of source api keys from imgix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum source api keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_source_api_key",
+      "title": "Get imgix source api key",
+      "description": "Fetch full details for one imgix source api key by key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "imgix source api key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_source_api_key",
+      "title": "Create imgix source api key",
+      "description": "Create a new source api key record in imgix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Management API key label"
+          },
+          "permissions": {
+            "type": "array",
+            "description": "Allowed permission scopes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "name",
+          "permissions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_source_api_key",
+      "title": "Delete imgix source api key",
+      "description": "Permanently delete a source api key from imgix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "imgix source api key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_imgix_source",
+      "title": "Deploy imgix source config",
+      "description": "Publish pending origin routing and domain rules to imgix edge POPs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sources/{source_id}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Source ID to deploy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "audit_image_color_palette",
+      "title": "Inspect imgix color palette",
+      "description": "Extract dominant hex colors and EXIF metadata for an origin image.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets/{source_id}/palette"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "imgix source ID"
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative asset path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imgix.com",
+        "required": [
+          "source_id",
+          "path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

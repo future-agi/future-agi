@@ -1,0 +1,47 @@
+# WebScraping.AI's hosted MCP server with MCP OAuth. Its authorization server
+# (https://webscraping.ai) advertises a registration endpoint
+# (/oauth/register), so clients register dynamically (DCR) with PKCE S256;
+# there is no pre-registered client. Token endpoint auth methods advertised:
+# none, client_secret_basic, client_secret_post. No scopes_supported is
+# advertised. The unauthenticated server answers 401 with a
+# resource_metadata pointer.
+# Evidence (fetched 2026-11-21): vendor page https://webscraping.ai/integrations/mcp-server
+# page sha256 95bc89d6a8c4d9ebb5e11d935fd2ec61ca6a167f37d1d57665949813b1798f92
+# (page embeds per-request tokens, so the hash can vary between fetches);
+# authorization-server metadata
+# https://webscraping.ai/.well-known/oauth-authorization-server
+# response body sha256 9e0716fa9504cf02b86dc9116a60aec0a99b053ce128432bf599da285d1113a4.
+schema: "connector-manifest/v1#provider"
+app: webscraping-ai
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.webscraping.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://webscraping.ai/integrations/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.webscraping.ai/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://webscraping.ai/integrations/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://webscraping.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

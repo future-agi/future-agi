@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.sleekplan.com/",
+    "sha256": "0c34a2be08b402306d70cedae2b31f88776926648f057b9461ba504073d7e6fb"
+  },
+  "tools": [
+    {
+      "name": "list_sleek_feedbacks",
+      "title": "List Sleekplan sleek feedbacks",
+      "description": "Retrieve a paginated list of sleek feedbacks from Sleekplan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/feedback"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sleek feedbacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sleek_feedback",
+      "title": "Get Sleekplan sleek feedback",
+      "description": "Fetch full details for one Sleekplan sleek feedback by feedback_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/feedback/{feedback_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feedback_id": {
+            "type": "string",
+            "description": "Sleekplan sleek feedback identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "feedback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sleek_feedback",
+      "title": "Create Sleekplan sleek feedback",
+      "description": "Create a new sleek feedback record in Sleekplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/feedback"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Feedback item title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Customer description"
+          },
+          "type": {
+            "type": "string",
+            "description": "feature, bug, or improvement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "title",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sleek_feedback",
+      "title": "Update Sleekplan sleek feedback",
+      "description": "Update fields on an existing Sleekplan sleek feedback.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/feedback/{feedback_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feedback_id": {
+            "type": "string",
+            "description": "Sleekplan sleek feedback identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Feedback item title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Customer description"
+          },
+          "type": {
+            "type": "string",
+            "description": "feature, bug, or improvement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "feedback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sleek_feedback",
+      "title": "Delete Sleekplan sleek feedback",
+      "description": "Permanently delete a sleek feedback from Sleekplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/feedback/{feedback_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feedback_id": {
+            "type": "string",
+            "description": "Sleekplan sleek feedback identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "feedback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sleek_changelogs",
+      "title": "List Sleekplan sleek changelogs",
+      "description": "Retrieve a paginated list of sleek changelogs from Sleekplan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/changelog"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sleek changelogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sleek_changelog",
+      "title": "Get Sleekplan sleek changelog",
+      "description": "Fetch full details for one Sleekplan sleek changelog by changelog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/changelog/{changelog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "changelog_id": {
+            "type": "string",
+            "description": "Sleekplan sleek changelog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "changelog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sleek_changelog",
+      "title": "Create Sleekplan sleek changelog",
+      "description": "Create a new sleek changelog record in Sleekplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/changelog"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Product update title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Release notes HTML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sleek_changelog",
+      "title": "Update Sleekplan sleek changelog",
+      "description": "Update fields on an existing Sleekplan sleek changelog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/changelog/{changelog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "changelog_id": {
+            "type": "string",
+            "description": "Sleekplan sleek changelog identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Product update title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Release notes HTML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "changelog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_roadmap_columns",
+      "title": "List Sleekplan roadmap columns",
+      "description": "Retrieve a paginated list of roadmap columns from Sleekplan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/roadmap"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum roadmap columns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_roadmap_column",
+      "title": "Get Sleekplan roadmap column",
+      "description": "Fetch full details for one Sleekplan roadmap column by column_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/roadmap/{column_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "column_id": {
+            "type": "string",
+            "description": "Sleekplan roadmap column identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "column_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_roadmap_column",
+      "title": "Create Sleekplan roadmap column",
+      "description": "Create a new roadmap column record in Sleekplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/roadmap"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Roadmap column name"
+          },
+          "position": {
+            "type": "integer",
+            "description": "Column sort order"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_roadmap_column",
+      "title": "Update Sleekplan roadmap column",
+      "description": "Update fields on an existing Sleekplan roadmap column.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/roadmap/{column_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "column_id": {
+            "type": "string",
+            "description": "Sleekplan roadmap column identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Roadmap column name"
+          },
+          "position": {
+            "type": "integer",
+            "description": "Column sort order"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "column_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_widget_users",
+      "title": "List Sleekplan widget users",
+      "description": "Retrieve a paginated list of widget users from Sleekplan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum widget users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_widget_user",
+      "title": "Get Sleekplan widget user",
+      "description": "Fetch full details for one Sleekplan widget user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Sleekplan widget user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_widget_user",
+      "title": "Create Sleekplan widget user",
+      "description": "Create a new widget user record in Sleekplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_widget_user",
+      "title": "Delete Sleekplan widget user",
+      "description": "Permanently delete a widget user from Sleekplan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Sleekplan widget user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cast_sleekplan_vote",
+      "title": "Cast Sleekplan customer vote",
+      "description": "Record a customer upvote on behalf of a user for a Sleekplan feedback item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/feedback/{feedback_id}/votes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feedback_id": {
+            "type": "string",
+            "description": "Feedback ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Customer user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com",
+        "required": [
+          "feedback_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sleekplan_csat_summary",
+      "title": "Get Sleekplan CSAT summary",
+      "description": "Fetch aggregated satisfaction survey scores across active widget campaigns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/satisfaction/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "Lookback days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sleekplan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

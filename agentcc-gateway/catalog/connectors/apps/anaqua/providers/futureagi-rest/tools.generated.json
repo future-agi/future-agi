@@ -1,0 +1,780 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.anaqua.com/",
+    "sha256": "9d06bbfee924b4bf2e5bf4b6ca2be3ece3bbbf681db994c0c78f3d049f3f61bf"
+  },
+  "tools": [
+    {
+      "name": "list_anaqua_patents",
+      "title": "List Anaqua IP Management anaqua patents",
+      "description": "Retrieve a paginated list of anaqua patents from Anaqua IP Management.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/patents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filed/Published/Granted/Abandoned"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anaqua patents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anaqua_patent",
+      "title": "Get Anaqua IP Management anaqua patent",
+      "description": "Fetch full details for one Anaqua IP Management anaqua patent by anaqua_patent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/patents/{anaqua_patent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filed/Published/Granted/Abandoned"
+          },
+          "anaqua_patent_id": {
+            "type": "string",
+            "description": "Anaqua IP Management anaqua patent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "anaqua_patent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_anaqua_patents",
+      "title": "Search Anaqua IP Management anaqua patents",
+      "description": "Search and filter Anaqua IP Management anaqua patents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/patents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filed/Published/Granted/Abandoned"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for anaqua patents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anaqua_patent",
+      "title": "Create Anaqua IP Management anaqua patent",
+      "description": "Create a new anaqua patent record in Anaqua IP Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/patents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filed/Published/Granted/Abandoned"
+          },
+          "title": {
+            "type": "string",
+            "description": "Invention patent title"
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "US/EP/JP/CN/PCT"
+          },
+          "application_number": {
+            "type": "string",
+            "description": "Patent office app no."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "title",
+          "jurisdiction"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_anaqua_patent",
+      "title": "Update Anaqua IP Management anaqua patent",
+      "description": "Update fields on an existing Anaqua IP Management anaqua patent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/patents/{anaqua_patent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filed/Published/Granted/Abandoned"
+          },
+          "anaqua_patent_id": {
+            "type": "string",
+            "description": "Anaqua IP Management anaqua patent identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Invention patent title"
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "US/EP/JP/CN/PCT"
+          },
+          "application_number": {
+            "type": "string",
+            "description": "Patent office app no."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "anaqua_patent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anaqua_trademarks",
+      "title": "List Anaqua IP Management anaqua trademarks",
+      "description": "Retrieve a paginated list of anaqua trademarks from Anaqua IP Management.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/trademarks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Registered/Opposed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anaqua trademarks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anaqua_trademark",
+      "title": "Get Anaqua IP Management anaqua trademark",
+      "description": "Fetch full details for one Anaqua IP Management anaqua trademark by anaqua_trademark_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/trademarks/{anaqua_trademark_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Registered/Opposed"
+          },
+          "anaqua_trademark_id": {
+            "type": "string",
+            "description": "Anaqua IP Management anaqua trademark identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "anaqua_trademark_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anaqua_trademark",
+      "title": "Create Anaqua IP Management anaqua trademark",
+      "description": "Create a new anaqua trademark record in Anaqua IP Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/trademarks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Registered/Opposed"
+          },
+          "mark_name": {
+            "type": "string",
+            "description": "Trademark word or logo name"
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "Filing jurisdiction"
+          },
+          "nice_classes": {
+            "type": "array",
+            "description": "Nice classification codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "mark_name",
+          "jurisdiction",
+          "nice_classes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_anaqua_trademark",
+      "title": "Delete Anaqua IP Management anaqua trademark",
+      "description": "Permanently delete a anaqua trademark from Anaqua IP Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/trademarks/{anaqua_trademark_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Registered/Opposed"
+          },
+          "anaqua_trademark_id": {
+            "type": "string",
+            "description": "Anaqua IP Management anaqua trademark identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "anaqua_trademark_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anaqua_inventions",
+      "title": "List Anaqua IP Management anaqua inventions",
+      "description": "Retrieve a paginated list of anaqua inventions from Anaqua IP Management.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/disclosures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_status": {
+            "type": "string",
+            "description": "Submitted/Approved/TradeSecret"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anaqua inventions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anaqua_invention",
+      "title": "Get Anaqua IP Management anaqua invention",
+      "description": "Fetch full details for one Anaqua IP Management anaqua invention by anaqua_invention_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/disclosures/{anaqua_invention_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_status": {
+            "type": "string",
+            "description": "Submitted/Approved/TradeSecret"
+          },
+          "anaqua_invention_id": {
+            "type": "string",
+            "description": "Anaqua IP Management anaqua invention identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "anaqua_invention_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anaqua_invention",
+      "title": "Create Anaqua IP Management anaqua invention",
+      "description": "Create a new anaqua invention record in Anaqua IP Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/disclosures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_status": {
+            "type": "string",
+            "description": "Submitted/Approved/TradeSecret"
+          },
+          "title": {
+            "type": "string",
+            "description": "Invention disclosure title"
+          },
+          "inventor_emails": {
+            "type": "array",
+            "description": "Inventor email list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "title",
+          "inventor_emails"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_anaqua_invention",
+      "title": "Update Anaqua IP Management anaqua invention",
+      "description": "Update fields on an existing Anaqua IP Management anaqua invention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/disclosures/{anaqua_invention_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_status": {
+            "type": "string",
+            "description": "Submitted/Approved/TradeSecret"
+          },
+          "anaqua_invention_id": {
+            "type": "string",
+            "description": "Anaqua IP Management anaqua invention identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Invention disclosure title"
+          },
+          "inventor_emails": {
+            "type": "array",
+            "description": "Inventor email list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "anaqua_invention_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anaqua_dockets",
+      "title": "List Anaqua IP Management anaqua dockets",
+      "description": "Retrieve a paginated list of anaqua dockets from Anaqua IP Management.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dockets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed/Overdue"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anaqua dockets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anaqua_docket",
+      "title": "Get Anaqua IP Management anaqua docket",
+      "description": "Fetch full details for one Anaqua IP Management anaqua docket by anaqua_docket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dockets/{anaqua_docket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed/Overdue"
+          },
+          "anaqua_docket_id": {
+            "type": "string",
+            "description": "Anaqua IP Management anaqua docket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "anaqua_docket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anaqua_docket",
+      "title": "Create Anaqua IP Management anaqua docket",
+      "description": "Create a new anaqua docket record in Anaqua IP Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dockets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed/Overdue"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Patent or trademark ID"
+          },
+          "action_type": {
+            "type": "string",
+            "description": "OfficeAction/Annuity/Renewal"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Statutory deadline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "asset_id",
+          "action_type",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_anaqua_docket",
+      "title": "Update Anaqua IP Management anaqua docket",
+      "description": "Update fields on an existing Anaqua IP Management anaqua docket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/dockets/{anaqua_docket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed/Overdue"
+          },
+          "anaqua_docket_id": {
+            "type": "string",
+            "description": "Anaqua IP Management anaqua docket identifier"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Patent or trademark ID"
+          },
+          "action_type": {
+            "type": "string",
+            "description": "OfficeAction/Annuity/Renewal"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Statutory deadline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "anaqua_docket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "authorize_anaqua_annuity",
+      "title": "Instruct Anaqua Patent Annuity",
+      "description": "Submit pay or abandon renewal instruction for an upcoming patent annuity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/annuities/{annuity_id}/instruct"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "annuity_id": {
+            "type": "string",
+            "description": "Annuity record ID"
+          },
+          "instruction": {
+            "type": "string",
+            "description": "PAY or ABANDON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "annuity_id",
+          "instruction"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_anaqua_family_tree",
+      "title": "Fetch Anaqua Patent Family",
+      "description": "Retrieve global priority claims and national-phase counterparts for a patent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/patents/{patent_id}/family"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patent_id": {
+            "type": "string",
+            "description": "Anaqua patent ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anaqua.com",
+        "required": [
+          "patent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

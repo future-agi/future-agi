@@ -1,0 +1,772 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://app.clio.com/api/v4/documentation",
+    "sha256": "b4c0744c6c9cb31df3f06e33e59a9f2fc3b511ddad5f112ebfd8bf7d560ff9b5"
+  },
+  "tools": [
+    {
+      "name": "list_clio_matters",
+      "title": "List Clio Manage clio matters",
+      "description": "Retrieve a paginated list of clio matters from Clio Manage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/matters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clio matters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clio_matter",
+      "title": "Get Clio Manage clio matter",
+      "description": "Fetch full details for one Clio Manage clio matter by clio_matter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/matters/{clio_matter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "clio_matter_id": {
+            "type": "string",
+            "description": "Clio Manage clio matter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "clio_matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_clio_matters",
+      "title": "Search Clio Manage clio matters",
+      "description": "Search and filter Clio Manage clio matters by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/matters/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for clio matters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clio_matter",
+      "title": "Create Clio Manage clio matter",
+      "description": "Create a new clio matter record in Clio Manage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/matters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "description": {
+            "type": "string",
+            "description": "Legal matter summary"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Clio contact ID"
+          },
+          "practice_area_id": {
+            "type": "integer",
+            "description": "Practice area ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "description",
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_clio_matter",
+      "title": "Update Clio Manage clio matter",
+      "description": "Update fields on an existing Clio Manage clio matter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/matters/{clio_matter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Pending/Closed"
+          },
+          "clio_matter_id": {
+            "type": "string",
+            "description": "Clio Manage clio matter identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Legal matter summary"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Clio contact ID"
+          },
+          "practice_area_id": {
+            "type": "integer",
+            "description": "Practice area ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "clio_matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clio_activities",
+      "title": "List Clio Manage clio activities",
+      "description": "Retrieve a paginated list of clio activities from Clio Manage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "billed": {
+            "type": "boolean",
+            "description": "Filter unbilled time"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clio activities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clio_activity",
+      "title": "Get Clio Manage clio activity",
+      "description": "Fetch full details for one Clio Manage clio activity by clio_activity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/activities/{clio_activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "billed": {
+            "type": "boolean",
+            "description": "Filter unbilled time"
+          },
+          "clio_activity_id": {
+            "type": "string",
+            "description": "Clio Manage clio activity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "clio_activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clio_activity",
+      "title": "Create Clio Manage clio activity",
+      "description": "Create a new clio activity record in Clio Manage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "billed": {
+            "type": "boolean",
+            "description": "Filter unbilled time"
+          },
+          "type": {
+            "type": "string",
+            "description": "TimeEntry or ExpenseEntry"
+          },
+          "matter_id": {
+            "type": "integer",
+            "description": "Clio matter ID"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Hours or units"
+          },
+          "price": {
+            "type": "number",
+            "description": "Hourly rate or cost"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "type",
+          "matter_id",
+          "quantity",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_clio_activity",
+      "title": "Delete Clio Manage clio activity",
+      "description": "Permanently delete a clio activity from Clio Manage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/activities/{clio_activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "billed": {
+            "type": "boolean",
+            "description": "Filter unbilled time"
+          },
+          "clio_activity_id": {
+            "type": "string",
+            "description": "Clio Manage clio activity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "clio_activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clio_bills",
+      "title": "List Clio Manage clio bills",
+      "description": "Retrieve a paginated list of clio bills from Clio Manage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/awaiting_approval/awaiting_payment/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clio bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clio_bill",
+      "title": "Get Clio Manage clio bill",
+      "description": "Fetch full details for one Clio Manage clio bill by clio_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/bills/{clio_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/awaiting_approval/awaiting_payment/paid"
+          },
+          "clio_bill_id": {
+            "type": "string",
+            "description": "Clio Manage clio bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "clio_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clio_bill",
+      "title": "Create Clio Manage clio bill",
+      "description": "Create a new clio bill record in Clio Manage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/awaiting_approval/awaiting_payment/paid"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client contact ID"
+          },
+          "issued_at": {
+            "type": "string",
+            "description": "Bill date YYYY-MM-DD"
+          },
+          "due_at": {
+            "type": "string",
+            "description": "Due date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "client_id",
+          "issued_at",
+          "due_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_clio_bill",
+      "title": "Update Clio Manage clio bill",
+      "description": "Update fields on an existing Clio Manage clio bill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/bills/{clio_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/awaiting_approval/awaiting_payment/paid"
+          },
+          "clio_bill_id": {
+            "type": "string",
+            "description": "Clio Manage clio bill identifier"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client contact ID"
+          },
+          "issued_at": {
+            "type": "string",
+            "description": "Bill date YYYY-MM-DD"
+          },
+          "due_at": {
+            "type": "string",
+            "description": "Due date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "clio_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clio_calendar_entries",
+      "title": "List Clio Manage clio calendar entries",
+      "description": "Retrieve a paginated list of clio calendar entries from Clio Manage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/calendar_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matter_id": {
+            "type": "integer",
+            "description": "Filter by matter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clio calendar entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clio_calendar_entry",
+      "title": "Get Clio Manage clio calendar entry",
+      "description": "Fetch full details for one Clio Manage clio calendar entry by clio_calendar_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/calendar_entries/{clio_calendar_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matter_id": {
+            "type": "integer",
+            "description": "Filter by matter"
+          },
+          "clio_calendar_entry_id": {
+            "type": "string",
+            "description": "Clio Manage clio calendar entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "clio_calendar_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clio_calendar_entry",
+      "title": "Create Clio Manage clio calendar entry",
+      "description": "Create a new clio calendar entry record in Clio Manage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/calendar_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matter_id": {
+            "type": "integer",
+            "description": "Filter by matter"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Court date or deadline"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          },
+          "end_at": {
+            "type": "string",
+            "description": "ISO end timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "summary",
+          "start_at",
+          "end_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_clio_calendar_entry",
+      "title": "Delete Clio Manage clio calendar entry",
+      "description": "Permanently delete a clio calendar entry from Clio Manage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/calendar_entries/{clio_calendar_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matter_id": {
+            "type": "integer",
+            "description": "Filter by matter"
+          },
+          "clio_calendar_entry_id": {
+            "type": "string",
+            "description": "Clio Manage clio calendar entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "clio_calendar_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_clio_trust_bal",
+      "title": "Fetch Clio Client Trust Balance",
+      "description": "Check IOLTA client trust account funds available for a matter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/bank_accounts/{account_id}/trust_balances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "IOLTA bank account ID"
+          },
+          "matter_id": {
+            "type": "integer",
+            "description": "Optional matter ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_clio_ledes_bill",
+      "title": "Export Clio LEDES 1998B Invoice",
+      "description": "Export a finalized legal invoice in corporate e-billing LEDES format.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/bills/{bill_id}/ledes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bill_id": {
+            "type": "string",
+            "description": "Clio bill ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.clio.com",
+        "required": [
+          "bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

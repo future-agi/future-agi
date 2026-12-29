@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "qase-mcp"
+version: "1.0.0"
+name: "Qase Test Management MCP"
+description: "Remote MCP server for querying Qase QA test plans, suites, execution runs, and open defects."
+vendor:
+  name: "Qase"
+  domains:
+    - "qase.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "test-management"
+  - "qa-testing"
+  - "mcp"
+tags:
+  - "qase"
+  - "test-cases"
+  - "runs"
+  - "mcp"
+docsUrl: "https://developers.qase.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.qase.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

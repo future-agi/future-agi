@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://missiveapp.com/help/api-documentation/rest-endpoints",
+    "sha256": "4eae3b39a34d9ff9d25d7e5d5ada5906696aedc02c9b957dea594cebbdbce5f0"
+  },
+  "tools": [
+    {
+      "name": "list_missive_conversations",
+      "title": "List Missive missive conversations",
+      "description": "Retrieve a paginated list of missive conversations from Missive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum missive conversations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_missive_conversation",
+      "title": "Get Missive missive conversation",
+      "description": "Fetch full details for one Missive missive conversation by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Missive missive conversation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_missive_conversation",
+      "title": "Create Missive missive conversation",
+      "description": "Create a new missive conversation record in Missive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Conversation subject"
+          },
+          "team": {
+            "type": "string",
+            "description": "Team UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_missive_conversation",
+      "title": "Update Missive missive conversation",
+      "description": "Update fields on an existing Missive missive conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Missive missive conversation identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Conversation subject"
+          },
+          "team": {
+            "type": "string",
+            "description": "Team UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_email_drafts",
+      "title": "List Missive email drafts",
+      "description": "Retrieve a paginated list of email drafts from Missive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drafts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum email drafts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_email_draft",
+      "title": "Get Missive email draft",
+      "description": "Fetch full details for one Missive email draft by draft_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "description": "Missive email draft identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_email_draft",
+      "title": "Create Missive email draft",
+      "description": "Create a new email draft record in Missive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/drafts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML body"
+          },
+          "to_fields": {
+            "type": "array",
+            "description": "Recipient objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "subject",
+          "body",
+          "to_fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_email_draft",
+      "title": "Delete Missive email draft",
+      "description": "Permanently delete a email draft from Missive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "description": "Missive email draft identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_missive_contacts",
+      "title": "List Missive missive contacts",
+      "description": "Retrieve a paginated list of missive contacts from Missive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum missive contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_missive_contact",
+      "title": "Get Missive missive contact",
+      "description": "Fetch full details for one Missive missive contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Missive missive contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_missive_contact",
+      "title": "Create Missive missive contact",
+      "description": "Create a new missive contact record in Missive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "contact_book": {
+            "type": "string",
+            "description": "Contact book UUID"
+          },
+          "infos": {
+            "type": "array",
+            "description": "Email and phone entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "first_name",
+          "contact_book"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_missive_contact",
+      "title": "Update Missive missive contact",
+      "description": "Update fields on an existing Missive missive contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Missive missive contact identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "contact_book": {
+            "type": "string",
+            "description": "Contact book UUID"
+          },
+          "infos": {
+            "type": "array",
+            "description": "Email and phone entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_missive_contact",
+      "title": "Delete Missive missive contact",
+      "description": "Permanently delete a missive contact from Missive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Missive missive contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shared_labels",
+      "title": "List Missive shared labels",
+      "description": "Retrieve a paginated list of shared labels from Missive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shared_labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shared labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shared_label",
+      "title": "Get Missive shared label",
+      "description": "Fetch full details for one Missive shared label by label_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shared_labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Missive shared label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shared_label",
+      "title": "Create Missive shared label",
+      "description": "Create a new shared label record in Missive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shared_labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Shared inbox label name"
+          },
+          "organization": {
+            "type": "string",
+            "description": "Organization UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "name",
+          "organization"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shared_label",
+      "title": "Update Missive shared label",
+      "description": "Update fields on an existing Missive shared label.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/shared_labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Missive shared label identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared inbox label name"
+          },
+          "organization": {
+            "type": "string",
+            "description": "Organization UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_missive_post",
+      "title": "Post timeline card in Missive",
+      "description": "Insert a rich internal status or CRM context card into a Missive conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "type": "string",
+            "description": "Conversation UUID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Card message text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "conversation",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_missive_conv_messages",
+      "title": "List Missive conversation messages",
+      "description": "Retrieve full email, SMS, and chat messages belonging to a Missive thread.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations/{conversation_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public.missiveapp.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

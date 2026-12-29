@@ -1,0 +1,40 @@
+name: ${SLOT_PROJECT:?SLOT_PROJECT is required}
+
+services:
+  executor:
+    container_name: ${SLOT_EXECUTOR_NAME:?SLOT_EXECUTOR_NAME is required}
+    build:
+      context: ${SLOT_WORKTREE:?SLOT_WORKTREE is required}/futureagi/code-executor
+      dockerfile: Dockerfile
+    image: ${SLOT_EXECUTOR_IMAGE:-futureagi/slot-executor}:${SLOT_ID:?SLOT_ID is required}
+    env_file:
+      - ${SLOT_ENV_FILE:?SLOT_ENV_FILE is required}
+    extra_hosts:
+      - "host.docker.internal:127.0.0.1"
+      - "gateway.docker.internal:127.0.0.1"
+    # Network administration is available only during policy initialization.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - seccomp:${CODE_EXECUTOR_SECCOMP_PROFILE:-../../deploy/seccomp/fa-code-executor.json}
+      - apparmor:${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
+    deploy:
+      resources:
+        limits: {memory: 1G, cpus: "2"}
+    networks: [slots]
+    healthcheck:
+      test: ["CMD", "python", "-I", "-S", "/sandbox/executor_health.py"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+networks:
+  slots:
+    name: ${SLOTS_NETWORK:-futureagi-slots}
+    external: true

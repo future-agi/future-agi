@@ -1,0 +1,10 @@
+Generate evaluation question-and-answer pairs grounded strictly in the provided document chunk.
+
+Target language: {language}
+Requested pair count: {count}
+
+Document chunk:
+{chunk}
+
+Return a JSON array of objects, each with keys "input" (string question) and "expected" (string grounded answer).
+Respond with valid JSON only.

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tinybird-mcp"
+version: "1.0.0"
+name: "Tinybird Real-Time MCP"
+description: "Remote MCP server for querying Tinybird real-time data sources, SQL pipes, and API endpoints."
+vendor:
+  name: "Tinybird"
+  domains:
+    - "tinybird.co"
+eeCategory: "data"
+group: "other"
+categories:
+  - "olap"
+  - "streaming-db"
+  - "mcp"
+tags:
+  - "tinybird"
+  - "pipes"
+  - "datasources"
+  - "mcp"
+docsUrl: "https://www.tinybird.co/docs/api-reference"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.tinybird.co/docs/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,68 @@
+# Help Scout's hosted MCP server, signed in with OAuth on Help Scout's own
+# page. The authorization server registers clients dynamically (DCR only, no
+# client metadata documents), so OSS cannot sign in and EE, which reads a
+# pre-registered client, gets none. Help Scout's page says the connector is
+# read-only for new connections and acts as the signed-in user.
+schema: "connector-manifest/v1#provider"
+app: help-scout
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.helpscout.net/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.helpscout.net/oauth/authorize
+    tokenUrl: https://mcp.helpscout.net/oauth/token
+    scopes: [helpscout]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://mcp.helpscout.net/oauth/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.helpscout.com/article/1779-connect-your-ai-agent-with-help-scout-to-search-conversations-and-pull-reports
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.helpscout.net/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://docs.helpscout.com/article/1779-connect-your-ai-agent-with-help-scout-to-search-conversations-and-pull-reports
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.helpscout.net/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.helpscout.net/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.helpscout.net/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.helpscout.net/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://mcp.helpscout.net/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.helpscout.net/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

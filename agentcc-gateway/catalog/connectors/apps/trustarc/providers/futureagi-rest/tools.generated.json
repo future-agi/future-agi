@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.trustarc.com/",
+    "sha256": "7765e564083c18c2f113656821fa2a65388759d7d078815a07b9f5c865bfdeb1"
+  },
+  "tools": [
+    {
+      "name": "list_ta_assessments",
+      "title": "List TrustArc ta assessments",
+      "description": "Retrieve a paginated list of ta assessments from TrustArc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assessments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "InProgress/Submitted/Approved"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ta assessments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ta_assessment",
+      "title": "Get TrustArc ta assessment",
+      "description": "Fetch full details for one TrustArc ta assessment by ta_assessment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assessments/{ta_assessment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "InProgress/Submitted/Approved"
+          },
+          "ta_assessment_id": {
+            "type": "string",
+            "description": "TrustArc ta assessment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "ta_assessment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ta_assessment",
+      "title": "Create TrustArc ta assessment",
+      "description": "Create a new ta assessment record in TrustArc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assessments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "InProgress/Submitted/Approved"
+          },
+          "name": {
+            "type": "string",
+            "description": "Privacy impact assessment"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Assessment template UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ta_assessment",
+      "title": "Delete TrustArc ta assessment",
+      "description": "Permanently delete a ta assessment from TrustArc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/assessments/{ta_assessment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "InProgress/Submitted/Approved"
+          },
+          "ta_assessment_id": {
+            "type": "string",
+            "description": "TrustArc ta assessment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "ta_assessment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ta_business_procs",
+      "title": "List TrustArc ta business procs",
+      "description": "Retrieve a paginated list of ta business procs from TrustArc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inventory/processes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "Filter by region"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ta business procs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ta_business_proc",
+      "title": "Get TrustArc ta business proc",
+      "description": "Fetch full details for one TrustArc ta business proc by ta_business_proc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inventory/processes/{ta_business_proc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "Filter by region"
+          },
+          "ta_business_proc_id": {
+            "type": "string",
+            "description": "TrustArc ta business proc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "ta_business_proc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ta_business_proc",
+      "title": "Create TrustArc ta business proc",
+      "description": "Create a new ta business proc record in TrustArc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inventory/processes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "Filter by region"
+          },
+          "name": {
+            "type": "string",
+            "description": "Business processing activity"
+          },
+          "controller_role": {
+            "type": "string",
+            "description": "Controller or Processor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "name",
+          "controller_role"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ta_business_proc",
+      "title": "Update TrustArc ta business proc",
+      "description": "Update fields on an existing TrustArc ta business proc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/inventory/processes/{ta_business_proc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "Filter by region"
+          },
+          "ta_business_proc_id": {
+            "type": "string",
+            "description": "TrustArc ta business proc identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Business processing activity"
+          },
+          "controller_role": {
+            "type": "string",
+            "description": "Controller or Processor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "ta_business_proc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ta_irm_requests",
+      "title": "List TrustArc ta irm requests",
+      "description": "Retrieve a paginated list of ta irm requests from TrustArc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/irm/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "New/Verified/Completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ta irm requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ta_irm_request",
+      "title": "Get TrustArc ta irm request",
+      "description": "Fetch full details for one TrustArc ta irm request by ta_irm_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/irm/requests/{ta_irm_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "New/Verified/Completed"
+          },
+          "ta_irm_request_id": {
+            "type": "string",
+            "description": "TrustArc ta irm request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "ta_irm_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ta_irm_request",
+      "title": "Create TrustArc ta irm request",
+      "description": "Create a new ta irm request record in TrustArc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/irm/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "New/Verified/Completed"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "Access/Erasure/Rectification"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Subject email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "request_type",
+          "requester_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ta_irm_request",
+      "title": "Update TrustArc ta irm request",
+      "description": "Update fields on an existing TrustArc ta irm request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/irm/requests/{ta_irm_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "New/Verified/Completed"
+          },
+          "ta_irm_request_id": {
+            "type": "string",
+            "description": "TrustArc ta irm request identifier"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "Access/Erasure/Rectification"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Subject email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "ta_irm_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ta_reg_updates",
+      "title": "List TrustArc ta reg updates",
+      "description": "Retrieve a paginated list of ta reg updates from TrustArc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/intelligence/regulations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "description": "AI/Cookies/CrossBorder"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ta reg updates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ta_reg_update",
+      "title": "Get TrustArc ta reg update",
+      "description": "Fetch full details for one TrustArc ta reg update by ta_reg_update_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/intelligence/regulations/{ta_reg_update_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "description": "AI/Cookies/CrossBorder"
+          },
+          "ta_reg_update_id": {
+            "type": "string",
+            "description": "TrustArc ta reg update identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "ta_reg_update_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ta_reg_updates",
+      "title": "Search TrustArc ta reg updates",
+      "description": "Search and filter TrustArc ta reg updates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/intelligence/regulations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "description": "AI/Cookies/CrossBorder"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ta reg updates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_ta_ropa_report",
+      "title": "Export TrustArc Article 30 RoPA",
+      "description": "Generate GDPR Article 30 Record of Processing Activities audit export.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inventory/reports/ropa"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Legal entity UUID"
+          },
+          "format": {
+            "type": "string",
+            "description": "json or csv"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_ta_transfer_impact",
+      "title": "Assess Cross-Border Transfer Impact",
+      "description": "Evaluate SCC and TIA safeguards for an international data flow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/intelligence/tia/evaluate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_country": {
+            "type": "string",
+            "description": "Exporter ISO country"
+          },
+          "destination_country": {
+            "type": "string",
+            "description": "Importer ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustarc.com",
+        "required": [
+          "origin_country",
+          "destination_country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

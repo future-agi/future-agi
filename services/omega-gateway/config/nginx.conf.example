@@ -1,0 +1,112 @@
+# Self-hosted reverse proxy for Future AGI + Isolated Embedded Omega Console.
+#
+# Future AGI origin (http://localhost:3080):
+#   /omega/api/      -> Omega Gateway app listener (127.0.0.1:8088, unbuffered SSE, no query logs)
+#   /ws/             -> Future AGI Backend WebSockets (127.0.0.1:8000)
+#   /                -> Future AGI UI (127.0.0.1:3000)
+#
+# Isolated Console origin (http://127.0.0.1:3089, matching OMEGA_CONSOLE_ORIGIN):
+#   /omega/console/  -> Omega Gateway Console listener (127.0.0.1:8089, prefix preserved)
+#   /omega/api/      -> Omega Gateway Console listener (127.0.0.1:8089, assertion-only API)
+#
+# Keeping the Console on its own origin preserves browser storage isolation and
+# matches the gateway's OMEGA_CONSOLE_ORIGIN check. Configure the gateway with
+# OMEGA_GATEWAY_TRUSTED_PROXIES=127.0.0.1/32,::1/128 (plus any Docker bridge CIDR).
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# Never log query strings on /omega/api (terminal channel tokens travel in query).
+log_format omega_no_query '$remote_addr - $remote_user [$time_local] '
+                          '"$request_method $uri $server_protocol" $status '
+                          '$body_bytes_sent "$http_user_agent"';
+
+# Future AGI host origin.
+server {
+    listen 127.0.0.1:3080;
+    server_name localhost;
+    server_tokens off;
+    client_max_body_size 64m;
+
+    # Omega Gateway API and SSE streams (path forwarded unchanged; error_log crit avoids logging query strings).
+    location /omega/api/ {
+        access_log /var/log/nginx/omega-api.log omega_no_query;
+        error_log /var/log/nginx/omega-api-error.log crit;
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+    }
+
+    # Future AGI Backend WebSockets.
+    location /ws/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+
+    # Future AGI Frontend UI.
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+
+# Dedicated Console origin (must match OMEGA_CONSOLE_ORIGIN, e.g. http://127.0.0.1:3089).
+server {
+    listen 127.0.0.1:3089;
+    server_name 127.0.0.1;
+    server_tokens off;
+    client_max_body_size 64m;
+
+    # Preserve the /omega/console prefix (no trailing slash on proxy_pass).
+    location = /omega/console {
+        return 301 /omega/console/$is_args$args;
+    }
+
+    location /omega/console/ {
+        proxy_pass http://127.0.0.1:8089;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Console-origin assertion-only API (same origin as the Console static build).
+    location /omega/api/ {
+        access_log /var/log/nginx/omega-console-api.log omega_no_query;
+        error_log /var/log/nginx/omega-api-error.log crit;
+        proxy_pass http://127.0.0.1:8089;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+    }
+}

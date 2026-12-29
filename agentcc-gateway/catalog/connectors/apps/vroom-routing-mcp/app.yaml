@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "vroom-routing-mcp"
+version: "1.0.0"
+name: "VROOM Route Solver MCP"
+description: "Solve capacitated vehicle routing problems with time windows locally using VROOM solver MCP."
+vendor:
+  name: "VROOM Project"
+  domains:
+    - "vroom-project.org"
+    - "github.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "route-optimization"
+  - "vrp"
+  - "mcp-local"
+tags:
+  - "vroom"
+  - "cvrptw"
+  - "dispatch"
+  - "stdio"
+docsUrl: "https://github.com/VROOM-Project/vroom/blob/master/docs/API.md"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/VROOM-Project/vroom/blob/master/docs/API.md"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

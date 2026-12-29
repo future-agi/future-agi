@@ -1,0 +1,613 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.leonardo.ai/reference/creategeneration",
+    "sha256": "8caba1bdaf58a775d08a9c6611884d8d9aa1eb19b324bdf7e562c56ccbb23016"
+  },
+  "tools": [
+    {
+      "name": "list_leo_generations",
+      "title": "List Leonardo.Ai leo generations",
+      "description": "Retrieve a paginated list of leo generations from Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/generations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum leo generations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_leo_generation",
+      "title": "Get Leonardo.Ai leo generation",
+      "description": "Fetch full details for one Leonardo.Ai leo generation by generation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/generations/{generation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Leonardo.Ai leo generation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "generation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_leo_generation",
+      "title": "Create Leonardo.Ai leo generation",
+      "description": "Create a new leo generation record in Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/generations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Art direction prompt"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Leonardo Phoenix or Kino model ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_leo_generation",
+      "title": "Delete Leonardo.Ai leo generation",
+      "description": "Permanently delete a leo generation from Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v1/generations/{generation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Leonardo.Ai leo generation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "generation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_training_datasets",
+      "title": "List Leonardo.Ai training datasets",
+      "description": "Retrieve a paginated list of training datasets from Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum training datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_training_dataset",
+      "title": "Get Leonardo.Ai training dataset",
+      "description": "Fetch full details for one Leonardo.Ai training dataset by dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/datasets/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Leonardo.Ai training dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_training_dataset",
+      "title": "Create Leonardo.Ai training dataset",
+      "description": "Create a new training dataset record in Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Character or style dataset name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Dataset notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_training_dataset",
+      "title": "Delete Leonardo.Ai training dataset",
+      "description": "Permanently delete a training dataset from Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v1/datasets/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Leonardo.Ai training dataset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_elements",
+      "title": "List Leonardo.Ai custom elements",
+      "description": "Retrieve a paginated list of custom elements from Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom elements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_element",
+      "title": "Get Leonardo.Ai custom element",
+      "description": "Fetch full details for one Leonardo.Ai custom element by model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Leonardo.Ai custom element identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_element",
+      "title": "Create Leonardo.Ai custom element",
+      "description": "Create a new custom element record in Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Trained LoRA element title"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Source training dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "name",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_element",
+      "title": "Delete Leonardo.Ai custom element",
+      "description": "Permanently delete a custom element from Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v1/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Leonardo.Ai custom element identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_texture_meshes",
+      "title": "List Leonardo.Ai texture meshes",
+      "description": "Retrieve a paginated list of texture meshes from Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/generations-texture"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum texture meshes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_texture_mesh",
+      "title": "Get Leonardo.Ai texture mesh",
+      "description": "Fetch full details for one Leonardo.Ai texture mesh by texture_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/generations-texture/{texture_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "texture_id": {
+            "type": "string",
+            "description": "Leonardo.Ai texture mesh identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "texture_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_texture_mesh",
+      "title": "Create Leonardo.Ai texture mesh",
+      "description": "Create a new texture mesh record in Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/generations-texture"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_asset_id": {
+            "type": "string",
+            "description": "Uploaded 3D OBJ mesh ID"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "PBR surface material prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "model_asset_id",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_texture_mesh",
+      "title": "Delete Leonardo.Ai texture mesh",
+      "description": "Permanently delete a texture mesh from Leonardo.Ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v1/generations-texture/{texture_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "texture_id": {
+            "type": "string",
+            "description": "Leonardo.Ai texture mesh identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "texture_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_motion_svd",
+      "title": "Animate Leonardo image",
+      "description": "Convert a generated Leonardo key art still into a short motion clip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/generations-motion-svd"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_id": {
+            "type": "string",
+            "description": "Generated image UUID"
+          },
+          "motion_strength": {
+            "type": "integer",
+            "description": "Camera motion scale 1-10"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai",
+        "required": [
+          "image_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_leo_user_info",
+      "title": "Get Leonardo token quota",
+      "description": "Check remaining API tokens, subscription tier, and concurrency limit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/me"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://cloud.leonardo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

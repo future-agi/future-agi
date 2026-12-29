@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.clicksend.com/docs/rest/v3/",
+    "sha256": "8e39ea560b9ba3cd85c1ee793ac7a65e8ac6aac16c4f72b612c63f3fc0a94786"
+  },
+  "tools": [
+    {
+      "name": "list_cs_sms_messages",
+      "title": "List ClickSend cs sms messages",
+      "description": "Retrieve a paginated list of cs sms messages from ClickSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/sms/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs sms messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_sms_message",
+      "title": "Get ClickSend cs sms message",
+      "description": "Fetch full details for one ClickSend cs sms message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/sms/history/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "ClickSend cs sms message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_sms_message",
+      "title": "Create ClickSend cs sms message",
+      "description": "Create a new cs sms message record in ClickSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/sms/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "Recipient phone"
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS message text"
+          },
+          "from": {
+            "type": "string",
+            "description": "Sender ID or number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "to",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cs_sms_message",
+      "title": "Delete ClickSend cs sms message",
+      "description": "Permanently delete a cs sms message from ClickSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/sms/history/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "ClickSend cs sms message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_contact_lists",
+      "title": "List ClickSend cs contact lists",
+      "description": "Retrieve a paginated list of cs contact lists from ClickSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs contact lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_contact_list",
+      "title": "Get ClickSend cs contact list",
+      "description": "Fetch full details for one ClickSend cs contact list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "ClickSend cs contact list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_contact_list",
+      "title": "Create ClickSend cs contact list",
+      "description": "Create a new cs contact list record in ClickSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_name": {
+            "type": "string",
+            "description": "SMS contact list title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "list_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cs_contact_list",
+      "title": "Update ClickSend cs contact list",
+      "description": "Update fields on an existing ClickSend cs contact list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "ClickSend cs contact list identifier"
+          },
+          "list_name": {
+            "type": "string",
+            "description": "SMS contact list title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cs_contact_list",
+      "title": "Delete ClickSend cs contact list",
+      "description": "Permanently delete a cs contact list from ClickSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "ClickSend cs contact list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_voice_calls",
+      "title": "List ClickSend cs voice calls",
+      "description": "Retrieve a paginated list of cs voice calls from ClickSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/voice/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs voice calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_voice_call",
+      "title": "Get ClickSend cs voice call",
+      "description": "Fetch full details for one ClickSend cs voice call by voice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/voice/history/{voice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voice_id": {
+            "type": "string",
+            "description": "ClickSend cs voice call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "voice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_voice_call",
+      "title": "Create ClickSend cs voice call",
+      "description": "Create a new cs voice call record in ClickSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/voice/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "Callee E.164 phone"
+          },
+          "body": {
+            "type": "string",
+            "description": "Spoken TTS script"
+          },
+          "voice": {
+            "type": "string",
+            "description": "male or female"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "to",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cs_voice_call",
+      "title": "Delete ClickSend cs voice call",
+      "description": "Permanently delete a cs voice call from ClickSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/voice/history/{voice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voice_id": {
+            "type": "string",
+            "description": "ClickSend cs voice call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "voice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_faxes",
+      "title": "List ClickSend cs faxes",
+      "description": "Retrieve a paginated list of cs faxes from ClickSend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/fax/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs faxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_fax",
+      "title": "Get ClickSend cs fax",
+      "description": "Fetch full details for one ClickSend cs fax by fax_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/fax/history/{fax_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fax_id": {
+            "type": "string",
+            "description": "ClickSend cs fax identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "fax_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_fax",
+      "title": "Create ClickSend cs fax",
+      "description": "Create a new cs fax record in ClickSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/fax/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "Destination fax number"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "PDF document URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "to",
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cs_fax",
+      "title": "Delete ClickSend cs fax",
+      "description": "Permanently delete a cs fax from ClickSend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/fax/history/{fax_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fax_id": {
+            "type": "string",
+            "description": "ClickSend cs fax identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "fax_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "calculate_clicksend_sms_price",
+      "title": "Calculate ClickSend SMS cost",
+      "description": "Estimate carrier segments and exact pricing for an SMS batch prior to send.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/sms/price"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "description": "Candidate SMS payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_clicksend_scheduled_sms",
+      "title": "Cancel scheduled ClickSend SMS",
+      "description": "Cancel a scheduled future SMS delivery before carrier dispatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/v3/sms/{message_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Message ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.clicksend.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

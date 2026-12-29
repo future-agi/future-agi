@@ -1,0 +1,719 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ohdear.app/docs/integrations/the-oh-dear-api",
+    "sha256": "acffe2db775bddc0fb856c2449d1692e6e6e8a200ec8ff6ead9200daa39f75a3"
+  },
+  "tools": [
+    {
+      "name": "list_ohdear_monitors",
+      "title": "List Oh Dear ohdear monitors",
+      "description": "Retrieve a paginated list of ohdear monitors from Oh Dear.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ohdear monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ohdear_monitor",
+      "title": "Get Oh Dear ohdear monitor",
+      "description": "Fetch full details for one Oh Dear ohdear monitor by monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Oh Dear ohdear monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ohdear_monitor",
+      "title": "Create Oh Dear ohdear monitor",
+      "description": "Create a new ohdear monitor record in Oh Dear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Website HTTPS URL"
+          },
+          "team_id": {
+            "type": "integer",
+            "description": "Team ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "http, ping, or tcp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "url",
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ohdear_monitor",
+      "title": "Update Oh Dear ohdear monitor",
+      "description": "Update fields on an existing Oh Dear ohdear monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Oh Dear ohdear monitor identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Website HTTPS URL"
+          },
+          "team_id": {
+            "type": "integer",
+            "description": "Team ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "http, ping, or tcp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ohdear_monitor",
+      "title": "Delete Oh Dear ohdear monitor",
+      "description": "Permanently delete a ohdear monitor from Oh Dear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Oh Dear ohdear monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ohdear_cron_checks",
+      "title": "List Oh Dear ohdear cron checks",
+      "description": "Retrieve a paginated list of ohdear cron checks from Oh Dear.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitors/{monitor_id}/cron-checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ohdear cron checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ohdear_cron_check",
+      "title": "Get Oh Dear ohdear cron check",
+      "description": "Fetch full details for one Oh Dear ohdear cron check by cron_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitors/{monitor_id}/cron-checks/{cron_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          },
+          "cron_check_id": {
+            "type": "string",
+            "description": "Oh Dear ohdear cron check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id",
+          "cron_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ohdear_cron_check",
+      "title": "Create Oh Dear ohdear cron check",
+      "description": "Create a new ohdear cron check record in Oh Dear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/monitors/{monitor_id}/cron-checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Scheduled job name"
+          },
+          "type": {
+            "type": "string",
+            "description": "simple or cron"
+          },
+          "frequency_in_minutes": {
+            "type": "integer",
+            "description": "Expected frequency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ohdear_cron_check",
+      "title": "Delete Oh Dear ohdear cron check",
+      "description": "Permanently delete a ohdear cron check from Oh Dear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/monitors/{monitor_id}/cron-checks/{cron_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          },
+          "cron_check_id": {
+            "type": "string",
+            "description": "Oh Dear ohdear cron check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id",
+          "cron_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ohdear_status_pages",
+      "title": "List Oh Dear ohdear status pages",
+      "description": "Retrieve a paginated list of ohdear status pages from Oh Dear.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/status-pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ohdear status pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ohdear_status_page",
+      "title": "Get Oh Dear ohdear status page",
+      "description": "Fetch full details for one Oh Dear ohdear status page by status_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/status-pages/{status_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_page_id": {
+            "type": "string",
+            "description": "Oh Dear ohdear status page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "status_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ohdear_status_page",
+      "title": "Create Oh Dear ohdear status page",
+      "description": "Create a new ohdear status page record in Oh Dear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/status-pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Status page title"
+          },
+          "team_id": {
+            "type": "integer",
+            "description": "Team ID"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Custom domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "title",
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ohdear_status_page",
+      "title": "Delete Oh Dear ohdear status page",
+      "description": "Permanently delete a ohdear status page from Oh Dear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/status-pages/{status_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_page_id": {
+            "type": "string",
+            "description": "Oh Dear ohdear status page identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "status_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ohdear_maint_periods",
+      "title": "List Oh Dear ohdear maint periods",
+      "description": "Retrieve a paginated list of ohdear maint periods from Oh Dear.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitors/{monitor_id}/maintenance-periods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ohdear maint periods per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ohdear_maint_period",
+      "title": "Create Oh Dear ohdear maint period",
+      "description": "Create a new ohdear maint period record in Oh Dear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/monitors/{monitor_id}/maintenance-periods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          },
+          "starts_at": {
+            "type": "string",
+            "description": "Start timestamp"
+          },
+          "ends_at": {
+            "type": "string",
+            "description": "End timestamp"
+          },
+          "name": {
+            "type": "string",
+            "description": "Window label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id",
+          "starts_at",
+          "ends_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ohdear_maint_period",
+      "title": "Delete Oh Dear ohdear maint period",
+      "description": "Permanently delete a ohdear maint period from Oh Dear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/monitors/{monitor_id}/maintenance-periods/{period_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          },
+          "period_id": {
+            "type": "string",
+            "description": "Oh Dear ohdear maint period identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id",
+          "period_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ohdear_broken_links",
+      "title": "Fetch Oh Dear broken links",
+      "description": "Retrieve broken URLs discovered during the latest Oh Dear crawl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitors/{monitor_id}/broken-links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ohdear_cert_health",
+      "title": "Inspect Oh Dear TLS certificate",
+      "description": "Retrieve SSL certificate chain validity and issuer details.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/monitors/{monitor_id}/certificate-health"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_ohdear_check",
+      "title": "Trigger immediate Oh Dear check",
+      "description": "Request an on-demand execution of an uptime or broken-link check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/checks/{check_id}/request-run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "integer",
+            "description": "Check ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ohdear.app",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

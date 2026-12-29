@@ -1,0 +1,679 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.procurify.com/",
+    "sha256": "5b222ba173c78619e990b98dc2bdfc0d0be57f0ab36d2ad4100cd43e521ef427"
+  },
+  "tools": [
+    {
+      "name": "list_proc_orders",
+      "title": "List Procurify proc orders",
+      "description": "Retrieve a paginated list of proc orders from Procurify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/order-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/PURCHASED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum proc orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_proc_order",
+      "title": "Get Procurify proc order",
+      "description": "Fetch full details for one Procurify proc order by proc_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/order-items/{proc_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/PURCHASED"
+          },
+          "proc_order_id": {
+            "type": "string",
+            "description": "Procurify proc order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "proc_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_proc_order",
+      "title": "Create Procurify proc order",
+      "description": "Create a new proc order record in Procurify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/order-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/PURCHASED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Requested item name"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Unit quantity"
+          },
+          "unit_cost": {
+            "type": "number",
+            "description": "Unit price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "name",
+          "quantity",
+          "unit_cost"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_proc_order",
+      "title": "Update Procurify proc order",
+      "description": "Update fields on an existing Procurify proc order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/order-items/{proc_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED/PURCHASED"
+          },
+          "proc_order_id": {
+            "type": "string",
+            "description": "Procurify proc order identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Requested item name"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Unit quantity"
+          },
+          "unit_cost": {
+            "type": "number",
+            "description": "Unit price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "proc_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_proc_pos",
+      "title": "List Procurify proc pos",
+      "description": "Retrieve a paginated list of proc pos from Procurify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/purchase-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/CLOSED/CANCELLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum proc pos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_proc_po",
+      "title": "Get Procurify proc po",
+      "description": "Fetch full details for one Procurify proc po by proc_po_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/purchase-orders/{proc_po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/CLOSED/CANCELLED"
+          },
+          "proc_po_id": {
+            "type": "string",
+            "description": "Procurify proc po identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "proc_po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_proc_po",
+      "title": "Create Procurify proc po",
+      "description": "Create a new proc po record in Procurify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/purchase-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/CLOSED/CANCELLED"
+          },
+          "vendor_id": {
+            "type": "integer",
+            "description": "Vendor ID"
+          },
+          "delivery_date": {
+            "type": "string",
+            "description": "Expected delivery date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "vendor_id",
+          "delivery_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_proc_po",
+      "title": "Update Procurify proc po",
+      "description": "Update fields on an existing Procurify proc po.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/purchase-orders/{proc_po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/CLOSED/CANCELLED"
+          },
+          "proc_po_id": {
+            "type": "string",
+            "description": "Procurify proc po identifier"
+          },
+          "vendor_id": {
+            "type": "integer",
+            "description": "Vendor ID"
+          },
+          "delivery_date": {
+            "type": "string",
+            "description": "Expected delivery date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "proc_po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_proc_bills",
+      "title": "List Procurify proc bills",
+      "description": "Retrieve a paginated list of proc bills from Procurify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ap/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/AWAITING_APPROVAL/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum proc bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_proc_bill",
+      "title": "Get Procurify proc bill",
+      "description": "Fetch full details for one Procurify proc bill by proc_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ap/bills/{proc_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/AWAITING_APPROVAL/PAID"
+          },
+          "proc_bill_id": {
+            "type": "string",
+            "description": "Procurify proc bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "proc_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_proc_bill",
+      "title": "Create Procurify proc bill",
+      "description": "Create a new proc bill record in Procurify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/ap/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/AWAITING_APPROVAL/PAID"
+          },
+          "vendor_id": {
+            "type": "integer",
+            "description": "Vendor ID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Vendor bill code"
+          },
+          "total": {
+            "type": "number",
+            "description": "Invoice total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "vendor_id",
+          "invoice_number",
+          "total"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_proc_bill",
+      "title": "Delete Procurify proc bill",
+      "description": "Permanently delete a proc bill from Procurify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/ap/bills/{proc_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/AWAITING_APPROVAL/PAID"
+          },
+          "proc_bill_id": {
+            "type": "string",
+            "description": "Procurify proc bill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "proc_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_proc_budgets",
+      "title": "List Procurify proc budgets",
+      "description": "Retrieve a paginated list of proc budgets from Procurify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active budgets"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum proc budgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_proc_budget",
+      "title": "Get Procurify proc budget",
+      "description": "Fetch full details for one Procurify proc budget by proc_budget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/budgets/{proc_budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active budgets"
+          },
+          "proc_budget_id": {
+            "type": "string",
+            "description": "Procurify proc budget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "proc_budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_proc_budgets",
+      "title": "Search Procurify proc budgets",
+      "description": "Search and filter Procurify proc budgets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/budgets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active budgets"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for proc budgets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_proc_order",
+      "title": "Approve Procurify Purchase Request",
+      "description": "Approve a pending purchase order request against department budget.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/order-items/{order_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order item ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "log_proc_receipt",
+      "title": "Receive Procurify PO Items",
+      "description": "Record physical goods receipt quantities for 3-way AP matching.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/purchase-orders/{po_id}/receive"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "description": "Purchase order ID"
+          },
+          "received_items": {
+            "type": "array",
+            "description": "Received item quantities",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procurify.com",
+        "required": [
+          "po_id",
+          "received_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

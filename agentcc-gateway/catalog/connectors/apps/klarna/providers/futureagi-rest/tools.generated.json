@@ -1,0 +1,679 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.klarna.com/api/",
+    "sha256": "787015a0e9764dcbf72764c9669115db8be56b4cfe1278be2fa4364a0ffb3030"
+  },
+  "tools": [
+    {
+      "name": "list_klarna_sessions",
+      "title": "List Klarna Payments klarna sessions",
+      "description": "Retrieve a paginated list of klarna sessions from Klarna Payments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/v1/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum klarna sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_klarna_session",
+      "title": "Get Klarna Payments klarna session",
+      "description": "Fetch full details for one Klarna Payments klarna session by klarna_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/v1/sessions/{klarna_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klarna_session_id": {
+            "type": "string",
+            "description": "Klarna Payments klarna session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "klarna_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_klarna_session",
+      "title": "Create Klarna Payments klarna session",
+      "description": "Create a new klarna session record in Klarna Payments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments/v1/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "purchase_currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "order_amount": {
+            "type": "integer",
+            "description": "Minor unit total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "purchase_country",
+          "purchase_currency",
+          "order_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_klarna_session",
+      "title": "Update Klarna Payments klarna session",
+      "description": "Update fields on an existing Klarna Payments klarna session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/v1/sessions/{klarna_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klarna_session_id": {
+            "type": "string",
+            "description": "Klarna Payments klarna session identifier"
+          },
+          "purchase_country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "purchase_currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "order_amount": {
+            "type": "integer",
+            "description": "Minor unit total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "klarna_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_klarna_orders",
+      "title": "List Klarna Payments klarna orders",
+      "description": "Retrieve a paginated list of klarna orders from Klarna Payments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ordermanagement/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/CAPTURED/CANCELLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum klarna orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_klarna_order",
+      "title": "Get Klarna Payments klarna order",
+      "description": "Fetch full details for one Klarna Payments klarna order by klarna_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ordermanagement/v1/orders/{klarna_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/CAPTURED/CANCELLED"
+          },
+          "klarna_order_id": {
+            "type": "string",
+            "description": "Klarna Payments klarna order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "klarna_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_klarna_order",
+      "title": "Create Klarna Payments klarna order",
+      "description": "Create a new klarna order record in Klarna Payments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ordermanagement/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/CAPTURED/CANCELLED"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Klarna order UUID"
+          },
+          "merchant_reference1": {
+            "type": "string",
+            "description": "Merchant ref"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_klarna_order",
+      "title": "Update Klarna Payments klarna order",
+      "description": "Update fields on an existing Klarna Payments klarna order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ordermanagement/v1/orders/{klarna_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/CAPTURED/CANCELLED"
+          },
+          "klarna_order_id": {
+            "type": "string",
+            "description": "Klarna Payments klarna order identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Klarna order UUID"
+          },
+          "merchant_reference1": {
+            "type": "string",
+            "description": "Merchant ref"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "klarna_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_klarna_captures",
+      "title": "List Klarna Payments klarna captures",
+      "description": "Retrieve a paginated list of klarna captures from Klarna Payments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ordermanagement/v1/captures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum klarna captures per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_klarna_capture",
+      "title": "Get Klarna Payments klarna capture",
+      "description": "Fetch full details for one Klarna Payments klarna capture by klarna_capture_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ordermanagement/v1/captures/{klarna_capture_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klarna_capture_id": {
+            "type": "string",
+            "description": "Klarna Payments klarna capture identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "klarna_capture_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_klarna_capture",
+      "title": "Create Klarna Payments klarna capture",
+      "description": "Create a new klarna capture record in Klarna Payments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ordermanagement/v1/captures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Klarna order UUID"
+          },
+          "captured_amount": {
+            "type": "integer",
+            "description": "Amount to capture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "order_id",
+          "captured_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_klarna_capture",
+      "title": "Update Klarna Payments klarna capture",
+      "description": "Update fields on an existing Klarna Payments klarna capture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ordermanagement/v1/captures/{klarna_capture_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "klarna_capture_id": {
+            "type": "string",
+            "description": "Klarna Payments klarna capture identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Klarna order UUID"
+          },
+          "captured_amount": {
+            "type": "integer",
+            "description": "Amount to capture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "klarna_capture_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_klarna_payouts",
+      "title": "List Klarna Payments klarna payouts",
+      "description": "Retrieve a paginated list of klarna payouts from Klarna Payments.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements/v1/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum klarna payouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_klarna_payout",
+      "title": "Get Klarna Payments klarna payout",
+      "description": "Fetch full details for one Klarna Payments klarna payout by klarna_payout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements/v1/payouts/{klarna_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "klarna_payout_id": {
+            "type": "string",
+            "description": "Klarna Payments klarna payout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "klarna_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_klarna_payouts",
+      "title": "Search Klarna Payments klarna payouts",
+      "description": "Search and filter Klarna Payments klarna payouts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements/v1/payouts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for klarna payouts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_klarna_order",
+      "title": "Cancel Klarna Order",
+      "description": "Cancel an uncaptured Klarna payment authorization.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ordermanagement/v1/orders/{order_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Klarna order UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refund_klarna_order",
+      "title": "Refund Klarna Order",
+      "description": "Refund captured funds back to a Klarna customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ordermanagement/v1/orders/{order_id}/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Klarna order UUID"
+          },
+          "refunded_amount": {
+            "type": "integer",
+            "description": "Minor units to refund"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "order_id",
+          "refunded_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extend_klarna_auth",
+      "title": "Extend Klarna Authorization",
+      "description": "Extend the expiration window of a pending Klarna order authorization.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ordermanagement/v1/orders/{order_id}/extend-authorization-time"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Klarna order UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.klarna.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

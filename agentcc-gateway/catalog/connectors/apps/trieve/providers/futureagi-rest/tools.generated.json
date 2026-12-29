@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.trieve.ai",
+    "sha256": "f89df8024eeac3bd3c384e644cf1b4859eccaf093fe05f6f172e02edf1149c7c"
+  },
+  "tools": [
+    {
+      "name": "list_trieve_datasets",
+      "title": "List Trieve trieve datasets",
+      "description": "Retrieve a paginated list of trieve datasets from Trieve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/dataset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trieve datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trieve_dataset",
+      "title": "Get Trieve trieve dataset",
+      "description": "Fetch full details for one Trieve trieve dataset by trieve_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/dataset/{trieve_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trieve_dataset_id": {
+            "type": "string",
+            "description": "Trieve trieve dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "trieve_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trieve_dataset",
+      "title": "Create Trieve trieve dataset",
+      "description": "Create a new trieve dataset record in Trieve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/dataset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_name": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "server_configuration": {
+            "type": "object",
+            "description": "Embedding and BM25 settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "dataset_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_trieve_dataset",
+      "title": "Update Trieve trieve dataset",
+      "description": "Update fields on an existing Trieve trieve dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/dataset/{trieve_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trieve_dataset_id": {
+            "type": "string",
+            "description": "Trieve trieve dataset identifier"
+          },
+          "dataset_name": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "server_configuration": {
+            "type": "object",
+            "description": "Embedding and BM25 settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "trieve_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_trieve_dataset",
+      "title": "Delete Trieve trieve dataset",
+      "description": "Permanently delete a trieve dataset from Trieve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/dataset/{trieve_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trieve_dataset_id": {
+            "type": "string",
+            "description": "Trieve trieve dataset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "trieve_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trieve_chunks",
+      "title": "List Trieve trieve chunks",
+      "description": "Retrieve a paginated list of trieve chunks from Trieve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/chunk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trieve chunks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trieve_chunk",
+      "title": "Get Trieve trieve chunk",
+      "description": "Fetch full details for one Trieve trieve chunk by trieve_chunk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/chunk/{trieve_chunk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trieve_chunk_id": {
+            "type": "string",
+            "description": "Trieve trieve chunk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "trieve_chunk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trieve_chunk",
+      "title": "Create Trieve trieve chunk",
+      "description": "Create a new trieve chunk record in Trieve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/chunk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chunk_html": {
+            "type": "string",
+            "description": "Chunk text or HTML"
+          },
+          "tracking_id": {
+            "type": "string",
+            "description": "External chunk ID"
+          },
+          "tag_set": {
+            "type": "array",
+            "description": "Metadata tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "chunk_html"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_trieve_chunk",
+      "title": "Update Trieve trieve chunk",
+      "description": "Update fields on an existing Trieve trieve chunk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/chunk/{trieve_chunk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trieve_chunk_id": {
+            "type": "string",
+            "description": "Trieve trieve chunk identifier"
+          },
+          "chunk_html": {
+            "type": "string",
+            "description": "Chunk text or HTML"
+          },
+          "tracking_id": {
+            "type": "string",
+            "description": "External chunk ID"
+          },
+          "tag_set": {
+            "type": "array",
+            "description": "Metadata tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "trieve_chunk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_trieve_chunk",
+      "title": "Delete Trieve trieve chunk",
+      "description": "Permanently delete a trieve chunk from Trieve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/chunk/{trieve_chunk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trieve_chunk_id": {
+            "type": "string",
+            "description": "Trieve trieve chunk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "trieve_chunk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chunk_groups",
+      "title": "List Trieve chunk groups",
+      "description": "Retrieve a paginated list of chunk groups from Trieve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/chunk_group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chunk groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chunk_group",
+      "title": "Get Trieve chunk group",
+      "description": "Fetch full details for one Trieve chunk group by chunk_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/chunk_group/{chunk_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chunk_group_id": {
+            "type": "string",
+            "description": "Trieve chunk group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "chunk_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chunk_group",
+      "title": "Create Trieve chunk group",
+      "description": "Create a new chunk group record in Trieve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/chunk_group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Parent document group name"
+          },
+          "tracking_id": {
+            "type": "string",
+            "description": "External group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chunk_group",
+      "title": "Update Trieve chunk group",
+      "description": "Update fields on an existing Trieve chunk group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/chunk_group/{chunk_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chunk_group_id": {
+            "type": "string",
+            "description": "Trieve chunk group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Parent document group name"
+          },
+          "tracking_id": {
+            "type": "string",
+            "description": "External group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "chunk_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trieve_topics",
+      "title": "List Trieve trieve topics",
+      "description": "Retrieve a paginated list of trieve topics from Trieve.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/topic"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trieve topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trieve_topic",
+      "title": "Get Trieve trieve topic",
+      "description": "Fetch full details for one Trieve trieve topic by trieve_topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/topic/{trieve_topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trieve_topic_id": {
+            "type": "string",
+            "description": "Trieve trieve topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "trieve_topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trieve_topic",
+      "title": "Create Trieve trieve topic",
+      "description": "Create a new trieve topic record in Trieve.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/topic"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "RAG chat topic name"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "End-user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "name",
+          "owner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_trieve_chunks",
+      "title": "Search Trieve chunks",
+      "description": "Run hybrid, semantic, or BM25 search with score boosting over chunks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/chunk/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "search_type": {
+            "type": "string",
+            "description": "hybrid, semantic, or fulltext"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "query",
+          "search_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "recommend_trieve_chunks",
+      "title": "Recommend similar Trieve chunks",
+      "description": "Fetch vector recommendations from positive and negative chunk IDs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/chunk/recommend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "positive_chunk_ids": {
+            "type": "array",
+            "description": "Positive example chunk IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "negative_chunk_ids": {
+            "type": "array",
+            "description": "Negative chunk IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trieve.ai",
+        "required": [
+          "positive_chunk_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

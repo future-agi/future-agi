@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: runway
+version: 1.0.0
+name: Runway
+description: "Generate AI video and images with Runway models."
+vendor:
+  name: Runway
+  domains: [runwayml.com]
+eeCategory: productivity
+group: other
+categories: [productivity, design]
+tags: [video, image-generation, media]
+docsUrl: https://mcp.runwayml.com/
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://mcp.runwayml.com/
+    fetchedAt: 2026-11-21

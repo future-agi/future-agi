@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.runalloy.com",
+    "sha256": "0a0ad7fd65b6001990c4180e6216d7d6873d510452a314c6a8b3f4345a3f9646"
+  },
+  "tools": [
+    {
+      "name": "list_alloy_users",
+      "title": "List Alloy Automation alloy users",
+      "description": "Retrieve a paginated list of alloy users from Alloy Automation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloy users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloy_user",
+      "title": "Get Alloy Automation alloy user",
+      "description": "Fetch full details for one Alloy Automation alloy user by alloy_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/users/{alloy_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alloy_user_id": {
+            "type": "string",
+            "description": "Alloy Automation alloy user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "alloy_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloy_user",
+      "title": "Create Alloy Automation alloy user",
+      "description": "Create a new alloy user record in Alloy Automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-03/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Unique tenant username"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alloy_user",
+      "title": "Update Alloy Automation alloy user",
+      "description": "Update fields on an existing Alloy Automation alloy user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-03/users/{alloy_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alloy_user_id": {
+            "type": "string",
+            "description": "Alloy Automation alloy user identifier"
+          },
+          "username": {
+            "type": "string",
+            "description": "Unique tenant username"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "alloy_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alloy_user",
+      "title": "Delete Alloy Automation alloy user",
+      "description": "Permanently delete a alloy user from Alloy Automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2024-03/users/{alloy_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alloy_user_id": {
+            "type": "string",
+            "description": "Alloy Automation alloy user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "alloy_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alloy_workflows",
+      "title": "List Alloy Automation alloy workflows",
+      "description": "Retrieve a paginated list of alloy workflows from Alloy Automation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloy workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloy_workflow",
+      "title": "Get Alloy Automation alloy workflow",
+      "description": "Fetch full details for one Alloy Automation alloy workflow by alloy_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/workflows/{alloy_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alloy_workflow_id": {
+            "type": "string",
+            "description": "Alloy Automation alloy workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "alloy_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloy_workflow",
+      "title": "Create Alloy Automation alloy workflow",
+      "description": "Create a new alloy workflow record in Alloy Automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-03/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Parent workflow ID"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "user_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alloy_workflow",
+      "title": "Update Alloy Automation alloy workflow",
+      "description": "Update fields on an existing Alloy Automation alloy workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-03/workflows/{alloy_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alloy_workflow_id": {
+            "type": "string",
+            "description": "Alloy Automation alloy workflow identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Parent workflow ID"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "alloy_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alloy_credentials",
+      "title": "List Alloy Automation alloy credentials",
+      "description": "Retrieve a paginated list of alloy credentials from Alloy Automation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/users/{user_id}/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloy credentials per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloy_credential",
+      "title": "Get Alloy Automation alloy credential",
+      "description": "Fetch full details for one Alloy Automation alloy credential by alloy_credential_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/users/{user_id}/credentials/{alloy_credential_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "alloy_credential_id": {
+            "type": "string",
+            "description": "Alloy Automation alloy credential identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "user_id",
+          "alloy_credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alloy_credential",
+      "title": "Create Alloy Automation alloy credential",
+      "description": "Create a new alloy credential record in Alloy Automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-03/users/{user_id}/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "app": {
+            "type": "string",
+            "description": "App slug"
+          },
+          "data": {
+            "type": "object",
+            "description": "Auth credential properties"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "user_id",
+          "app",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alloy_credential",
+      "title": "Delete Alloy Automation alloy credential",
+      "description": "Permanently delete a alloy credential from Alloy Automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2024-03/users/{user_id}/credentials/{alloy_credential_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "alloy_credential_id": {
+            "type": "string",
+            "description": "Alloy Automation alloy credential identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "user_id",
+          "alloy_credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alloy_logs",
+      "title": "List Alloy Automation alloy logs",
+      "description": "Retrieve a paginated list of alloy logs from Alloy Automation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/workflows/{workflow_id}/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alloy logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alloy_log",
+      "title": "Get Alloy Automation alloy log",
+      "description": "Fetch full details for one Alloy Automation alloy log by alloy_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/workflows/{workflow_id}/logs/{alloy_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "alloy_log_id": {
+            "type": "string",
+            "description": "Alloy Automation alloy log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "workflow_id",
+          "alloy_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_alloy_logs",
+      "title": "Search Alloy Automation alloy logs",
+      "description": "Search and filter Alloy Automation alloy logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/workflows/{workflow_id}/logs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for alloy logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "workflow_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_alloy_workflow",
+      "title": "Run Alloy Embedded workflow",
+      "description": "Trigger an active customer Alloy workflow with custom event data.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-03/run/event"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "event": {
+            "type": "string",
+            "description": "Custom event name"
+          },
+          "data": {
+            "type": "object",
+            "description": "Event JSON payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "user_id",
+          "event",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_alloy_jwt",
+      "title": "Generate Alloy Embedded JWT",
+      "description": "Mint a short-lived JWT to open the Alloy modal for a customer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-03/users/{user_id}/token"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://embedded.runalloy.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

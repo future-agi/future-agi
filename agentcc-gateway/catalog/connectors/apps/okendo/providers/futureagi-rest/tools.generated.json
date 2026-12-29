@@ -1,0 +1,803 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.okendo.io/",
+    "sha256": "4d49880e6bda394ad73cfced56fb9d01e6920dd7d963d70e132f1493c7495eda"
+  },
+  "tools": [
+    {
+      "name": "list_okendo_reviews",
+      "title": "List Okendo okendo reviews",
+      "description": "Retrieve a paginated list of okendo reviews from Okendo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum okendo reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_okendo_review",
+      "title": "Get Okendo okendo review",
+      "description": "Fetch full details for one Okendo okendo review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Okendo okendo review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_okendo_review",
+      "title": "Create Okendo okendo review",
+      "description": "Create a new okendo review record in Okendo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stores/{subscriber_id}/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Shopify product ID"
+          },
+          "rating": {
+            "type": "integer",
+            "description": "1-5 stars"
+          },
+          "body": {
+            "type": "string",
+            "description": "Verified review copy"
+          },
+          "reviewer_email": {
+            "type": "string",
+            "description": "Buyer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "product_id",
+          "rating",
+          "body",
+          "reviewer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_okendo_review",
+      "title": "Update Okendo okendo review",
+      "description": "Update fields on an existing Okendo okendo review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/stores/{subscriber_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Okendo okendo review identifier"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Shopify product ID"
+          },
+          "rating": {
+            "type": "integer",
+            "description": "1-5 stars"
+          },
+          "body": {
+            "type": "string",
+            "description": "Verified review copy"
+          },
+          "reviewer_email": {
+            "type": "string",
+            "description": "Buyer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_okendo_review",
+      "title": "Delete Okendo okendo review",
+      "description": "Permanently delete a okendo review from Okendo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stores/{subscriber_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Okendo okendo review identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_review_requests",
+      "title": "List Okendo review requests",
+      "description": "Retrieve a paginated list of review requests from Okendo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/review-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum review requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_review_request",
+      "title": "Get Okendo review request",
+      "description": "Fetch full details for one Okendo review request by request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/review-requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Okendo review request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_review_request",
+      "title": "Create Okendo review request",
+      "description": "Create a new review request record in Okendo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stores/{subscriber_id}/review-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Fulfilled order ID"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Buyer email"
+          },
+          "send_at": {
+            "type": "string",
+            "description": "Scheduled send ISO time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "order_id",
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_review_request",
+      "title": "Delete Okendo review request",
+      "description": "Permanently delete a review request from Okendo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stores/{subscriber_id}/review-requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Okendo review request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_okendo_quizzes",
+      "title": "List Okendo okendo quizzes",
+      "description": "Retrieve a paginated list of okendo quizzes from Okendo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/quizzes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum okendo quizzes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_okendo_quiz",
+      "title": "Get Okendo okendo quiz",
+      "description": "Fetch full details for one Okendo okendo quiz by quiz_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/quizzes/{quiz_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "quiz_id": {
+            "type": "string",
+            "description": "Okendo okendo quiz identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "quiz_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_okendo_quizzes",
+      "title": "Search Okendo okendo quizzes",
+      "description": "Search and filter Okendo okendo quizzes by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/quizzes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for okendo quizzes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_okendo_quiz",
+      "title": "Update Okendo okendo quiz",
+      "description": "Update fields on an existing Okendo okendo quiz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/stores/{subscriber_id}/quizzes/{quiz_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "quiz_id": {
+            "type": "string",
+            "description": "Okendo okendo quiz identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product recommendation quiz title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "quiz_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_okendo_groups",
+      "title": "List Okendo okendo groups",
+      "description": "Retrieve a paginated list of okendo groups from Okendo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/product-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum okendo groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_okendo_group",
+      "title": "Get Okendo okendo group",
+      "description": "Fetch full details for one Okendo okendo group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/product-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Okendo okendo group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_okendo_group",
+      "title": "Create Okendo okendo group",
+      "description": "Create a new okendo group record in Okendo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stores/{subscriber_id}/product-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared review syndicate group"
+          },
+          "product_ids": {
+            "type": "array",
+            "description": "Grouped product IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "name",
+          "product_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_okendo_group",
+      "title": "Update Okendo okendo group",
+      "description": "Update fields on an existing Okendo okendo group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/stores/{subscriber_id}/product-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Okendo okendo group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared review syndicate group"
+          },
+          "product_ids": {
+            "type": "array",
+            "description": "Grouped product IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_okendo_product_aggregate",
+      "title": "Get Okendo product rating stats",
+      "description": "Fetch average rating, recommendation percent, and attribute histograms for a product.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{subscriber_id}/products/{product_id}/review_aggregate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_okendo_review_reply",
+      "title": "Post merchant reply to Okendo review",
+      "description": "Publish an official brand reply beneath a verified shopper product review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stores/{subscriber_id}/reviews/{review_id}/reply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Okendo subscriber id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Review ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Merchant reply copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.okendo.io",
+        "required": [
+          "subscriber_id",
+          "review_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

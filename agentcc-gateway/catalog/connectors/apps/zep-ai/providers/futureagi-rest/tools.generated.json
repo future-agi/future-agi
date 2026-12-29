@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.getzep.com",
+    "sha256": "1455209ad39f0f2ade455837d08be90fbe3f5119772558f2dc6be026df80c276"
+  },
+  "tools": [
+    {
+      "name": "list_zep_users",
+      "title": "List Zep zep users",
+      "description": "Retrieve a paginated list of zep users from Zep.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zep users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zep_user",
+      "title": "Get Zep zep user",
+      "description": "Fetch full details for one Zep zep user by zep_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{zep_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zep_user_id": {
+            "type": "string",
+            "description": "Zep zep user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "zep_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zep_user",
+      "title": "Create Zep zep user",
+      "description": "Create a new zep user record in Zep.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Unique user ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "User attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zep_user",
+      "title": "Update Zep zep user",
+      "description": "Update fields on an existing Zep zep user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/users/{zep_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zep_user_id": {
+            "type": "string",
+            "description": "Zep zep user identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Unique user ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "User attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "zep_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zep_user",
+      "title": "Delete Zep zep user",
+      "description": "Permanently delete a zep user from Zep.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/users/{zep_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zep_user_id": {
+            "type": "string",
+            "description": "Zep zep user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "zep_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_memory_sessions",
+      "title": "List Zep memory sessions",
+      "description": "Retrieve a paginated list of memory sessions from Zep.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum memory sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_memory_session",
+      "title": "Get Zep memory session",
+      "description": "Fetch full details for one Zep memory session by memory_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sessions/{memory_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "memory_session_id": {
+            "type": "string",
+            "description": "Zep memory session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "memory_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_memory_session",
+      "title": "Create Zep memory session",
+      "description": "Create a new memory session record in Zep.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Conversation session ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Owner user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "session_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_memory_session",
+      "title": "Update Zep memory session",
+      "description": "Update fields on an existing Zep memory session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/sessions/{memory_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "memory_session_id": {
+            "type": "string",
+            "description": "Zep memory session identifier"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Conversation session ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Owner user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "memory_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_memory_session",
+      "title": "Delete Zep memory session",
+      "description": "Permanently delete a memory session from Zep.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/sessions/{memory_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "memory_session_id": {
+            "type": "string",
+            "description": "Zep memory session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "memory_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_graph_episodes",
+      "title": "List Zep graph episodes",
+      "description": "Retrieve a paginated list of graph episodes from Zep.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/graph/episodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum graph episodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_graph_episode",
+      "title": "Get Zep graph episode",
+      "description": "Fetch full details for one Zep graph episode by graph_episode_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/graph/episodes/{graph_episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "graph_episode_id": {
+            "type": "string",
+            "description": "Zep graph episode identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "graph_episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_graph_episode",
+      "title": "Create Zep graph episode",
+      "description": "Create a new graph episode record in Zep.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/graph/episodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "text, json, or message"
+          },
+          "data": {
+            "type": "string",
+            "description": "Episode content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "user_id",
+          "type",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_graph_facts",
+      "title": "List Zep graph facts",
+      "description": "Retrieve a paginated list of graph facts from Zep.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/graph/edges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum graph facts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_graph_fact",
+      "title": "Get Zep graph fact",
+      "description": "Fetch full details for one Zep graph fact by graph_fact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/graph/edges/{graph_fact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "graph_fact_id": {
+            "type": "string",
+            "description": "Zep graph fact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "graph_fact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_graph_facts",
+      "title": "Search Zep graph facts",
+      "description": "Search and filter Zep graph facts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/graph/edges/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for graph facts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zep_graph",
+      "title": "Search Zep temporal graph",
+      "description": "Retrieve relevant facts, entities, and episodes from a user graph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/graph/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Semantic search query"
+          },
+          "scope": {
+            "type": "string",
+            "description": "edges or nodes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "user_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_session_messages",
+      "title": "Append Zep session messages",
+      "description": "Store new conversation turns and trigger automatic graph extraction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sessions/{session_id}/memory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Session ID"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Role and content messages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getzep.com",
+        "required": [
+          "session_id",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

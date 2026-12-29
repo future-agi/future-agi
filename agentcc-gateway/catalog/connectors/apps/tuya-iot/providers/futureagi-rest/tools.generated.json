@@ -1,0 +1,726 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.tuya.com/en/docs/cloud/",
+    "sha256": "055029022be75e8e37e3b0ec1a6fd1d36dec4daa1c8aa2c7f99e6d23c4c00823"
+  },
+  "tools": [
+    {
+      "name": "list_tuya_devices",
+      "title": "List Tuya IoT tuya devices",
+      "description": "Retrieve a paginated list of tuya devices from Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/thing"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tuya devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tuya_device",
+      "title": "Get Tuya IoT tuya device",
+      "description": "Fetch full details for one Tuya IoT tuya device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/thing/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Tuya IoT tuya device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tuya_devices",
+      "title": "Search Tuya IoT tuya devices",
+      "description": "Search and filter Tuya IoT tuya devices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/thing/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tuya devices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tuya_device",
+      "title": "Update Tuya IoT tuya device",
+      "description": "Update fields on an existing Tuya IoT tuya device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2.0/cloud/thing/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Tuya IoT tuya device identifier"
+          },
+          "custom_name": {
+            "type": "string",
+            "description": "Smart device display label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smart_spaces",
+      "title": "List Tuya IoT smart spaces",
+      "description": "Retrieve a paginated list of smart spaces from Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/space"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_space",
+      "title": "Get Tuya IoT smart space",
+      "description": "Fetch full details for one Tuya IoT smart space by space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/space/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Tuya IoT smart space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_space",
+      "title": "Create Tuya IoT smart space",
+      "description": "Create a new smart space record in Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/cloud/space"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Room or floor space name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent building space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smart_space",
+      "title": "Update Tuya IoT smart space",
+      "description": "Update fields on an existing Tuya IoT smart space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2.0/cloud/space/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Tuya IoT smart space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Room or floor space name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent building space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_smart_space",
+      "title": "Delete Tuya IoT smart space",
+      "description": "Permanently delete a smart space from Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.0/cloud/space/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Tuya IoT smart space identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scene_rules",
+      "title": "List Tuya IoT scene rules",
+      "description": "Retrieve a paginated list of scene rules from Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/scene/rule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scene rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scene_rule",
+      "title": "Get Tuya IoT scene rule",
+      "description": "Fetch full details for one Tuya IoT scene rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/scene/rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Tuya IoT scene rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scene_rule",
+      "title": "Create Tuya IoT scene rule",
+      "description": "Create a new scene rule record in Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/cloud/scene/rule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tap-to-run or automation rule name"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Target space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "name",
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scene_rule",
+      "title": "Update Tuya IoT scene rule",
+      "description": "Update fields on an existing Tuya IoT scene rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2.0/cloud/scene/rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Tuya IoT scene rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tap-to-run or automation rule name"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Target space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scene_rule",
+      "title": "Delete Tuya IoT scene rule",
+      "description": "Permanently delete a scene rule from Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.0/cloud/scene/rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Tuya IoT scene rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_device_timers",
+      "title": "List Tuya IoT device timers",
+      "description": "Retrieve a paginated list of device timers from Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/thing/{device_id}/timer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Tuya device ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum device timers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_device_timer",
+      "title": "Get Tuya IoT device timer",
+      "description": "Fetch full details for one Tuya IoT device timer by timer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/thing/{device_id}/timer/{timer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Tuya device ID"
+          },
+          "timer_id": {
+            "type": "string",
+            "description": "Tuya IoT device timer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "device_id",
+          "timer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_device_timer",
+      "title": "Create Tuya IoT device timer",
+      "description": "Create a new device timer record in Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/cloud/thing/{device_id}/timer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Tuya device ID"
+          },
+          "time": {
+            "type": "string",
+            "description": "HH:MM schedule time"
+          },
+          "dps_actions": {
+            "type": "object",
+            "description": "Device DP switch commands"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "device_id",
+          "time",
+          "dps_actions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_device_timer",
+      "title": "Delete Tuya IoT device timer",
+      "description": "Permanently delete a device timer from Tuya IoT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.0/cloud/thing/{device_id}/timer/{timer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Tuya device ID"
+          },
+          "timer_id": {
+            "type": "string",
+            "description": "Tuya IoT device timer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "device_id",
+          "timer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_tuya_commands",
+      "title": "Send Tuya DP control commands",
+      "description": "Toggle switches, dimmers, or HVAC setpoints via Tuya shadow commands.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.0/cloud/thing/{device_id}/shadow/properties/issue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Tuya device ID"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Key-value DP command map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "device_id",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tuya_shadow",
+      "title": "Read Tuya device shadow state",
+      "description": "Fetch latest reported device properties, battery, and online status.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.0/cloud/thing/{device_id}/shadow/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Tuya device ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.tuyaus.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

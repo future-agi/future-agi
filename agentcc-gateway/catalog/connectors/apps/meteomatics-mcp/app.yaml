@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "meteomatics-mcp"
+version: "1.0.0"
+name: "Meteomatics MCP"
+description: "Access precision energy-grid wind/solar forecasts and aviation turbulence via Meteomatics MCP."
+vendor:
+  name: "Meteomatics"
+  domains:
+    - "meteomatics.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "weather"
+  - "energy-forecast"
+  - "geospatial"
+tags:
+  - "meteomatics"
+  - "wind-power"
+  - "solar"
+  - "mcp"
+docsUrl: "https://www.meteomatics.com/en/api/overview/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.meteomatics.com/en/api/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

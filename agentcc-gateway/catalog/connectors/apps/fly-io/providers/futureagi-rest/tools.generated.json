@@ -1,0 +1,194 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://fly.io/docs/machines/api/",
+    "sha256": "be302ebc702404e0b44eb2b77990640ef19a337f40a7c24aff7882ee037b9f91"
+  },
+  "tools": [
+    {
+      "name": "list_apps",
+      "title": "List Fly.io apps",
+      "description": "List Fly.io apps in an organization.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Fly organization slug"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "org_slug"
+        ],
+        "x-origin": "https://api.machines.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_machines",
+      "title": "List Fly Machines",
+      "description": "List microVM Machines running under a Fly.io app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_name}/machines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Fly app name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "app_name"
+        ],
+        "x-origin": "https://api.machines.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_machine",
+      "title": "Create Fly Machine",
+      "description": "Launch a new Fly Machine microVM in a region.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_name}/machines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Fly app name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region code (e.g. iad, sjc)"
+          },
+          "config": {
+            "type": "object",
+            "description": "Machine config with image and guest",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "app_name",
+          "config"
+        ],
+        "x-origin": "https://api.machines.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_machine",
+      "title": "Start Fly Machine",
+      "description": "Start a stopped Fly Machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_name}/machines/{machine_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Fly app name"
+          },
+          "machine_id": {
+            "type": "string",
+            "description": "Machine ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "app_name",
+          "machine_id"
+        ],
+        "x-origin": "https://api.machines.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_machine",
+      "title": "Stop Fly Machine",
+      "description": "Gracefully stop a running Fly Machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_name}/machines/{machine_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Fly app name"
+          },
+          "machine_id": {
+            "type": "string",
+            "description": "Machine ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "app_name",
+          "machine_id"
+        ],
+        "x-origin": "https://api.machines.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

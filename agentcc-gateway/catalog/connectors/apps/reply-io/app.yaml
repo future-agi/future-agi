@@ -1,0 +1,20 @@
+schema: "connector-manifest/v1#app"
+id: reply-io
+version: 1.0.0
+name: Reply.io
+description: "Sales engagement: sequences, contacts, inbox, tasks and the Jason AI SDR."
+vendor:
+  name: Reply.io
+  domains: [reply.io]
+eeCategory: data
+group: other
+categories: [data, sales-intelligence]
+tags: [sales, outreach, sequences]
+docsUrl: https://docs.reply.io/mcp/overview
+archetype: crm
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.reply.io/mcp/overview
+    fetchedAt: 2026-11-21

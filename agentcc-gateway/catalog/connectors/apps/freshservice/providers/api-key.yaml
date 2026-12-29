@@ -1,0 +1,59 @@
+# Freshservice's own MCP server, one per account at https://<subdomain>.freshservice.com/mcp
+# (Freshworks says custom domains are not supported for MCP endpoints). {host}
+# admits exactly one label under freshservice.com, so the key only goes to a
+# Freshservice-run host, never an arbitrary customer host. Because the URL is
+# per-tenant, OSS (which needs a fixed URL) does not receive it.
+# Auth evidence (https://api.freshservice.com/, fetched 2026-11-20;
+# page sha256 31d3d9a3c985bd12e7971ce391e282f9780cee92b6d49bba8652990c16a2956d):
+# "You can use your personal API key to authenticate the request. If you
+# use the API key, there is no need for a password. You can use any set of
+# characters as a dummy password.", i.e.
+# Authorization: Basic base64("<key>:X").
+schema: "connector-manifest/v1#provider"
+app: freshservice
+id: api-key
+version: 1.0.1
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://{host}/mcp
+  urlVariables:
+    host:
+      description: "Your Freshservice account host: your subdomain followed by .freshservice.com."
+      pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.freshservice\.com$'
+      scope: org
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      secret: true
+      label: API key
+      scheme: basic
+      basicPassword: "X"
+      help: "Your Freshservice API key. It is sent as HTTP Basic auth with the key as the username and the literal X as the password. Calls act as the key's owner."
+      helpUrl: https://support.freshservice.com/support/solutions/articles/50000012678-model-context-protocol-mcp-integration-in-freshservice
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://support.freshservice.com/support/solutions/articles/50000012678-model-context-protocol-mcp-integration-in-freshservice
+    fetchedAt: 2026-11-19
+  - fact: transport.urlVariables.host
+    url: https://support.freshservice.com/support/solutions/articles/50000012678-model-context-protocol-mcp-integration-in-freshservice
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://support.freshservice.com/support/solutions/articles/50000012678-model-context-protocol-mcp-integration-in-freshservice
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://api.freshservice.com/
+    fetchedAt: 2026-11-20
+x-omega: { oss: exclude }

@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.morganstanley.com/atwork/employees/shareworks",
+    "sha256": "748d535d0ade0c37356bfb2a2c9541642c06e21e295ba5a49f6f5ba0c7f5ce85"
+  },
+  "tools": [
+    {
+      "name": "list_sw_participants",
+      "title": "List Morgan Stanley Shareworks sw participants",
+      "description": "Retrieve a paginated list of sw participants from Morgan Stanley Shareworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/participants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/TERMINATED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sw participants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sw_participant",
+      "title": "Get Morgan Stanley Shareworks sw participant",
+      "description": "Fetch full details for one Morgan Stanley Shareworks sw participant by sw_participant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/participants/{sw_participant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/TERMINATED"
+          },
+          "sw_participant_id": {
+            "type": "string",
+            "description": "Morgan Stanley Shareworks sw participant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "sw_participant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sw_participant",
+      "title": "Create Morgan Stanley Shareworks sw participant",
+      "description": "Create a new sw participant record in Morgan Stanley Shareworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/participants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/TERMINATED"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "HRIS employee ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "country": {
+            "type": "string",
+            "description": "Tax country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "employee_id",
+          "first_name",
+          "last_name",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sw_participant",
+      "title": "Update Morgan Stanley Shareworks sw participant",
+      "description": "Update fields on an existing Morgan Stanley Shareworks sw participant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/participants/{sw_participant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/TERMINATED"
+          },
+          "sw_participant_id": {
+            "type": "string",
+            "description": "Morgan Stanley Shareworks sw participant identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "HRIS employee ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "country": {
+            "type": "string",
+            "description": "Tax country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "sw_participant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sw_rsu_awards",
+      "title": "List Morgan Stanley Shareworks sw rsu awards",
+      "description": "Retrieve a paginated list of sw rsu awards from Morgan Stanley Shareworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/awards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "award_type": {
+            "type": "string",
+            "description": "RSU/NSO/ISO/PSU"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sw rsu awards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sw_rsu_award",
+      "title": "Get Morgan Stanley Shareworks sw rsu award",
+      "description": "Fetch full details for one Morgan Stanley Shareworks sw rsu award by sw_rsu_award_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/awards/{sw_rsu_award_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "award_type": {
+            "type": "string",
+            "description": "RSU/NSO/ISO/PSU"
+          },
+          "sw_rsu_award_id": {
+            "type": "string",
+            "description": "Morgan Stanley Shareworks sw rsu award identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "sw_rsu_award_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sw_rsu_award",
+      "title": "Create Morgan Stanley Shareworks sw rsu award",
+      "description": "Create a new sw rsu award record in Morgan Stanley Shareworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/awards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "award_type": {
+            "type": "string",
+            "description": "RSU/NSO/ISO/PSU"
+          },
+          "participant_id": {
+            "type": "string",
+            "description": "Participant ID"
+          },
+          "plan_code": {
+            "type": "string",
+            "description": "Omnibus equity plan code"
+          },
+          "shares_granted": {
+            "type": "number",
+            "description": "RSU share count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "participant_id",
+          "plan_code",
+          "shares_granted"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sw_rsu_award",
+      "title": "Update Morgan Stanley Shareworks sw rsu award",
+      "description": "Update fields on an existing Morgan Stanley Shareworks sw rsu award.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/awards/{sw_rsu_award_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "award_type": {
+            "type": "string",
+            "description": "RSU/NSO/ISO/PSU"
+          },
+          "sw_rsu_award_id": {
+            "type": "string",
+            "description": "Morgan Stanley Shareworks sw rsu award identifier"
+          },
+          "participant_id": {
+            "type": "string",
+            "description": "Participant ID"
+          },
+          "plan_code": {
+            "type": "string",
+            "description": "Omnibus equity plan code"
+          },
+          "shares_granted": {
+            "type": "number",
+            "description": "RSU share count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "sw_rsu_award_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sw_espp_enrollments",
+      "title": "List Morgan Stanley Shareworks sw espp enrollments",
+      "description": "Retrieve a paginated list of sw espp enrollments from Morgan Stanley Shareworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/espp/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sw espp enrollments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sw_espp_enrollment",
+      "title": "Get Morgan Stanley Shareworks sw espp enrollment",
+      "description": "Fetch full details for one Morgan Stanley Shareworks sw espp enrollment by sw_espp_enrollment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/espp/enrollments/{sw_espp_enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sw_espp_enrollment_id": {
+            "type": "string",
+            "description": "Morgan Stanley Shareworks sw espp enrollment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "sw_espp_enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sw_espp_enrollment",
+      "title": "Create Morgan Stanley Shareworks sw espp enrollment",
+      "description": "Create a new sw espp enrollment record in Morgan Stanley Shareworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/espp/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "participant_id": {
+            "type": "string",
+            "description": "Participant ID"
+          },
+          "offering_id": {
+            "type": "string",
+            "description": "ESPP offering period ID"
+          },
+          "contribution_pct": {
+            "type": "number",
+            "description": "Payroll deduction %"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "participant_id",
+          "offering_id",
+          "contribution_pct"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sw_espp_enrollment",
+      "title": "Delete Morgan Stanley Shareworks sw espp enrollment",
+      "description": "Permanently delete a sw espp enrollment from Morgan Stanley Shareworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/espp/enrollments/{sw_espp_enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sw_espp_enrollment_id": {
+            "type": "string",
+            "description": "Morgan Stanley Shareworks sw espp enrollment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "sw_espp_enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sw_vest_events",
+      "title": "List Morgan Stanley Shareworks sw vest events",
+      "description": "Retrieve a paginated list of sw vest events from Morgan Stanley Shareworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/vesting-events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "settlement_status": {
+            "type": "string",
+            "description": "PENDING/SETTLED/WITHHELD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sw vest events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sw_vest_event",
+      "title": "Get Morgan Stanley Shareworks sw vest event",
+      "description": "Fetch full details for one Morgan Stanley Shareworks sw vest event by sw_vest_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/vesting-events/{sw_vest_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "settlement_status": {
+            "type": "string",
+            "description": "PENDING/SETTLED/WITHHELD"
+          },
+          "sw_vest_event_id": {
+            "type": "string",
+            "description": "Morgan Stanley Shareworks sw vest event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "sw_vest_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sw_vest_events",
+      "title": "Search Morgan Stanley Shareworks sw vest events",
+      "description": "Search and filter Morgan Stanley Shareworks sw vest events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/vesting-events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "settlement_status": {
+            "type": "string",
+            "description": "PENDING/SETTLED/WITHHELD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sw vest events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_sw_blackout",
+      "title": "Update Shareworks Trading Blackout",
+      "description": "Add or update insider trading blackout windows for Section 16 officers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/compliance/blackouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Blackout period title"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "name",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sw_tax_withholding",
+      "title": "Fetch Shareworks Tax Withholding",
+      "description": "Retrieve calculated sell-to-cover payroll tax withholdings for a vest date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tax/withholdings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vest_date": {
+            "type": "string",
+            "description": "Vesting date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shareworks.com",
+        "required": [
+          "vest_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

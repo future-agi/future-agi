@@ -1,0 +1,647 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.smartbear.com/zephyr-scale-cloud/api-docs/",
+    "sha256": "2f3942c0a5e4db574c7420ff5db85348228a8ad43b297ecf387b31eac4bfb2aa"
+  },
+  "tools": [
+    {
+      "name": "list_zeph_test_cases",
+      "title": "List SmartBear Zephyr Scale zeph test cases",
+      "description": "Retrieve a paginated list of zeph test cases from SmartBear Zephyr Scale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/testcases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zeph test cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zeph_test_case",
+      "title": "Get SmartBear Zephyr Scale zeph test case",
+      "description": "Fetch full details for one SmartBear Zephyr Scale zeph test case by test_case_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/testcases/{test_case_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_case_key": {
+            "type": "string",
+            "description": "SmartBear Zephyr Scale zeph test case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "test_case_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zeph_test_case",
+      "title": "Create SmartBear Zephyr Scale zeph test case",
+      "description": "Create a new zeph test case record in SmartBear Zephyr Scale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/testcases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test case name"
+          },
+          "priorityName": {
+            "type": "string",
+            "description": "High, Normal, or Low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "projectKey",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zeph_test_case",
+      "title": "Update SmartBear Zephyr Scale zeph test case",
+      "description": "Update fields on an existing SmartBear Zephyr Scale zeph test case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/testcases/{test_case_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_case_key": {
+            "type": "string",
+            "description": "SmartBear Zephyr Scale zeph test case identifier"
+          },
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test case name"
+          },
+          "priorityName": {
+            "type": "string",
+            "description": "High, Normal, or Low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "test_case_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zeph_test_cycles",
+      "title": "List SmartBear Zephyr Scale zeph test cycles",
+      "description": "Retrieve a paginated list of zeph test cycles from SmartBear Zephyr Scale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/testcycles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zeph test cycles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zeph_test_cycle",
+      "title": "Get SmartBear Zephyr Scale zeph test cycle",
+      "description": "Fetch full details for one SmartBear Zephyr Scale zeph test cycle by cycle_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/testcycles/{cycle_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_key": {
+            "type": "string",
+            "description": "SmartBear Zephyr Scale zeph test cycle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "cycle_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zeph_test_cycle",
+      "title": "Create SmartBear Zephyr Scale zeph test cycle",
+      "description": "Create a new zeph test cycle record in SmartBear Zephyr Scale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/testcycles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test cycle title"
+          },
+          "statusName": {
+            "type": "string",
+            "description": "Not Executed or In Progress"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "projectKey",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zeph_test_cycle",
+      "title": "Update SmartBear Zephyr Scale zeph test cycle",
+      "description": "Update fields on an existing SmartBear Zephyr Scale zeph test cycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/testcycles/{cycle_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_key": {
+            "type": "string",
+            "description": "SmartBear Zephyr Scale zeph test cycle identifier"
+          },
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test cycle title"
+          },
+          "statusName": {
+            "type": "string",
+            "description": "Not Executed or In Progress"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "cycle_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zeph_test_plans",
+      "title": "List SmartBear Zephyr Scale zeph test plans",
+      "description": "Retrieve a paginated list of zeph test plans from SmartBear Zephyr Scale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/testplans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zeph test plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zeph_test_plan",
+      "title": "Get SmartBear Zephyr Scale zeph test plan",
+      "description": "Fetch full details for one SmartBear Zephyr Scale zeph test plan by plan_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/testplans/{plan_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_key": {
+            "type": "string",
+            "description": "SmartBear Zephyr Scale zeph test plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "plan_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zeph_test_plan",
+      "title": "Create SmartBear Zephyr Scale zeph test plan",
+      "description": "Create a new zeph test plan record in SmartBear Zephyr Scale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/testplans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test plan title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "projectKey",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zeph_folders",
+      "title": "List SmartBear Zephyr Scale zeph folders",
+      "description": "Retrieve a paginated list of zeph folders from SmartBear Zephyr Scale.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zeph folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zeph_folder",
+      "title": "Get SmartBear Zephyr Scale zeph folder",
+      "description": "Fetch full details for one SmartBear Zephyr Scale zeph folder by folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "SmartBear Zephyr Scale zeph folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zeph_folder",
+      "title": "Create SmartBear Zephyr Scale zeph folder",
+      "description": "Create a new zeph folder record in SmartBear Zephyr Scale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Folder name"
+          },
+          "folderType": {
+            "type": "string",
+            "description": "TEST_CASE, TEST_PLAN, or TEST_CYCLE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "projectKey",
+          "name",
+          "folderType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_zeph_execution",
+      "title": "Record Zephyr test execution",
+      "description": "Create a timestamped test execution verdict inside a Zephyr Scale cycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/testexecutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "testCaseKey": {
+            "type": "string",
+            "description": "Test case key"
+          },
+          "testCycleKey": {
+            "type": "string",
+            "description": "Test cycle key"
+          },
+          "statusName": {
+            "type": "string",
+            "description": "Pass, Fail, or Blocked"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "projectKey",
+          "testCaseKey",
+          "testCycleKey",
+          "statusName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "import_zeph_junit",
+      "title": "Upload JUnit results to Zephyr Scale",
+      "description": "Bulk-create a test cycle from an automated JUnit XML CI report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/automations/executions/junit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "autoCreateTestCases": {
+            "type": "boolean",
+            "description": "Auto-create missing cases"
+          },
+          "xmlBody": {
+            "type": "string",
+            "description": "JUnit XML report"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "projectKey",
+          "xmlBody"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zeph_case_link",
+      "title": "Delete Zephyr traceability link",
+      "description": "Remove a linked issue or web link from a Zephyr Scale test case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/links/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "integer",
+            "description": "Link ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zephyrscale.smartbear.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

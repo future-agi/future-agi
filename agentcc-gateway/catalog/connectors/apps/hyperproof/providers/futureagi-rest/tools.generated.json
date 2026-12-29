@@ -1,0 +1,635 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.hyperproof.app/",
+    "sha256": "c992df6da260c096b8d12a6f9e761df3e9c34ce57a70d51d1d0a3f9527f1262d"
+  },
+  "tools": [
+    {
+      "name": "list_hp_controls",
+      "title": "List Hyperproof hp controls",
+      "description": "Retrieve a paginated list of hp controls from Hyperproof.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/controls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "implementation": {
+            "type": "string",
+            "description": "Implemented/InProgress/NotStarted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hp controls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hp_control",
+      "title": "Get Hyperproof hp control",
+      "description": "Fetch full details for one Hyperproof hp control by hp_control_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/controls/{hp_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "implementation": {
+            "type": "string",
+            "description": "Implemented/InProgress/NotStarted"
+          },
+          "hp_control_id": {
+            "type": "string",
+            "description": "Hyperproof hp control identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "hp_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hp_control",
+      "title": "Create Hyperproof hp control",
+      "description": "Create a new hp control record in Hyperproof.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/controls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "implementation": {
+            "type": "string",
+            "description": "Implemented/InProgress/NotStarted"
+          },
+          "control_identifier": {
+            "type": "string",
+            "description": "Control code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Control name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Security domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "control_identifier",
+          "name",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hp_control",
+      "title": "Delete Hyperproof hp control",
+      "description": "Permanently delete a hp control from Hyperproof.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/controls/{hp_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "implementation": {
+            "type": "string",
+            "description": "Implemented/InProgress/NotStarted"
+          },
+          "hp_control_id": {
+            "type": "string",
+            "description": "Hyperproof hp control identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "hp_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hp_proof_items",
+      "title": "List Hyperproof hp proof items",
+      "description": "Retrieve a paginated list of hp proof items from Hyperproof.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/proof"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hp proof items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hp_proof_item",
+      "title": "Get Hyperproof hp proof item",
+      "description": "Fetch full details for one Hyperproof hp proof item by hp_proof_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/proof/{hp_proof_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hp_proof_item_id": {
+            "type": "string",
+            "description": "Hyperproof hp proof item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "hp_proof_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hp_proof_item",
+      "title": "Create Hyperproof hp proof item",
+      "description": "Create a new hp proof item record in Hyperproof.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/proof"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "Evidence file name"
+          },
+          "control_id": {
+            "type": "string",
+            "description": "Target control UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "filename",
+          "control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hp_proof_item",
+      "title": "Delete Hyperproof hp proof item",
+      "description": "Permanently delete a hp proof item from Hyperproof.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/proof/{hp_proof_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hp_proof_item_id": {
+            "type": "string",
+            "description": "Hyperproof hp proof item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "hp_proof_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hp_programs",
+      "title": "List Hyperproof hp programs",
+      "description": "Retrieve a paginated list of hp programs from Hyperproof.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/programs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Archived"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hp programs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hp_program",
+      "title": "Get Hyperproof hp program",
+      "description": "Fetch full details for one Hyperproof hp program by hp_program_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/programs/{hp_program_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Archived"
+          },
+          "hp_program_id": {
+            "type": "string",
+            "description": "Hyperproof hp program identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "hp_program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hp_programs",
+      "title": "Search Hyperproof hp programs",
+      "description": "Search and filter Hyperproof hp programs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/programs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Archived"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for hp programs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hp_tasks",
+      "title": "List Hyperproof hp tasks",
+      "description": "Retrieve a paginated list of hp tasks from Hyperproof.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/InProgress/Completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hp tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hp_task",
+      "title": "Get Hyperproof hp task",
+      "description": "Fetch full details for one Hyperproof hp task by hp_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks/{hp_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/InProgress/Completed"
+          },
+          "hp_task_id": {
+            "type": "string",
+            "description": "Hyperproof hp task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "hp_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hp_task",
+      "title": "Create Hyperproof hp task",
+      "description": "Create a new hp task record in Hyperproof.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/InProgress/Completed"
+          },
+          "title": {
+            "type": "string",
+            "description": "Compliance remediation task"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "ISO due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "title",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hp_task",
+      "title": "Delete Hyperproof hp task",
+      "description": "Permanently delete a hp task from Hyperproof.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tasks/{hp_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/InProgress/Completed"
+          },
+          "hp_task_id": {
+            "type": "string",
+            "description": "Hyperproof hp task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "hp_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "link_hp_proof_control",
+      "title": "Link Hyperproof Evidence to Control",
+      "description": "Attach collected proof artifact to a compliance control or label.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/controls/{control_id}/proof/{proof_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "control_id": {
+            "type": "string",
+            "description": "Control UUID"
+          },
+          "proof_id": {
+            "type": "string",
+            "description": "Proof UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "control_id",
+          "proof_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_hp_program_health",
+      "title": "Fetch Hyperproof Program Health",
+      "description": "Retrieve framework control coverage and freshness percentages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/programs/{program_id}/health"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Program UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperproof.app",
+        "required": [
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

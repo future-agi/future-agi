@@ -1,0 +1,656 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.gumloop.com",
+    "sha256": "45617974829de06344bb854a038881518348b826106293a3576e01a34d375ccd"
+  },
+  "tools": [
+    {
+      "name": "list_gumloop_flows",
+      "title": "List Gumloop gumloop flows",
+      "description": "Retrieve a paginated list of gumloop flows from Gumloop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/saved_items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gumloop flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gumloop_flow",
+      "title": "Get Gumloop gumloop flow",
+      "description": "Fetch full details for one Gumloop gumloop flow by gumloop_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/saved_items/{gumloop_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gumloop_flow_id": {
+            "type": "string",
+            "description": "Gumloop gumloop flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "gumloop_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gumloop_flow",
+      "title": "Create Gumloop gumloop flow",
+      "description": "Create a new gumloop flow record in Gumloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/saved_items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved flow name"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Owner user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "name",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gumloop_flow",
+      "title": "Update Gumloop gumloop flow",
+      "description": "Update fields on an existing Gumloop gumloop flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/saved_items/{gumloop_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gumloop_flow_id": {
+            "type": "string",
+            "description": "Gumloop gumloop flow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Saved flow name"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Owner user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "gumloop_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gumloop_flow",
+      "title": "Delete Gumloop gumloop flow",
+      "description": "Permanently delete a gumloop flow from Gumloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/saved_items/{gumloop_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gumloop_flow_id": {
+            "type": "string",
+            "description": "Gumloop gumloop flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "gumloop_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_runs",
+      "title": "List Gumloop pipeline runs",
+      "description": "Retrieve a paginated list of pipeline runs from Gumloop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pipeline_runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_run",
+      "title": "Get Gumloop pipeline run",
+      "description": "Fetch full details for one Gumloop pipeline run by pipeline_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pipeline_runs/{pipeline_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "pipeline_run_id": {
+            "type": "string",
+            "description": "Gumloop pipeline run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "user_id",
+          "pipeline_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pipeline_runs",
+      "title": "Search Gumloop pipeline runs",
+      "description": "Search and filter Gumloop pipeline runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pipeline_runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pipeline runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "user_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gumloop_workbooks",
+      "title": "List Gumloop gumloop workbooks",
+      "description": "Retrieve a paginated list of gumloop workbooks from Gumloop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gumloop workbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gumloop_workbook",
+      "title": "Get Gumloop gumloop workbook",
+      "description": "Fetch full details for one Gumloop gumloop workbook by gumloop_workbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workbooks/{gumloop_workbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gumloop_workbook_id": {
+            "type": "string",
+            "description": "Gumloop gumloop workbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "gumloop_workbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gumloop_workbook",
+      "title": "Create Gumloop gumloop workbook",
+      "description": "Create a new gumloop workbook record in Gumloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workbook collection name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gumloop_workbook",
+      "title": "Update Gumloop gumloop workbook",
+      "description": "Update fields on an existing Gumloop gumloop workbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workbooks/{gumloop_workbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gumloop_workbook_id": {
+            "type": "string",
+            "description": "Gumloop gumloop workbook identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workbook collection name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "gumloop_workbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gumloop_files",
+      "title": "List Gumloop gumloop files",
+      "description": "Retrieve a paginated list of gumloop files from Gumloop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gumloop files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gumloop_file",
+      "title": "Get Gumloop gumloop file",
+      "description": "Fetch full details for one Gumloop gumloop file by gumloop_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/files/{gumloop_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gumloop_file_id": {
+            "type": "string",
+            "description": "Gumloop gumloop file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "gumloop_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gumloop_file",
+      "title": "Create Gumloop gumloop file",
+      "description": "Create a new gumloop file record in Gumloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "description": "Uploaded file name"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "file_name",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gumloop_file",
+      "title": "Delete Gumloop gumloop file",
+      "description": "Permanently delete a gumloop file from Gumloop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/files/{gumloop_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gumloop_file_id": {
+            "type": "string",
+            "description": "Gumloop gumloop file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "gumloop_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_gumloop_pipeline",
+      "title": "Start Gumloop AI pipeline",
+      "description": "Trigger an asynchronous Gumloop flow with pipeline input values.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/start_pipeline"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "saved_item_id": {
+            "type": "string",
+            "description": "Saved flow ID"
+          },
+          "pipeline_inputs": {
+            "type": "array",
+            "description": "Input name-value pairs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "user_id",
+          "saved_item_id",
+          "pipeline_inputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gumloop_run_output",
+      "title": "Get Gumloop pipeline output",
+      "description": "Poll state and fetch structured outputs of a completed Gumloop run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/get_pl_run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Pipeline run ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gumloop.com",
+        "required": [
+          "run_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

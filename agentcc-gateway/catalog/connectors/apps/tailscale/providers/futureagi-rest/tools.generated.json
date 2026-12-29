@@ -1,0 +1,179 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://tailscale.com/api",
+    "sha256": "32e717d2bde5125ca50aeebf614893771f99adc8cb1812304b8b383add1a7803"
+  },
+  "tools": [
+    {
+      "name": "list_devices",
+      "title": "List Tailscale devices",
+      "description": "List all devices registered in a Tailscale tailnet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tailnet/{tailnet}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tailnet": {
+            "type": "string",
+            "description": "Tailnet name or '-' for default"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tailnet"
+        ],
+        "x-origin": "https://api.tailscale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_device",
+      "title": "Get Tailscale device",
+      "description": "Retrieve IPs, OS, tags, and lastSeen for a Tailscale device.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/device/{deviceId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "Device ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "deviceId"
+        ],
+        "x-origin": "https://api.tailscale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "authorize_device",
+      "title": "Authorize Tailscale device",
+      "description": "Approve a pending device to join the tailnet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/device/{deviceId}/authorized"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "Device ID"
+          },
+          "authorized": {
+            "type": "boolean",
+            "description": "Set true to authorize"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "deviceId",
+          "authorized"
+        ],
+        "x-origin": "https://api.tailscale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acl_policy",
+      "title": "Get Tailscale ACL policy",
+      "description": "Read the tailnet's current HuJSON ACL policy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tailnet/{tailnet}/acl"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tailnet": {
+            "type": "string",
+            "description": "Tailnet name or '-'"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tailnet"
+        ],
+        "x-origin": "https://api.tailscale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_auth_keys",
+      "title": "List Tailscale auth keys",
+      "description": "List active pre-authentication keys in a tailnet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tailnet/{tailnet}/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tailnet": {
+            "type": "string",
+            "description": "Tailnet name or '-'"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tailnet"
+        ],
+        "x-origin": "https://api.tailscale.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

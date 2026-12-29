@@ -1,0 +1,66 @@
+# Gumroad's hosted MCP server. Gumroad serves one URL per assistant
+# (claude, chatgpt, cursor, antigravity, muse); the Claude one is used here
+# because Gumroad documents it as usable from a custom connector. Its
+# authorization server registers clients dynamically (RFC 7591) and does not
+# advertise a client ID metadata document. EE reads a pre-registered client
+# from its environment and cannot register one, so EE and OSS get none.
+# Gumroad does not document a revocation endpoint; users revoke access in
+# Gumroad's Authorized Applications settings.
+schema: "connector-manifest/v1#provider"
+app: gumroad
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://gumroad.com/claude/v1/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  help: "Disconnecting here does not revoke the token; revoke access in Gumroad's Authorized Applications settings. Publishing and payout access depend on the permissions granted."
+  oauth2:
+    authorizeUrl: https://gumroad.com/muse/v1/oauth2/authorize
+    tokenUrl: https://gumroad.com/muse/v1/oauth2/token
+    scopes: [view_public, view_profile, view_sales, edit_products, view_payouts, view_library]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://gumroad.com/claude
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://gumroad.com/.well-known/oauth-protected-resource/claude/v1/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://gumroad.com/claude
+    fetchedAt: 2026-11-19
+  - fact: auth.help
+    url: https://gumroad.com/claude
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://gumroad.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://gumroad.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://gumroad.com/.well-known/oauth-protected-resource/claude/v1/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://gumroad.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://gumroad.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

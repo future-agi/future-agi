@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "zenhub"
+version: "1.0.1"
+name: "Zenhub"
+description: "Agile sprint planning, epics, roadmaps, and story point velocity tracking."
+vendor:
+  name: "Zenhub"
+  domains:
+    - "zenhub.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "agile"
+  - "project-management"
+  - "sprints"
+tags:
+  - "zenhub"
+  - "sprints"
+  - "epics"
+  - "agile"
+docsUrl: "https://developers.zenhub.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.zenhub.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

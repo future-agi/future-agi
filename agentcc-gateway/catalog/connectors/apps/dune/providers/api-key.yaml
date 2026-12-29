@@ -1,0 +1,43 @@
+# Dune's hosted MCP server with an API key in the x-dune-api-key header. The
+# vendor's page makes OAuth sign-in the default and documents the key for
+# headless clients.
+# Pages cited (saved bytes):
+#   https://docs.dune.com/docs/agents/mcp.md  sha256 39a8eb448508458cda1a491819b6b6957cd8b68d0214a7a128eb37f1776037e6  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: dune
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.dune.com/mcp/v1
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: x-dune-api-key
+      secret: true
+      label: Dune API key
+      help: "A Dune API key from your Dune account. Keep it out of the server address."
+      helpUrl: https://docs.dune.com/api-reference/overview/authentication.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.dune.com/docs/agents/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.dune.com/docs/agents/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.dune.com/docs/agents/mcp.md
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

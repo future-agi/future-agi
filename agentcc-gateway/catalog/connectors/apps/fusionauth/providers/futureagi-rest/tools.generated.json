@@ -1,0 +1,631 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://fusionauth.io/docs/apis/",
+    "sha256": "18d158d0463d1d970dc1c5a8e105ec1bc751e309f848623c89c55c3eedf1ed23"
+  },
+  "tools": [
+    {
+      "name": "list_fa_applications",
+      "title": "List FusionAuth fa applications",
+      "description": "Retrieve a paginated list of fa applications from FusionAuth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/application"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fa applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fa_application",
+      "title": "Get FusionAuth fa application",
+      "description": "Fetch full details for one FusionAuth fa application by fa_application_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/application/{fa_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_application_id": {
+            "type": "string",
+            "description": "FusionAuth fa application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "fa_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fa_application",
+      "title": "Create FusionAuth fa application",
+      "description": "Create a new fa application record in FusionAuth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/application"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Parent tenant UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "name",
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fa_application",
+      "title": "Delete FusionAuth fa application",
+      "description": "Permanently delete a fa application from FusionAuth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/application/{fa_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_application_id": {
+            "type": "string",
+            "description": "FusionAuth fa application identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "fa_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fa_registrations",
+      "title": "List FusionAuth fa registrations",
+      "description": "Retrieve a paginated list of fa registrations from FusionAuth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/user/registration"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fa registrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fa_registration",
+      "title": "Get FusionAuth fa registration",
+      "description": "Fetch full details for one FusionAuth fa registration by fa_registration_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/user/registration/{fa_registration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_registration_id": {
+            "type": "string",
+            "description": "FusionAuth fa registration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "fa_registration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fa_registration",
+      "title": "Create FusionAuth fa registration",
+      "description": "Create a new fa registration record in FusionAuth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/user/registration"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User UUID"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Application UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "user_id",
+          "application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fa_registration",
+      "title": "Delete FusionAuth fa registration",
+      "description": "Permanently delete a fa registration from FusionAuth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/user/registration/{fa_registration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_registration_id": {
+            "type": "string",
+            "description": "FusionAuth fa registration identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "fa_registration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fa_tenants",
+      "title": "List FusionAuth fa tenants",
+      "description": "Retrieve a paginated list of fa tenants from FusionAuth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tenant"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fa tenants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fa_tenant",
+      "title": "Get FusionAuth fa tenant",
+      "description": "Fetch full details for one FusionAuth fa tenant by fa_tenant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tenant/{fa_tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_tenant_id": {
+            "type": "string",
+            "description": "FusionAuth fa tenant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "fa_tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fa_tenant",
+      "title": "Create FusionAuth fa tenant",
+      "description": "Create a new fa tenant record in FusionAuth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tenant"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tenant name"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "JWT issuer claim"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "name",
+          "issuer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fa_tenant",
+      "title": "Update FusionAuth fa tenant",
+      "description": "Update fields on an existing FusionAuth fa tenant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/tenant/{fa_tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_tenant_id": {
+            "type": "string",
+            "description": "FusionAuth fa tenant identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tenant name"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "JWT issuer claim"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "fa_tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fa_jwt_keys",
+      "title": "List FusionAuth fa jwt keys",
+      "description": "Retrieve a paginated list of fa jwt keys from FusionAuth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/key"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fa jwt keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fa_jwt_key",
+      "title": "Get FusionAuth fa jwt key",
+      "description": "Fetch full details for one FusionAuth fa jwt key by fa_jwt_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/key/{fa_jwt_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_jwt_key_id": {
+            "type": "string",
+            "description": "FusionAuth fa jwt key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "fa_jwt_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fa_jwt_key",
+      "title": "Create FusionAuth fa jwt key",
+      "description": "Create a new fa jwt key record in FusionAuth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/key"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "description": "Signing algorithm RS256/ES256"
+          },
+          "name": {
+            "type": "string",
+            "description": "Key label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "algorithm",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fa_jwt_key",
+      "title": "Delete FusionAuth fa jwt key",
+      "description": "Permanently delete a fa jwt key from FusionAuth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/key/{fa_jwt_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_jwt_key_id": {
+            "type": "string",
+            "description": "FusionAuth fa jwt key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "fa_jwt_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_fa_refresh_tokens",
+      "title": "Revoke FusionAuth Refresh Tokens",
+      "description": "Invalidate active OAuth refresh tokens for a user or app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/jwt/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User UUID"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Optional app scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "introspect_fa_jwt",
+      "title": "Validate FusionAuth JWT",
+      "description": "Verify cryptographic signature and claims of a FusionAuth JWT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/jwt/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encoded_jwt": {
+            "type": "string",
+            "description": "Encoded bearer JWT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fusionauth.io",
+        "required": [
+          "encoded_jwt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

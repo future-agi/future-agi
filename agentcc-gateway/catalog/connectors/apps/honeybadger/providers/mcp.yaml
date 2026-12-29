@@ -1,0 +1,72 @@
+# Cited pages (saved 2026-11-21):
+#   https://docs.honeybadger.io/resources/mcp/
+#     sha256 d01e4d7f6a34eadc9a0aef473d60e49b04f461c0c738bf4a04d6221c2a6a339f  (2026-11-21)
+#   https://mcp.honeybadger.io/.well-known/oauth-protected-resource
+#     sha256 eb0ac7b4d02168f44a0ab884c2441d02081b94b591d5c8b13395941d1fa4ecc6  (2026-11-21)
+#   https://app.honeybadger.io/.well-known/oauth-authorization-server
+#     sha256 54d6c2d6f6235f77803c850425a77cd3a6cbafc12ec4cfb5220946166abf42ce  (2026-11-21)
+# Honeybadger's hosted MCP server (US region; EU accounts use eu-mcp.honeybadger.io).
+# Its authorization server advertises a registration endpoint, so clients
+# register dynamically; it lists S256 PKCE and public clients (auth method
+# none, so no client secret is sent), with scopes read and write. EE reads a
+# pre-registered client from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: honeybadger
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.honeybadger.io/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://app.honeybadger.io/oauth/authorize
+    tokenUrl: https://app.honeybadger.io/oauth/token
+    scopes: [read, write]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.honeybadger.io/resources/mcp/
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.honeybadger.io/resources/mcp/
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.honeybadger.io/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://app.honeybadger.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://app.honeybadger.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://app.honeybadger.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://app.honeybadger.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://app.honeybadger.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://app.honeybadger.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.honeybadger.io/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

@@ -1,0 +1,661 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.formant.io/reference",
+    "sha256": "734782b8f155b8d633aca25d035f3d0a5fe6af152592b0d61f08111b04a7c6e2"
+  },
+  "tools": [
+    {
+      "name": "list_amr_robots",
+      "title": "List Formant amr robots",
+      "description": "Retrieve a paginated list of amr robots from Formant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/admin/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum amr robots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_amr_robot",
+      "title": "Get Formant amr robot",
+      "description": "Fetch full details for one Formant amr robot by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/admin/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Formant amr robot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_amr_robot",
+      "title": "Create Formant amr robot",
+      "description": "Create a new amr robot record in Formant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/admin/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "AMR robot identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "robot or edge_agent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_amr_robot",
+      "title": "Update Formant amr robot",
+      "description": "Update fields on an existing Formant amr robot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/admin/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Formant amr robot identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "AMR robot identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "robot or edge_agent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_amr_robot",
+      "title": "Delete Formant amr robot",
+      "description": "Permanently delete a amr robot from Formant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/admin/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Formant amr robot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_robot_commands",
+      "title": "List Formant robot commands",
+      "description": "Retrieve a paginated list of robot commands from Formant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/admin/commands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum robot commands per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_robot_command",
+      "title": "Get Formant robot command",
+      "description": "Fetch full details for one Formant robot command by command_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/admin/commands/{command_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "description": "Formant robot command identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "command_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_robot_command",
+      "title": "Create Formant robot command",
+      "description": "Create a new robot command record in Formant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/admin/commands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Target robot UUID"
+          },
+          "command": {
+            "type": "string",
+            "description": "Dock, e-stop, or waypoint command"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "device_id",
+          "command"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_robot_streams",
+      "title": "List Formant robot streams",
+      "description": "Retrieve a paginated list of robot streams from Formant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/admin/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum robot streams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_robot_stream",
+      "title": "Get Formant robot stream",
+      "description": "Fetch full details for one Formant robot stream by stream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/admin/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Formant robot stream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_robot_stream",
+      "title": "Create Formant robot stream",
+      "description": "Create a new robot stream record in Formant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/admin/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Telemetry or camera stream name"
+          },
+          "stream_type": {
+            "type": "string",
+            "description": "numeric, video, or localization"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "name",
+          "stream_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_robot_stream",
+      "title": "Delete Formant robot stream",
+      "description": "Permanently delete a robot stream from Formant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/admin/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Formant robot stream identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fleet_interventions",
+      "title": "List Formant fleet interventions",
+      "description": "Retrieve a paginated list of fleet interventions from Formant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/admin/interventions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fleet interventions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fleet_intervention",
+      "title": "Get Formant fleet intervention",
+      "description": "Fetch full details for one Formant fleet intervention by intervention_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/admin/interventions/{intervention_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "intervention_id": {
+            "type": "string",
+            "description": "Formant fleet intervention identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "intervention_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fleet_intervention",
+      "title": "Create Formant fleet intervention",
+      "description": "Create a new fleet intervention record in Formant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/admin/interventions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Robot requesting human assist"
+          },
+          "message": {
+            "type": "string",
+            "description": "Obstacle or stall context"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "device_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fleet_intervention",
+      "title": "Update Formant fleet intervention",
+      "description": "Update fields on an existing Formant fleet intervention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/admin/interventions/{intervention_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "intervention_id": {
+            "type": "string",
+            "description": "Formant fleet intervention identifier"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Robot requesting human assist"
+          },
+          "message": {
+            "type": "string",
+            "description": "Obstacle or stall context"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "intervention_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_robot_telemetry",
+      "title": "Query Formant robot telemetry",
+      "description": "Retrieve historical battery, pose, and actuator telemetry for a robot fleet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/admin/queries/stream-data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_ids": {
+            "type": "array",
+            "description": "Robot UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "names": {
+            "type": "array",
+            "description": "Telemetry stream names",
+            "items": {
+              "type": "string"
+            }
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          },
+          "end": {
+            "type": "string",
+            "description": "ISO end timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "device_ids",
+          "names",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_teleop_assist",
+      "title": "Resolve Formant intervention",
+      "description": "Mark an operator teleoperation rescue intervention as completed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/admin/interventions/{intervention_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "intervention_id": {
+            "type": "string",
+            "description": "Intervention UUID"
+          },
+          "resolved": {
+            "type": "boolean",
+            "description": "Resolution status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.formant.io",
+        "required": [
+          "intervention_id",
+          "resolved"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

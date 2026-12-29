@@ -1,0 +1,757 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.spotdraft.com/",
+    "sha256": "00a4049a06409a99fdbe1718a895f844281b4f705043b22bd1637d3db6b52957"
+  },
+  "tools": [
+    {
+      "name": "list_sd_contracts",
+      "title": "List SpotDraft sd contracts",
+      "description": "Retrieve a paginated list of sd contracts from SpotDraft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/WAITING_FOR_SIGN/EXECUTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sd contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sd_contract",
+      "title": "Get SpotDraft sd contract",
+      "description": "Fetch full details for one SpotDraft sd contract by sd_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/contracts/{sd_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/WAITING_FOR_SIGN/EXECUTED"
+          },
+          "sd_contract_id": {
+            "type": "string",
+            "description": "SpotDraft sd contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "sd_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sd_contracts",
+      "title": "Search SpotDraft sd contracts",
+      "description": "Search and filter SpotDraft sd contracts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/contracts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/WAITING_FOR_SIGN/EXECUTED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sd contracts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sd_contract",
+      "title": "Create SpotDraft sd contract",
+      "description": "Create a new sd contract record in SpotDraft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.1/public/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/WAITING_FOR_SIGN/EXECUTED"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          },
+          "contract_name": {
+            "type": "string",
+            "description": "Contract title"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Counterparty UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "template_id",
+          "contract_name",
+          "counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sd_contract",
+      "title": "Update SpotDraft sd contract",
+      "description": "Update fields on an existing SpotDraft sd contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.1/public/contracts/{sd_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "IN_REVIEW/WAITING_FOR_SIGN/EXECUTED"
+          },
+          "sd_contract_id": {
+            "type": "string",
+            "description": "SpotDraft sd contract identifier"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          },
+          "contract_name": {
+            "type": "string",
+            "description": "Contract title"
+          },
+          "counterparty_id": {
+            "type": "string",
+            "description": "Counterparty UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "sd_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sd_counterparties",
+      "title": "List SpotDraft sd counterparties",
+      "description": "Retrieve a paginated list of sd counterparties from SpotDraft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/counterparties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CUSTOMER/VENDOR/PARTNER"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sd counterparties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sd_counterparty",
+      "title": "Get SpotDraft sd counterparty",
+      "description": "Fetch full details for one SpotDraft sd counterparty by sd_counterparty_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/counterparties/{sd_counterparty_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CUSTOMER/VENDOR/PARTNER"
+          },
+          "sd_counterparty_id": {
+            "type": "string",
+            "description": "SpotDraft sd counterparty identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "sd_counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sd_counterparty",
+      "title": "Create SpotDraft sd counterparty",
+      "description": "Create a new sd counterparty record in SpotDraft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.1/public/counterparties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CUSTOMER/VENDOR/PARTNER"
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Counterparty company name"
+          },
+          "poc_email": {
+            "type": "string",
+            "description": "Primary contact email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "organization_name",
+          "poc_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sd_counterparty",
+      "title": "Delete SpotDraft sd counterparty",
+      "description": "Permanently delete a sd counterparty from SpotDraft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.1/public/counterparties/{sd_counterparty_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CUSTOMER/VENDOR/PARTNER"
+          },
+          "sd_counterparty_id": {
+            "type": "string",
+            "description": "SpotDraft sd counterparty identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "sd_counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sd_clickthroughs",
+      "title": "List SpotDraft sd clickthroughs",
+      "description": "Retrieve a paginated list of sd clickthroughs from SpotDraft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/clickthrough/packets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active packets"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sd clickthroughs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sd_clickthrough",
+      "title": "Get SpotDraft sd clickthrough",
+      "description": "Fetch full details for one SpotDraft sd clickthrough by sd_clickthrough_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/clickthrough/packets/{sd_clickthrough_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active packets"
+          },
+          "sd_clickthrough_id": {
+            "type": "string",
+            "description": "SpotDraft sd clickthrough identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "sd_clickthrough_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sd_clickthrough",
+      "title": "Create SpotDraft sd clickthrough",
+      "description": "Create a new sd clickthrough record in SpotDraft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.1/public/clickthrough/packets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active packets"
+          },
+          "name": {
+            "type": "string",
+            "description": "Clickwrap packet name"
+          },
+          "policy_keys": {
+            "type": "array",
+            "description": "TOS/Privacy policy IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "name",
+          "policy_keys"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sd_clickthrough",
+      "title": "Update SpotDraft sd clickthrough",
+      "description": "Update fields on an existing SpotDraft sd clickthrough.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.1/public/clickthrough/packets/{sd_clickthrough_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active packets"
+          },
+          "sd_clickthrough_id": {
+            "type": "string",
+            "description": "SpotDraft sd clickthrough identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Clickwrap packet name"
+          },
+          "policy_keys": {
+            "type": "array",
+            "description": "TOS/Privacy policy IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "sd_clickthrough_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sd_comments",
+      "title": "List SpotDraft sd comments",
+      "description": "Retrieve a paginated list of sd comments from SpotDraft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sd comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sd_comment",
+      "title": "Get SpotDraft sd comment",
+      "description": "Fetch full details for one SpotDraft sd comment by sd_comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/comments/{sd_comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sd_comment_id": {
+            "type": "string",
+            "description": "SpotDraft sd comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "sd_comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sd_comment",
+      "title": "Create SpotDraft sd comment",
+      "description": "Create a new sd comment record in SpotDraft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.1/public/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Contract UUID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Negotiation review comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "contract_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sd_comment",
+      "title": "Update SpotDraft sd comment",
+      "description": "Update fields on an existing SpotDraft sd comment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.1/public/comments/{sd_comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sd_comment_id": {
+            "type": "string",
+            "description": "SpotDraft sd comment identifier"
+          },
+          "contract_id": {
+            "type": "string",
+            "description": "Contract UUID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Negotiation review comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "sd_comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_sd_click_consent",
+      "title": "Record SpotDraft Clickwrap Acceptance",
+      "description": "Log tamper-evident user acceptance of Terms of Service or Privacy Policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.1/public/clickthrough/acceptances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "packet_id": {
+            "type": "string",
+            "description": "Clickthrough packet UUID"
+          },
+          "signer_identifier": {
+            "type": "string",
+            "description": "User email or ID"
+          },
+          "ip_address": {
+            "type": "string",
+            "description": "Client IP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "packet_id",
+          "signer_identifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_sd_click_status",
+      "title": "Verify SpotDraft Clickwrap Status",
+      "description": "Check whether a user has accepted the latest version of legal terms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.1/public/clickthrough/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "packet_id": {
+            "type": "string",
+            "description": "Packet UUID"
+          },
+          "signer_identifier": {
+            "type": "string",
+            "description": "User email or ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotdraft.com",
+        "required": [
+          "packet_id",
+          "signer_identifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

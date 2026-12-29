@@ -1,0 +1,685 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/rest/api/securityinsights/",
+    "sha256": "3bde4cd85f69c92951b2eaf6ee9b9b0a4a36a8f0e8a6084edc75289c2c4cfe58"
+  },
+  "tools": [
+    {
+      "name": "list_sentinel_incidents",
+      "title": "List Microsoft Sentinel sentinel incidents",
+      "description": "Retrieve a paginated list of sentinel incidents from Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.SecurityInsights/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sentinel incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sentinel_incident",
+      "title": "Get Microsoft Sentinel sentinel incident",
+      "description": "Fetch full details for one Microsoft Sentinel sentinel incident by sentinel_incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.SecurityInsights/incidents/{sentinel_incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sentinel_incident_id": {
+            "type": "string",
+            "description": "Microsoft Sentinel sentinel incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "sentinel_incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sentinel_incident",
+      "title": "Create Microsoft Sentinel sentinel incident",
+      "description": "Create a new sentinel incident record in Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.SecurityInsights/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Incident title"
+          },
+          "severity": {
+            "type": "string",
+            "description": "High/Medium/Low"
+          },
+          "status": {
+            "type": "string",
+            "description": "New/Active/Closed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "title",
+          "severity",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sentinel_incident",
+      "title": "Delete Microsoft Sentinel sentinel incident",
+      "description": "Permanently delete a sentinel incident from Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/providers/Microsoft.SecurityInsights/incidents/{sentinel_incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sentinel_incident_id": {
+            "type": "string",
+            "description": "Microsoft Sentinel sentinel incident identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "sentinel_incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sentinel_alert_rules",
+      "title": "List Microsoft Sentinel sentinel alert rules",
+      "description": "Retrieve a paginated list of sentinel alert rules from Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.SecurityInsights/alertRules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Filter by rule kind"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sentinel alert rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sentinel_alert_rule",
+      "title": "Get Microsoft Sentinel sentinel alert rule",
+      "description": "Fetch full details for one Microsoft Sentinel sentinel alert rule by sentinel_alert_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.SecurityInsights/alertRules/{sentinel_alert_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Filter by rule kind"
+          },
+          "sentinel_alert_rule_id": {
+            "type": "string",
+            "description": "Microsoft Sentinel sentinel alert rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "sentinel_alert_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sentinel_alert_rule",
+      "title": "Create Microsoft Sentinel sentinel alert rule",
+      "description": "Create a new sentinel alert rule record in Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.SecurityInsights/alertRules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Filter by rule kind"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Analytics rule name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Scheduled KQL detection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "display_name",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sentinel_alert_rule",
+      "title": "Delete Microsoft Sentinel sentinel alert rule",
+      "description": "Permanently delete a sentinel alert rule from Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/providers/Microsoft.SecurityInsights/alertRules/{sentinel_alert_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Filter by rule kind"
+          },
+          "sentinel_alert_rule_id": {
+            "type": "string",
+            "description": "Microsoft Sentinel sentinel alert rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "sentinel_alert_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sentinel_watchlists",
+      "title": "List Microsoft Sentinel sentinel watchlists",
+      "description": "Retrieve a paginated list of sentinel watchlists from Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.SecurityInsights/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "Filter by provider"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sentinel watchlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sentinel_watchlist",
+      "title": "Get Microsoft Sentinel sentinel watchlist",
+      "description": "Fetch full details for one Microsoft Sentinel sentinel watchlist by sentinel_watchlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.SecurityInsights/watchlists/{sentinel_watchlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "Filter by provider"
+          },
+          "sentinel_watchlist_id": {
+            "type": "string",
+            "description": "Microsoft Sentinel sentinel watchlist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "sentinel_watchlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sentinel_watchlist",
+      "title": "Create Microsoft Sentinel sentinel watchlist",
+      "description": "Create a new sentinel watchlist record in Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.SecurityInsights/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "Filter by provider"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Watchlist name"
+          },
+          "items_search_key": {
+            "type": "string",
+            "description": "Primary lookup column"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "display_name",
+          "items_search_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sentinel_watchlist",
+      "title": "Delete Microsoft Sentinel sentinel watchlist",
+      "description": "Permanently delete a sentinel watchlist from Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/providers/Microsoft.SecurityInsights/watchlists/{sentinel_watchlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "Filter by provider"
+          },
+          "sentinel_watchlist_id": {
+            "type": "string",
+            "description": "Microsoft Sentinel sentinel watchlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "sentinel_watchlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sentinel_bookmarks",
+      "title": "List Microsoft Sentinel sentinel bookmarks",
+      "description": "Retrieve a paginated list of sentinel bookmarks from Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.SecurityInsights/bookmarks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Linked incident ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sentinel bookmarks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sentinel_bookmark",
+      "title": "Get Microsoft Sentinel sentinel bookmark",
+      "description": "Fetch full details for one Microsoft Sentinel sentinel bookmark by sentinel_bookmark_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.SecurityInsights/bookmarks/{sentinel_bookmark_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Linked incident ID"
+          },
+          "sentinel_bookmark_id": {
+            "type": "string",
+            "description": "Microsoft Sentinel sentinel bookmark identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "sentinel_bookmark_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sentinel_bookmark",
+      "title": "Create Microsoft Sentinel sentinel bookmark",
+      "description": "Create a new sentinel bookmark record in Microsoft Sentinel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.SecurityInsights/bookmarks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Linked incident ID"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Hunting bookmark name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Saved KQL query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "display_name",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sentinel_bookmark",
+      "title": "Update Microsoft Sentinel sentinel bookmark",
+      "description": "Update fields on an existing Microsoft Sentinel sentinel bookmark.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/providers/Microsoft.SecurityInsights/bookmarks/{sentinel_bookmark_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Linked incident ID"
+          },
+          "sentinel_bookmark_id": {
+            "type": "string",
+            "description": "Microsoft Sentinel sentinel bookmark identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Hunting bookmark name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Saved KQL query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "sentinel_bookmark_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_sentinel_playbook",
+      "title": "Trigger Sentinel Logic App",
+      "description": "Invoke a SOAR Logic App playbook for a Sentinel incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.SecurityInsights/incidents/{incident_id}/runPlaybook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Sentinel incident UUID"
+          },
+          "playbook_resource_id": {
+            "type": "string",
+            "description": "Logic App ARM ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "incident_id",
+          "playbook_resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sentinel_entities",
+      "title": "Inspect Sentinel Incident Entities",
+      "description": "Retrieve hosts, IPs, and accounts linked to an incident.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.SecurityInsights/incidents/{incident_id}/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Sentinel incident UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

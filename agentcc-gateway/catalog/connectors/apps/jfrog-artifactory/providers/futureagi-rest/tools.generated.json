@@ -1,0 +1,645 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://jfrog.com/help/r/jfrog-rest-apis/artifactory-rest-apis",
+    "sha256": "ec12ae4baeace93f0dd10aff42bdf18537f79e24ee8111048807f598a74246c4"
+  },
+  "tools": [
+    {
+      "name": "list_jfrog_repos",
+      "title": "List JFrog Artifactory jfrog repos",
+      "description": "Retrieve a paginated list of jfrog repos from JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/artifactory/api/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jfrog repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jfrog_repo",
+      "title": "Get JFrog Artifactory jfrog repo",
+      "description": "Fetch full details for one JFrog Artifactory jfrog repo by repo_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/artifactory/api/repositories/{repo_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_key": {
+            "type": "string",
+            "description": "JFrog Artifactory jfrog repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "repo_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jfrog_repo",
+      "title": "Create JFrog Artifactory jfrog repo",
+      "description": "Create a new jfrog repo record in JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/artifactory/api/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Repository key"
+          },
+          "rclass": {
+            "type": "string",
+            "description": "local, remote, or virtual"
+          },
+          "packageType": {
+            "type": "string",
+            "description": "docker, npm, maven, or pypi"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "key",
+          "rclass",
+          "packageType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jfrog_repo",
+      "title": "Update JFrog Artifactory jfrog repo",
+      "description": "Update fields on an existing JFrog Artifactory jfrog repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/artifactory/api/repositories/{repo_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_key": {
+            "type": "string",
+            "description": "JFrog Artifactory jfrog repo identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Repository key"
+          },
+          "rclass": {
+            "type": "string",
+            "description": "local, remote, or virtual"
+          },
+          "packageType": {
+            "type": "string",
+            "description": "docker, npm, maven, or pypi"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "repo_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jfrog_repo",
+      "title": "Delete JFrog Artifactory jfrog repo",
+      "description": "Permanently delete a jfrog repo from JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/artifactory/api/repositories/{repo_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_key": {
+            "type": "string",
+            "description": "JFrog Artifactory jfrog repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "repo_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jfrog_builds",
+      "title": "List JFrog Artifactory jfrog builds",
+      "description": "Retrieve a paginated list of jfrog builds from JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/artifactory/api/build"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jfrog builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jfrog_build",
+      "title": "Get JFrog Artifactory jfrog build",
+      "description": "Fetch full details for one JFrog Artifactory jfrog build by build_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/artifactory/api/build/{build_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_name": {
+            "type": "string",
+            "description": "JFrog Artifactory jfrog build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "build_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jfrog_build",
+      "title": "Delete JFrog Artifactory jfrog build",
+      "description": "Permanently delete a jfrog build from JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/artifactory/api/build/{build_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_name": {
+            "type": "string",
+            "description": "JFrog Artifactory jfrog build identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "build_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jfrog_permissions",
+      "title": "List JFrog Artifactory jfrog permissions",
+      "description": "Retrieve a paginated list of jfrog permissions from JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/artifactory/api/v2/security/permissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jfrog permissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jfrog_permission",
+      "title": "Get JFrog Artifactory jfrog permission",
+      "description": "Fetch full details for one JFrog Artifactory jfrog permission by perm_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/artifactory/api/v2/security/permissions/{perm_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "perm_name": {
+            "type": "string",
+            "description": "JFrog Artifactory jfrog permission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "perm_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jfrog_permission",
+      "title": "Create JFrog Artifactory jfrog permission",
+      "description": "Create a new jfrog permission record in JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/artifactory/api/v2/security/permissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Permission target name"
+          },
+          "repo": {
+            "type": "object",
+            "description": "Repository principal grants"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "name",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jfrog_permission",
+      "title": "Delete JFrog Artifactory jfrog permission",
+      "description": "Permanently delete a jfrog permission from JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/artifactory/api/v2/security/permissions/{perm_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "perm_name": {
+            "type": "string",
+            "description": "JFrog Artifactory jfrog permission identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "perm_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jfrog_replications",
+      "title": "List JFrog Artifactory jfrog replications",
+      "description": "Retrieve a paginated list of jfrog replications from JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/artifactory/api/replications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jfrog replications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jfrog_replication",
+      "title": "Get JFrog Artifactory jfrog replication",
+      "description": "Fetch full details for one JFrog Artifactory jfrog replication by repo_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/artifactory/api/replications/{repo_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_key": {
+            "type": "string",
+            "description": "JFrog Artifactory jfrog replication identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "repo_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jfrog_replication",
+      "title": "Create JFrog Artifactory jfrog replication",
+      "description": "Create a new jfrog replication record in JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/artifactory/api/replications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repoKey": {
+            "type": "string",
+            "description": "Source repo key"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target Artifactory repo URL"
+          },
+          "cronExp": {
+            "type": "string",
+            "description": "Replication cron"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "repoKey",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jfrog_replication",
+      "title": "Delete JFrog Artifactory jfrog replication",
+      "description": "Permanently delete a jfrog replication from JFrog Artifactory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/artifactory/api/replications/{repo_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_key": {
+            "type": "string",
+            "description": "JFrog Artifactory jfrog replication identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "repo_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_jfrog_aql",
+      "title": "Execute Artifactory AQL search",
+      "description": "Search packages, artifacts, and properties via Artifactory Query Language.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/artifactory/api/search/aql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "AQL query string (e.g. items.find(...))"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "promote_jfrog_build",
+      "title": "Promote JFrog build artifacts",
+      "description": "Move or copy verified build artifacts from staging to a release repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/artifactory/api/build/promote/{build_name}/{build_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_name": {
+            "type": "string",
+            "description": "Build name"
+          },
+          "build_number": {
+            "type": "string",
+            "description": "Build number"
+          },
+          "targetRepo": {
+            "type": "string",
+            "description": "Target release repo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jfrog.io",
+        "required": [
+          "build_name",
+          "build_number",
+          "targetRepo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

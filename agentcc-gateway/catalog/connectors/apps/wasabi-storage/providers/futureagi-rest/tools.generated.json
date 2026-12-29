@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.wasabi.com/docs/wasabi-api-overview",
+    "sha256": "0096b549a5ff2638f04a34e3b7468f2ad15ff23ead7ec7a4e6e3623cf7cc73e1"
+  },
+  "tools": [
+    {
+      "name": "list_wasabi_buckets",
+      "title": "List Wasabi Hot Cloud Storage wasabi buckets",
+      "description": "Retrieve a paginated list of wasabi buckets from Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wasabi buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wasabi_bucket",
+      "title": "Get Wasabi Hot Cloud Storage wasabi bucket",
+      "description": "Fetch full details for one Wasabi Hot Cloud Storage wasabi bucket by bucket_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Wasabi Hot Cloud Storage wasabi bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wasabi_bucket",
+      "title": "Create Wasabi Hot Cloud Storage wasabi bucket",
+      "description": "Create a new wasabi bucket record in Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucketName": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "region": {
+            "type": "string",
+            "description": "us-east-1 or eu-central-1"
+          },
+          "objectLockEnabled": {
+            "type": "boolean",
+            "description": "Enable immutability"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucketName",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wasabi_bucket",
+      "title": "Delete Wasabi Hot Cloud Storage wasabi bucket",
+      "description": "Permanently delete a wasabi bucket from Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Wasabi Hot Cloud Storage wasabi bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wasabi_objects",
+      "title": "List Wasabi Hot Cloud Storage wasabi objects",
+      "description": "Retrieve a paginated list of wasabi objects from Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/objects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Wasabi bucket name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wasabi objects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wasabi_object",
+      "title": "Get Wasabi Hot Cloud Storage wasabi object",
+      "description": "Fetch full details for one Wasabi Hot Cloud Storage wasabi object by object_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/objects/{object_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Wasabi bucket name"
+          },
+          "object_key": {
+            "type": "string",
+            "description": "Wasabi Hot Cloud Storage wasabi object identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name",
+          "object_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wasabi_object",
+      "title": "Delete Wasabi Hot Cloud Storage wasabi object",
+      "description": "Permanently delete a wasabi object from Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/buckets/{bucket_name}/objects/{object_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Wasabi bucket name"
+          },
+          "object_key": {
+            "type": "string",
+            "description": "Wasabi Hot Cloud Storage wasabi object identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name",
+          "object_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wasabi_policies",
+      "title": "List Wasabi Hot Cloud Storage wasabi policies",
+      "description": "Retrieve a paginated list of wasabi policies from Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wasabi policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wasabi_policy",
+      "title": "Get Wasabi Hot Cloud Storage wasabi policy",
+      "description": "Fetch full details for one Wasabi Hot Cloud Storage wasabi policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Wasabi Hot Cloud Storage wasabi policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name",
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wasabi_policy",
+      "title": "Create Wasabi Hot Cloud Storage wasabi policy",
+      "description": "Create a new wasabi policy record in Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/buckets/{bucket_name}/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "policyDocument": {
+            "type": "object",
+            "description": "JSON bucket access policy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name",
+          "policyDocument"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wasabi_policy",
+      "title": "Delete Wasabi Hot Cloud Storage wasabi policy",
+      "description": "Permanently delete a wasabi policy from Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/buckets/{bucket_name}/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Wasabi Hot Cloud Storage wasabi policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name",
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wasabi_subaccounts",
+      "title": "List Wasabi Hot Cloud Storage wasabi subaccounts",
+      "description": "Retrieve a paginated list of wasabi subaccounts from Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wasabi subaccounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wasabi_subaccount",
+      "title": "Get Wasabi Hot Cloud Storage wasabi subaccount",
+      "description": "Fetch full details for one Wasabi Hot Cloud Storage wasabi subaccount by account_num.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_num}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_num": {
+            "type": "string",
+            "description": "Wasabi Hot Cloud Storage wasabi subaccount identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "account_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wasabi_subaccount",
+      "title": "Create Wasabi Hot Cloud Storage wasabi subaccount",
+      "description": "Create a new wasabi subaccount record in Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AcctName": {
+            "type": "string",
+            "description": "Sub-account name"
+          },
+          "QuotaGB": {
+            "type": "integer",
+            "description": "Storage quota GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "AcctName",
+          "QuotaGB"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wasabi_subaccount",
+      "title": "Update Wasabi Hot Cloud Storage wasabi subaccount",
+      "description": "Update fields on an existing Wasabi Hot Cloud Storage wasabi subaccount.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{account_num}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_num": {
+            "type": "string",
+            "description": "Wasabi Hot Cloud Storage wasabi subaccount identifier"
+          },
+          "AcctName": {
+            "type": "string",
+            "description": "Sub-account name"
+          },
+          "QuotaGB": {
+            "type": "integer",
+            "description": "Storage quota GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "account_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wasabi_subaccount",
+      "title": "Delete Wasabi Hot Cloud Storage wasabi subaccount",
+      "description": "Permanently delete a wasabi subaccount from Wasabi Hot Cloud Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account_num}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_num": {
+            "type": "string",
+            "description": "Wasabi Hot Cloud Storage wasabi subaccount identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "account_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_wasabi_compliance",
+      "title": "Set Wasabi compliance lock",
+      "description": "Apply an immutable retention period to a Wasabi storage bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/buckets/{bucket_name}/compliance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "RetentionDays": {
+            "type": "integer",
+            "description": "Immutable retention days"
+          },
+          "DeleteAfterRetention": {
+            "type": "boolean",
+            "description": "Auto-expire objects"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name",
+          "RetentionDays"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_wasabi_utilization",
+      "title": "Get Wasabi bucket utilization",
+      "description": "Retrieve daily active and deleted byte utilization across Wasabi buckets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/utilization/bucket/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "from": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.wasabisys.com",
+        "required": [
+          "bucket_name",
+          "from"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

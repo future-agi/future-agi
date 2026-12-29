@@ -1,0 +1,714 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://argo-cd.readthedocs.io/en/stable/developer-guide/api-docs/",
+    "sha256": "0fa140925c763952aba5a04ea6ddae86704bb736c8ca6d20b5dee9239ab8d371"
+  },
+  "tools": [
+    {
+      "name": "list_argo_applications",
+      "title": "List Argo CD argo applications",
+      "description": "Retrieve a paginated list of argo applications from Argo CD.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum argo applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_argo_application",
+      "title": "Get Argo CD argo application",
+      "description": "Fetch full details for one Argo CD argo application by app_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Argo CD argo application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_argo_application",
+      "title": "Create Argo CD argo application",
+      "description": "Create a new argo application record in Argo CD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "Application name and namespace"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Git source and destination cluster spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_argo_application",
+      "title": "Update Argo CD argo application",
+      "description": "Update fields on an existing Argo CD argo application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/applications/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Argo CD argo application identifier"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Application name and namespace"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Git source and destination cluster spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_argo_application",
+      "title": "Delete Argo CD argo application",
+      "description": "Permanently delete a argo application from Argo CD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/applications/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Argo CD argo application identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_argo_appsets",
+      "title": "List Argo CD argo appsets",
+      "description": "Retrieve a paginated list of argo appsets from Argo CD.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applicationsets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum argo appsets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_argo_appset",
+      "title": "Get Argo CD argo appset",
+      "description": "Fetch full details for one Argo CD argo appset by appset_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applicationsets/{appset_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appset_name": {
+            "type": "string",
+            "description": "Argo CD argo appset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "appset_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_argo_appset",
+      "title": "Create Argo CD argo appset",
+      "description": "Create a new argo appset record in Argo CD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applicationsets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "ApplicationSet metadata"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Matrix/list generator spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_argo_appset",
+      "title": "Delete Argo CD argo appset",
+      "description": "Permanently delete a argo appset from Argo CD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/applicationsets/{appset_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appset_name": {
+            "type": "string",
+            "description": "Argo CD argo appset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "appset_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_argo_projects",
+      "title": "List Argo CD argo projects",
+      "description": "Retrieve a paginated list of argo projects from Argo CD.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum argo projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_argo_project",
+      "title": "Get Argo CD argo project",
+      "description": "Fetch full details for one Argo CD argo project by project_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Argo CD argo project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_argo_project",
+      "title": "Create Argo CD argo project",
+      "description": "Create a new argo project record in Argo CD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "AppProject name"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Allowed repos and clusters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_argo_project",
+      "title": "Update Argo CD argo project",
+      "description": "Update fields on an existing Argo CD argo project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Argo CD argo project identifier"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "AppProject name"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Allowed repos and clusters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_argo_project",
+      "title": "Delete Argo CD argo project",
+      "description": "Permanently delete a argo project from Argo CD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Argo CD argo project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_argo_clusters",
+      "title": "List Argo CD argo clusters",
+      "description": "Retrieve a paginated list of argo clusters from Argo CD.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum argo clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_argo_cluster",
+      "title": "Get Argo CD argo cluster",
+      "description": "Fetch full details for one Argo CD argo cluster by cluster_server.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/clusters/{cluster_server}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_server": {
+            "type": "string",
+            "description": "Argo CD argo cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "cluster_server"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_argo_cluster",
+      "title": "Create Argo CD argo cluster",
+      "description": "Create a new argo cluster record in Argo CD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "Kubernetes API server URL"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "server",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_argo_cluster",
+      "title": "Delete Argo CD argo cluster",
+      "description": "Permanently delete a argo cluster from Argo CD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/clusters/{cluster_server}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_server": {
+            "type": "string",
+            "description": "Argo CD argo cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "cluster_server"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_argo_application",
+      "title": "Sync Argo CD application",
+      "description": "Reconcile live Kubernetes manifests against the target Git revision.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications/{app_name}/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Argo CD app name"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Target Git SHA or tag"
+          },
+          "prune": {
+            "type": "boolean",
+            "description": "Prune orphaned K8s resources"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rollback_argo_app",
+      "title": "Rollback Argo CD application",
+      "description": "Revert an Argo CD application to a previous deployment history revision.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications/{app_name}/rollback"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Argo CD app name"
+          },
+          "id": {
+            "type": "integer",
+            "description": "Revision history ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-argocd.argoproj.io",
+        "required": [
+          "app_name",
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

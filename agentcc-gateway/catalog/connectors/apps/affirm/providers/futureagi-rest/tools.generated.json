@@ -1,0 +1,649 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.affirm.com/payments/docs/transactions-api",
+    "sha256": "8934e8fba6ba4f91866501aef0825f43f726ce69eef87451bdd9c624a64bed69"
+  },
+  "tools": [
+    {
+      "name": "list_affirm_txns",
+      "title": "List Affirm BNPL affirm txns",
+      "description": "Retrieve a paginated list of affirm txns from Affirm BNPL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/captured/voided"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum affirm txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_affirm_txn",
+      "title": "Get Affirm BNPL affirm txn",
+      "description": "Fetch full details for one Affirm BNPL affirm txn by affirm_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/transactions/{affirm_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/captured/voided"
+          },
+          "affirm_txn_id": {
+            "type": "string",
+            "description": "Affirm BNPL affirm txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "affirm_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_affirm_txn",
+      "title": "Create Affirm BNPL affirm txn",
+      "description": "Create a new affirm txn record in Affirm BNPL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/captured/voided"
+          },
+          "transaction_id": {
+            "type": "string",
+            "description": "Checkout token"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "transaction_id",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_affirm_txn",
+      "title": "Update Affirm BNPL affirm txn",
+      "description": "Update fields on an existing Affirm BNPL affirm txn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/transactions/{affirm_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/captured/voided"
+          },
+          "affirm_txn_id": {
+            "type": "string",
+            "description": "Affirm BNPL affirm txn identifier"
+          },
+          "transaction_id": {
+            "type": "string",
+            "description": "Checkout token"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "affirm_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_affirm_promos",
+      "title": "List Affirm BNPL affirm promos",
+      "description": "Retrieve a paginated list of affirm promos from Affirm BNPL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/promos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active promos"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum affirm promos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_affirm_promo",
+      "title": "Get Affirm BNPL affirm promo",
+      "description": "Fetch full details for one Affirm BNPL affirm promo by affirm_promo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/promos/{affirm_promo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active promos"
+          },
+          "affirm_promo_id": {
+            "type": "string",
+            "description": "Affirm BNPL affirm promo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "affirm_promo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_affirm_promos",
+      "title": "Search Affirm BNPL affirm promos",
+      "description": "Search and filter Affirm BNPL affirm promos by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/promos/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active promos"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for affirm promos"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_affirm_disputes",
+      "title": "List Affirm BNPL affirm disputes",
+      "description": "Retrieve a paginated list of affirm disputes from Affirm BNPL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/disputes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/submitted/resolved"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum affirm disputes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_affirm_dispute",
+      "title": "Get Affirm BNPL affirm dispute",
+      "description": "Fetch full details for one Affirm BNPL affirm dispute by affirm_dispute_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/disputes/{affirm_dispute_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/submitted/resolved"
+          },
+          "affirm_dispute_id": {
+            "type": "string",
+            "description": "Affirm BNPL affirm dispute identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "affirm_dispute_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_affirm_disputes",
+      "title": "Search Affirm BNPL affirm disputes",
+      "description": "Search and filter Affirm BNPL affirm disputes by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/disputes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/submitted/resolved"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for affirm disputes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_affirm_settlements",
+      "title": "List Affirm BNPL affirm settlements",
+      "description": "Retrieve a paginated list of affirm settlements from Affirm BNPL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/settlements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum affirm settlements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_affirm_settlement",
+      "title": "Get Affirm BNPL affirm settlement",
+      "description": "Fetch full details for one Affirm BNPL affirm settlement by affirm_settlement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/settlements/{affirm_settlement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "affirm_settlement_id": {
+            "type": "string",
+            "description": "Affirm BNPL affirm settlement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "affirm_settlement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_affirm_settlements",
+      "title": "Search Affirm BNPL affirm settlements",
+      "description": "Search and filter Affirm BNPL affirm settlements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/settlements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for affirm settlements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "capture_affirm_txn",
+      "title": "Capture Affirm Loan",
+      "description": "Capture an authorized Affirm consumer installment loan upon shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/transactions/{transaction_id}/capture"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Affirm transaction ID"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Order reference"
+          },
+          "shipping_carrier": {
+            "type": "string",
+            "description": "Carrier name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_affirm_txn",
+      "title": "Void Affirm Loan",
+      "description": "Void an uncaptured Affirm loan authorization.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/transactions/{transaction_id}/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Affirm transaction ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refund_affirm_txn",
+      "title": "Refund Affirm Transaction",
+      "description": "Refund a partial or full amount to a customer's Affirm loan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/transactions/{transaction_id}/refund"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Affirm transaction ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "transaction_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_affirm_shipping",
+      "title": "Update Affirm Shipping Details",
+      "description": "Attach tracking number and carrier to a captured Affirm loan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/transactions/{transaction_id}/update"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Affirm transaction ID"
+          },
+          "shipping_confirmation": {
+            "type": "string",
+            "description": "Tracking number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.affirm.com",
+        "required": [
+          "transaction_id",
+          "shipping_confirmation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

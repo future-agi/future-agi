@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cratedb.com/docs/cloud/en/latest/reference/api.html",
+    "sha256": "8e16f74b738ed8631a593a1799a9649f43a942e0969be3d8c2289c34ac1b8d25"
+  },
+  "tools": [
+    {
+      "name": "list_cratedb_clusters",
+      "title": "List CrateDB Cloud cratedb clusters",
+      "description": "Retrieve a paginated list of cratedb clusters from CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cratedb clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cratedb_cluster",
+      "title": "Get CrateDB Cloud cratedb cluster",
+      "description": "Fetch full details for one CrateDB Cloud cratedb cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "CrateDB Cloud cratedb cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cratedb_cluster",
+      "title": "Create CrateDB Cloud cratedb cluster",
+      "description": "Create a new cratedb cluster record in CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "product_tier": {
+            "type": "string",
+            "description": "CR1, CR2, or CR3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "name",
+          "organization_id",
+          "project_id",
+          "product_tier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cratedb_cluster",
+      "title": "Update CrateDB Cloud cratedb cluster",
+      "description": "Update fields on an existing CrateDB Cloud cratedb cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "CrateDB Cloud cratedb cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "product_tier": {
+            "type": "string",
+            "description": "CR1, CR2, or CR3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cratedb_cluster",
+      "title": "Delete CrateDB Cloud cratedb cluster",
+      "description": "Permanently delete a cratedb cluster from CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "CrateDB Cloud cratedb cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cratedb_snapshots",
+      "title": "List CrateDB Cloud cratedb snapshots",
+      "description": "Retrieve a paginated list of cratedb snapshots from CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/clusters/{cluster_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cratedb snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cratedb_snapshot",
+      "title": "Get CrateDB Cloud cratedb snapshot",
+      "description": "Fetch full details for one CrateDB Cloud cratedb snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/clusters/{cluster_id}/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "CrateDB Cloud cratedb snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cratedb_snapshot",
+      "title": "Create CrateDB Cloud cratedb snapshot",
+      "description": "Create a new cratedb snapshot record in CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/clusters/{cluster_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Snapshot name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cratedb_snapshot",
+      "title": "Delete CrateDB Cloud cratedb snapshot",
+      "description": "Permanently delete a cratedb snapshot from CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/clusters/{cluster_id}/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "CrateDB Cloud cratedb snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cratedb_ip_filters",
+      "title": "List CrateDB Cloud cratedb ip filters",
+      "description": "Retrieve a paginated list of cratedb ip filters from CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/clusters/{cluster_id}/ip-whitelist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cratedb ip filters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cratedb_ip_filter",
+      "title": "Create CrateDB Cloud cratedb ip filter",
+      "description": "Create a new cratedb ip filter record in CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/clusters/{cluster_id}/ip-whitelist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "cidr": {
+            "type": "string",
+            "description": "Allowed IPv4 CIDR"
+          },
+          "description": {
+            "type": "string",
+            "description": "Rule note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id",
+          "cidr"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cratedb_ip_filter",
+      "title": "Delete CrateDB Cloud cratedb ip filter",
+      "description": "Permanently delete a cratedb ip filter from CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/clusters/{cluster_id}/ip-whitelist/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "CrateDB Cloud cratedb ip filter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cratedb_projects",
+      "title": "List CrateDB Cloud cratedb projects",
+      "description": "Retrieve a paginated list of cratedb projects from CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cratedb projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cratedb_project",
+      "title": "Get CrateDB Cloud cratedb project",
+      "description": "Fetch full details for one CrateDB Cloud cratedb project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "CrateDB Cloud cratedb project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cratedb_project",
+      "title": "Create CrateDB Cloud cratedb project",
+      "description": "Create a new cratedb project record in CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "name",
+          "organization_id",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cratedb_project",
+      "title": "Delete CrateDB Cloud cratedb project",
+      "description": "Permanently delete a cratedb project from CrateDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "CrateDB Cloud cratedb project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suspend_cratedb_cluster",
+      "title": "Suspend CrateDB Cloud cluster",
+      "description": "Suspend compute nodes on an idle CrateDB Cloud cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v2/clusters/{cluster_id}/suspend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scale_cratedb_cluster",
+      "title": "Scale CrateDB cluster nodes",
+      "description": "Add or remove data nodes in a CrateDB Cloud SQL cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v2/clusters/{cluster_id}/scale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "product_unit": {
+            "type": "integer",
+            "description": "Target node count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cratedb.cloud",
+        "required": [
+          "cluster_id",
+          "product_unit"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

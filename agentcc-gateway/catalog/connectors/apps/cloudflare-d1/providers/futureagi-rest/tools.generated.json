@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.cloudflare.com/api/resources/d1/",
+    "sha256": "ec280fdb9eaedd661383f965a3b66bbbd31be13638a81a85836a38ebffaeefb6"
+  },
+  "tools": [
+    {
+      "name": "list_d1_databases",
+      "title": "List Cloudflare D1 d1 databases",
+      "description": "Retrieve a paginated list of d1 databases from Cloudflare D1.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/d1/database"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d1 databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d1_database",
+      "title": "Get Cloudflare D1 d1 database",
+      "description": "Fetch full details for one Cloudflare D1 d1 database by database_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "Cloudflare D1 d1 database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d1_database",
+      "title": "Create Cloudflare D1 d1 database",
+      "description": "Create a new d1 database record in Cloudflare D1.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/d1/database"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "D1 database name"
+          },
+          "primary_location_hint": {
+            "type": "string",
+            "description": "wnam, enam, weur, or apac"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d1_database",
+      "title": "Delete Cloudflare D1 d1 database",
+      "description": "Permanently delete a d1 database from Cloudflare D1.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "Cloudflare D1 d1 database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d1_bookmarks",
+      "title": "List Cloudflare D1 d1 bookmarks",
+      "description": "Retrieve a paginated list of d1 bookmarks from Cloudflare D1.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/time_travel/bookmark"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d1 bookmarks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d1_bookmark",
+      "title": "Get Cloudflare D1 d1 bookmark",
+      "description": "Fetch full details for one Cloudflare D1 d1 bookmark by bookmark_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/time_travel/bookmark/{bookmark_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "bookmark_id": {
+            "type": "string",
+            "description": "Cloudflare D1 d1 bookmark identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id",
+          "bookmark_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d1_exports",
+      "title": "List Cloudflare D1 d1 exports",
+      "description": "Retrieve a paginated list of d1 exports from Cloudflare D1.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d1 exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d1_export",
+      "title": "Get Cloudflare D1 d1 export",
+      "description": "Fetch full details for one Cloudflare D1 d1 export by export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/export/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "export_id": {
+            "type": "string",
+            "description": "Cloudflare D1 d1 export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id",
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d1_export",
+      "title": "Create Cloudflare D1 d1 export",
+      "description": "Create a new d1 export record in Cloudflare D1.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "output_format": {
+            "type": "string",
+            "description": "polling"
+          },
+          "dump_options": {
+            "type": "object",
+            "description": "Schema/data export flags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id",
+          "output_format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d1_imports",
+      "title": "List Cloudflare D1 d1 imports",
+      "description": "Retrieve a paginated list of d1 imports from Cloudflare D1.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/import"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d1 imports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d1_import",
+      "title": "Get Cloudflare D1 d1 import",
+      "description": "Fetch full details for one Cloudflare D1 d1 import by import_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/import/{import_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "import_id": {
+            "type": "string",
+            "description": "Cloudflare D1 d1 import identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id",
+          "import_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d1_import",
+      "title": "Create Cloudflare D1 d1 import",
+      "description": "Create a new d1 import record in Cloudflare D1.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/import"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "action": {
+            "type": "string",
+            "description": "init or ingest"
+          },
+          "etag": {
+            "type": "string",
+            "description": "Uploaded SQL file ETag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_d1_sql",
+      "title": "Execute Cloudflare D1 SQL query",
+      "description": "Run parameterized SQL statements against a Cloudflare D1 SQLite database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "sql": {
+            "type": "string",
+            "description": "SQL query text"
+          },
+          "params": {
+            "type": "array",
+            "description": "Bound query parameters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "raw_query_d1",
+      "title": "Run D1 raw array SQL query",
+      "description": "Execute a read-only SQL query returning compact row arrays from D1.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/raw"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "sql": {
+            "type": "string",
+            "description": "SELECT query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restore_d1_time_travel",
+      "title": "Restore D1 via Time Travel",
+      "description": "Roll back a Cloudflare D1 database to a historical bookmark or timestamp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/time_travel/restore"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          },
+          "bookmark": {
+            "type": "string",
+            "description": "Time Travel bookmark token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id",
+          "bookmark"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d1_database_force",
+      "title": "Purge D1 database tables",
+      "description": "Drop and purge a Cloudflare D1 staging database permanently.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/d1/database/{database_id}/purge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "D1 database UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

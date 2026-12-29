@@ -1,0 +1,707 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.aircall.io/api-references/",
+    "sha256": "5ce8a05c62fa67d6557377cae69d56675faa3d2d98c2f8c64650cfa8d0068d47"
+  },
+  "tools": [
+    {
+      "name": "list_ac_calls",
+      "title": "List Aircall ac calls",
+      "description": "Retrieve a paginated list of ac calls from Aircall.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ac calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ac_call",
+      "title": "Get Aircall ac call",
+      "description": "Fetch full details for one Aircall ac call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Aircall ac call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ac_calls",
+      "title": "Search Aircall ac calls",
+      "description": "Search and filter Aircall ac calls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ac calls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ac_call",
+      "title": "Delete Aircall ac call",
+      "description": "Permanently delete a ac call from Aircall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Aircall ac call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ac_numbers",
+      "title": "List Aircall ac numbers",
+      "description": "Retrieve a paginated list of ac numbers from Aircall.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/numbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ac numbers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ac_number",
+      "title": "Get Aircall ac number",
+      "description": "Fetch full details for one Aircall ac number by number_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/numbers/{number_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number_id": {
+            "type": "string",
+            "description": "Aircall ac number identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "number_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ac_numbers",
+      "title": "Search Aircall ac numbers",
+      "description": "Search and filter Aircall ac numbers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/numbers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ac numbers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ac_number",
+      "title": "Update Aircall ac number",
+      "description": "Update fields on an existing Aircall ac number.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/numbers/{number_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number_id": {
+            "type": "string",
+            "description": "Aircall ac number identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Business hotline title"
+          },
+          "availability_status": {
+            "type": "string",
+            "description": "open, closed, or custom"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "number_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ac_teams",
+      "title": "List Aircall ac teams",
+      "description": "Retrieve a paginated list of ac teams from Aircall.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ac teams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ac_team",
+      "title": "Get Aircall ac team",
+      "description": "Fetch full details for one Aircall ac team by team_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Aircall ac team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ac_team",
+      "title": "Create Aircall ac team",
+      "description": "Create a new ac team record in Aircall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Call routing team name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ac_team",
+      "title": "Update Aircall ac team",
+      "description": "Update fields on an existing Aircall ac team.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/teams/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Aircall ac team identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Call routing team name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ac_team",
+      "title": "Delete Aircall ac team",
+      "description": "Permanently delete a ac team from Aircall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/teams/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Aircall ac team identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ac_tags",
+      "title": "List Aircall ac tags",
+      "description": "Retrieve a paginated list of ac tags from Aircall.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ac tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ac_tag",
+      "title": "Get Aircall ac tag",
+      "description": "Fetch full details for one Aircall ac tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Aircall ac tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ac_tag",
+      "title": "Create Aircall ac tag",
+      "description": "Create a new ac tag record in Aircall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Call outcome tag name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex badge color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ac_tag",
+      "title": "Update Aircall ac tag",
+      "description": "Update fields on an existing Aircall ac tag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Aircall ac tag identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Call outcome tag name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex badge color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ac_tag",
+      "title": "Delete Aircall ac tag",
+      "description": "Permanently delete a ac tag from Aircall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Aircall ac tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dial_aircall_outbound",
+      "title": "Start Aircall outbound phone call",
+      "description": "Trigger an outbound call on an agent's Aircall desktop or mobile softphone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users/{user_id}/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "description": "Agent user ID"
+          },
+          "number_id": {
+            "type": "integer",
+            "description": "Outbound line ID"
+          },
+          "to": {
+            "type": "string",
+            "description": "Callee E.164 phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "user_id",
+          "number_id",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "tag_aircall_call",
+      "title": "Tag Aircall call with outcome",
+      "description": "Apply structured call outcome tags onto a completed Aircall voice session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/calls/{call_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "integer",
+            "description": "Call ID"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Tag IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aircall.io",
+        "required": [
+          "call_id",
+          "tags"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,742 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.metronome.com/api/",
+    "sha256": "dbc97e5692ea3ec717e0aff7bff579a389edb15342fb8055254d115f4b060af0"
+  },
+  "tools": [
+    {
+      "name": "list_metro_customers",
+      "title": "List Metronome metro customers",
+      "description": "Retrieve a paginated list of metro customers from Metronome.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingest_alias": {
+            "type": "string",
+            "description": "Filter by ingest alias"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metro customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metro_customer",
+      "title": "Get Metronome metro customer",
+      "description": "Fetch full details for one Metronome metro customer by metro_customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{metro_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingest_alias": {
+            "type": "string",
+            "description": "Filter by ingest alias"
+          },
+          "metro_customer_id": {
+            "type": "string",
+            "description": "Metronome metro customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "metro_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metro_customer",
+      "title": "Create Metronome metro customer",
+      "description": "Create a new metro customer record in Metronome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingest_alias": {
+            "type": "string",
+            "description": "Filter by ingest alias"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer company name"
+          },
+          "ingest_aliases": {
+            "type": "array",
+            "description": "Usage event aliases",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "name",
+          "ingest_aliases"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_metro_customer",
+      "title": "Update Metronome metro customer",
+      "description": "Update fields on an existing Metronome metro customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{metro_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingest_alias": {
+            "type": "string",
+            "description": "Filter by ingest alias"
+          },
+          "metro_customer_id": {
+            "type": "string",
+            "description": "Metronome metro customer identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer company name"
+          },
+          "ingest_aliases": {
+            "type": "array",
+            "description": "Usage event aliases",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "metro_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metro_contracts",
+      "title": "List Metronome metro contracts",
+      "description": "Retrieve a paginated list of metro contracts from Metronome.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metro contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metro_contract",
+      "title": "Get Metronome metro contract",
+      "description": "Fetch full details for one Metronome metro contract by metro_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts/{metro_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metro_contract_id": {
+            "type": "string",
+            "description": "Metronome metro contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "metro_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metro_contract",
+      "title": "Create Metronome metro contract",
+      "description": "Create a new metro contract record in Metronome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "rate_card_id": {
+            "type": "string",
+            "description": "Rate card UUID"
+          },
+          "starting_at": {
+            "type": "string",
+            "description": "RFC3339 start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "customer_id",
+          "rate_card_id",
+          "starting_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_metro_contract",
+      "title": "Update Metronome metro contract",
+      "description": "Update fields on an existing Metronome metro contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contracts/{metro_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metro_contract_id": {
+            "type": "string",
+            "description": "Metronome metro contract identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "rate_card_id": {
+            "type": "string",
+            "description": "Rate card UUID"
+          },
+          "starting_at": {
+            "type": "string",
+            "description": "RFC3339 start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "metro_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metro_rate_cards",
+      "title": "List Metronome metro rate cards",
+      "description": "Retrieve a paginated list of metro rate cards from Metronome.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contract-pricing/rate-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metro rate cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metro_rate_card",
+      "title": "Get Metronome metro rate card",
+      "description": "Fetch full details for one Metronome metro rate card by metro_rate_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contract-pricing/rate-cards/{metro_rate_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metro_rate_card_id": {
+            "type": "string",
+            "description": "Metronome metro rate card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "metro_rate_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metro_rate_card",
+      "title": "Create Metronome metro rate card",
+      "description": "Create a new metro rate card record in Metronome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contract-pricing/rate-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Pricing rate card name"
+          },
+          "aliases": {
+            "type": "array",
+            "description": "Rate card aliases",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_metro_rate_card",
+      "title": "Update Metronome metro rate card",
+      "description": "Update fields on an existing Metronome metro rate card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contract-pricing/rate-cards/{metro_rate_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metro_rate_card_id": {
+            "type": "string",
+            "description": "Metronome metro rate card identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pricing rate card name"
+          },
+          "aliases": {
+            "type": "array",
+            "description": "Rate card aliases",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "metro_rate_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metro_credit_grants",
+      "title": "List Metronome metro credit grants",
+      "description": "Retrieve a paginated list of metro credit grants from Metronome.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/credits/grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metro credit grants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metro_credit_grant",
+      "title": "Get Metronome metro credit grant",
+      "description": "Fetch full details for one Metronome metro credit grant by metro_credit_grant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/credits/grants/{metro_credit_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metro_credit_grant_id": {
+            "type": "string",
+            "description": "Metronome metro credit grant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "metro_credit_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metro_credit_grant",
+      "title": "Create Metronome metro credit grant",
+      "description": "Create a new metro credit grant record in Metronome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/credits/grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "grant_amount": {
+            "type": "object",
+            "description": "Credit value and type"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "Expiration RFC3339"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "customer_id",
+          "grant_amount",
+          "expires_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_metro_credit_grant",
+      "title": "Update Metronome metro credit grant",
+      "description": "Update fields on an existing Metronome metro credit grant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/credits/grants/{metro_credit_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metro_credit_grant_id": {
+            "type": "string",
+            "description": "Metronome metro credit grant identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "grant_amount": {
+            "type": "object",
+            "description": "Credit value and type"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "Expiration RFC3339"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "metro_credit_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_metro_events",
+      "title": "Ingest Metronome Usage Events",
+      "description": "Stream idempotent usage metering events into Metronome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ingest"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "description": "Array of usage event objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_metro_credit_grant",
+      "title": "Void Metronome Credit Grant",
+      "description": "Void an unused prepaid credit grant on a customer account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/credits/voidGrant"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Credit grant UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_metro_usage_summary",
+      "title": "Query Metronome Billable Usage",
+      "description": "Aggregate billable metric usage across time buckets for a customer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/usage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "starting_on": {
+            "type": "string",
+            "description": "Start RFC3339"
+          },
+          "ending_before": {
+            "type": "string",
+            "description": "End RFC3339"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.metronome.com",
+        "required": [
+          "customer_id",
+          "starting_on",
+          "ending_before"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

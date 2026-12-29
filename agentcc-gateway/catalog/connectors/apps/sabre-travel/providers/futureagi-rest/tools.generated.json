@@ -1,0 +1,606 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.sabre.com/docs/rest_apis",
+    "sha256": "7f9109b40a8c561df7c707fc00d47d44bc447f37bb516744ce39a55a468e2d02"
+  },
+  "tools": [
+    {
+      "name": "list_sabre_pnrs",
+      "title": "List Sabre sabre pnrs",
+      "description": "Retrieve a paginated list of sabre pnrs from Sabre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/trip/orders/getBooking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sabre pnrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sabre_pnr",
+      "title": "Get Sabre sabre pnr",
+      "description": "Fetch full details for one Sabre sabre pnr by confirmation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/trip/orders/getBooking/{confirmation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "confirmation_id": {
+            "type": "string",
+            "description": "Sabre sabre pnr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "confirmation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sabre_pnr",
+      "title": "Create Sabre sabre pnr",
+      "description": "Create a new sabre pnr record in Sabre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/trip/orders/getBooking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flight_segments": {
+            "type": "array",
+            "description": "Booked flight segment list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "travelers": {
+            "type": "array",
+            "description": "Passenger names and SSR codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "flight_segments",
+          "travelers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sabre_pnr",
+      "title": "Update Sabre sabre pnr",
+      "description": "Update fields on an existing Sabre sabre pnr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/trip/orders/getBooking/{confirmation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "confirmation_id": {
+            "type": "string",
+            "description": "Sabre sabre pnr identifier"
+          },
+          "flight_segments": {
+            "type": "array",
+            "description": "Booked flight segment list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "travelers": {
+            "type": "array",
+            "description": "Passenger names and SSR codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "confirmation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sabre_pnr",
+      "title": "Delete Sabre sabre pnr",
+      "description": "Permanently delete a sabre pnr from Sabre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/trip/orders/getBooking/{confirmation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "confirmation_id": {
+            "type": "string",
+            "description": "Sabre sabre pnr identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "confirmation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hotel_props",
+      "title": "List Sabre hotel props",
+      "description": "Retrieve a paginated list of hotel props from Sabre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/get/hotelavail"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hotel props per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hotel_prop",
+      "title": "Get Sabre hotel prop",
+      "description": "Fetch full details for one Sabre hotel prop by hotel_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/get/hotelavail/{hotel_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hotel_code": {
+            "type": "string",
+            "description": "Sabre hotel prop identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "hotel_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hotel_props",
+      "title": "Search Sabre hotel props",
+      "description": "Search and filter Sabre hotel props by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/get/hotelavail/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hotel props"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_car_rentals",
+      "title": "List Sabre car rentals",
+      "description": "Retrieve a paginated list of car rentals from Sabre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/get/vehavail"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum car rentals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_car_rental",
+      "title": "Get Sabre car rental",
+      "description": "Fetch full details for one Sabre car rental by rate_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/get/vehavail/{rate_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rate_key": {
+            "type": "string",
+            "description": "Sabre car rental identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "rate_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_car_rentals",
+      "title": "Search Sabre car rentals",
+      "description": "Search and filter Sabre car rentals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/get/vehavail/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for car rentals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_air_tickets",
+      "title": "List Sabre air tickets",
+      "description": "Retrieve a paginated list of air tickets from Sabre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.3.0/air/ticket"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum air tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_air_ticket",
+      "title": "Get Sabre air ticket",
+      "description": "Fetch full details for one Sabre air ticket by ticket_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.3.0/air/ticket/{ticket_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_number": {
+            "type": "string",
+            "description": "Sabre air ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "ticket_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_air_ticket",
+      "title": "Create Sabre air ticket",
+      "description": "Create a new air ticket record in Sabre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.3.0/air/ticket"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pnr_locator": {
+            "type": "string",
+            "description": "6-char Sabre PNR locator"
+          },
+          "form_of_payment": {
+            "type": "string",
+            "description": "Cash or card FOP code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "pnr_locator",
+          "form_of_payment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_air_ticket",
+      "title": "Delete Sabre air ticket",
+      "description": "Permanently delete a air ticket from Sabre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.3.0/air/ticket/{ticket_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_number": {
+            "type": "string",
+            "description": "Sabre air ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "ticket_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bargain_finder",
+      "title": "Run Sabre Bargain Finder Max",
+      "description": "Shop multi-carrier lowest published and negotiated corporate airfares.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/offers/shop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "description": "Origin IATA code"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Destination IATA code"
+          },
+          "departure_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "origin",
+          "destination",
+          "departure_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revalidate_air_itinerary",
+      "title": "Revalidate Sabre fare rules",
+      "description": "Verify real-time RBD booking class seat availability before PNR creation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/shop/flights/revalidate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "itinerary": {
+            "type": "object",
+            "description": "Candidate flight segment itinerary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.sabre.com",
+        "required": [
+          "itinerary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

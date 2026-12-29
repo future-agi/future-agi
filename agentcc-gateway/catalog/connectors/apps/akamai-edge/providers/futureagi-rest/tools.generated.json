@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://techdocs.akamai.com/edge-dns/reference/api",
+    "sha256": "a55e8cfd524424e65a86c50be570fea33445394287a8d89ddfed9c12940407c1"
+  },
+  "tools": [
+    {
+      "name": "list_akamai_dns_zones",
+      "title": "List Akamai Edge DNS akamai dns zones",
+      "description": "Retrieve a paginated list of akamai dns zones from Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config-dns/v2/zones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum akamai dns zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_akamai_dns_zone",
+      "title": "Get Akamai Edge DNS akamai dns zone",
+      "description": "Fetch full details for one Akamai Edge DNS akamai dns zone by zone_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config-dns/v2/zones/{zone_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_name": {
+            "type": "string",
+            "description": "Akamai Edge DNS akamai dns zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "zone_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_akamai_dns_zone",
+      "title": "Create Akamai Edge DNS akamai dns zone",
+      "description": "Create a new akamai dns zone record in Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/config-dns/v2/zones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "DNS zone domain"
+          },
+          "type": {
+            "type": "string",
+            "description": "PRIMARY or SECONDARY"
+          },
+          "contractId": {
+            "type": "string",
+            "description": "Akamai contract ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "zone",
+          "type",
+          "contractId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_akamai_dns_zone",
+      "title": "Update Akamai Edge DNS akamai dns zone",
+      "description": "Update fields on an existing Akamai Edge DNS akamai dns zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/config-dns/v2/zones/{zone_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_name": {
+            "type": "string",
+            "description": "Akamai Edge DNS akamai dns zone identifier"
+          },
+          "zone": {
+            "type": "string",
+            "description": "DNS zone domain"
+          },
+          "type": {
+            "type": "string",
+            "description": "PRIMARY or SECONDARY"
+          },
+          "contractId": {
+            "type": "string",
+            "description": "Akamai contract ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "zone_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_akamai_dns_zone",
+      "title": "Delete Akamai Edge DNS akamai dns zone",
+      "description": "Permanently delete a akamai dns zone from Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/config-dns/v2/zones/{zone_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_name": {
+            "type": "string",
+            "description": "Akamai Edge DNS akamai dns zone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "zone_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_akamai_properties",
+      "title": "List Akamai Edge DNS akamai properties",
+      "description": "Retrieve a paginated list of akamai properties from Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/papi/v1/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum akamai properties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_akamai_property",
+      "title": "Get Akamai Edge DNS akamai property",
+      "description": "Fetch full details for one Akamai Edge DNS akamai property by property_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/papi/v1/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Akamai Edge DNS akamai property identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_akamai_property",
+      "title": "Create Akamai Edge DNS akamai property",
+      "description": "Create a new akamai property record in Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/papi/v1/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "propertyName": {
+            "type": "string",
+            "description": "CDN property name"
+          },
+          "productId": {
+            "type": "string",
+            "description": "Akamai product ID"
+          },
+          "contractId": {
+            "type": "string",
+            "description": "Contract ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "propertyName",
+          "productId",
+          "contractId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_akamai_property",
+      "title": "Delete Akamai Edge DNS akamai property",
+      "description": "Permanently delete a akamai property from Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/papi/v1/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Akamai Edge DNS akamai property identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_akamai_edgeworkers",
+      "title": "List Akamai Edge DNS akamai edgeworkers",
+      "description": "Retrieve a paginated list of akamai edgeworkers from Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edgeworkers/v1/ids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum akamai edgeworkers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_akamai_edgeworker",
+      "title": "Get Akamai Edge DNS akamai edgeworker",
+      "description": "Fetch full details for one Akamai Edge DNS akamai edgeworker by edgeworker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/edgeworkers/v1/ids/{edgeworker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "edgeworker_id": {
+            "type": "string",
+            "description": "Akamai Edge DNS akamai edgeworker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "edgeworker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_akamai_edgeworker",
+      "title": "Create Akamai Edge DNS akamai edgeworker",
+      "description": "Create a new akamai edgeworker record in Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/edgeworkers/v1/ids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "EdgeWorker name"
+          },
+          "groupId": {
+            "type": "integer",
+            "description": "Access group ID"
+          },
+          "resourceTierId": {
+            "type": "integer",
+            "description": "Resource tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "name",
+          "groupId",
+          "resourceTierId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_akamai_edgeworker",
+      "title": "Delete Akamai Edge DNS akamai edgeworker",
+      "description": "Permanently delete a akamai edgeworker from Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/edgeworkers/v1/ids/{edgeworker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "edgeworker_id": {
+            "type": "string",
+            "description": "Akamai Edge DNS akamai edgeworker identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "edgeworker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_akamai_cpcodes",
+      "title": "List Akamai Edge DNS akamai cpcodes",
+      "description": "Retrieve a paginated list of akamai cpcodes from Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/papi/v1/cpcodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum akamai cpcodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_akamai_cpcode",
+      "title": "Get Akamai Edge DNS akamai cpcode",
+      "description": "Fetch full details for one Akamai Edge DNS akamai cpcode by cpcode_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/papi/v1/cpcodes/{cpcode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cpcode_id": {
+            "type": "string",
+            "description": "Akamai Edge DNS akamai cpcode identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "cpcode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_akamai_cpcode",
+      "title": "Create Akamai Edge DNS akamai cpcode",
+      "description": "Create a new akamai cpcode record in Akamai Edge DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/papi/v1/cpcodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cpcodeName": {
+            "type": "string",
+            "description": "Content Provider code label"
+          },
+          "productId": {
+            "type": "string",
+            "description": "Product ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "cpcodeName",
+          "productId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fast_purge_akamai_urls",
+      "title": "Akamai Fast Purge by URL",
+      "description": "Invalidate or delete URLs globally on the Akamai edge network within seconds.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ccu/v3/invalidate/url/production"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objects": {
+            "type": "array",
+            "description": "List of URLs to invalidate",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "objects"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_akamai_property",
+      "title": "Activate Akamai CDN property",
+      "description": "Deploy a property version to Akamai STAGING or PRODUCTION edge servers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/papi/v1/properties/{property_id}/activations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Property ID"
+          },
+          "propertyVersion": {
+            "type": "integer",
+            "description": "Version number"
+          },
+          "network": {
+            "type": "string",
+            "description": "STAGING or PRODUCTION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.akamai.com",
+        "required": [
+          "property_id",
+          "propertyVersion",
+          "network"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

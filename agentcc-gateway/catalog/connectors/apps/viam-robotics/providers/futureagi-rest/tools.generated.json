@@ -1,0 +1,705 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.viam.com/appendix/apis/",
+    "sha256": "23327d6cfe653a6d45b8d83ddb208cb2de2690bce682329713398f5e8c90ded3"
+  },
+  "tools": [
+    {
+      "name": "list_viam_machines",
+      "title": "List Viam viam machines",
+      "description": "Retrieve a paginated list of viam machines from Viam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/robots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum viam machines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_viam_machine",
+      "title": "Get Viam viam machine",
+      "description": "Fetch full details for one Viam viam machine by robot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/robots/{robot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "Viam viam machine identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "robot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_viam_machine",
+      "title": "Create Viam viam machine",
+      "description": "Create a new viam machine record in Viam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/robots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Smart machine name"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Viam site location UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "name",
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_viam_machine",
+      "title": "Delete Viam viam machine",
+      "description": "Permanently delete a viam machine from Viam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/robots/{robot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "Viam viam machine identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "robot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_config_fragments",
+      "title": "List Viam config fragments",
+      "description": "Retrieve a paginated list of config fragments from Viam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fragments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum config fragments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_config_fragment",
+      "title": "Get Viam config fragment",
+      "description": "Fetch full details for one Viam config fragment by fragment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fragments/{fragment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fragment_id": {
+            "type": "string",
+            "description": "Viam config fragment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "fragment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_config_fragment",
+      "title": "Create Viam config fragment",
+      "description": "Create a new config fragment record in Viam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/fragments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Reusable hardware JSON fragment"
+          },
+          "fragment": {
+            "type": "object",
+            "description": "Components and services JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "name",
+          "fragment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_config_fragment",
+      "title": "Update Viam config fragment",
+      "description": "Update fields on an existing Viam config fragment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/fragments/{fragment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fragment_id": {
+            "type": "string",
+            "description": "Viam config fragment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reusable hardware JSON fragment"
+          },
+          "fragment": {
+            "type": "object",
+            "description": "Components and services JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "fragment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_config_fragment",
+      "title": "Delete Viam config fragment",
+      "description": "Permanently delete a config fragment from Viam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/fragments/{fragment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fragment_id": {
+            "type": "string",
+            "description": "Viam config fragment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "fragment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_viam_locations",
+      "title": "List Viam viam locations",
+      "description": "Retrieve a paginated list of viam locations from Viam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum viam locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_viam_location",
+      "title": "Get Viam viam location",
+      "description": "Fetch full details for one Viam viam location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Viam viam location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_viam_location",
+      "title": "Create Viam viam location",
+      "description": "Create a new viam location record in Viam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Factory or lab site name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_viam_location",
+      "title": "Update Viam viam location",
+      "description": "Update fields on an existing Viam viam location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Viam viam location identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Factory or lab site name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_viam_location",
+      "title": "Delete Viam viam location",
+      "description": "Permanently delete a viam location from Viam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Viam viam location identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vision_datasets",
+      "title": "List Viam vision datasets",
+      "description": "Retrieve a paginated list of vision datasets from Viam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vision datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vision_dataset",
+      "title": "Get Viam vision dataset",
+      "description": "Fetch full details for one Viam vision dataset by dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/datasets/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Viam vision dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vision_dataset",
+      "title": "Create Viam vision dataset",
+      "description": "Create a new vision dataset record in Viam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Robot camera training dataset name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vision_dataset",
+      "title": "Delete Viam vision dataset",
+      "description": "Permanently delete a vision dataset from Viam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/data/datasets/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Viam vision dataset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_tabular_sensors",
+      "title": "Query Viam captured sensor data",
+      "description": "Run MQL aggregation over synced robot tabular sensor captures.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data/tabular/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "description": "Viam organization UUID"
+          },
+          "mql_binary": {
+            "type": "array",
+            "description": "MongoDB aggregation pipeline stages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "organization_id",
+          "mql_binary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_ml_retrain",
+      "title": "Submit Viam edge ML training",
+      "description": "Launch cloud vision model training from a curated Viam camera dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mltraining/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "model_name": {
+            "type": "string",
+            "description": "Output TFLite model name"
+          },
+          "model_type": {
+            "type": "string",
+            "description": "SINGLE_LABEL_CLASSIFICATION or OBJECT_DETECTION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.viam.com",
+        "required": [
+          "dataset_id",
+          "model_name",
+          "model_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

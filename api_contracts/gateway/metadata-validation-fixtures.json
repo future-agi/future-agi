@@ -1,0 +1,183 @@
+[
+  {
+    "name": "valid",
+    "properties": [
+      {
+        "name": "application",
+        "property_type": "string",
+        "required": true
+      },
+      {
+        "name": "count",
+        "property_type": "number",
+        "required": false
+      },
+      {
+        "name": "enabled",
+        "property_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "team",
+        "property_type": "enum",
+        "required": false,
+        "allowed_values": [
+          "payments",
+          "support"
+        ]
+      }
+    ],
+    "metadata": {
+      "application": "checkout",
+      "count": 0,
+      "enabled": false,
+      "team": "payments",
+      "extra": 42
+    },
+    "errors": []
+  },
+  {
+    "name": "missing",
+    "properties": [
+      {
+        "name": "application",
+        "property_type": "string",
+        "required": true
+      },
+      {
+        "name": "count",
+        "property_type": "number",
+        "required": false
+      },
+      {
+        "name": "enabled",
+        "property_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "team",
+        "property_type": "enum",
+        "required": false,
+        "allowed_values": [
+          "payments",
+          "support"
+        ]
+      }
+    ],
+    "metadata": {},
+    "errors": [
+      "Missing required property: application"
+    ]
+  },
+  {
+    "name": "null",
+    "properties": [
+      {
+        "name": "application",
+        "property_type": "string",
+        "required": true
+      },
+      {
+        "name": "count",
+        "property_type": "number",
+        "required": false
+      },
+      {
+        "name": "enabled",
+        "property_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "team",
+        "property_type": "enum",
+        "required": false,
+        "allowed_values": [
+          "payments",
+          "support"
+        ]
+      }
+    ],
+    "metadata": {
+      "application": null
+    },
+    "errors": [
+      "Missing required property: application"
+    ]
+  },
+  {
+    "name": "empty",
+    "properties": [
+      {
+        "name": "application",
+        "property_type": "string",
+        "required": true
+      },
+      {
+        "name": "count",
+        "property_type": "number",
+        "required": false
+      },
+      {
+        "name": "enabled",
+        "property_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "team",
+        "property_type": "enum",
+        "required": false,
+        "allowed_values": [
+          "payments",
+          "support"
+        ]
+      }
+    ],
+    "metadata": {
+      "application": "  "
+    },
+    "errors": [
+      "Missing required property: application"
+    ]
+  },
+  {
+    "name": "aggregate",
+    "properties": [
+      {
+        "name": "application",
+        "property_type": "string",
+        "required": true
+      },
+      {
+        "name": "count",
+        "property_type": "number",
+        "required": false
+      },
+      {
+        "name": "enabled",
+        "property_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "team",
+        "property_type": "enum",
+        "required": false,
+        "allowed_values": [
+          "payments",
+          "support"
+        ]
+      }
+    ],
+    "metadata": {
+      "application": false,
+      "count": true,
+      "enabled": 1,
+      "team": "unknown"
+    },
+    "errors": [
+      "Property 'application' must be a string",
+      "Property 'count' must be a number",
+      "Property 'enabled' must be a boolean",
+      "Property 'team' must match an allowed value"
+    ]
+  }
+]

@@ -1,0 +1,60 @@
+# folk's hosted MCP server with OAuth from its own authorization server, which
+# registers clients dynamically. A connection acts as the folk user who signs in, within that user's workspace. The scopes are the baseline OpenID ones the server advertises; folk names no tool scopes. EE reads a pre-registered client
+# from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: folk
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.folk.app/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://app.folk.app/oauth/authorize
+    tokenUrl: https://api.stytch.folk.app/v1/oauth2/token
+    scopes: [openid, profile, email, offline_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [cimd, dcr]
+    clientGroup: folk-mcp
+  help: "Sign in with the folk account whose workspace you want to connect."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developer.folk.app/mcp/connect
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://developer.folk.app/mcp/connect
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://developer.folk.app/mcp/connect
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://api.stytch.folk.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://api.stytch.folk.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.folk.app/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://api.stytch.folk.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://api.stytch.folk.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude }

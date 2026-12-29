@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "when-i-work"
+version: "1.0.0"
+name: "When I Work"
+description: "Employee shift scheduling, shift swaps, time clocks, and hourly attendance MCP."
+vendor:
+  name: "When I Work"
+  domains:
+    - "wheniwork.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shift-scheduling"
+  - "time-clock"
+  - "hourly-workforce"
+tags:
+  - "when-i-work"
+  - "shifts"
+  - "time-clock"
+  - "schedules"
+docsUrl: "https://apidocs.wheniwork.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.wheniwork.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

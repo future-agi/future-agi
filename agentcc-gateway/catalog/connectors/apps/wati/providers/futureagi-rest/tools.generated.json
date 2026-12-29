@@ -1,0 +1,807 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.wati.io/reference",
+    "sha256": "5b06d635b1c64122b6a682f63d8a96712b389236c906b22cc63176a8e03c9b67"
+  },
+  "tools": [
+    {
+      "name": "list_wati_contacts",
+      "title": "List WATI wati contacts",
+      "description": "Retrieve a paginated list of wati contacts from WATI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{tenant_id}/api/v1/getContacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wati contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wati_contact",
+      "title": "Get WATI wati contact",
+      "description": "Fetch full details for one WATI wati contact by whatsapp_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{tenant_id}/api/v1/getContacts/{whatsapp_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "whatsapp_number": {
+            "type": "string",
+            "description": "WATI wati contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "whatsapp_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wati_contact",
+      "title": "Create WATI wati contact",
+      "description": "Create a new wati contact record in WATI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{tenant_id}/api/v1/getContacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contact name"
+          },
+          "custom_params": {
+            "type": "array",
+            "description": "Custom attribute key-values",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wati_contact",
+      "title": "Update WATI wati contact",
+      "description": "Update fields on an existing WATI wati contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{tenant_id}/api/v1/getContacts/{whatsapp_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "whatsapp_number": {
+            "type": "string",
+            "description": "WATI wati contact identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contact name"
+          },
+          "custom_params": {
+            "type": "array",
+            "description": "Custom attribute key-values",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "whatsapp_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wati_contact",
+      "title": "Delete WATI wati contact",
+      "description": "Permanently delete a wati contact from WATI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{tenant_id}/api/v1/getContacts/{whatsapp_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "whatsapp_number": {
+            "type": "string",
+            "description": "WATI wati contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "whatsapp_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wati_messages",
+      "title": "List WATI wati messages",
+      "description": "Retrieve a paginated list of wati messages from WATI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{tenant_id}/api/v1/getMessages/{whatsapp_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "whatsapp_number": {
+            "type": "string",
+            "description": "WATI whatsapp number parameter"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wati messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "whatsapp_number",
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wati_message",
+      "title": "Get WATI wati message",
+      "description": "Fetch full details for one WATI wati message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{tenant_id}/api/v1/getMessages/{whatsapp_number}/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "whatsapp_number": {
+            "type": "string",
+            "description": "WATI whatsapp number parameter"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "WATI wati message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "whatsapp_number",
+          "tenant_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wati_message",
+      "title": "Create WATI wati message",
+      "description": "Create a new wati message record in WATI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{tenant_id}/api/v1/getMessages/{whatsapp_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "whatsapp_number": {
+            "type": "string",
+            "description": "WATI whatsapp number parameter"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "message_text": {
+            "type": "string",
+            "description": "Session reply text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "whatsapp_number",
+          "tenant_id",
+          "message_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wati_message",
+      "title": "Delete WATI wati message",
+      "description": "Permanently delete a wati message from WATI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{tenant_id}/api/v1/getMessages/{whatsapp_number}/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "whatsapp_number": {
+            "type": "string",
+            "description": "WATI whatsapp number parameter"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "WATI wati message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "whatsapp_number",
+          "tenant_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wati_templates",
+      "title": "List WATI wati templates",
+      "description": "Retrieve a paginated list of wati templates from WATI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{tenant_id}/api/v1/getMessageTemplates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wati templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wati_template",
+      "title": "Get WATI wati template",
+      "description": "Fetch full details for one WATI wati template by template_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{tenant_id}/api/v1/getMessageTemplates/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "WATI wati template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wati_templates",
+      "title": "Search WATI wati templates",
+      "description": "Search and filter WATI wati templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{tenant_id}/api/v1/getMessageTemplates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for wati templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wati_template",
+      "title": "Update WATI wati template",
+      "description": "Update fields on an existing WATI wati template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{tenant_id}/api/v1/getMessageTemplates/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "WATI wati template identifier"
+          },
+          "element_name": {
+            "type": "string",
+            "description": "Approved template name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wati_broadcasts",
+      "title": "List WATI wati broadcasts",
+      "description": "Retrieve a paginated list of wati broadcasts from WATI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{tenant_id}/api/v1/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wati broadcasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wati_broadcast",
+      "title": "Get WATI wati broadcast",
+      "description": "Fetch full details for one WATI wati broadcast by broadcast_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{tenant_id}/api/v1/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "broadcast_id": {
+            "type": "string",
+            "description": "WATI wati broadcast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wati_broadcast",
+      "title": "Create WATI wati broadcast",
+      "description": "Create a new wati broadcast record in WATI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{tenant_id}/api/v1/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "Template name"
+          },
+          "broadcast_name": {
+            "type": "string",
+            "description": "Broadcast label"
+          },
+          "receivers": {
+            "type": "array",
+            "description": "Recipient phone objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "template_name",
+          "broadcast_name",
+          "receivers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wati_broadcast",
+      "title": "Delete WATI wati broadcast",
+      "description": "Permanently delete a wati broadcast from WATI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{tenant_id}/api/v1/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "broadcast_id": {
+            "type": "string",
+            "description": "WATI wati broadcast identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_wati_template",
+      "title": "Send WATI WhatsApp template message",
+      "description": "Send a parameterized WhatsApp Business template message to a single contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{tenant_id}/api/v1/sendTemplateMessage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "whatsapp_number": {
+            "type": "string",
+            "description": "Recipient phone"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "Approved template name"
+          },
+          "parameters": {
+            "type": "array",
+            "description": "Template variables",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "whatsapp_number",
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_wati_operator",
+      "title": "Assign WATI WhatsApp chat operator",
+      "description": "Route an active WhatsApp customer chat thread to a specific team agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{tenant_id}/api/v1/assignOperator"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "WATI tenant id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Agent email"
+          },
+          "whatsapp_number": {
+            "type": "string",
+            "description": "Customer phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live-mt-server.wati.io",
+        "required": [
+          "tenant_id",
+          "email",
+          "whatsapp_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

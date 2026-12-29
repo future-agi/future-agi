@@ -1,0 +1,643 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/defender-xdr/api-hello-world",
+    "sha256": "44dc41abe72a8e4480b6ba31b8d8dfb36b8e1f69750a93e0a963e5c706da9d75"
+  },
+  "tools": [
+    {
+      "name": "list_defender_machines",
+      "title": "List Microsoft Defender XDR defender machines",
+      "description": "Retrieve a paginated list of defender machines from Microsoft Defender XDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/machines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "string",
+            "description": "Filter by risk score"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum defender machines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_defender_machine",
+      "title": "Get Microsoft Defender XDR defender machine",
+      "description": "Fetch full details for one Microsoft Defender XDR defender machine by defender_machine_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/machines/{defender_machine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "string",
+            "description": "Filter by risk score"
+          },
+          "defender_machine_id": {
+            "type": "string",
+            "description": "Microsoft Defender XDR defender machine identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "defender_machine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_defender_machines",
+      "title": "Search Microsoft Defender XDR defender machines",
+      "description": "Search and filter Microsoft Defender XDR defender machines by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/machines/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "string",
+            "description": "Filter by risk score"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for defender machines"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_defender_incidents",
+      "title": "List Microsoft Defender XDR defender incidents",
+      "description": "Retrieve a paginated list of defender incidents from Microsoft Defender XDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum defender incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_defender_incident",
+      "title": "Get Microsoft Defender XDR defender incident",
+      "description": "Fetch full details for one Microsoft Defender XDR defender incident by defender_incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/incidents/{defender_incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "defender_incident_id": {
+            "type": "string",
+            "description": "Microsoft Defender XDR defender incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "defender_incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_defender_incident",
+      "title": "Create Microsoft Defender XDR defender incident",
+      "description": "Create a new defender incident record in Microsoft Defender XDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active or Resolved"
+          },
+          "classification": {
+            "type": "string",
+            "description": "TruePositive or BenignPositive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_defender_incident",
+      "title": "Update Microsoft Defender XDR defender incident",
+      "description": "Update fields on an existing Microsoft Defender XDR defender incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/incidents/{defender_incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "defender_incident_id": {
+            "type": "string",
+            "description": "Microsoft Defender XDR defender incident identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active or Resolved"
+          },
+          "classification": {
+            "type": "string",
+            "description": "TruePositive or BenignPositive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "defender_incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_defender_indicators",
+      "title": "List Microsoft Defender XDR defender indicators",
+      "description": "Retrieve a paginated list of defender indicators from Microsoft Defender XDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/indicators"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum defender indicators per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_defender_indicator",
+      "title": "Get Microsoft Defender XDR defender indicator",
+      "description": "Fetch full details for one Microsoft Defender XDR defender indicator by defender_indicator_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/indicators/{defender_indicator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "defender_indicator_id": {
+            "type": "string",
+            "description": "Microsoft Defender XDR defender indicator identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "defender_indicator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_defender_indicator",
+      "title": "Create Microsoft Defender XDR defender indicator",
+      "description": "Create a new defender indicator record in Microsoft Defender XDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/indicators"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "indicator_value": {
+            "type": "string",
+            "description": "File hash, URL, or IP"
+          },
+          "indicator_type": {
+            "type": "string",
+            "description": "FileSha256 or IpAddress"
+          },
+          "action": {
+            "type": "string",
+            "description": "AlertAndBlock or Warn"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "indicator_value",
+          "indicator_type",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_defender_indicator",
+      "title": "Delete Microsoft Defender XDR defender indicator",
+      "description": "Permanently delete a defender indicator from Microsoft Defender XDR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/indicators/{defender_indicator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "defender_indicator_id": {
+            "type": "string",
+            "description": "Microsoft Defender XDR defender indicator identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "defender_indicator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_defender_vuln_recs",
+      "title": "List Microsoft Defender XDR defender vuln recs",
+      "description": "Retrieve a paginated list of defender vuln recs from Microsoft Defender XDR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recommendations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity_score": {
+            "type": "number",
+            "description": "Min severity score"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum defender vuln recs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_defender_vuln_rec",
+      "title": "Get Microsoft Defender XDR defender vuln rec",
+      "description": "Fetch full details for one Microsoft Defender XDR defender vuln rec by defender_vuln_rec_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recommendations/{defender_vuln_rec_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity_score": {
+            "type": "number",
+            "description": "Min severity score"
+          },
+          "defender_vuln_rec_id": {
+            "type": "string",
+            "description": "Microsoft Defender XDR defender vuln rec identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "defender_vuln_rec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_defender_vuln_recs",
+      "title": "Search Microsoft Defender XDR defender vuln recs",
+      "description": "Search and filter Microsoft Defender XDR defender vuln recs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recommendations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity_score": {
+            "type": "number",
+            "description": "Min severity score"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for defender vuln recs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "isolate_defender_machine",
+      "title": "Isolate Defender Machine",
+      "description": "Isolate a Microsoft Defender endpoint with full or selective mode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/machines/{machine_id}/isolate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "machine_id": {
+            "type": "string",
+            "description": "Defender machine ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "SOC isolation reason"
+          },
+          "isolation_type": {
+            "type": "string",
+            "description": "Full or Selective"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "machine_id",
+          "comment",
+          "isolation_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_defender_kql_hunt",
+      "title": "Run Defender Advanced Hunting",
+      "description": "Execute a KQL advanced hunting query across Defender XDR telemetry.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/advancedhunting/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "KQL query string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_defender_av_scan",
+      "title": "Start Defender Antivirus Scan",
+      "description": "Launch a quick or full Defender antivirus scan on a device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/machines/{machine_id}/runAntiVirusScan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "machine_id": {
+            "type": "string",
+            "description": "Defender machine ID"
+          },
+          "scan_type": {
+            "type": "string",
+            "description": "Quick or Full"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.security.microsoft.com",
+        "required": [
+          "machine_id",
+          "scan_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

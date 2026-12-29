@@ -1,0 +1,706 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.doodle.com",
+    "sha256": "43af456584d17fa1974a99cd756abc0de40bc78194cba7786451554ac39742c0"
+  },
+  "tools": [
+    {
+      "name": "list_doodle_polls",
+      "title": "List Doodle doodle polls",
+      "description": "Retrieve a paginated list of doodle polls from Doodle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/polls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doodle polls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doodle_poll",
+      "title": "Get Doodle doodle poll",
+      "description": "Fetch full details for one Doodle doodle poll by doodle_poll_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/polls/{doodle_poll_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doodle_poll_id": {
+            "type": "string",
+            "description": "Doodle doodle poll identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "doodle_poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_doodle_poll",
+      "title": "Create Doodle doodle poll",
+      "description": "Create a new doodle poll record in Doodle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/polls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Group poll title"
+          },
+          "location": {
+            "type": "string",
+            "description": "Meeting link or location"
+          },
+          "options": {
+            "type": "array",
+            "description": "Proposed time slots",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "title",
+          "options"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_doodle_poll",
+      "title": "Update Doodle doodle poll",
+      "description": "Update fields on an existing Doodle doodle poll.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/polls/{doodle_poll_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doodle_poll_id": {
+            "type": "string",
+            "description": "Doodle doodle poll identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Group poll title"
+          },
+          "location": {
+            "type": "string",
+            "description": "Meeting link or location"
+          },
+          "options": {
+            "type": "array",
+            "description": "Proposed time slots",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "doodle_poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_doodle_poll",
+      "title": "Delete Doodle doodle poll",
+      "description": "Permanently delete a doodle poll from Doodle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/polls/{doodle_poll_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doodle_poll_id": {
+            "type": "string",
+            "description": "Doodle doodle poll identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "doodle_poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_booking_pages",
+      "title": "List Doodle booking pages",
+      "description": "Retrieve a paginated list of booking pages from Doodle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/booking-pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum booking pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_booking_page",
+      "title": "Get Doodle booking page",
+      "description": "Fetch full details for one Doodle booking page by booking_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/booking-pages/{booking_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_page_id": {
+            "type": "string",
+            "description": "Doodle booking page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "booking_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_booking_page",
+      "title": "Create Doodle booking page",
+      "description": "Create a new booking page record in Doodle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/booking-pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Booking page title"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Slot duration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "title",
+          "duration_minutes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_booking_page",
+      "title": "Update Doodle booking page",
+      "description": "Update fields on an existing Doodle booking page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/booking-pages/{booking_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_page_id": {
+            "type": "string",
+            "description": "Doodle booking page identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Booking page title"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Slot duration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "booking_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_poll_participants",
+      "title": "List Doodle poll participants",
+      "description": "Retrieve a paginated list of poll participants from Doodle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/polls/{poll_id}/participants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "Poll ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum poll participants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_poll_participant",
+      "title": "Get Doodle poll participant",
+      "description": "Fetch full details for one Doodle poll participant by poll_participant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/polls/{poll_id}/participants/{poll_participant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "Poll ID"
+          },
+          "poll_participant_id": {
+            "type": "string",
+            "description": "Doodle poll participant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "poll_id",
+          "poll_participant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_poll_participant",
+      "title": "Create Doodle poll participant",
+      "description": "Create a new poll participant record in Doodle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/polls/{poll_id}/participants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "Poll ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Participant name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Participant email"
+          },
+          "preferences": {
+            "type": "array",
+            "description": "Slot availability votes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "poll_id",
+          "name",
+          "email",
+          "preferences"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_poll_participant",
+      "title": "Update Doodle poll participant",
+      "description": "Update fields on an existing Doodle poll participant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/polls/{poll_id}/participants/{poll_participant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "Poll ID"
+          },
+          "poll_participant_id": {
+            "type": "string",
+            "description": "Doodle poll participant identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Participant name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Participant email"
+          },
+          "preferences": {
+            "type": "array",
+            "description": "Slot availability votes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "poll_id",
+          "poll_participant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_doodle_bookings",
+      "title": "List Doodle doodle bookings",
+      "description": "Retrieve a paginated list of doodle bookings from Doodle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_page_id": {
+            "type": "string",
+            "description": "Booking page ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum doodle bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_doodle_booking",
+      "title": "Get Doodle doodle booking",
+      "description": "Fetch full details for one Doodle doodle booking by doodle_booking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bookings/{doodle_booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_page_id": {
+            "type": "string",
+            "description": "Booking page ID"
+          },
+          "doodle_booking_id": {
+            "type": "string",
+            "description": "Doodle doodle booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "doodle_booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_doodle_bookings",
+      "title": "Search Doodle doodle bookings",
+      "description": "Search and filter Doodle doodle bookings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/bookings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_page_id": {
+            "type": "string",
+            "description": "Booking page ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for doodle bookings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "finalize_doodle_poll",
+      "title": "Finalize Doodle meeting poll",
+      "description": "Select the winning time slot and send calendar invites to voters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/polls/{poll_id}/finalize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "Poll ID"
+          },
+          "option_id": {
+            "type": "string",
+            "description": "Winning slot option ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "poll_id",
+          "option_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_doodle_poll",
+      "title": "Close Doodle poll",
+      "description": "Lock voting on a Doodle poll without scheduling a final slot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/polls/{poll_id}/close"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "Poll ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.doodle.com",
+        "required": [
+          "poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

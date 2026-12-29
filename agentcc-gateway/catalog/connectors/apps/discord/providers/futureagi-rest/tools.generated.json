@@ -1,0 +1,426 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/discord/discord-api-spec/3a21a01249a763cd47f1dfec3da91c5ba71bb974/specs/openapi.json",
+    "sha256": "ef338088f4c6a73fdb9840acd1ce2bf8f16c1870f4437bfc563418c7e0de7278"
+  },
+  "tools": [
+    {
+      "name": "get_current_bot_user",
+      "title": "Get the bot user",
+      "description": "Return the bot user the token belongs to (id, username). Use it to check the connection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/users/@me"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      },
+      "response": {
+        "fields": [
+          "id",
+          "username",
+          "bot"
+        ]
+      }
+    },
+    {
+      "name": "list_my_guilds",
+      "title": "List servers",
+      "description": "List the servers (guilds) the bot is a member of, with ids and names. Page with after set to the last id returned.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/users/@me/guilds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Return guilds before this guild id."
+          },
+          "after": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Return guilds after this guild id."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "Maximum guilds to return, 1 to 200."
+          },
+          "with_counts": {
+            "type": "boolean",
+            "description": "Include approximate member counts."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "get_guild",
+      "title": "Get a server",
+      "description": "Get one server (guild) by id, for example `123456789012345678`.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/guilds/{guild_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guild_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Server (guild) id."
+          },
+          "with_counts": {
+            "type": "boolean",
+            "description": "Include approximate member and presence counts."
+          }
+        },
+        "required": [
+          "guild_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "list_guild_channels",
+      "title": "List channels",
+      "description": "List the channels of a server with their ids, names and types.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/guilds/{guild_id}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guild_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Server (guild) id."
+          }
+        },
+        "required": [
+          "guild_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "get_channel",
+      "title": "Get a channel",
+      "description": "Get one channel or thread by id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Channel id."
+          }
+        },
+        "required": [
+          "channel_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "list_messages",
+      "title": "List channel messages",
+      "description": "List recent messages in a channel, newest first. Page backwards with before set to the oldest message id returned. Needs the bot's View Channel and Read Message History permissions and, for content, the Message Content intent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/channels/{channel_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Channel id."
+          },
+          "around": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Get messages around this message id."
+          },
+          "before": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Get messages before this message id."
+          },
+          "after": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Get messages after this message id."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Maximum messages to return, 1 to 100."
+          }
+        },
+        "required": [
+          "channel_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "get_message",
+      "title": "Get a message",
+      "description": "Get one message by channel id and message id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/channels/{channel_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Channel id."
+          },
+          "message_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Message id."
+          }
+        },
+        "required": [
+          "channel_id",
+          "message_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "list_guild_roles",
+      "title": "List roles",
+      "description": "List the roles of a server with their ids, names and permissions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/guilds/{guild_id}/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guild_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Server (guild) id."
+          }
+        },
+        "required": [
+          "guild_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "search_guild_members",
+      "title": "Search members",
+      "description": "Search a server's members whose username or nickname starts with the query, for example `alice`.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/guilds/{guild_id}/members/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guild_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Server (guild) id."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Maximum members to return, 1 to 1000."
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Name prefix to match."
+          }
+        },
+        "required": [
+          "guild_id",
+          "query"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "get_guild_member",
+      "title": "Get a member",
+      "description": "Get one server member by user id, with nickname and role ids.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/guilds/{guild_id}/members/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guild_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Server (guild) id."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "User id."
+          }
+        },
+        "required": [
+          "guild_id",
+          "user_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "list_guild_scheduled_events",
+      "title": "List scheduled events",
+      "description": "List the scheduled events of a server.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/guilds/{guild_id}/scheduled-events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guild_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Server (guild) id."
+          },
+          "with_user_count": {
+            "type": "boolean",
+            "description": "Include the number of interested users."
+          }
+        },
+        "required": [
+          "guild_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    }
+  ]
+}

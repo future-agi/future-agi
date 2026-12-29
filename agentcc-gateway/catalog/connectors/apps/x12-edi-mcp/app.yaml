@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "x12-edi-mcp"
+version: "1.0.0"
+name: "ANSI X12 Freight EDI MCP"
+description: "Parse and validate ANSI X12 850/856/204/214 supply chain and freight EDI payloads locally."
+vendor:
+  name: "ASC X12"
+  domains:
+    - "x12.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "freight"
+  - "edi"
+  - "mcp-local"
+tags:
+  - "x12"
+  - "edi-856"
+  - "edi-214"
+  - "stdio"
+docsUrl: "https://x12.org/products/transaction-sets"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://x12.org/products/transaction-sets"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

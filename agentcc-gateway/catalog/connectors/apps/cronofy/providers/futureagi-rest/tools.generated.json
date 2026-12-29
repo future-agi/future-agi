@@ -1,0 +1,715 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.cronofy.com",
+    "sha256": "369cffe84547f29abb384757b8056cfc7d203f6be2c125409344140c924b096a"
+  },
+  "tools": [
+    {
+      "name": "list_cronofy_calendars",
+      "title": "List Cronofy cronofy calendars",
+      "description": "Retrieve a paginated list of cronofy calendars from Cronofy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calendars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cronofy calendars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cronofy_calendar",
+      "title": "Get Cronofy cronofy calendar",
+      "description": "Fetch full details for one Cronofy cronofy calendar by cronofy_calendar_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calendars/{cronofy_calendar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cronofy_calendar_id": {
+            "type": "string",
+            "description": "Cronofy cronofy calendar identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "cronofy_calendar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cronofy_calendar",
+      "title": "Create Cronofy cronofy calendar",
+      "description": "Create a new cronofy calendar record in Cronofy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/calendars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Calendar profile ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "New calendar name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "profile_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cronofy_events",
+      "title": "List Cronofy cronofy events",
+      "description": "Retrieve a paginated list of cronofy events from Cronofy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calendars/{calendar_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {
+            "type": "string",
+            "description": "Calendar ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cronofy events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "calendar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cronofy_event",
+      "title": "Get Cronofy cronofy event",
+      "description": "Fetch full details for one Cronofy cronofy event by cronofy_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calendars/{calendar_id}/events/{cronofy_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {
+            "type": "string",
+            "description": "Calendar ID"
+          },
+          "cronofy_event_id": {
+            "type": "string",
+            "description": "Cronofy cronofy event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "calendar_id",
+          "cronofy_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cronofy_event",
+      "title": "Create Cronofy cronofy event",
+      "description": "Create a new cronofy event record in Cronofy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/calendars/{calendar_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {
+            "type": "string",
+            "description": "Calendar ID"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "External event ID"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Event summary"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start ISO time"
+          },
+          "end": {
+            "type": "string",
+            "description": "End ISO time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "calendar_id",
+          "event_id",
+          "summary",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cronofy_event",
+      "title": "Update Cronofy cronofy event",
+      "description": "Update fields on an existing Cronofy cronofy event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/calendars/{calendar_id}/events/{cronofy_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {
+            "type": "string",
+            "description": "Calendar ID"
+          },
+          "cronofy_event_id": {
+            "type": "string",
+            "description": "Cronofy cronofy event identifier"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "External event ID"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Event summary"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start ISO time"
+          },
+          "end": {
+            "type": "string",
+            "description": "End ISO time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "calendar_id",
+          "cronofy_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cronofy_event",
+      "title": "Delete Cronofy cronofy event",
+      "description": "Permanently delete a cronofy event from Cronofy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/calendars/{calendar_id}/events/{cronofy_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {
+            "type": "string",
+            "description": "Calendar ID"
+          },
+          "cronofy_event_id": {
+            "type": "string",
+            "description": "Cronofy cronofy event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "calendar_id",
+          "cronofy_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_push_channels",
+      "title": "List Cronofy push channels",
+      "description": "Retrieve a paginated list of push channels from Cronofy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum push channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_push_channel",
+      "title": "Get Cronofy push channel",
+      "description": "Fetch full details for one Cronofy push channel by push_channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels/{push_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "push_channel_id": {
+            "type": "string",
+            "description": "Cronofy push channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "push_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_push_channel",
+      "title": "Create Cronofy push channel",
+      "description": "Create a new push channel record in Cronofy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "callback_url": {
+            "type": "string",
+            "description": "Calendar change webhook URL"
+          },
+          "filters": {
+            "type": "object",
+            "description": "Calendar ID filters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "callback_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_push_channel",
+      "title": "Delete Cronofy push channel",
+      "description": "Permanently delete a push channel from Cronofy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/channels/{push_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "push_channel_id": {
+            "type": "string",
+            "description": "Cronofy push channel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "push_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_availability_rules",
+      "title": "List Cronofy availability rules",
+      "description": "Retrieve a paginated list of availability rules from Cronofy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/availability_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum availability rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_availability_rule",
+      "title": "Get Cronofy availability rule",
+      "description": "Fetch full details for one Cronofy availability rule by availability_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/availability_rules/{availability_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "availability_rule_id": {
+            "type": "string",
+            "description": "Cronofy availability rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "availability_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_availability_rule",
+      "title": "Create Cronofy availability rule",
+      "description": "Create a new availability rule record in Cronofy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/availability_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_key": {
+            "type": "string",
+            "description": "Rule identifier key"
+          },
+          "tzid": {
+            "type": "string",
+            "description": "IANA timezone"
+          },
+          "weekly_periods": {
+            "type": "array",
+            "description": "Working hour blocks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "rule_key",
+          "tzid",
+          "weekly_periods"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_availability_rule",
+      "title": "Update Cronofy availability rule",
+      "description": "Update fields on an existing Cronofy availability rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/availability_rules/{availability_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "availability_rule_id": {
+            "type": "string",
+            "description": "Cronofy availability rule identifier"
+          },
+          "rule_key": {
+            "type": "string",
+            "description": "Rule identifier key"
+          },
+          "tzid": {
+            "type": "string",
+            "description": "IANA timezone"
+          },
+          "weekly_periods": {
+            "type": "array",
+            "description": "Working hour blocks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "availability_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_multi_availability",
+      "title": "Query Cronofy multi-user availability",
+      "description": "Find mutual open meeting slots across multiple calendars and rules.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/availability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "participants": {
+            "type": "array",
+            "description": "Participant calendar groups",
+            "items": {
+              "type": "string"
+            }
+          },
+          "required_duration": {
+            "type": "object",
+            "description": "Meeting duration minutes"
+          },
+          "query_periods": {
+            "type": "array",
+            "description": "Candidate search windows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "participants",
+          "required_duration",
+          "query_periods"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_realtime_scheduling",
+      "title": "Create Cronofy real-time booking",
+      "description": "Generate a white-labeled multi-participant scheduling session link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/real_time_scheduling"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "object",
+            "description": "Event template"
+          },
+          "availability": {
+            "type": "object",
+            "description": "Availability query spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cronofy.com",
+        "required": [
+          "event",
+          "availability"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

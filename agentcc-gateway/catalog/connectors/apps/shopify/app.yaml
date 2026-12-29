@@ -1,0 +1,22 @@
+schema: "connector-manifest/v1#app"
+id: shopify
+version: 1.0.0
+name: Shopify
+description: "Query and change a store's products, orders and customers through Shopify's Admin GraphQL API."
+vendor:
+  name: Shopify
+  domains: [myshopify.com]
+eeCategory: data
+group: other
+categories: [data, ecommerce]
+tags: [ecommerce, orders, products, graphql]
+docsUrl: https://shopify.dev/docs/api/admin-graphql
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://shopify.dev/docs/api/admin-graphql
+    fetchedAt: 2026-11-22
+  - fact: description
+    url: https://shopify.dev/docs/api/admin-graphql
+    fetchedAt: 2026-11-22

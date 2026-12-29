@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "veed-mcp"
+version: "1.0.0"
+name: "VEED MCP"
+description: "Automate online video editing, eye-contact correction, and subtitles via VEED MCP."
+vendor:
+  name: "VEED.IO"
+  domains:
+    - "veed.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "video-editing"
+  - "ai-video"
+  - "mcp"
+tags:
+  - "veed"
+  - "subtitles"
+  - "avatars"
+  - "mcp"
+docsUrl: "https://www.veed.io/tools/video-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.veed.io/tools/video-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

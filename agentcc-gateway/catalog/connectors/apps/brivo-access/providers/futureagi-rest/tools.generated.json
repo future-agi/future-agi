@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.brivo.com/",
+    "sha256": "9603be1424bc91c95fa313a5c6a8e41c6b688bbf601273611c4006143c7ca49d"
+  },
+  "tools": [
+    {
+      "name": "list_brivo_users",
+      "title": "List Brivo Access brivo users",
+      "description": "Retrieve a paginated list of brivo users from Brivo Access.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum brivo users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brivo_user",
+      "title": "Get Brivo Access brivo user",
+      "description": "Fetch full details for one Brivo Access brivo user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Brivo Access brivo user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_brivo_users",
+      "title": "Search Brivo Access brivo users",
+      "description": "Search and filter Brivo Access brivo users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for brivo users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_brivo_user",
+      "title": "Create Brivo Access brivo user",
+      "description": "Create a new brivo user record in Brivo Access.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Cardholder first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Cardholder surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_brivo_user",
+      "title": "Update Brivo Access brivo user",
+      "description": "Update fields on an existing Brivo Access brivo user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/api/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Brivo Access brivo user identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Cardholder first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Cardholder surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_brivo_user",
+      "title": "Delete Brivo Access brivo user",
+      "description": "Permanently delete a brivo user from Brivo Access.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Brivo Access brivo user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_access_groups",
+      "title": "List Brivo Access access groups",
+      "description": "Retrieve a paginated list of access groups from Brivo Access.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum access groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_access_group",
+      "title": "Get Brivo Access access group",
+      "description": "Fetch full details for one Brivo Access access group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Brivo Access access group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_access_group",
+      "title": "Create Brivo Access access group",
+      "description": "Create a new access group record in Brivo Access.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Floor or zone access group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_access_group",
+      "title": "Update Brivo Access access group",
+      "description": "Update fields on an existing Brivo Access access group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/api/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Brivo Access access group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Floor or zone access group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_access_group",
+      "title": "Delete Brivo Access access group",
+      "description": "Permanently delete a access group from Brivo Access.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Brivo Access access group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_brivo_sites",
+      "title": "List Brivo Access brivo sites",
+      "description": "Retrieve a paginated list of brivo sites from Brivo Access.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum brivo sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brivo_site",
+      "title": "Get Brivo Access brivo site",
+      "description": "Fetch full details for one Brivo Access brivo site by site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Brivo Access brivo site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_brivo_sites",
+      "title": "Search Brivo Access brivo sites",
+      "description": "Search and filter Brivo Access brivo sites by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/sites/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for brivo sites"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_brivo_credentials",
+      "title": "List Brivo Access brivo credentials",
+      "description": "Retrieve a paginated list of brivo credentials from Brivo Access.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum brivo credentials per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brivo_credential",
+      "title": "Get Brivo Access brivo credential",
+      "description": "Fetch full details for one Brivo Access brivo credential by credential_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/api/credentials/{credential_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "credential_id": {
+            "type": "string",
+            "description": "Brivo Access brivo credential identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_brivo_credential",
+      "title": "Create Brivo Access brivo credential",
+      "description": "Create a new brivo credential record in Brivo Access.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "credential_format_id": {
+            "type": "integer",
+            "description": "HID format ID"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "Card serial number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "credential_format_id",
+          "reference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_brivo_credential",
+      "title": "Delete Brivo Access brivo credential",
+      "description": "Permanently delete a brivo credential from Brivo Access.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/api/credentials/{credential_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "credential_id": {
+            "type": "string",
+            "description": "Brivo Access brivo credential identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_brivo_mobile_pass",
+      "title": "Send Brivo Mobile Pass invite",
+      "description": "Provision a smartphone BLE door credential to a newly onboarded employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/users/{user_id}/invitations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Brivo user ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "user_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_access_point",
+      "title": "Pulse Brivo access point relay",
+      "description": "Temporarily unlock a controlled door or elevator floor access point.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/api/access-points/{access_point_id}/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_point_id": {
+            "type": "string",
+            "description": "Brivo access point ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brivo.com",
+        "required": [
+          "access_point_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

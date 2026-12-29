@@ -1,0 +1,722 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.spreedly.com/reference/api/v1/",
+    "sha256": "94843aec81d751bb6572ceb72cf2cdb692daa1764099a0aa9fd04e262ef8637e"
+  },
+  "tools": [
+    {
+      "name": "list_spreedly_gateways",
+      "title": "List Spreedly spreedly gateways",
+      "description": "Retrieve a paginated list of spreedly gateways from Spreedly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "retained/redacted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spreedly gateways per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spreedly_gateway",
+      "title": "Get Spreedly spreedly gateway",
+      "description": "Fetch full details for one Spreedly spreedly gateway by spreedly_gateway_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/gateways/{spreedly_gateway_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "retained/redacted"
+          },
+          "spreedly_gateway_id": {
+            "type": "string",
+            "description": "Spreedly spreedly gateway identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "spreedly_gateway_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spreedly_gateway",
+      "title": "Create Spreedly spreedly gateway",
+      "description": "Create a new spreedly gateway record in Spreedly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "retained/redacted"
+          },
+          "gateway_type": {
+            "type": "string",
+            "description": "PSP gateway identifier"
+          },
+          "credentials": {
+            "type": "object",
+            "description": "Gateway merchant credentials"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "gateway_type",
+          "credentials"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spreedly_gateway",
+      "title": "Update Spreedly spreedly gateway",
+      "description": "Update fields on an existing Spreedly spreedly gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/gateways/{spreedly_gateway_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "retained/redacted"
+          },
+          "spreedly_gateway_id": {
+            "type": "string",
+            "description": "Spreedly spreedly gateway identifier"
+          },
+          "gateway_type": {
+            "type": "string",
+            "description": "PSP gateway identifier"
+          },
+          "credentials": {
+            "type": "object",
+            "description": "Gateway merchant credentials"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "spreedly_gateway_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spreedly_pm_tokens",
+      "title": "List Spreedly spreedly pm tokens",
+      "description": "Retrieve a paginated list of spreedly pm tokens from Spreedly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment_methods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_state": {
+            "type": "string",
+            "description": "retained/cached/redacted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spreedly pm tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spreedly_pm_token",
+      "title": "Get Spreedly spreedly pm token",
+      "description": "Fetch full details for one Spreedly spreedly pm token by spreedly_pm_token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment_methods/{spreedly_pm_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_state": {
+            "type": "string",
+            "description": "retained/cached/redacted"
+          },
+          "spreedly_pm_token_id": {
+            "type": "string",
+            "description": "Spreedly spreedly pm token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "spreedly_pm_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spreedly_pm_token",
+      "title": "Create Spreedly spreedly pm token",
+      "description": "Create a new spreedly pm token record in Spreedly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payment_methods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_state": {
+            "type": "string",
+            "description": "retained/cached/redacted"
+          },
+          "credit_card": {
+            "type": "object",
+            "description": "Tokenized card details"
+          },
+          "retained": {
+            "type": "boolean",
+            "description": "Persist in PCI vault"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "credit_card"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spreedly_pm_token",
+      "title": "Update Spreedly spreedly pm token",
+      "description": "Update fields on an existing Spreedly spreedly pm token.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payment_methods/{spreedly_pm_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_state": {
+            "type": "string",
+            "description": "retained/cached/redacted"
+          },
+          "spreedly_pm_token_id": {
+            "type": "string",
+            "description": "Spreedly spreedly pm token identifier"
+          },
+          "credit_card": {
+            "type": "object",
+            "description": "Tokenized card details"
+          },
+          "retained": {
+            "type": "boolean",
+            "description": "Persist in PCI vault"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "spreedly_pm_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spreedly_txns",
+      "title": "List Spreedly spreedly txns",
+      "description": "Retrieve a paginated list of spreedly txns from Spreedly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "Filter successful txns"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spreedly txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spreedly_txn",
+      "title": "Get Spreedly spreedly txn",
+      "description": "Fetch full details for one Spreedly spreedly txn by spreedly_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{spreedly_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "Filter successful txns"
+          },
+          "spreedly_txn_id": {
+            "type": "string",
+            "description": "Spreedly spreedly txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "spreedly_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_spreedly_txns",
+      "title": "Search Spreedly spreedly txns",
+      "description": "Search and filter Spreedly spreedly txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "Filter successful txns"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for spreedly txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spreedly_receivers",
+      "title": "List Spreedly spreedly receivers",
+      "description": "Retrieve a paginated list of spreedly receivers from Spreedly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/receivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "retained/redacted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spreedly receivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spreedly_receiver",
+      "title": "Get Spreedly spreedly receiver",
+      "description": "Fetch full details for one Spreedly spreedly receiver by spreedly_receiver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/receivers/{spreedly_receiver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "retained/redacted"
+          },
+          "spreedly_receiver_id": {
+            "type": "string",
+            "description": "Spreedly spreedly receiver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "spreedly_receiver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spreedly_receiver",
+      "title": "Create Spreedly spreedly receiver",
+      "description": "Create a new spreedly receiver record in Spreedly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/receivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "retained/redacted"
+          },
+          "receiver_type": {
+            "type": "string",
+            "description": "Partner endpoint receiver"
+          },
+          "hostnames": {
+            "type": "string",
+            "description": "Allowed target domains"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "receiver_type",
+          "hostnames"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spreedly_receiver",
+      "title": "Update Spreedly spreedly receiver",
+      "description": "Update fields on an existing Spreedly spreedly receiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/receivers/{spreedly_receiver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "retained/redacted"
+          },
+          "spreedly_receiver_id": {
+            "type": "string",
+            "description": "Spreedly spreedly receiver identifier"
+          },
+          "receiver_type": {
+            "type": "string",
+            "description": "Partner endpoint receiver"
+          },
+          "hostnames": {
+            "type": "string",
+            "description": "Allowed target domains"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "spreedly_receiver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "redact_spreedly_pm",
+      "title": "Redact Spreedly Payment Method",
+      "description": "Permanently scrub sensitive PAN data from the Spreedly PCI vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/payment_methods/{pm_token}/redact.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pm_token": {
+            "type": "string",
+            "description": "Payment method token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "pm_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purchase_spreedly_gateway",
+      "title": "Execute Spreedly Gateway Purchase",
+      "description": "Route a vaulted payment method purchase to a specific gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/gateways/{gateway_token}/purchase.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gateway_token": {
+            "type": "string",
+            "description": "Gateway token"
+          },
+          "payment_method_token": {
+            "type": "string",
+            "description": "Vaulted PM token"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "gateway_token",
+          "payment_method_token",
+          "amount",
+          "currency_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deliver_spreedly_payload",
+      "title": "Deliver Tokenized Payload",
+      "description": "Forward vaulted card fields securely to a third-party receiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/receivers/{receiver_token}/deliver.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receiver_token": {
+            "type": "string",
+            "description": "Receiver token"
+          },
+          "payment_method_token": {
+            "type": "string",
+            "description": "Vaulted PM token"
+          },
+          "url": {
+            "type": "string",
+            "description": "Destination HTTPS URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core.spreedly.com",
+        "required": [
+          "receiver_token",
+          "payment_method_token",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

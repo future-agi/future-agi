@@ -1,0 +1,47 @@
+{
+  "schema": "scale-budgets/1",
+  "_note": "Provisional ceilings from the scale-testing plan. Tighten them only through a reviewed change after the first five-run baseline lock; a baseline lock that would need a higher ceiling is refused, never absorbed.",
+  "min_samples": 20,
+  "latency_p95_ms": {
+    "read": { "hold": 500, "burst": 1000 },
+    "write": { "hold": 1500, "burst": 3000 },
+    "relay_overhead": { "hold": 300, "burst": 300 },
+    "span_ingest": { "hold": 500, "burst": 500 },
+    "gateway_overhead": { "hold": 250, "burst": 250 }
+  },
+  "fairness_max_ratio": 2.0,
+  "errors": {
+    "unexpected_5xx_max_pct": 0.5,
+    "unexpected_429_max_pct": 1.0
+  },
+  "work": {
+    "failed_unexpected_max_pct": 1.0,
+    "reaped_max_pct": 0.5,
+    "reaped_vs_baseline_max_pp": 0.5
+  },
+  "drain": {
+    "timeout_seconds": 300
+  },
+  "resources": {
+    "postgres_total_connections_max": 240,
+    "postgres_active_idle_tx_max": 180,
+    "clickhouse_memory_peak_max_ratio": 0.85,
+    "host_ram_max_ratio": 0.85,
+    "stack_core_pinned_max_seconds": 60
+  },
+  "regression": {
+    "p95_pct": 20,
+    "p95_retry_band_upper_pct": 35,
+    "p95_floor_ms": 30,
+    "connections_pct": 25,
+    "drain_seconds_pct": 30
+  },
+  "baseline": {
+    "runs": 5,
+    "variance_max_pct": 15,
+    "ratchet_factor": 1.25
+  },
+  "probes": {
+    "min_iterations_full": 20
+  }
+}

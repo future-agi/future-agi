@@ -1,0 +1,647 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.getxray.app/display/XRAYCLOUD/REST+API",
+    "sha256": "f099756257712858fc614f2f6e6535e6b9cb66e68538c2f684414535acda8a80"
+  },
+  "tools": [
+    {
+      "name": "list_xray_test_execs",
+      "title": "List Xray Test Management xray test execs",
+      "description": "Retrieve a paginated list of xray test execs from Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/test-executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xray test execs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xray_test_exec",
+      "title": "Get Xray Test Management xray test exec",
+      "description": "Fetch full details for one Xray Test Management xray test exec by exec_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/test-executions/{exec_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exec_key": {
+            "type": "string",
+            "description": "Xray Test Management xray test exec identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "exec_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xray_test_exec",
+      "title": "Create Xray Test Management xray test exec",
+      "description": "Create a new xray test exec record in Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/test-executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Execution summary"
+          },
+          "testEnvironments": {
+            "type": "array",
+            "description": "Test env tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "projectKey",
+          "summary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xray_test_exec",
+      "title": "Delete Xray Test Management xray test exec",
+      "description": "Permanently delete a xray test exec from Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/test-executions/{exec_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exec_key": {
+            "type": "string",
+            "description": "Xray Test Management xray test exec identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "exec_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xray_test_plans",
+      "title": "List Xray Test Management xray test plans",
+      "description": "Retrieve a paginated list of xray test plans from Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/test-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xray test plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xray_test_plan",
+      "title": "Get Xray Test Management xray test plan",
+      "description": "Fetch full details for one Xray Test Management xray test plan by plan_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/test-plans/{plan_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_key": {
+            "type": "string",
+            "description": "Xray Test Management xray test plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "plan_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xray_test_plan",
+      "title": "Create Xray Test Management xray test plan",
+      "description": "Create a new xray test plan record in Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/test-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Test plan summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "projectKey",
+          "summary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xray_test_plan",
+      "title": "Delete Xray Test Management xray test plan",
+      "description": "Permanently delete a xray test plan from Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/test-plans/{plan_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_key": {
+            "type": "string",
+            "description": "Xray Test Management xray test plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "plan_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xray_test_sets",
+      "title": "List Xray Test Management xray test sets",
+      "description": "Retrieve a paginated list of xray test sets from Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/test-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xray test sets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xray_test_set",
+      "title": "Get Xray Test Management xray test set",
+      "description": "Fetch full details for one Xray Test Management xray test set by set_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/test-sets/{set_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "set_key": {
+            "type": "string",
+            "description": "Xray Test Management xray test set identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "set_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xray_test_set",
+      "title": "Create Xray Test Management xray test set",
+      "description": "Create a new xray test set record in Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/test-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Test set title"
+          },
+          "tests": {
+            "type": "array",
+            "description": "Test issue keys",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "projectKey",
+          "summary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xray_test_set",
+      "title": "Delete Xray Test Management xray test set",
+      "description": "Permanently delete a xray test set from Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/test-sets/{set_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "set_key": {
+            "type": "string",
+            "description": "Xray Test Management xray test set identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "set_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xray_preconditions",
+      "title": "List Xray Test Management xray preconditions",
+      "description": "Retrieve a paginated list of xray preconditions from Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/preconditions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xray preconditions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xray_precondition",
+      "title": "Get Xray Test Management xray precondition",
+      "description": "Fetch full details for one Xray Test Management xray precondition by precond_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/preconditions/{precond_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "precond_key": {
+            "type": "string",
+            "description": "Xray Test Management xray precondition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "precond_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xray_precondition",
+      "title": "Create Xray Test Management xray precondition",
+      "description": "Create a new xray precondition record in Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/preconditions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Precondition title"
+          },
+          "definition": {
+            "type": "string",
+            "description": "Setup steps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "projectKey",
+          "summary",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xray_precondition",
+      "title": "Delete Xray Test Management xray precondition",
+      "description": "Permanently delete a xray precondition from Xray Test Management.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/preconditions/{precond_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "precond_key": {
+            "type": "string",
+            "description": "Xray Test Management xray precondition identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "precond_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "import_xray_junit_xml",
+      "title": "Import JUnit XML into Xray",
+      "description": "Upload JUnit XML CI test results to create an Xray Test Execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/import/execution/junit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectKey": {
+            "type": "string",
+            "description": "Project key"
+          },
+          "xmlPayload": {
+            "type": "string",
+            "description": "JUnit XML document"
+          },
+          "testPlanKey": {
+            "type": "string",
+            "description": "Optional test plan key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "projectKey",
+          "xmlPayload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_xray_cucumber",
+      "title": "Export Xray Cucumber features",
+      "description": "Download Gherkin .feature files for specified Xray test keys.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/export/cucumber"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keys": {
+            "type": "string",
+            "description": "Semicolon-separated test keys"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xray.cloud.getxray.app",
+        "required": [
+          "keys"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "actual-budget-mcp"
+version: "1.0.0"
+name: "Actual Budget MCP"
+description: "Local stdio MCP server inspecting accounts, categories, and envelope budgets in Actual Budget."
+vendor:
+  name: "Actual Budget"
+  domains:
+    - "actualbudget.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "budgeting"
+  - "cash-flow"
+  - "open-source"
+tags:
+  - "actual-budget"
+  - "envelope-budget"
+  - "local-first"
+docsUrl: "https://actualbudget.org/docs/api/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://actualbudget.org/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

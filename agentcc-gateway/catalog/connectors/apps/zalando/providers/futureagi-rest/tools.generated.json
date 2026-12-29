@@ -1,0 +1,742 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.merchants.zalando.com/",
+    "sha256": "97934987784f2e8c03baaee255246becf2809d3d2bba831513d1ae9e199f1fa1"
+  },
+  "tools": [
+    {
+      "name": "list_zalando_orders",
+      "title": "List Zalando Partner zalando orders",
+      "description": "Retrieve a paginated list of zalando orders from Zalando Partner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zalando orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zalando_order",
+      "title": "Get Zalando Partner zalando order",
+      "description": "Fetch full details for one Zalando Partner zalando order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Zalando Partner zalando order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zalando_orders",
+      "title": "Search Zalando Partner zalando orders",
+      "description": "Search and filter Zalando Partner zalando orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for zalando orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zalando_order",
+      "title": "Update Zalando Partner zalando order",
+      "description": "Update fields on an existing Zalando Partner zalando order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/merchants/{merchant_id}/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Zalando Partner zalando order identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "initial, approved, or fulfilled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ean_stocks",
+      "title": "List Zalando Partner ean stocks",
+      "description": "Retrieve a paginated list of ean stocks from Zalando Partner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/stocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ean stocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ean_stock",
+      "title": "Get Zalando Partner ean stock",
+      "description": "Fetch full details for one Zalando Partner ean stock by ean.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/stocks/{ean}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "ean": {
+            "type": "string",
+            "description": "Zalando Partner ean stock identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "ean"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ean_stock",
+      "title": "Create Zalando Partner ean stock",
+      "description": "Create a new ean stock record in Zalando Partner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/merchants/{merchant_id}/stocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "ean": {
+            "type": "string",
+            "description": "13-digit EAN barcode"
+          },
+          "sales_channel_id": {
+            "type": "string",
+            "description": "Country channel UUID"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Available stock"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "ean",
+          "sales_channel_id",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ean_stock",
+      "title": "Update Zalando Partner ean stock",
+      "description": "Update fields on an existing Zalando Partner ean stock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/merchants/{merchant_id}/stocks/{ean}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "ean": {
+            "type": "string",
+            "description": "13-digit EAN barcode"
+          },
+          "sales_channel_id": {
+            "type": "string",
+            "description": "Country channel UUID"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Available stock"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "ean"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ean_prices",
+      "title": "List Zalando Partner ean prices",
+      "description": "Retrieve a paginated list of ean prices from Zalando Partner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/prices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ean prices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ean_price",
+      "title": "Get Zalando Partner ean price",
+      "description": "Fetch full details for one Zalando Partner ean price by price_ean.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/prices/{price_ean}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "price_ean": {
+            "type": "string",
+            "description": "Zalando Partner ean price identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "price_ean"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ean_price",
+      "title": "Create Zalando Partner ean price",
+      "description": "Create a new ean price record in Zalando Partner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/merchants/{merchant_id}/prices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "ean": {
+            "type": "string",
+            "description": "EAN barcode"
+          },
+          "regular_price": {
+            "type": "object",
+            "description": "Amount and EUR currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "ean",
+          "regular_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ean_price",
+      "title": "Update Zalando Partner ean price",
+      "description": "Update fields on an existing Zalando Partner ean price.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/merchants/{merchant_id}/prices/{price_ean}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "price_ean": {
+            "type": "string",
+            "description": "Zalando Partner ean price identifier"
+          },
+          "ean": {
+            "type": "string",
+            "description": "EAN barcode"
+          },
+          "regular_price": {
+            "type": "object",
+            "description": "Amount and EUR currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "price_ean"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_product_submissions",
+      "title": "List Zalando Partner product submissions",
+      "description": "Retrieve a paginated list of product submissions from Zalando Partner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/product-submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum product submissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_product_submission",
+      "title": "Get Zalando Partner product submission",
+      "description": "Fetch full details for one Zalando Partner product submission by submission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/product-submissions/{submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "submission_id": {
+            "type": "string",
+            "description": "Zalando Partner product submission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_product_submission",
+      "title": "Create Zalando Partner product submission",
+      "description": "Create a new product submission record in Zalando Partner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/merchants/{merchant_id}/product-submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "outline": {
+            "type": "string",
+            "description": "Fashion category outline"
+          },
+          "product_model": {
+            "type": "object",
+            "description": "Brand, color, and size payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "outline",
+          "product_model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_product_submission",
+      "title": "Delete Zalando Partner product submission",
+      "description": "Permanently delete a product submission from Zalando Partner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/merchants/{merchant_id}/product-submissions/{submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "submission_id": {
+            "type": "string",
+            "description": "Zalando Partner product submission identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ship_zalando_order_items",
+      "title": "Confirm Zalando parcel shipment",
+      "description": "Notify Zalando of carrier tracking and shipped order item quantities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/merchants/{merchant_id}/orders/{order_id}/items/ship"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Order UUID"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Carrier tracking code"
+          },
+          "return_tracking_number": {
+            "type": "string",
+            "description": "Prepaid return tracking"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id",
+          "order_id",
+          "tracking_number",
+          "return_tracking_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zalando_sales_channels",
+      "title": "List Zalando European country channels",
+      "description": "Fetch enabled Zalando marketplace country channels and currencies.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/merchants/{merchant_id}/sales-channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Zalando Partner merchant id parameter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merchants.zalando.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

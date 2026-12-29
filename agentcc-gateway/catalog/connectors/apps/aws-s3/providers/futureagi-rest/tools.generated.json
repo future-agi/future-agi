@@ -1,0 +1,265 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html",
+    "sha256": "409e93b57850f2db7eab5aad90f81cc86902fce0d95ff68df773cde2fc5aef21"
+  },
+  "tools": [
+    {
+      "name": "list_buckets",
+      "title": "List AWS S3 buckets",
+      "description": "Execute S3 ListBuckets (GET /) to list buckets owned by the AWS account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "max-buckets": {
+            "type": "integer",
+            "description": "Max buckets",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Bucket name prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://s3.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_objects_v2",
+      "title": "List AWS S3 objects (V2)",
+      "description": "List objects inside an S3 bucket using ListObjectsV2 (list-type=2).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{bucket}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "S3 bucket name"
+          },
+          "list-type": {
+            "type": "string",
+            "description": "Set to '2' for ListObjectsV2"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Key prefix filter"
+          },
+          "max-keys": {
+            "type": "integer",
+            "description": "Max keys",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "continuation-token": {
+            "type": "string",
+            "description": "Pagination token"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bucket"
+        ],
+        "x-origin": "https://s3.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "head_object",
+      "title": "Head AWS S3 object",
+      "description": "Retrieve content-length, ETag, and metadata headers for an S3 object without downloading its body.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{bucket}/{key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "S3 bucket name"
+          },
+          "key": {
+            "type": "string",
+            "description": "Object key path"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bucket",
+          "key"
+        ],
+        "x-origin": "https://s3.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_object",
+      "title": "Get AWS S3 object",
+      "description": "Download an object from an Amazon S3 bucket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{bucket}/{key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "S3 bucket name"
+          },
+          "key": {
+            "type": "string",
+            "description": "Object key path"
+          },
+          "versionId": {
+            "type": "string",
+            "description": "Optional object version ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bucket",
+          "key"
+        ],
+        "x-origin": "https://s3.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "put_object",
+      "title": "Put AWS S3 object",
+      "description": "Upload an object to an Amazon S3 bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/{bucket}/{key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "S3 bucket name"
+          },
+          "key": {
+            "type": "string",
+            "description": "Object key path"
+          },
+          "body": {
+            "type": "string",
+            "description": "Object payload"
+          },
+          "contentType": {
+            "type": "string",
+            "description": "MIME Content-Type"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bucket",
+          "key",
+          "body"
+        ],
+        "x-origin": "https://s3.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_object",
+      "title": "Delete AWS S3 object",
+      "description": "Remove an object from an Amazon S3 bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{bucket}/{key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "S3 bucket name"
+          },
+          "key": {
+            "type": "string",
+            "description": "Object key path"
+          },
+          "versionId": {
+            "type": "string",
+            "description": "Optional version ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bucket",
+          "key"
+        ],
+        "x-origin": "https://s3.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

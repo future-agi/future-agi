@@ -1,0 +1,631 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.africastalking.com/docs/sms/overview",
+    "sha256": "13226da36a26ff8a972869238f5d3a42a52fbc7bdb8a5107672479b625946027"
+  },
+  "tools": [
+    {
+      "name": "list_at_sms",
+      "title": "List Africa's Talking at sms",
+      "description": "Retrieve a paginated list of at sms from Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/messaging"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum at sms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_at_sms_msg",
+      "title": "Get Africa's Talking at sms msg",
+      "description": "Fetch full details for one Africa's Talking at sms msg by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/messaging/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Africa's Talking at sms msg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_at_sms_msg",
+      "title": "Create Africa's Talking at sms msg",
+      "description": "Create a new at sms msg record in Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/version1/messaging"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "App username"
+          },
+          "to": {
+            "type": "string",
+            "description": "Comma-separated African E.164 numbers"
+          },
+          "message": {
+            "type": "string",
+            "description": "SMS text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "username",
+          "to",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_at_sms_msg",
+      "title": "Delete Africa's Talking at sms msg",
+      "description": "Permanently delete a at sms msg from Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/version1/messaging/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Africa's Talking at sms msg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_at_voice_calls",
+      "title": "List Africa's Talking at voice calls",
+      "description": "Retrieve a paginated list of at voice calls from Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum at voice calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_at_voice_call",
+      "title": "Get Africa's Talking at voice call",
+      "description": "Fetch full details for one Africa's Talking at voice call by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/call/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Africa's Talking at voice call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_at_voice_call",
+      "title": "Create Africa's Talking at voice call",
+      "description": "Create a new at voice call record in Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/version1/call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "AT virtual voice number"
+          },
+          "to": {
+            "type": "string",
+            "description": "Callee phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_at_voice_call",
+      "title": "Delete Africa's Talking at voice call",
+      "description": "Permanently delete a at voice call from Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/version1/call/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Africa's Talking at voice call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_premium_subs",
+      "title": "List Africa's Talking premium subs",
+      "description": "Retrieve a paginated list of premium subs from Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/subscription"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum premium subs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_premium_sub",
+      "title": "Get Africa's Talking premium sub",
+      "description": "Fetch full details for one Africa's Talking premium sub by sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/subscription/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Africa's Talking premium sub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_premium_sub",
+      "title": "Create Africa's Talking premium sub",
+      "description": "Create a new premium sub record in Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/version1/subscription"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "short_code": {
+            "type": "string",
+            "description": "Carrier shortcode"
+          },
+          "keyword": {
+            "type": "string",
+            "description": "Opt-in keyword"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Subscriber phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "short_code",
+          "keyword",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_premium_sub",
+      "title": "Delete Africa's Talking premium sub",
+      "description": "Permanently delete a premium sub from Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/version1/subscription/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Africa's Talking premium sub identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airtime_sends",
+      "title": "List Africa's Talking airtime sends",
+      "description": "Retrieve a paginated list of airtime sends from Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/airtime/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airtime sends per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airtime_send",
+      "title": "Get Africa's Talking airtime send",
+      "description": "Fetch full details for one Africa's Talking airtime send by request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/airtime/send/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Africa's Talking airtime send identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_airtime_send",
+      "title": "Create Africa's Talking airtime send",
+      "description": "Create a new airtime send record in Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/version1/airtime/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipients": {
+            "type": "array",
+            "description": "Phone and currency amount specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "recipients"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_airtime_send",
+      "title": "Delete Africa's Talking airtime send",
+      "description": "Permanently delete a airtime send from Africa's Talking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/version1/airtime/send/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Africa's Talking airtime send identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_at_inbox_sms",
+      "title": "Fetch Africa's Talking inbound SMS",
+      "description": "Poll inbound carrier SMS messages delivered to your shortcode or keyword.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/messaging"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "App username"
+          },
+          "last_received_id": {
+            "type": "integer",
+            "description": "Pagination cursor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_at_wallet_balance",
+      "title": "Get Africa's Talking account balance",
+      "description": "Retrieve current application telecom credit balance and currency.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/version1/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "App username"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.africastalking.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

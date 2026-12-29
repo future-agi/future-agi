@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "okta"
+version: "1.0.0"
+name: "Okta"
+description: "Manage enterprise IAM users, suspension lifecycle, groups, and system audit logs via Okta."
+vendor:
+  name: "Okta"
+  domains:
+    - "okta.com"
+    - "oktapreview.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "identity"
+  - "security"
+tags:
+  - "hr-security"
+  - "identity"
+  - "security"
+docsUrl: "https://developer.okta.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.okta.com/docs/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developer.okta.com/docs/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.matomo.org",
+    "sha256": "11bd8f3bf7a9c1215d7a962ec1cd3570224684a4322b2dcd8590bbfefa34fbe3"
+  },
+  "tools": [
+    {
+      "name": "list_matomo_sites",
+      "title": "List Matomo matomo sites",
+      "description": "Retrieve a paginated list of matomo sites from Matomo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum matomo sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_matomo_site",
+      "title": "Get Matomo matomo site",
+      "description": "Fetch full details for one Matomo matomo site by matomo_site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sites/{matomo_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matomo_site_id": {
+            "type": "string",
+            "description": "Matomo matomo site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "matomo_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_matomo_site",
+      "title": "Create Matomo matomo site",
+      "description": "Create a new matomo site record in Matomo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_name": {
+            "type": "string",
+            "description": "Website name"
+          },
+          "urls": {
+            "type": "array",
+            "description": "Tracked URLs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Site timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "site_name",
+          "urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_matomo_site",
+      "title": "Update Matomo matomo site",
+      "description": "Update fields on an existing Matomo matomo site.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sites/{matomo_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matomo_site_id": {
+            "type": "string",
+            "description": "Matomo matomo site identifier"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Website name"
+          },
+          "urls": {
+            "type": "array",
+            "description": "Tracked URLs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Site timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "matomo_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_matomo_site",
+      "title": "Delete Matomo matomo site",
+      "description": "Permanently delete a matomo site from Matomo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/sites/{matomo_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matomo_site_id": {
+            "type": "string",
+            "description": "Matomo matomo site identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "matomo_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_matomo_goals",
+      "title": "List Matomo matomo goals",
+      "description": "Retrieve a paginated list of matomo goals from Matomo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum matomo goals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_matomo_goal",
+      "title": "Get Matomo matomo goal",
+      "description": "Fetch full details for one Matomo matomo goal by matomo_goal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/goals/{matomo_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matomo_goal_id": {
+            "type": "string",
+            "description": "Matomo matomo goal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "matomo_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_matomo_goal",
+      "title": "Create Matomo matomo goal",
+      "description": "Create a new matomo goal record in Matomo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id_site": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Goal name"
+          },
+          "match_attribute": {
+            "type": "string",
+            "description": "url, title, or event_action"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "id_site",
+          "name",
+          "match_attribute"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_matomo_goal",
+      "title": "Update Matomo matomo goal",
+      "description": "Update fields on an existing Matomo matomo goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/goals/{matomo_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matomo_goal_id": {
+            "type": "string",
+            "description": "Matomo matomo goal identifier"
+          },
+          "id_site": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Goal name"
+          },
+          "match_attribute": {
+            "type": "string",
+            "description": "url, title, or event_action"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "matomo_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_visitor_segments",
+      "title": "List Matomo visitor segments",
+      "description": "Retrieve a paginated list of visitor segments from Matomo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum visitor segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_visitor_segment",
+      "title": "Get Matomo visitor segment",
+      "description": "Fetch full details for one Matomo visitor segment by visitor_segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/segments/{visitor_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visitor_segment_id": {
+            "type": "string",
+            "description": "Matomo visitor segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "visitor_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_visitor_segment",
+      "title": "Create Matomo visitor segment",
+      "description": "Create a new visitor segment record in Matomo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Segment name"
+          },
+          "definition": {
+            "type": "string",
+            "description": "Matomo segment expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "name",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_visitor_segment",
+      "title": "Update Matomo visitor segment",
+      "description": "Update fields on an existing Matomo visitor segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/segments/{visitor_segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visitor_segment_id": {
+            "type": "string",
+            "description": "Matomo visitor segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Segment name"
+          },
+          "definition": {
+            "type": "string",
+            "description": "Matomo segment expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "visitor_segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scheduled_reports",
+      "title": "List Matomo scheduled reports",
+      "description": "Retrieve a paginated list of scheduled reports from Matomo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scheduled reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scheduled_report",
+      "title": "Get Matomo scheduled report",
+      "description": "Fetch full details for one Matomo scheduled report by scheduled_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/{scheduled_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scheduled_report_id": {
+            "type": "string",
+            "description": "Matomo scheduled report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "scheduled_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scheduled_report",
+      "title": "Create Matomo scheduled report",
+      "description": "Create a new scheduled report record in Matomo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id_site": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Report description"
+          },
+          "period": {
+            "type": "string",
+            "description": "day, week, or month"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "id_site",
+          "description",
+          "period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_visits_summary",
+      "title": "Fetch Matomo visits summary",
+      "description": "Retrieve unique visitors, actions, and bounce rates for a period.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/visits-summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id_site": {
+            "type": "integer",
+            "description": "Site ID"
+          },
+          "period": {
+            "type": "string",
+            "description": "day, week, or month"
+          },
+          "date": {
+            "type": "string",
+            "description": "Date or range"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "id_site",
+          "period",
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invalidate_matomo_reports",
+      "title": "Invalidate Matomo archived reports",
+      "description": "Mark historical Matomo report archives for reprocessing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/core-admin/invalidate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id_sites": {
+            "type": "string",
+            "description": "Comma-separated site IDs"
+          },
+          "dates": {
+            "type": "string",
+            "description": "Dates to invalidate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matomo.cloud",
+        "required": [
+          "id_sites",
+          "dates"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

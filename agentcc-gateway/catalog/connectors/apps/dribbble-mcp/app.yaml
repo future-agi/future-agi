@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dribbble-mcp"
+version: "1.0.0"
+name: "Dribbble MCP"
+description: "Query UI design shots, designer portfolios, and visual craft references via Dribbble MCP."
+vendor:
+  name: "Dribbble"
+  domains:
+    - "dribbble.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ui-design"
+  - "inspiration"
+  - "mcp"
+tags:
+  - "dribbble"
+  - "shots"
+  - "designers"
+  - "mcp"
+docsUrl: "https://developer.dribbble.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.dribbble.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

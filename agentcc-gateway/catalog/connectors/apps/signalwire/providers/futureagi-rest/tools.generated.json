@@ -1,0 +1,762 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.signalwire.com/rest/",
+    "sha256": "fa4ac8365c9d012f03e0ec8683aee0f0897121d1990f1eca000eccc47cd308fb"
+  },
+  "tools": [
+    {
+      "name": "list_sw_ai_agents",
+      "title": "List SignalWire sw ai agents",
+      "description": "Retrieve a paginated list of sw ai agents from SignalWire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fabric/v1/resources/ai_agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sw ai agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sw_ai_agent",
+      "title": "Get SignalWire sw ai agent",
+      "description": "Fetch full details for one SignalWire sw ai agent by agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fabric/v1/resources/ai_agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "SignalWire sw ai agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sw_ai_agent",
+      "title": "Create SignalWire sw ai agent",
+      "description": "Create a new sw ai agent record in SignalWire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/fabric/v1/resources/ai_agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Voice AI agent title"
+          },
+          "prompt": {
+            "type": "object",
+            "description": "System role instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "name",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sw_ai_agent",
+      "title": "Update SignalWire sw ai agent",
+      "description": "Update fields on an existing SignalWire sw ai agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/fabric/v1/resources/ai_agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "SignalWire sw ai agent identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Voice AI agent title"
+          },
+          "prompt": {
+            "type": "object",
+            "description": "System role instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sw_ai_agent",
+      "title": "Delete SignalWire sw ai agent",
+      "description": "Permanently delete a sw ai agent from SignalWire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/fabric/v1/resources/ai_agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "SignalWire sw ai agent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_swml_scripts",
+      "title": "List SignalWire swml scripts",
+      "description": "Retrieve a paginated list of swml scripts from SignalWire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fabric/v1/resources/swml_scripts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swml scripts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swml_script",
+      "title": "Get SignalWire swml script",
+      "description": "Fetch full details for one SignalWire swml script by script_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fabric/v1/resources/swml_scripts/{script_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "SignalWire swml script identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "script_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swml_script",
+      "title": "Create SignalWire swml script",
+      "description": "Create a new swml script record in SignalWire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/fabric/v1/resources/swml_scripts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SWML call control script"
+          },
+          "contents": {
+            "type": "string",
+            "description": "YAML/JSON SWML document"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "name",
+          "contents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_swml_script",
+      "title": "Update SignalWire swml script",
+      "description": "Update fields on an existing SignalWire swml script.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/fabric/v1/resources/swml_scripts/{script_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "SignalWire swml script identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SWML call control script"
+          },
+          "contents": {
+            "type": "string",
+            "description": "YAML/JSON SWML document"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "script_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_swml_script",
+      "title": "Delete SignalWire swml script",
+      "description": "Permanently delete a swml script from SignalWire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/fabric/v1/resources/swml_scripts/{script_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "SignalWire swml script identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "script_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_video_rooms",
+      "title": "List SignalWire video rooms",
+      "description": "Retrieve a paginated list of video rooms from SignalWire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fabric/v1/resources/conference_rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum video rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_video_room",
+      "title": "Get SignalWire video room",
+      "description": "Fetch full details for one SignalWire video room by room_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fabric/v1/resources/conference_rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "SignalWire video room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_video_room",
+      "title": "Create SignalWire video room",
+      "description": "Create a new video room record in SignalWire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/fabric/v1/resources/conference_rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "MCU video conference room"
+          },
+          "max_members": {
+            "type": "integer",
+            "description": "Participant limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_video_room",
+      "title": "Update SignalWire video room",
+      "description": "Update fields on an existing SignalWire video room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/fabric/v1/resources/conference_rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "SignalWire video room identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "MCU video conference room"
+          },
+          "max_members": {
+            "type": "integer",
+            "description": "Participant limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_video_room",
+      "title": "Delete SignalWire video room",
+      "description": "Permanently delete a video room from SignalWire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/fabric/v1/resources/conference_rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "SignalWire video room identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sip_endpoints",
+      "title": "List SignalWire sip endpoints",
+      "description": "Retrieve a paginated list of sip endpoints from SignalWire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fabric/v1/resources/sip_endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sip endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sip_endpoint",
+      "title": "Get SignalWire sip endpoint",
+      "description": "Fetch full details for one SignalWire sip endpoint by endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fabric/v1/resources/sip_endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "SignalWire sip endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sip_endpoint",
+      "title": "Create SignalWire sip endpoint",
+      "description": "Create a new sip endpoint record in SignalWire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/fabric/v1/resources/sip_endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "SIP auth username"
+          },
+          "caller_id": {
+            "type": "string",
+            "description": "Outbound caller ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sip_endpoint",
+      "title": "Delete SignalWire sip endpoint",
+      "description": "Permanently delete a sip endpoint from SignalWire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/fabric/v1/resources/sip_endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "SignalWire sip endpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mint_signalwire_room_token",
+      "title": "Generate SignalWire video room token",
+      "description": "Mint a short-lived WebRTC room join token with moderator or guest scopes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/fabric/v1/video/room_tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_name": {
+            "type": "string",
+            "description": "Video room name"
+          },
+          "user_name": {
+            "type": "string",
+            "description": "Participant display name"
+          },
+          "permissions": {
+            "type": "array",
+            "description": "Room permission strings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "room_name",
+          "user_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_signalwire_laml_sms",
+      "title": "Send SignalWire Compatibility SMS",
+      "description": "Dispatch an outbound SMS or MMS via SignalWire's carrier backbone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/fabric/v1/laml/Messages.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Sender number"
+          },
+          "to": {
+            "type": "string",
+            "description": "Recipient number"
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signalwire.com",
+        "required": [
+          "from",
+          "to",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

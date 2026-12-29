@@ -1,0 +1,614 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.adobe.com/firefly-services/docs/firefly-api/",
+    "sha256": "72af88195cf24468cc9065686bcbc28b3c9ac6214caf23c3f60da632b43679ab"
+  },
+  "tools": [
+    {
+      "name": "list_firefly_generations",
+      "title": "List Adobe Firefly Services firefly generations",
+      "description": "Retrieve a paginated list of firefly generations from Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/images/generations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum firefly generations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_firefly_generation",
+      "title": "Get Adobe Firefly Services firefly generation",
+      "description": "Fetch full details for one Adobe Firefly Services firefly generation by generation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/images/generations/{generation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Adobe Firefly Services firefly generation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "generation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_firefly_generation",
+      "title": "Create Adobe Firefly Services firefly generation",
+      "description": "Create a new firefly generation record in Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/images/generations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Text prompt for image generation"
+          },
+          "content_class": {
+            "type": "string",
+            "description": "Photo or art style class"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_firefly_generation",
+      "title": "Delete Adobe Firefly Services firefly generation",
+      "description": "Permanently delete a firefly generation from Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/images/generations/{generation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "generation_id": {
+            "type": "string",
+            "description": "Adobe Firefly Services firefly generation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "generation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_generative_fills",
+      "title": "List Adobe Firefly Services generative fills",
+      "description": "Retrieve a paginated list of generative fills from Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/images/fill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum generative fills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_generative_fill",
+      "title": "Get Adobe Firefly Services generative fill",
+      "description": "Fetch full details for one Adobe Firefly Services generative fill by fill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/images/fill/{fill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fill_id": {
+            "type": "string",
+            "description": "Adobe Firefly Services generative fill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "fill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_generative_fill",
+      "title": "Create Adobe Firefly Services generative fill",
+      "description": "Create a new generative fill record in Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/images/fill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_image_url": {
+            "type": "string",
+            "description": "Input image HTTPS URL"
+          },
+          "mask_url": {
+            "type": "string",
+            "description": "Inpainting mask HTTPS URL"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Replacement prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "source_image_url",
+          "mask_url",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_generative_expands",
+      "title": "List Adobe Firefly Services generative expands",
+      "description": "Retrieve a paginated list of generative expands from Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/images/expand"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum generative expands per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_generative_expand",
+      "title": "Get Adobe Firefly Services generative expand",
+      "description": "Fetch full details for one Adobe Firefly Services generative expand by expand_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/images/expand/{expand_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expand_id": {
+            "type": "string",
+            "description": "Adobe Firefly Services generative expand identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "expand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_generative_expand",
+      "title": "Create Adobe Firefly Services generative expand",
+      "description": "Create a new generative expand record in Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/images/expand"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_image_url": {
+            "type": "string",
+            "description": "Image URL to outpaint"
+          },
+          "target_width": {
+            "type": "integer",
+            "description": "Expanded canvas width in pixels"
+          },
+          "target_height": {
+            "type": "integer",
+            "description": "Expanded canvas height in pixels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "source_image_url",
+          "target_width",
+          "target_height"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_style_models",
+      "title": "List Adobe Firefly Services custom style models",
+      "description": "Retrieve a paginated list of custom style models from Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models/custom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom style models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_style_model",
+      "title": "Get Adobe Firefly Services custom style model",
+      "description": "Fetch full details for one Adobe Firefly Services custom style model by model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/models/custom/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Adobe Firefly Services custom style model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_style_model",
+      "title": "Create Adobe Firefly Services custom style model",
+      "description": "Create a new custom style model record in Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/models/custom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Custom brand style model name"
+          },
+          "training_asset_urls": {
+            "type": "array",
+            "description": "Reference image URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "model_name",
+          "training_asset_urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_style_model",
+      "title": "Update Adobe Firefly Services custom style model",
+      "description": "Update fields on an existing Adobe Firefly Services custom style model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/models/custom/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Adobe Firefly Services custom style model identifier"
+          },
+          "model_name": {
+            "type": "string",
+            "description": "Custom brand style model name"
+          },
+          "training_asset_urls": {
+            "type": "array",
+            "description": "Reference image URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_style_model",
+      "title": "Delete Adobe Firefly Services custom style model",
+      "description": "Permanently delete a custom style model from Adobe Firefly Services.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/models/custom/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Adobe Firefly Services custom style model identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_photoshop_action",
+      "title": "Run Firefly Photoshop action",
+      "description": "Execute an automated Photoshop ATN action pipeline on a cloud PSD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/photoshop/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_psd_url": {
+            "type": "string",
+            "description": "Source PSD signed URL"
+          },
+          "action_url": {
+            "type": "string",
+            "description": "Photoshop action file URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "input_psd_url",
+          "action_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_firefly_job",
+      "title": "Check Firefly async job status",
+      "description": "Poll render status and output presigned URLs for a Firefly async job.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/status/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Firefly async job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firefly-api.adobe.io",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

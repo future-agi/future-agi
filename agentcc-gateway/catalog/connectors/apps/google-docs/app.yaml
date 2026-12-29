@@ -1,0 +1,30 @@
+schema: connector-manifest/v1#app
+id: google-docs
+version: 1.0.1
+name: Google Docs
+description: Read and edit app-authorized Google documents with typed text, table and formatting requests.
+vendor:
+  name: Google
+  domains:
+    - googleapis.com
+eeCategory: productivity
+group: google
+categories:
+  - productivity
+docsUrl: https://developers.google.com/workspace/docs/api/reference/rest
+archetype: workspace-docs
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#4285F4" d="M14.727 6.727H14V0H4.91c-.905 0-1.637.732-1.637 1.636v20.728c0 .904.732 1.636 1.636 1.636h14.182c.904 0 1.636-.732 1.636-1.636V6.727h-6zm-.545 10.455H7.09v-1.364h7.09v1.364zm2.727-3.273H7.091v-1.364h9.818v1.364zm0-3.273H7.091V9.273h9.818v1.363zM14.727 6h6l-6-6v6z"/></svg>'
+  color: '#4285F4'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/googledocs.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: futureagi-rest
+lifecycle:
+  status: active
+sources:
+  - fact: vendor.domains
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/docs/v1/docs-api.json
+    fetchedAt: "2026-10-28"

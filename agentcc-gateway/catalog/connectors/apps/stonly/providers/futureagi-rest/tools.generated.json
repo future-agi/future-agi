@@ -1,0 +1,701 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://stonly.com/guide/en/api-documentation",
+    "sha256": "70962fdca4dab314cf1ca8a00c4d4c05a97da018e1a26a0cb47c10f8b382ef89"
+  },
+  "tools": [
+    {
+      "name": "list_stonly_guides",
+      "title": "List Stonly stonly guides",
+      "description": "Retrieve a paginated list of stonly guides from Stonly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/guides"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stonly guides per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stonly_guide",
+      "title": "Get Stonly stonly guide",
+      "description": "Fetch full details for one Stonly stonly guide by guide_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/guides/{guide_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guide_id": {
+            "type": "string",
+            "description": "Stonly stonly guide identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "guide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stonly_guide",
+      "title": "Create Stonly stonly guide",
+      "description": "Create a new stonly guide record in Stonly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/guides"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Interactive guide title"
+          },
+          "language": {
+            "type": "string",
+            "description": "Guide language"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "title",
+          "language"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stonly_guide",
+      "title": "Update Stonly stonly guide",
+      "description": "Update fields on an existing Stonly stonly guide.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/guides/{guide_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guide_id": {
+            "type": "string",
+            "description": "Stonly stonly guide identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Interactive guide title"
+          },
+          "language": {
+            "type": "string",
+            "description": "Guide language"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "guide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stonly_guide",
+      "title": "Delete Stonly stonly guide",
+      "description": "Permanently delete a stonly guide from Stonly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/guides/{guide_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guide_id": {
+            "type": "string",
+            "description": "Stonly stonly guide identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "guide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guide_steps",
+      "title": "List Stonly guide steps",
+      "description": "Retrieve a paginated list of guide steps from Stonly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/guides/{guide_id}/steps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guide_id": {
+            "type": "string",
+            "description": "Stonly guide id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guide steps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "guide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guide_step",
+      "title": "Get Stonly guide step",
+      "description": "Fetch full details for one Stonly guide step by step_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/guides/{guide_id}/steps/{step_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guide_id": {
+            "type": "string",
+            "description": "Stonly guide id parameter"
+          },
+          "step_id": {
+            "type": "string",
+            "description": "Stonly guide step identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "guide_id",
+          "step_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guide_step",
+      "title": "Create Stonly guide step",
+      "description": "Create a new guide step record in Stonly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/guides/{guide_id}/steps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guide_id": {
+            "type": "string",
+            "description": "Stonly guide id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Troubleshooting step title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Step instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "guide_id",
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_guide_step",
+      "title": "Update Stonly guide step",
+      "description": "Update fields on an existing Stonly guide step.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/guides/{guide_id}/steps/{step_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guide_id": {
+            "type": "string",
+            "description": "Stonly guide id parameter"
+          },
+          "step_id": {
+            "type": "string",
+            "description": "Stonly guide step identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Troubleshooting step title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Step instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "guide_id",
+          "step_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_knowledge_bases",
+      "title": "List Stonly knowledge bases",
+      "description": "Retrieve a paginated list of knowledge bases from Stonly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/knowledge-bases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum knowledge bases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_knowledge_base",
+      "title": "Get Stonly knowledge base",
+      "description": "Fetch full details for one Stonly knowledge base by kb_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/knowledge-bases/{kb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "description": "Stonly knowledge base identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "kb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_knowledge_base",
+      "title": "Create Stonly knowledge base",
+      "description": "Create a new knowledge base record in Stonly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/knowledge-bases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer portal KB title"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Portal subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_knowledge_base",
+      "title": "Update Stonly knowledge base",
+      "description": "Update fields on an existing Stonly knowledge base.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/knowledge-bases/{kb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kb_id": {
+            "type": "string",
+            "description": "Stonly knowledge base identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer portal KB title"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Portal subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "kb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guide_triggers",
+      "title": "List Stonly guide triggers",
+      "description": "Retrieve a paginated list of guide triggers from Stonly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guide triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guide_trigger",
+      "title": "Get Stonly guide trigger",
+      "description": "Fetch full details for one Stonly guide trigger by trigger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "Stonly guide trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guide_trigger",
+      "title": "Create Stonly guide trigger",
+      "description": "Create a new guide trigger record in Stonly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "In-app guide trigger name"
+          },
+          "guide_id": {
+            "type": "integer",
+            "description": "Target guide ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "name",
+          "guide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_guide_trigger",
+      "title": "Delete Stonly guide trigger",
+      "description": "Permanently delete a guide trigger from Stonly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "Stonly guide trigger identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stonly_guide_analytics",
+      "title": "Get Stonly guide completion stats",
+      "description": "Retrieve step completion and branch drop-off metrics for a troubleshooting guide.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/guides/{guide_id}/analytics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guide_id": {
+            "type": "integer",
+            "description": "Guide ID"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Lookback days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "guide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stonly_guides",
+      "title": "Search Stonly guides",
+      "description": "Search step-by-step customer support guides by keyword or intent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/guides/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Troubleshooting query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.stonly.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

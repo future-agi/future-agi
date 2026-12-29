@@ -1,0 +1,42 @@
+# Letta's hosted MCP server with an API key as a bearer token. The vendor's
+# page says clients that only support OAuth cannot connect.
+# Pages cited (saved bytes):
+#   https://docs.letta.com/platform/hosted-mcp/index.md  sha256 5d41a660e4ebb9af2559a3e5d2d86d088107fe915275812d110be7c1667a7395  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: letta
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.letta.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Letta API key
+      help: "An API key from the API keys page of the Letta web app."
+      helpUrl: https://chat.letta.com/preferences/api-keys
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.letta.com/platform/hosted-mcp/index.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.letta.com/platform/hosted-mcp/index.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.letta.com/platform/hosted-mcp/index.md
+    fetchedAt: 2026-11-21

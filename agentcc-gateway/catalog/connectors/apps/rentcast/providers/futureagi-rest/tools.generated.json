@@ -1,0 +1,555 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.rentcast.io/reference",
+    "sha256": "fac74423f2dbf28fe57f1ddf96cc03a4b47fabdef4bf4c2df47c75ba916e4d2a"
+  },
+  "tools": [
+    {
+      "name": "list_rc_properties",
+      "title": "List RentCast rc properties",
+      "description": "Retrieve a paginated list of rc properties from RentCast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc properties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_property",
+      "title": "Get RentCast rc property",
+      "description": "Fetch full details for one RentCast rc property by property_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "RentCast rc property identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rc_properties",
+      "title": "Search RentCast rc properties",
+      "description": "Search and filter RentCast rc properties by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rc properties"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sale_listings",
+      "title": "List RentCast sale listings",
+      "description": "Retrieve a paginated list of sale listings from RentCast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/sale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sale listings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sale_listing",
+      "title": "Get RentCast sale listing",
+      "description": "Fetch full details for one RentCast sale listing by listing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/sale/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "RentCast sale listing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "listing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sale_listings",
+      "title": "Search RentCast sale listings",
+      "description": "Search and filter RentCast sale listings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/sale/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sale listings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rental_listings",
+      "title": "List RentCast rental listings",
+      "description": "Retrieve a paginated list of rental listings from RentCast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/rental/long-term"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rental listings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rental_listing",
+      "title": "Get RentCast rental listing",
+      "description": "Fetch full details for one RentCast rental listing by rental_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/rental/long-term/{rental_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rental_id": {
+            "type": "string",
+            "description": "RentCast rental listing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "rental_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rental_listings",
+      "title": "Search RentCast rental listings",
+      "description": "Search and filter RentCast rental listings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/rental/long-term/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rental listings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zip_markets",
+      "title": "List RentCast zip markets",
+      "description": "Retrieve a paginated list of zip markets from RentCast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/markets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zip markets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zip_market",
+      "title": "Get RentCast zip market",
+      "description": "Fetch full details for one RentCast zip market by zip_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/markets/{zip_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zip_code": {
+            "type": "string",
+            "description": "RentCast zip market identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "zip_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zip_markets",
+      "title": "Search RentCast zip markets",
+      "description": "Search and filter RentCast zip markets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/markets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for zip markets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_longterm_rent",
+      "title": "Estimate monthly rent via RentCast",
+      "description": "Calculate automated rental value estimate with comparable nearby leases.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/avm/rent/long-term"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Full US street address"
+          },
+          "bedrooms": {
+            "type": "integer",
+            "description": "Bedrooms count"
+          },
+          "bathrooms": {
+            "type": "number",
+            "description": "Bathrooms count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_property_value",
+      "title": "Estimate home price via RentCast",
+      "description": "Compute AVM sale value range and comparable closed listings for a property.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/avm/value"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Full US street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_random_comps",
+      "title": "Sample RentCast market comps",
+      "description": "Pull structured comparable listings within a specified mile radius.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/sale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "description": "Center latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Center longitude"
+          },
+          "radius": {
+            "type": "number",
+            "description": "Radius in miles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "latitude",
+          "longitude",
+          "radius"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_rent_trend_series",
+      "title": "Fetch RentCast historical rent index",
+      "description": "Retrieve 12-to-36 month median rent and days-on-market series by ZIP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/markets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zipCode": {
+            "type": "string",
+            "description": "5-digit US ZIP code"
+          },
+          "dataType": {
+            "type": "string",
+            "description": "Rental or Sale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rentcast.io",
+        "required": [
+          "zipCode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

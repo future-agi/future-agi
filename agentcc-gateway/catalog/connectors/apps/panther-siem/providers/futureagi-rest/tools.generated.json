@@ -1,0 +1,710 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.panther.com/panther-developer-workflows/api",
+    "sha256": "5cd3a2b67ac94361c8477d58650fab9e36d5f4a23c6f176f696fa0eb7eebb8a7"
+  },
+  "tools": [
+    {
+      "name": "list_panther_alerts",
+      "title": "List Panther Cloud SIEM panther alerts",
+      "description": "Retrieve a paginated list of panther alerts from Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by alert severity"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum panther alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_panther_alert",
+      "title": "Get Panther Cloud SIEM panther alert",
+      "description": "Fetch full details for one Panther Cloud SIEM panther alert by panther_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts/{panther_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by alert severity"
+          },
+          "panther_alert_id": {
+            "type": "string",
+            "description": "Panther Cloud SIEM panther alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "panther_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_panther_alert",
+      "title": "Create Panther Cloud SIEM panther alert",
+      "description": "Create a new panther alert record in Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by alert severity"
+          },
+          "status": {
+            "type": "string",
+            "description": "OPEN/TRIAGED/RESOLVED"
+          },
+          "assignee_id": {
+            "type": "string",
+            "description": "Responder user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_panther_alert",
+      "title": "Update Panther Cloud SIEM panther alert",
+      "description": "Update fields on an existing Panther Cloud SIEM panther alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/alerts/{panther_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by alert severity"
+          },
+          "panther_alert_id": {
+            "type": "string",
+            "description": "Panther Cloud SIEM panther alert identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "OPEN/TRIAGED/RESOLVED"
+          },
+          "assignee_id": {
+            "type": "string",
+            "description": "Responder user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "panther_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_panther_detections",
+      "title": "List Panther Cloud SIEM panther detections",
+      "description": "Retrieve a paginated list of panther detections from Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/detections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled rules"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum panther detections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_panther_detection",
+      "title": "Get Panther Cloud SIEM panther detection",
+      "description": "Fetch full details for one Panther Cloud SIEM panther detection by panther_detection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/detections/{panther_detection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled rules"
+          },
+          "panther_detection_id": {
+            "type": "string",
+            "description": "Panther Cloud SIEM panther detection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "panther_detection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_panther_detection",
+      "title": "Create Panther Cloud SIEM panther detection",
+      "description": "Create a new panther detection record in Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/detections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled rules"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Detection rule ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Python detection code"
+          },
+          "log_types": {
+            "type": "array",
+            "description": "Target log schemas",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "rule_id",
+          "body",
+          "log_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_panther_detection",
+      "title": "Delete Panther Cloud SIEM panther detection",
+      "description": "Permanently delete a panther detection from Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/detections/{panther_detection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled rules"
+          },
+          "panther_detection_id": {
+            "type": "string",
+            "description": "Panther Cloud SIEM panther detection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "panther_detection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_panther_log_sources",
+      "title": "List Panther Cloud SIEM panther log sources",
+      "description": "Retrieve a paginated list of panther log sources from Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/log-sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "healthy": {
+            "type": "boolean",
+            "description": "Filter healthy sources"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum panther log sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_panther_log_source",
+      "title": "Get Panther Cloud SIEM panther log source",
+      "description": "Fetch full details for one Panther Cloud SIEM panther log source by panther_log_source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/log-sources/{panther_log_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "healthy": {
+            "type": "boolean",
+            "description": "Filter healthy sources"
+          },
+          "panther_log_source_id": {
+            "type": "string",
+            "description": "Panther Cloud SIEM panther log source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "panther_log_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_panther_log_source",
+      "title": "Create Panther Cloud SIEM panther log source",
+      "description": "Create a new panther log source record in Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/log-sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "healthy": {
+            "type": "boolean",
+            "description": "Filter healthy sources"
+          },
+          "label": {
+            "type": "string",
+            "description": "Log source label"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "S3/HTTP/CloudTrail"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "label",
+          "source_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_panther_log_source",
+      "title": "Delete Panther Cloud SIEM panther log source",
+      "description": "Permanently delete a panther log source from Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/log-sources/{panther_log_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "healthy": {
+            "type": "boolean",
+            "description": "Filter healthy sources"
+          },
+          "panther_log_source_id": {
+            "type": "string",
+            "description": "Panther Cloud SIEM panther log source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "panther_log_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_panther_lookup_tables",
+      "title": "List Panther Cloud SIEM panther lookup tables",
+      "description": "Retrieve a paginated list of panther lookup tables from Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lookup-tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_id": {
+            "type": "string",
+            "description": "Filter by schema"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum panther lookup tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_panther_lookup_table",
+      "title": "Get Panther Cloud SIEM panther lookup table",
+      "description": "Fetch full details for one Panther Cloud SIEM panther lookup table by panther_lookup_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lookup-tables/{panther_lookup_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_id": {
+            "type": "string",
+            "description": "Filter by schema"
+          },
+          "panther_lookup_table_id": {
+            "type": "string",
+            "description": "Panther Cloud SIEM panther lookup table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "panther_lookup_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_panther_lookup_table",
+      "title": "Create Panther Cloud SIEM panther lookup table",
+      "description": "Create a new panther lookup table record in Panther Cloud SIEM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lookup-tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_id": {
+            "type": "string",
+            "description": "Filter by schema"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lookup table name"
+          },
+          "primary_key": {
+            "type": "string",
+            "description": "Primary key column"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "name",
+          "primary_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_panther_lookup_table",
+      "title": "Update Panther Cloud SIEM panther lookup table",
+      "description": "Update fields on an existing Panther Cloud SIEM panther lookup table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/lookup-tables/{panther_lookup_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_id": {
+            "type": "string",
+            "description": "Filter by schema"
+          },
+          "panther_lookup_table_id": {
+            "type": "string",
+            "description": "Panther Cloud SIEM panther lookup table identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lookup table name"
+          },
+          "primary_key": {
+            "type": "string",
+            "description": "Primary key column"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "panther_lookup_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_panther_sql_query",
+      "title": "Run Panther Data Lake SQL",
+      "description": "Execute a read-only SQL query on the Panther security data lake.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datalake/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": "string",
+            "description": "SQL query statement"
+          },
+          "database": {
+            "type": "string",
+            "description": "Target lake database"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "test_panther_detection",
+      "title": "Run Panther Unit Tests",
+      "description": "Execute embedded unit tests for a Panther Python detection rule.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/detections/{rule_id}/test"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Detection rule ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.runpanther.io",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.jobvite.com",
+    "sha256": "9833e1a6311549731df6e3bb2df4efd6ebe399a2e0f0b7c0bde7b59814d0ed1c"
+  },
+  "tools": [
+    {
+      "name": "list_jv_requisitions",
+      "title": "List Jobvite jv requisitions",
+      "description": "Retrieve a paginated list of jv requisitions from Jobvite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/requisition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jv requisitions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jv_requisition",
+      "title": "Get Jobvite jv requisition",
+      "description": "Fetch full details for one Jobvite jv requisition by jv_requisition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/requisition/{jv_requisition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jv_requisition_id": {
+            "type": "string",
+            "description": "Jobvite jv requisition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "jv_requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jv_requisition",
+      "title": "Create Jobvite jv requisition",
+      "description": "Create a new jv requisition record in Jobvite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/requisition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "department": {
+            "type": "string",
+            "description": "Department name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Job location"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "title",
+          "department",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jv_requisition",
+      "title": "Update Jobvite jv requisition",
+      "description": "Update fields on an existing Jobvite jv requisition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/requisition/{jv_requisition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jv_requisition_id": {
+            "type": "string",
+            "description": "Jobvite jv requisition identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "department": {
+            "type": "string",
+            "description": "Department name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Job location"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "jv_requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jv_requisition",
+      "title": "Delete Jobvite jv requisition",
+      "description": "Permanently delete a jv requisition from Jobvite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/requisition/{jv_requisition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jv_requisition_id": {
+            "type": "string",
+            "description": "Jobvite jv requisition identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "jv_requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jv_candidates",
+      "title": "List Jobvite jv candidates",
+      "description": "Retrieve a paginated list of jv candidates from Jobvite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/candidate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jv candidates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jv_candidate",
+      "title": "Get Jobvite jv candidate",
+      "description": "Fetch full details for one Jobvite jv candidate by jv_candidate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/candidate/{jv_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jv_candidate_id": {
+            "type": "string",
+            "description": "Jobvite jv candidate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "jv_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jv_candidate",
+      "title": "Create Jobvite jv candidate",
+      "description": "Create a new jv candidate record in Jobvite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/candidate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          },
+          "requisition_id": {
+            "type": "string",
+            "description": "Job requisition ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email",
+          "requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jv_candidate",
+      "title": "Update Jobvite jv candidate",
+      "description": "Update fields on an existing Jobvite jv candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/candidate/{jv_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jv_candidate_id": {
+            "type": "string",
+            "description": "Jobvite jv candidate identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          },
+          "requisition_id": {
+            "type": "string",
+            "description": "Job requisition ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "jv_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jv_referrals",
+      "title": "List Jobvite jv referrals",
+      "description": "Retrieve a paginated list of jv referrals from Jobvite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/referral"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jv referrals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jv_referral",
+      "title": "Get Jobvite jv referral",
+      "description": "Fetch full details for one Jobvite jv referral by jv_referral_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/referral/{jv_referral_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jv_referral_id": {
+            "type": "string",
+            "description": "Jobvite jv referral identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "jv_referral_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jv_referral",
+      "title": "Create Jobvite jv referral",
+      "description": "Create a new jv referral record in Jobvite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/referral"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "referrer_email": {
+            "type": "string",
+            "description": "Employee referrer email"
+          },
+          "candidate_email": {
+            "type": "string",
+            "description": "Referred candidate email"
+          },
+          "requisition_id": {
+            "type": "string",
+            "description": "Requisition ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "referrer_email",
+          "candidate_email",
+          "requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jv_interviews",
+      "title": "List Jobvite jv interviews",
+      "description": "Retrieve a paginated list of jv interviews from Jobvite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/interview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jv interviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jv_interview",
+      "title": "Get Jobvite jv interview",
+      "description": "Fetch full details for one Jobvite jv interview by jv_interview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/interview/{jv_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jv_interview_id": {
+            "type": "string",
+            "description": "Jobvite jv interview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "jv_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jv_interview",
+      "title": "Create Jobvite jv interview",
+      "description": "Create a new jv interview record in Jobvite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/interview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Interview ISO start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "application_id",
+          "start_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jv_interview",
+      "title": "Update Jobvite jv interview",
+      "description": "Update fields on an existing Jobvite jv interview.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/interview/{jv_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jv_interview_id": {
+            "type": "string",
+            "description": "Jobvite jv interview identifier"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Interview ISO start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "jv_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jv_workflow_state",
+      "title": "Update Jobvite applicant state",
+      "description": "Transition a Jobvite job application to a new hiring stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/candidate/{application_id}/state"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "workflow_state": {
+            "type": "string",
+            "description": "Target stage name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "application_id",
+          "workflow_state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_jv_onboard_hires",
+      "title": "Fetch Jobvite new hires",
+      "description": "Export recently hired candidates ready for HRIS provisioning.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/candidate/hires"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Hire date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jobvite.com",
+        "required": [
+          "since"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

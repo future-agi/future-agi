@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.twitch.tv/docs/api/reference/",
+    "sha256": "d4e1e11294c13c4fbb521b0aba19d972d069ec1e9226eb84a14d8cb23e74f883"
+  },
+  "tools": [
+    {
+      "name": "list_twitch_channels",
+      "title": "List Twitch twitch channels",
+      "description": "Retrieve a paginated list of twitch channels from Twitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/helix/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum twitch channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_twitch_channel",
+      "title": "Get Twitch twitch channel",
+      "description": "Fetch full details for one Twitch twitch channel by broadcaster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/helix/channels/{broadcaster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "broadcaster_id": {
+            "type": "string",
+            "description": "Twitch twitch channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "broadcaster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_twitch_channels",
+      "title": "Search Twitch twitch channels",
+      "description": "Search and filter Twitch twitch channels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/helix/channels/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for twitch channels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_twitch_channel",
+      "title": "Update Twitch twitch channel",
+      "description": "Update fields on an existing Twitch twitch channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/helix/channels/{broadcaster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "broadcaster_id": {
+            "type": "string",
+            "description": "Twitch twitch channel identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Live stream title"
+          },
+          "game_id": {
+            "type": "string",
+            "description": "Category or game ID"
+          },
+          "broadcaster_language": {
+            "type": "string",
+            "description": "ISO language"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "broadcaster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stream_clips",
+      "title": "List Twitch stream clips",
+      "description": "Retrieve a paginated list of stream clips from Twitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/helix/clips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream clips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_clip",
+      "title": "Get Twitch stream clip",
+      "description": "Fetch full details for one Twitch stream clip by clip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/helix/clips/{clip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "description": "Twitch stream clip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "clip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stream_clip",
+      "title": "Create Twitch stream clip",
+      "description": "Create a new stream clip record in Twitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/helix/clips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "broadcaster_id": {
+            "type": "string",
+            "description": "Broadcaster ID"
+          },
+          "has_delay": {
+            "type": "boolean",
+            "description": "Add clip delay"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "broadcaster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stream_clip",
+      "title": "Delete Twitch stream clip",
+      "description": "Permanently delete a stream clip from Twitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/helix/clips/{clip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "description": "Twitch stream clip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "clip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_channel_polls",
+      "title": "List Twitch channel polls",
+      "description": "Retrieve a paginated list of channel polls from Twitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/helix/polls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum channel polls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_channel_poll",
+      "title": "Get Twitch channel poll",
+      "description": "Fetch full details for one Twitch channel poll by poll_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/helix/polls/{poll_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "Twitch channel poll identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_channel_poll",
+      "title": "Create Twitch channel poll",
+      "description": "Create a new channel poll record in Twitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/helix/polls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "broadcaster_id": {
+            "type": "string",
+            "description": "Broadcaster ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Viewer poll question"
+          },
+          "choices": {
+            "type": "array",
+            "description": "Poll options",
+            "items": {
+              "type": "string"
+            }
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "broadcaster_id",
+          "title",
+          "choices",
+          "duration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_channel_poll",
+      "title": "Update Twitch channel poll",
+      "description": "Update fields on an existing Twitch channel poll.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/helix/polls/{poll_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "Twitch channel poll identifier"
+          },
+          "broadcaster_id": {
+            "type": "string",
+            "description": "Broadcaster ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Viewer poll question"
+          },
+          "choices": {
+            "type": "array",
+            "description": "Poll options",
+            "items": {
+              "type": "string"
+            }
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Duration seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eventsub_subs",
+      "title": "List Twitch eventsub subs",
+      "description": "Retrieve a paginated list of eventsub subs from Twitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/helix/eventsub/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eventsub subs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eventsub_sub",
+      "title": "Get Twitch eventsub sub",
+      "description": "Fetch full details for one Twitch eventsub sub by sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/helix/eventsub/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Twitch eventsub sub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eventsub_sub",
+      "title": "Create Twitch eventsub sub",
+      "description": "Create a new eventsub sub record in Twitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/helix/eventsub/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "stream.online or channel.subscribe"
+          },
+          "condition": {
+            "type": "object",
+            "description": "Broadcaster condition"
+          },
+          "transport": {
+            "type": "object",
+            "description": "Webhook transport"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "type",
+          "condition",
+          "transport"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eventsub_sub",
+      "title": "Delete Twitch eventsub sub",
+      "description": "Permanently delete a eventsub sub from Twitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/helix/eventsub/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Twitch eventsub sub identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_twitch_chat_announcement",
+      "title": "Send Twitch chat announcement",
+      "description": "Post a highlighted streamer announcement banner into Twitch live chat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/helix/chat/announcements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "broadcaster_id": {
+            "type": "string",
+            "description": "Broadcaster ID"
+          },
+          "moderator_id": {
+            "type": "string",
+            "description": "Moderator ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Announcement copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "broadcaster_id",
+          "moderator_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_twitch_stream_marker",
+      "title": "Create Twitch VOD stream marker",
+      "description": "Drop a timestamped marker during a live broadcast for highlight editing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/helix/streams/markers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Broadcaster ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Marker label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twitch.tv",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

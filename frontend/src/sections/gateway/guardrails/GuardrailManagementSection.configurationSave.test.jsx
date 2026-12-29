@@ -1,0 +1,99 @@
+// Guardrails > Configuration sends only what changed in the guardrails, through
+// update-config. A section stored as a policy-synced checks list with a
+// credentialed rule beside it keeps both, as stored, when only Fail Open changes.
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { renderPage } from "./__tests__/helpers";
+import GuardrailManagementSection from "./GuardrailManagementSection";
+
+const { post, params, stored } = vi.hoisted(() => ({
+  post: vi.fn(),
+  params: { tab: "configuration" },
+  stored: { guardrails: null },
+}));
+
+vi.mock("src/utils/logger", () => ({ logger: { warn: vi.fn() } }));
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, default: { ...actual.default, post } };
+});
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 8 }),
+}));
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useParams: () => params,
+  useNavigate: () => vi.fn(),
+}));
+vi.mock("../context/useGatewayContext", () => ({
+  useGatewayContext: () => ({ gatewayId: "gw-1", isLoading: false }),
+}));
+vi.mock("../providers/hooks/useOrgConfig", () => ({
+  useOrgConfig: () => ({
+    data: {
+      version: 3,
+      guardrails: stored.guardrails,
+      privacy: { retention: { request_log_days: 30 } },
+    },
+    isLoading: false,
+  }),
+}));
+vi.mock("./hooks/useGuardrailsOff", () => ({
+  useGuardrailsOff: () => false,
+}));
+
+const POLICY_CHECKS = [
+  {
+    name: "pii-detection",
+    enabled: true,
+    action: "block",
+    threshold: 0.8,
+    config: {},
+    _policy: "policy-checks",
+    _policy_name: "Policy checks",
+    _mode: "enforce",
+    _scope: "global",
+  },
+];
+const PARTNER_RULE = {
+  name: "lakera-guard",
+  stage: "pre",
+  mode: "sync",
+  action: "block",
+  threshold: 0.8,
+  enabled: true,
+  config: { provider: "lakera", api_key: "__encrypted__" },
+  _policy: "policy-ui",
+};
+
+describe("Guardrails > Configuration Save and activate", () => {
+  beforeEach(() => {
+    post.mockReset();
+    post.mockResolvedValue({ data: { result: { version: 4 } } });
+    stored.guardrails = {
+      fail_open: false,
+      pipeline_mode: "parallel",
+      timeout_ms: 1000,
+      checks: POLICY_CHECKS,
+      rules: [PARTNER_RULE],
+    };
+  });
+
+  it("sends Fail Open alone: not the checks, the rule beside them, or the days that logs are kept", async () => {
+    const user = userEvent.setup();
+    renderPage(<GuardrailManagementSection />);
+
+    await user.click(screen.getByRole("checkbox", { name: /fail open/i }));
+    await user.click(screen.getByRole("button", { name: "Save and activate" }));
+
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0].slice(0, 2)).toEqual([
+      "/agentcc/gateways/gw-1/update-config/",
+      { guardrails: { fail_open: true }, expected_version: 3 },
+    ]);
+  });
+});

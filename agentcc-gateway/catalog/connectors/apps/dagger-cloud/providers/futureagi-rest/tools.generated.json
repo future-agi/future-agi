@@ -1,0 +1,629 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dagger.io/cloud/",
+    "sha256": "9760d3c1d651548173091fbf6c80362d4d2f8792537c13344baa7e2652eef16f"
+  },
+  "tools": [
+    {
+      "name": "list_dag_traces",
+      "title": "List Dagger Cloud dag traces",
+      "description": "Retrieve a paginated list of dag traces from Dagger Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/traces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dag traces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dag_trace",
+      "title": "Get Dagger Cloud dag trace",
+      "description": "Fetch full details for one Dagger Cloud dag trace by trace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/traces/{trace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "trace_id": {
+            "type": "string",
+            "description": "Dagger Cloud dag trace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "trace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dag_modules",
+      "title": "List Dagger Cloud dag modules",
+      "description": "Retrieve a paginated list of dag modules from Dagger Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/modules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dag modules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dag_module",
+      "title": "Get Dagger Cloud dag module",
+      "description": "Fetch full details for one Dagger Cloud dag module by module_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/modules/{module_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "module_id": {
+            "type": "string",
+            "description": "Dagger Cloud dag module identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "module_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dag_module",
+      "title": "Create Dagger Cloud dag module",
+      "description": "Create a new dag module record in Dagger Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org}/modules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "ref": {
+            "type": "string",
+            "description": "Git module reference URL"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "public or private"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "ref",
+          "visibility"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dag_module",
+      "title": "Delete Dagger Cloud dag module",
+      "description": "Permanently delete a dag module from Dagger Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org}/modules/{module_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "module_id": {
+            "type": "string",
+            "description": "Dagger Cloud dag module identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "module_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dag_engines",
+      "title": "List Dagger Cloud dag engines",
+      "description": "Retrieve a paginated list of dag engines from Dagger Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/engines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dag engines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dag_engine",
+      "title": "Get Dagger Cloud dag engine",
+      "description": "Fetch full details for one Dagger Cloud dag engine by engine_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/engines/{engine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "engine_id": {
+            "type": "string",
+            "description": "Dagger Cloud dag engine identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "engine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dag_engine",
+      "title": "Delete Dagger Cloud dag engine",
+      "description": "Permanently delete a dag engine from Dagger Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org}/engines/{engine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "engine_id": {
+            "type": "string",
+            "description": "Dagger Cloud dag engine identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "engine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dag_tokens",
+      "title": "List Dagger Cloud dag tokens",
+      "description": "Retrieve a paginated list of dag tokens from Dagger Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dag tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dag_token",
+      "title": "Get Dagger Cloud dag token",
+      "description": "Fetch full details for one Dagger Cloud dag token by token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "Dagger Cloud dag token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dag_token",
+      "title": "Create Dagger Cloud dag token",
+      "description": "Create a new dag token record in Dagger Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "DAGGER_CLOUD_TOKEN label"
+          },
+          "scope": {
+            "type": "string",
+            "description": "trace:write or cache:rw"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "name",
+          "scope"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dag_token",
+      "title": "Delete Dagger Cloud dag token",
+      "description": "Permanently delete a dag token from Dagger Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org}/tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Dagger Cloud org slug"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "Dagger Cloud dag token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dag_trace_spans",
+      "title": "Fetch Dagger Cloud trace spans",
+      "description": "Retrieve BuildKit execution spans, cache hits, and stderr for a Dagger run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/traces/{trace_id}/spans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "trace_id": {
+            "type": "string",
+            "description": "Trace UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org",
+          "trace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_dag_engine_cache",
+      "title": "Purge Dagger Cloud engine cache",
+      "description": "Evict cached container build layers for a Dagger Cloud organization.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org}/cache/purge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "olderThanDays": {
+            "type": "integer",
+            "description": "Prune entries older than N days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dag_cache_stats",
+      "title": "Fetch Dagger Cloud cache hit rate",
+      "description": "Retrieve BuildKit remote cache hit ratios and transfer savings by repo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/cache/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org slug"
+          },
+          "window": {
+            "type": "string",
+            "description": "7d or 30d"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagger.cloud",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

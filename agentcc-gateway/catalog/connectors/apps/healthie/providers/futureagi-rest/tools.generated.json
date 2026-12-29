@@ -1,0 +1,724 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.gethealthie.com/",
+    "sha256": "8143eb5dfcf9e202e7e743cc74e930446fddd2216af73c1eac27894089ed7562"
+  },
+  "tools": [
+    {
+      "name": "list_telehealth_visits",
+      "title": "List Healthie telehealth visits",
+      "description": "Retrieve a paginated list of telehealth visits from Healthie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum telehealth visits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_telehealth_visit",
+      "title": "Get Healthie telehealth visit",
+      "description": "Fetch full details for one Healthie telehealth visit by visit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/appointments/{visit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visit_id": {
+            "type": "string",
+            "description": "Healthie telehealth visit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "visit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_telehealth_visit",
+      "title": "Create Healthie telehealth visit",
+      "description": "Create a new telehealth visit record in Healthie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Healthie patient client ID"
+          },
+          "datetime": {
+            "type": "string",
+            "description": "ISO visit start time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "client_id",
+          "datetime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_telehealth_visit",
+      "title": "Update Healthie telehealth visit",
+      "description": "Update fields on an existing Healthie telehealth visit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/appointments/{visit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visit_id": {
+            "type": "string",
+            "description": "Healthie telehealth visit identifier"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Healthie patient client ID"
+          },
+          "datetime": {
+            "type": "string",
+            "description": "ISO visit start time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "visit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_telehealth_visit",
+      "title": "Delete Healthie telehealth visit",
+      "description": "Permanently delete a telehealth visit from Healthie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/appointments/{visit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visit_id": {
+            "type": "string",
+            "description": "Healthie telehealth visit identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "visit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_charting_notes",
+      "title": "List Healthie charting notes",
+      "description": "Retrieve a paginated list of charting notes from Healthie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/form_answer_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum charting notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_charting_note",
+      "title": "Get Healthie charting note",
+      "description": "Fetch full details for one Healthie charting note by note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/form_answer_groups/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Healthie charting note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_charting_note",
+      "title": "Create Healthie charting note",
+      "description": "Create a new charting note record in Healthie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/form_answer_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_module_form_id": {
+            "type": "string",
+            "description": "Charting template ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Patient user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "custom_module_form_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_charting_note",
+      "title": "Update Healthie charting note",
+      "description": "Update fields on an existing Healthie charting note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/form_answer_groups/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Healthie charting note identifier"
+          },
+          "custom_module_form_id": {
+            "type": "string",
+            "description": "Charting template ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Patient user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_care_packages",
+      "title": "List Healthie care packages",
+      "description": "Retrieve a paginated list of care packages from Healthie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/offerings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum care packages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_care_package",
+      "title": "Get Healthie care package",
+      "description": "Fetch full details for one Healthie care package by offering_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/offerings/{offering_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offering_id": {
+            "type": "string",
+            "description": "Healthie care package identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "offering_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_care_package",
+      "title": "Create Healthie care package",
+      "description": "Create a new care package record in Healthie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/offerings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Virtual care membership name"
+          },
+          "price": {
+            "type": "number",
+            "description": "Package fee in USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "name",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_care_package",
+      "title": "Update Healthie care package",
+      "description": "Update fields on an existing Healthie care package.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/offerings/{offering_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offering_id": {
+            "type": "string",
+            "description": "Healthie care package identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Virtual care membership name"
+          },
+          "price": {
+            "type": "number",
+            "description": "Package fee in USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "offering_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_care_package",
+      "title": "Delete Healthie care package",
+      "description": "Permanently delete a care package from Healthie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/offerings/{offering_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offering_id": {
+            "type": "string",
+            "description": "Healthie care package identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "offering_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_journal_entries",
+      "title": "List Healthie journal entries",
+      "description": "Retrieve a paginated list of journal entries from Healthie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum journal entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_journal_entry",
+      "title": "Get Healthie journal entry",
+      "description": "Fetch full details for one Healthie journal entry by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Healthie journal entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_journal_entries",
+      "title": "Search Healthie journal entries",
+      "description": "Search and filter Healthie journal entries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for journal entries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_journal_entry",
+      "title": "Create Healthie journal entry",
+      "description": "Create a new journal entry record in Healthie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_type": {
+            "type": "string",
+            "description": "FoodEntry, MetricEntry, or SymptomEntry"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Patient user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "entry_type",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_cms1500_claim",
+      "title": "Generate Healthie CMS-1500 claim",
+      "description": "Create an insurance superbill or CMS-1500 claim for a completed visit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cms1500s"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "Patient ID"
+          },
+          "cpt_code": {
+            "type": "string",
+            "description": "Visit CPT billing code"
+          },
+          "icd10_code": {
+            "type": "string",
+            "description": "Primary diagnosis code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "patient_id",
+          "cpt_code",
+          "icd10_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_provider_availability",
+      "title": "Check Healthie clinician slots",
+      "description": "Retrieve bookable telehealth time windows for a care provider.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/availabilities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "description": "Clinician user ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Target YYYY-MM-DD date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gethealthie.com",
+        "required": [
+          "provider_id",
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

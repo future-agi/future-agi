@@ -1,0 +1,184 @@
+"""PG16 tests for mounted dataset assignment routes (DatasetAssignmentsView & Detail)."""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from django.urls import reverse
+from rest_framework import status
+
+from accounts.models import Organization, User
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from model_hub.models.choices import (
+    DatasetSourceChoices,
+    DataTypeChoices,
+    SourceChoices,
+)
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import set_workspace_context
+
+
+def _make_tenant(prefix: str):
+    org = Organization.objects.create(name=f"{prefix} Org")
+    owner = User.objects.create_user(
+        email=f"{prefix.lower()}-owner-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name=f"{prefix} Owner",
+        organization=org,
+    )
+    assignee = User.objects.create_user(
+        email=f"{prefix.lower()}-assignee-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name=f"{prefix} Assignee",
+        organization=org,
+    )
+    bystander = User.objects.create_user(
+        email=f"{prefix.lower()}-bystander-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name=f"{prefix} Bystander",
+        organization=org,
+    )
+    workspace = Workspace.objects.create(
+        name=f"{prefix} Workspace",
+        organization=org,
+        is_default=True,
+        created_by=owner,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=owner,
+        organization=org,
+        defaults={"level": Level.OWNER, "is_active": True},
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=assignee,
+        organization=org,
+        defaults={"level": Level.MEMBER, "is_active": True},
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=bystander,
+        organization=org,
+        defaults={"level": Level.MEMBER, "is_active": True},
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=owner,
+        workspace=workspace,
+        defaults={"level": Level.WORKSPACE_ADMIN, "is_active": True},
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=assignee,
+        workspace=workspace,
+        defaults={"level": Level.VIEWER, "is_active": True},
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=bystander,
+        workspace=workspace,
+        defaults={"level": Level.VIEWER, "is_active": True},
+    )
+    return org, workspace, owner, assignee, bystander
+
+
+def _auth_client(user, workspace):
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=user)
+    client.set_workspace(workspace)
+    set_workspace_context(workspace=workspace, organization=user.organization)
+    return client
+
+
+def _make_dataset_with_row(org, workspace, owner):
+    set_workspace_context(workspace=workspace, organization=org)
+    dataset = Dataset.objects.create(
+        name=f"assign-ds-{uuid.uuid4().hex[:6]}",
+        organization=org,
+        workspace=workspace,
+        user=owner,
+        source=DatasetSourceChoices.BUILD.value,
+        column_order=[],
+        column_config={},
+    )
+    col = Column.objects.create(
+        name="prompt",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    dataset.column_order = [str(col.id)]
+    dataset.save(update_fields=["column_order"])
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(row=row, column=col, value="hello")
+    return dataset, row
+
+
+@pytest.mark.django_db
+def test_dataset_assignments_routes_list_create_patch_and_tenancy():
+    org_a, ws_a, owner_a, assignee_a, bystander_a = _make_tenant("AssignA")
+    org_b, ws_b, owner_b, _assignee_b, _bystander_b = _make_tenant("AssignB")
+    dataset, row = _make_dataset_with_row(org_a, ws_a, owner_a)
+
+    list_url = reverse("dataset-assignments", kwargs={"dataset_id": dataset.id})
+    assert list_url == f"/model-hub/datasets/{dataset.id}/assignments/"
+
+    owner_client = _auth_client(owner_a, ws_a)
+
+    # 1. GET empty assignments list returns 200.
+    empty_resp = owner_client.get(list_url)
+    assert empty_resp.status_code == status.HTTP_200_OK
+    assert empty_resp.json()["result"]["assignments"] == []
+
+    # 2. POST creates row assignment -> 201.
+    create_resp = owner_client.post(
+        list_url,
+        {
+            "row_ids": [str(row.id)],
+            "assignee_id": str(assignee_a.id),
+            "note": "Please verify row output",
+        },
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    created_result = create_resp.json()["result"]
+    assert created_result["created"] == 1
+    assert len(created_result["assignments"]) == 1
+    assignment_id = created_result["assignments"][0]["id"]
+
+    detail_url = reverse(
+        "dataset-assignment-detail",
+        kwargs={"dataset_id": dataset.id, "assignment_id": assignment_id},
+    )
+    assert (
+        detail_url == f"/model-hub/datasets/{dataset.id}/assignments/{assignment_id}/"
+    )
+
+    # 3. GET reflects the created open assignment.
+    listed_resp = owner_client.get(list_url)
+    assert listed_resp.status_code == status.HTTP_200_OK
+    listed = listed_resp.json()["result"]
+    assert len(listed["assignments"]) == 1
+    assert listed["assignments"][0]["id"] == assignment_id
+    assert listed["assignments"][0]["status"] == "open"
+
+    # 4. Non-assignee viewer cannot patch status -> 403.
+    bystander_client = _auth_client(bystander_a, ws_a)
+    denied = bystander_client.patch(detail_url, {"status": "done"}, format="json")
+    assert denied.status_code == status.HTTP_403_FORBIDDEN
+
+    # 5. Assignee (even as workspace viewer) can mark own assignment done -> 200.
+    assignee_client = _auth_client(assignee_a, ws_a)
+    patched = assignee_client.patch(detail_url, {"status": "done"}, format="json")
+    assert patched.status_code == status.HTTP_200_OK
+    assert patched.json()["result"]["assignment"]["status"] == "done"
+
+    # 6. Cross-organization tenant cannot access list or detail -> 404.
+    other_org_client = _auth_client(owner_b, ws_b)
+    assert other_org_client.get(list_url).status_code == status.HTTP_404_NOT_FOUND
+    assert (
+        other_org_client.patch(
+            detail_url, {"status": "open"}, format="json"
+        ).status_code
+        == status.HTTP_404_NOT_FOUND
+    )

@@ -1,0 +1,623 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.northbeam.io",
+    "sha256": "6ef7cbd55b0852172ff422f82bfa644324661f43f76e09455afbbca2c2eda98b"
+  },
+  "tools": [
+    {
+      "name": "list_attribution_exports",
+      "title": "List Northbeam attribution exports",
+      "description": "Retrieve a paginated list of attribution exports from Northbeam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports/data-export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum attribution exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_attribution_export",
+      "title": "Get Northbeam attribution export",
+      "description": "Fetch full details for one Northbeam attribution export by attribution_export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports/data-export/{attribution_export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attribution_export_id": {
+            "type": "string",
+            "description": "Northbeam attribution export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "attribution_export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_attribution_export",
+      "title": "Create Northbeam attribution export",
+      "description": "Create a new attribution export record in Northbeam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/exports/data-export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "type": "string",
+            "description": "ad, adset, or campaign"
+          },
+          "period_type": {
+            "type": "string",
+            "description": "FIXED or ROLLING"
+          },
+          "attribution_model": {
+            "type": "string",
+            "description": "clicks_only or clicks_and_views"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "level",
+          "period_type",
+          "attribution_model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_northbeam_orders",
+      "title": "List Northbeam northbeam orders",
+      "description": "Retrieve a paginated list of northbeam orders from Northbeam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum northbeam orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_northbeam_order",
+      "title": "Get Northbeam northbeam order",
+      "description": "Fetch full details for one Northbeam northbeam order by northbeam_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{northbeam_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "northbeam_order_id": {
+            "type": "string",
+            "description": "Northbeam northbeam order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "northbeam_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_northbeam_order",
+      "title": "Create Northbeam northbeam order",
+      "description": "Create a new northbeam order record in Northbeam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "External order ID"
+          },
+          "purchase_total": {
+            "type": "number",
+            "description": "Order revenue"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "order_id",
+          "purchase_total",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_northbeam_order",
+      "title": "Update Northbeam northbeam order",
+      "description": "Update fields on an existing Northbeam northbeam order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orders/{northbeam_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "northbeam_order_id": {
+            "type": "string",
+            "description": "Northbeam northbeam order identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "External order ID"
+          },
+          "purchase_total": {
+            "type": "number",
+            "description": "Order revenue"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "northbeam_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_spend_entries",
+      "title": "List Northbeam custom spend entries",
+      "description": "Retrieve a paginated list of custom spend entries from Northbeam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spend/custom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom spend entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_spend_entry",
+      "title": "Get Northbeam custom spend entry",
+      "description": "Fetch full details for one Northbeam custom spend entry by custom_spend_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spend/custom/{custom_spend_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_spend_entry_id": {
+            "type": "string",
+            "description": "Northbeam custom spend entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "custom_spend_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_spend_entry",
+      "title": "Create Northbeam custom spend entry",
+      "description": "Create a new custom spend entry record in Northbeam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spend/custom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "Marketing channel name"
+          },
+          "date": {
+            "type": "string",
+            "description": "Spend date YYYY-MM-DD"
+          },
+          "spend_amount": {
+            "type": "number",
+            "description": "Spend amount USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "channel",
+          "date",
+          "spend_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_spend_entry",
+      "title": "Update Northbeam custom spend entry",
+      "description": "Update fields on an existing Northbeam custom spend entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/spend/custom/{custom_spend_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_spend_entry_id": {
+            "type": "string",
+            "description": "Northbeam custom spend entry identifier"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Marketing channel name"
+          },
+          "date": {
+            "type": "string",
+            "description": "Spend date YYYY-MM-DD"
+          },
+          "spend_amount": {
+            "type": "number",
+            "description": "Spend amount USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "custom_spend_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_spend_entry",
+      "title": "Delete Northbeam custom spend entry",
+      "description": "Permanently delete a custom spend entry from Northbeam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/spend/custom/{custom_spend_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_spend_entry_id": {
+            "type": "string",
+            "description": "Northbeam custom spend entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "custom_spend_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_attribution_models",
+      "title": "List Northbeam attribution models",
+      "description": "Retrieve a paginated list of attribution models from Northbeam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum attribution models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_attribution_model",
+      "title": "Get Northbeam attribution model",
+      "description": "Fetch full details for one Northbeam attribution model by attribution_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/{attribution_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attribution_model_id": {
+            "type": "string",
+            "description": "Northbeam attribution model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "attribution_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_attribution_models",
+      "title": "Search Northbeam attribution models",
+      "description": "Search and filter Northbeam attribution models by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for attribution models"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_export_result",
+      "title": "Fetch Northbeam export result",
+      "description": "Retrieve completed CSV/JSON attribution metrics for an export job.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports/data-export/result/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "description": "Export job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_order_batch",
+      "title": "Ingest Northbeam order batch",
+      "description": "Upload a batch of e-commerce orders for multi-touch attribution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders/batch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orders": {
+            "type": "array",
+            "description": "Array of order objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.northbeam.io",
+        "required": [
+          "orders"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

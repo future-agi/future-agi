@@ -1,0 +1,624 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/vpc/latest/APIReference/",
+    "sha256": "7a387228e9be7a86c6c44d4f7c71121eca91965ce4d50dabd6b3d593870f368e"
+  },
+  "tools": [
+    {
+      "name": "list_aws_vpcs",
+      "title": "List Amazon VPC aws vpcs",
+      "description": "Retrieve a paginated list of aws vpcs from Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aws vpcs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aws_vpc",
+      "title": "Get Amazon VPC aws vpc",
+      "description": "Fetch full details for one Amazon VPC aws vpc by vpc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpc_id": {
+            "type": "string",
+            "description": "Amazon VPC aws vpc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aws_vpc",
+      "title": "Create Amazon VPC aws vpc",
+      "description": "Create a new aws vpc record in Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "CidrBlock": {
+            "type": "string",
+            "description": "Primary IPv4 CIDR block"
+          },
+          "InstanceTenancy": {
+            "type": "string",
+            "description": "default or dedicated"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "CidrBlock"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aws_vpc",
+      "title": "Delete Amazon VPC aws vpc",
+      "description": "Permanently delete a aws vpc from Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpc_id": {
+            "type": "string",
+            "description": "Amazon VPC aws vpc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aws_subnets",
+      "title": "List Amazon VPC aws subnets",
+      "description": "Retrieve a paginated list of aws subnets from Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subnets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aws subnets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aws_subnet",
+      "title": "Get Amazon VPC aws subnet",
+      "description": "Fetch full details for one Amazon VPC aws subnet by subnet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subnets/{subnet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subnet_id": {
+            "type": "string",
+            "description": "Amazon VPC aws subnet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "subnet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aws_subnet",
+      "title": "Create Amazon VPC aws subnet",
+      "description": "Create a new aws subnet record in Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subnets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "VpcId": {
+            "type": "string",
+            "description": "Parent VPC ID"
+          },
+          "CidrBlock": {
+            "type": "string",
+            "description": "Subnet CIDR block"
+          },
+          "AvailabilityZone": {
+            "type": "string",
+            "description": "Target AZ"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "VpcId",
+          "CidrBlock"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aws_subnet",
+      "title": "Delete Amazon VPC aws subnet",
+      "description": "Permanently delete a aws subnet from Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subnets/{subnet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subnet_id": {
+            "type": "string",
+            "description": "Amazon VPC aws subnet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "subnet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nat_gateways",
+      "title": "List Amazon VPC nat gateways",
+      "description": "Retrieve a paginated list of nat gateways from Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/nat-gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nat gateways per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nat_gateway",
+      "title": "Get Amazon VPC nat gateway",
+      "description": "Fetch full details for one Amazon VPC nat gateway by nat_gateway_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/nat-gateways/{nat_gateway_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nat_gateway_id": {
+            "type": "string",
+            "description": "Amazon VPC nat gateway identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "nat_gateway_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nat_gateway",
+      "title": "Create Amazon VPC nat gateway",
+      "description": "Create a new nat gateway record in Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/nat-gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "SubnetId": {
+            "type": "string",
+            "description": "Public subnet ID"
+          },
+          "AllocationId": {
+            "type": "string",
+            "description": "Elastic IP allocation ID"
+          },
+          "ConnectivityType": {
+            "type": "string",
+            "description": "public or private"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "SubnetId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nat_gateway",
+      "title": "Delete Amazon VPC nat gateway",
+      "description": "Permanently delete a nat gateway from Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/nat-gateways/{nat_gateway_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nat_gateway_id": {
+            "type": "string",
+            "description": "Amazon VPC nat gateway identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "nat_gateway_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_transit_gateways",
+      "title": "List Amazon VPC transit gateways",
+      "description": "Retrieve a paginated list of transit gateways from Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transit-gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum transit gateways per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_transit_gateway",
+      "title": "Get Amazon VPC transit gateway",
+      "description": "Fetch full details for one Amazon VPC transit gateway by tgw_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transit-gateways/{tgw_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tgw_id": {
+            "type": "string",
+            "description": "Amazon VPC transit gateway identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "tgw_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_transit_gateway",
+      "title": "Create Amazon VPC transit gateway",
+      "description": "Create a new transit gateway record in Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transit-gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Description": {
+            "type": "string",
+            "description": "Transit gateway description"
+          },
+          "AmazonSideAsn": {
+            "type": "integer",
+            "description": "Private BGP ASN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "Description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_transit_gateway",
+      "title": "Delete Amazon VPC transit gateway",
+      "description": "Permanently delete a transit gateway from Amazon VPC.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/transit-gateways/{tgw_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tgw_id": {
+            "type": "string",
+            "description": "Amazon VPC transit gateway identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "tgw_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_vpc_peering",
+      "title": "Accept AWS VPC peering",
+      "description": "Accept a pending cross-account or intra-account VPC peering request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vpc-peering/{peering_id}/accept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "peering_id": {
+            "type": "string",
+            "description": "VPC peering connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "peering_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "analyze_network_path",
+      "title": "Run VPC Reachability Analyzer",
+      "description": "Trace network path reachability between two AWS VPC endpoints.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/network-insights/analyses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "NetworkInsightsPathId": {
+            "type": "string",
+            "description": "Insights path ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com",
+        "required": [
+          "NetworkInsightsPathId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

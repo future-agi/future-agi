@@ -1,0 +1,188 @@
+name: Cancel superseded merge group runs
+
+on:
+  merge_group:
+    types: [destroyed]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: cancel-superseded-merge-group
+  cancel-in-progress: false
+
+jobs:
+  cancel-superseded:
+    name: Cancel superseded merge group runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      EVENT_NAME: ${{ github.event_name }}
+      DESTROYED_SHA: ${{ github.event.merge_group.head_sha || '' }}
+      CURRENT_RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Cancel displaced merge_group runs
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          TOKEN = os.environ["GH_TOKEN"]
+          REPO = os.environ["REPO"]
+          OWNER, NAME = REPO.split("/", 1)
+          DESTROYED_SHA = os.environ.get("DESTROYED_SHA", "").strip()
+          CURRENT_RUN_ID = int(os.environ.get("CURRENT_RUN_ID", "0") or 0)
+          MIN_AGE_S = 90
+          MAX_AGE_S = 14400  # 4 hours (skip ancient ghost runs)
+          MAX_CANCEL = 120
+          MIN_RATE_REMAINING = 200
+
+          HEADERS = {
+              "Authorization": f"Bearer {TOKEN}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "cancel-superseded-merge-group",
+          }
+
+          def api_req(method, url, payload=None):
+              data = json.dumps(payload).encode("utf-8") if payload is not None else None
+              req = urllib.request.Request(url, data=data, method=method, headers=HEADERS)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      body = resp.read().decode("utf-8", errors="replace")
+                      rem = resp.headers.get("X-RateLimit-Remaining")
+                      return resp.status, (json.loads(body) if body else {}), (int(rem) if rem and rem.isdigit() else None)
+              except urllib.error.HTTPError as e:
+                  body = e.read().decode("utf-8", errors="replace")
+                  rem = e.headers.get("X-RateLimit-Remaining") if e.headers else None
+                  return e.code, body, (int(rem) if rem and rem.isdigit() else None)
+
+          # 1. Fetch ALL live dev merge queue head commit OIDs (paginated, fail closed on error or mid-recompute)
+          gql_query = '''
+          query($owner: String!, $name: String!, $cursor: String) {
+            repository(owner: $owner, name: $name) {
+              mergeQueue(branch: "dev") {
+                entries(first: 100, after: $cursor) {
+                  totalCount
+                  pageInfo { hasNextPage endCursor }
+                  nodes { headCommit { oid } }
+                }
+              }
+            }
+          }
+          '''
+          mq_total = 0
+          live_oids = set()
+          cursor = None
+          for _ in range(5):
+              st, data, rem = api_req(
+                  "POST",
+                  "https://api.github.com/graphql",
+                  {"query": gql_query, "variables": {"owner": OWNER, "name": NAME, "cursor": cursor}},
+              )
+              if st != 200 or not isinstance(data, dict) or data.get("errors"):
+                  print(f"FAIL_CLOSED: graphql status={st} errors={data.get('errors') if isinstance(data, dict) else data}")
+                  sys.exit(0)
+              mq = (((data.get("data") or {}).get("repository") or {}).get("mergeQueue") or {}).get("entries") or {}
+              mq_total = int(mq.get("totalCount") or 0)
+              for n in (mq.get("nodes") or []):
+                  oid = (n.get("headCommit") or {}).get("oid")
+                  if oid:
+                      live_oids.add(oid)
+              pi = mq.get("pageInfo") or {}
+              if not pi.get("hasNextPage"):
+                  break
+              cursor = pi.get("endCursor")
+              if not cursor:
+                  print("FAIL_CLOSED: hasNextPage=true with empty endCursor")
+                  sys.exit(0)
+          else:
+              print(f"FAIL_CLOSED: merge queue exceeded 500 entries (mq_total={mq_total})")
+              sys.exit(0)
+          if mq_total > 0 and not live_oids:
+              print(f"FAIL_CLOSED: mq_total={mq_total} but live_oids is empty (mid-recompute)")
+              sys.exit(0)
+
+          now = dt.datetime.now(dt.timezone.utc)
+          seen_ids = set()
+          to_cancel = []
+
+          def collect(url, enforce_age=True):
+              st_r, d_r, rem_r = api_req("GET", url)
+              if st_r != 200 or not isinstance(d_r, dict):
+                  return rem_r
+              for r in d_r.get("workflow_runs") or []:
+                  rid = int(r.get("id") or 0)
+                  if not rid or rid == CURRENT_RUN_ID or rid in seen_ids:
+                      continue
+                  if r.get("event") != "merge_group":
+                      continue
+                  if not (r.get("head_branch") or "").startswith("gh-readonly-queue/dev/"):
+                      continue
+                  sha = r.get("head_sha") or ""
+                  if sha in live_oids:
+                      continue
+                  created_raw = r.get("created_at") or ""
+                  try:
+                      age_s = (now - dt.datetime.fromisoformat(created_raw.replace("Z", "+00:00"))).total_seconds()
+                  except Exception:
+                      continue
+                  if enforce_age and (age_s < MIN_AGE_S or age_s > MAX_AGE_S):
+                      continue
+                  seen_ids.add(rid)
+                  to_cancel.append((rid, r.get("name"), r.get("status"), sha[:10], int(age_s)))
+              return rem_r
+
+          # 2. Fast path: directly cancel runs for the destroyed merge_group SHA (no age delay needed)
+          if DESTROYED_SHA and DESTROYED_SHA not in live_oids:
+              for status in ("queued", "in_progress"):
+                  collect(
+                      f"https://api.github.com/repos/{REPO}/actions/runs?event=merge_group&status={status}&head_sha={DESTROYED_SHA}&per_page=100",
+                      enforce_age=False,
+                  )
+
+          # 3. Guarded sweep of recent displaced merge_group runs (90s <= age <= 4h)
+          for status in ("queued", "in_progress"):
+              for page in (1, 2):
+                  rem_r = collect(
+                      f"https://api.github.com/repos/{REPO}/actions/runs?event=merge_group&status={status}&per_page=100&page={page}",
+                      enforce_age=True,
+                  )
+                  if rem_r is not None and rem_r < MIN_RATE_REMAINING:
+                      break
+
+          cancelled_202 = 0
+          already_409 = 0
+          other = {}
+          for rid, name, status, sha10, age_s in to_cancel[:MAX_CANCEL]:
+              st_c, _, rem_c = api_req("POST", f"https://api.github.com/repos/{REPO}/actions/runs/{rid}/force-cancel")
+              if st_c == 202:
+                  cancelled_202 += 1
+              elif st_c == 409:
+                  already_409 += 1
+              else:
+                  other[str(st_c)] = other.get(str(st_c), 0) + 1
+              if rem_c is not None and rem_c < MIN_RATE_REMAINING:
+                  break
+
+          print(json.dumps({
+              "mq_total": mq_total,
+              "live_oids": len(live_oids),
+              "destroyed_sha": DESTROYED_SHA[:10],
+              "candidates": len(to_cancel),
+              "attempted": min(len(to_cancel), MAX_CANCEL),
+              "force_cancelled_202": cancelled_202,
+              "already_409": already_409,
+              "other_http": other,
+          }))
+          PY

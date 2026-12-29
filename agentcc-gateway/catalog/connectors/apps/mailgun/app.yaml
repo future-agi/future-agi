@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: mailgun
+version: 1.0.1
+name: Mailgun
+description: "Send email and read Mailgun domains, events, stats, bounces, templates, lists and routes."
+vendor:
+  name: Mailgun
+  domains: [mailgun.net]
+eeCategory: communication
+group: other
+categories: [email, marketing]
+tags: [email, transactional-email, deliverability]
+docsUrl: https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://documentation.mailgun.com/docs/mailgun/api-reference/api-overview
+    fetchedAt: 2026-11-22

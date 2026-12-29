@@ -1,0 +1,68 @@
+# Hand-curated REST tool overlay for azure-devops/futureagi-rest (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://learn.microsoft.com/en-us/rest/api/azure/devops/.
+schema: connector-gen/rest-overlay/v1
+server: https://dev.azure.com
+serverSource: https://learn.microsoft.com/en-us/rest/api/azure/devops/
+tools:
+  - name: list_projects
+    title: "List Azure DevOps projects"
+    description: "List projects in an Azure DevOps organization."
+    operation: { method: GET, path: "/{organization}/_apis/projects" }
+    params:
+      describe:
+        organization: "Azure DevOps org name"
+        api-version: "7.1"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_repositories
+    title: "List Azure Repos"
+    description: "List Git repositories inside an Azure DevOps project."
+    operation: { method: GET, path: "/{organization}/{project}/_apis/git/repositories" }
+    params:
+      describe:
+        organization: "Org name"
+        project: "Project name"
+        api-version: "7.1"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_pull_requests
+    title: "List Azure DevOps pull requests"
+    description: "List Git pull requests in an Azure DevOps repository."
+    operation: { method: GET, path: "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests" }
+    params:
+      describe:
+        organization: "Org name"
+        project: "Project name"
+        repositoryId: "Repository ID or name"
+        api-version: "7.1"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: create_pull_request
+    title: "Create Azure DevOps pull request"
+    description: "Open a new Git pull request in an Azure DevOps repository."
+    operation: { method: POST, path: "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests" }
+    params:
+      describe:
+        organization: "Org name"
+        project: "Project name"
+        repositoryId: "Repo ID"
+    body:
+      fields: ["sourceRefName", "targetRefName", "title", "description"]
+      required: ["sourceRefName", "targetRefName", "title"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: list_builds
+    title: "List Azure Pipelines builds"
+    description: "List recent CI/CD pipeline builds for an Azure DevOps project."
+    operation: { method: GET, path: "/{organization}/{project}/_apis/build/builds" }
+    params:
+      describe:
+        organization: "Org name"
+        project: "Project name"
+        api-version: "7.1"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto

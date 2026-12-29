@@ -1,0 +1,31 @@
+# Vendor evidence, fetched 2026-11-16: https://perigon.io/docs/api/mcp
+# "The Perigon MCP Server provides access to comprehensive real-time news data — including articles, stories, journalists, sources, people, companies, Wikipedia, analytics, and AI-powered summaries — through the Perigon API."
+# IDs, taxonomy, version, default provider, and lifecycle are catalog metadata.
+schema: "connector-manifest/v1#app"
+id: perigon
+version: 1.0.0
+name: Perigon
+description: "Search news, stories, journalists, and entities; analyze coverage and Signal Insights."
+vendor:
+  name: Perigon
+  domains: [perigon.io]
+eeCategory: research
+group: other
+categories: [research, data]
+tags: [news, search, analytics]
+docsUrl: https://perigon.io/docs/api/mcp
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: name
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: description
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: vendor.name
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16
+  - fact: vendor.domains
+    url: https://perigon.io/docs/api/mcp
+    fetchedAt: 2026-11-16

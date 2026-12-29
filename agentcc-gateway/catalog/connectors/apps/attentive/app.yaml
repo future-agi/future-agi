@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "attentive"
+version: "1.0.1"
+name: "Attentive"
+description: "AI-powered SMS and email marketing platform for retail brands driving conversational revenue."
+vendor:
+  name: "Attentive Mobile"
+  domains:
+    - "attentive.com"
+    - "attentivemobile.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sms-marketing"
+  - "ecommerce-marketing"
+  - "conversational"
+tags:
+  - "sms"
+  - "subscribers"
+  - "ecommerce"
+  - "journeys"
+docsUrl: "https://docs.attentivemobile.com/pages/reference/overview/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.attentivemobile.com/pages/reference/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

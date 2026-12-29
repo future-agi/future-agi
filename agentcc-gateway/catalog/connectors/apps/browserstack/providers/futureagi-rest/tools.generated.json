@@ -1,0 +1,555 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.browserstack.com/docs/automate/api-reference/selenium/introduction",
+    "sha256": "9f5dcc82fc0101131bbbeda52c7962d3250bbc00b13add7077d489380a51e94d"
+  },
+  "tools": [
+    {
+      "name": "list_bstack_builds",
+      "title": "List BrowserStack bstack builds",
+      "description": "Retrieve a paginated list of bstack builds from BrowserStack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/builds.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bstack builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bstack_build",
+      "title": "Get BrowserStack bstack build",
+      "description": "Fetch full details for one BrowserStack bstack build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/builds.json/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "BrowserStack bstack build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bstack_build",
+      "title": "Delete BrowserStack bstack build",
+      "description": "Permanently delete a bstack build from BrowserStack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/automate/builds.json/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "BrowserStack bstack build identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bstack_sessions",
+      "title": "List BrowserStack bstack sessions",
+      "description": "Retrieve a paginated list of bstack sessions from BrowserStack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bstack sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bstack_session",
+      "title": "Get BrowserStack bstack session",
+      "description": "Fetch full details for one BrowserStack bstack session by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "BrowserStack bstack session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bstack_session",
+      "title": "Update BrowserStack bstack session",
+      "description": "Update fields on an existing BrowserStack bstack session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/automate/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "BrowserStack bstack session identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "passed or failed"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Failure assertion detail"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bstack_session",
+      "title": "Delete BrowserStack bstack session",
+      "description": "Permanently delete a bstack session from BrowserStack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/automate/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "BrowserStack bstack session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bstack_projects",
+      "title": "List BrowserStack bstack projects",
+      "description": "Retrieve a paginated list of bstack projects from BrowserStack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/projects.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bstack projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bstack_project",
+      "title": "Get BrowserStack bstack project",
+      "description": "Fetch full details for one BrowserStack bstack project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/projects.json/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "BrowserStack bstack project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bstack_project",
+      "title": "Delete BrowserStack bstack project",
+      "description": "Permanently delete a bstack project from BrowserStack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/automate/projects.json/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "BrowserStack bstack project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bstack_app_uploads",
+      "title": "List BrowserStack bstack app uploads",
+      "description": "Retrieve a paginated list of bstack app uploads from BrowserStack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/app-automate/recent_apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bstack app uploads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bstack_app_upload",
+      "title": "Get BrowserStack bstack app upload",
+      "description": "Fetch full details for one BrowserStack bstack app upload by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/app-automate/recent_apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "BrowserStack bstack app upload identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bstack_app_upload",
+      "title": "Delete BrowserStack bstack app upload",
+      "description": "Permanently delete a bstack app upload from BrowserStack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/automate/app-automate/recent_apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "BrowserStack bstack app upload identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bstack_plan",
+      "title": "Check BrowserStack parallel plan",
+      "description": "Retrieve running parallel test sessions and queued slot limits.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/plan.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bstack_browsers",
+      "title": "List BrowserStack browser matrix",
+      "description": "Enumerate supported OS versions, desktop browsers, and mobile devices.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/browsers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bstack_net_logs",
+      "title": "Fetch BrowserStack HAR network logs",
+      "description": "Download HTTP network trace logs captured during an Automate session.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automate/builds/{build_id}/sessions/{session_id}/networklogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com",
+        "required": [
+          "build_id",
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "recycle_bstack_key",
+      "title": "Recycle BrowserStack access key",
+      "description": "Rotate the BrowserStack Automate API access key for the account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/automate/recycle_key.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.browserstack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

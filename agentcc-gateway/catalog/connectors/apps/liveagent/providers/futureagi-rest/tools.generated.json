@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.liveagent.com/061754-Complete-API-reference",
+    "sha256": "62c6e5eea52445ada7a3d2777f36f773e0e34e113e6bea674539daf720038a94"
+  },
+  "tools": [
+    {
+      "name": "list_liveagent_tickets",
+      "title": "List LiveAgent liveagent tickets",
+      "description": "Retrieve a paginated list of liveagent tickets from LiveAgent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum liveagent tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_liveagent_ticket",
+      "title": "Get LiveAgent liveagent ticket",
+      "description": "Fetch full details for one LiveAgent liveagent ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "LiveAgent liveagent ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_liveagent_ticket",
+      "title": "Create LiveAgent liveagent ticket",
+      "description": "Create a new liveagent ticket record in LiveAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "useridentifier": {
+            "type": "string",
+            "description": "Requester email or ID"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "departmentid": {
+            "type": "string",
+            "description": "Department ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "useridentifier",
+          "subject",
+          "departmentid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_liveagent_ticket",
+      "title": "Update LiveAgent liveagent ticket",
+      "description": "Update fields on an existing LiveAgent liveagent ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "LiveAgent liveagent ticket identifier"
+          },
+          "useridentifier": {
+            "type": "string",
+            "description": "Requester email or ID"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "departmentid": {
+            "type": "string",
+            "description": "Department ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_liveagent_ticket",
+      "title": "Delete LiveAgent liveagent ticket",
+      "description": "Permanently delete a liveagent ticket from LiveAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "LiveAgent liveagent ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_support_departments",
+      "title": "List LiveAgent support departments",
+      "description": "Retrieve a paginated list of support departments from LiveAgent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/departments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum support departments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_support_department",
+      "title": "Get LiveAgent support department",
+      "description": "Fetch full details for one LiveAgent support department by department_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/departments/{department_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "description": "LiveAgent support department identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "department_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_support_department",
+      "title": "Create LiveAgent support department",
+      "description": "Create a new support department record in LiveAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/departments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Department name"
+          },
+          "online_status": {
+            "type": "string",
+            "description": "Department availability"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_support_department",
+      "title": "Update LiveAgent support department",
+      "description": "Update fields on an existing LiveAgent support department.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/departments/{department_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department_id": {
+            "type": "string",
+            "description": "LiveAgent support department identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Department name"
+          },
+          "online_status": {
+            "type": "string",
+            "description": "Department availability"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "department_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_support_agents",
+      "title": "List LiveAgent support agents",
+      "description": "Retrieve a paginated list of support agents from LiveAgent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum support agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_support_agent",
+      "title": "Get LiveAgent support agent",
+      "description": "Fetch full details for one LiveAgent support agent by agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "LiveAgent support agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_support_agent",
+      "title": "Create LiveAgent support agent",
+      "description": "Create a new support agent record in LiveAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Agent email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agent full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "email",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_support_agent",
+      "title": "Update LiveAgent support agent",
+      "description": "Update fields on an existing LiveAgent support agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "LiveAgent support agent identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Agent email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agent full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ivr_calls",
+      "title": "List LiveAgent ivr calls",
+      "description": "Retrieve a paginated list of ivr calls from LiveAgent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ivr calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ivr_call",
+      "title": "Get LiveAgent ivr call",
+      "description": "Fetch full details for one LiveAgent ivr call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "LiveAgent ivr call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ivr_call",
+      "title": "Create LiveAgent ivr call",
+      "description": "Create a new ivr call record in LiveAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_number": {
+            "type": "string",
+            "description": "Caller phone"
+          },
+          "to_number": {
+            "type": "string",
+            "description": "Support line"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "from_number",
+          "to_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ivr_call",
+      "title": "Delete LiveAgent ivr call",
+      "description": "Permanently delete a ivr call from LiveAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "LiveAgent ivr call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_liveagent_message",
+      "title": "Post LiveAgent ticket message",
+      "description": "Add an email reply or internal note to an open LiveAgent ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/tickets/{ticket_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Message body"
+          },
+          "is_note": {
+            "type": "boolean",
+            "description": "Internal note flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "ticket_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_liveagent_sla_report",
+      "title": "Get LiveAgent SLA compliance report",
+      "description": "Retrieve met and breached SLA counts grouped by department.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/reports/sla"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date_from": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "date_to": {
+            "type": "string",
+            "description": "End ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.liveagent.com",
+        "required": [
+          "date_from",
+          "date_to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

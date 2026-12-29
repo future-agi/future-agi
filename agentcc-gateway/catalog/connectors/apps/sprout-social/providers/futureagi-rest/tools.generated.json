@@ -1,0 +1,792 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.sproutsocial.com/docs/",
+    "sha256": "d472c1b68d79e17bf5a380e3ae77a6de2caddf34de291b1bda31c91bad3f1c50"
+  },
+  "tools": [
+    {
+      "name": "list_sprout_profiles",
+      "title": "List Sprout Social sprout profiles",
+      "description": "Retrieve a paginated list of sprout profiles from Sprout Social.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{customer_id}/metadata/customer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprout profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprout_profile",
+      "title": "Get Sprout Social sprout profile",
+      "description": "Fetch full details for one Sprout Social sprout profile by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{customer_id}/metadata/customer/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Sprout Social sprout profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sprout_profile",
+      "title": "Create Sprout Social sprout profile",
+      "description": "Create a new sprout profile record in Sprout Social.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{customer_id}/metadata/customer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connected social profile name"
+          },
+          "network_type": {
+            "type": "string",
+            "description": "instagram, linkedin, or x"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "name",
+          "network_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sprout_profile",
+      "title": "Update Sprout Social sprout profile",
+      "description": "Update fields on an existing Sprout Social sprout profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{customer_id}/metadata/customer/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Sprout Social sprout profile identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connected social profile name"
+          },
+          "network_type": {
+            "type": "string",
+            "description": "instagram, linkedin, or x"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sprout_messages",
+      "title": "List Sprout Social sprout messages",
+      "description": "Retrieve a paginated list of sprout messages from Sprout Social.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{customer_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprout messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprout_message",
+      "title": "Get Sprout Social sprout message",
+      "description": "Fetch full details for one Sprout Social sprout message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{customer_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Sprout Social sprout message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sprout_message",
+      "title": "Create Sprout Social sprout message",
+      "description": "Create a new sprout message record in Sprout Social.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{customer_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "text": {
+            "type": "string",
+            "description": "Published or inbox social copy"
+          },
+          "profile_id": {
+            "type": "integer",
+            "description": "Target profile ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "text",
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sprout_message",
+      "title": "Delete Sprout Social sprout message",
+      "description": "Permanently delete a sprout message from Sprout Social.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{customer_id}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Sprout Social sprout message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sprout_tags",
+      "title": "List Sprout Social sprout tags",
+      "description": "Retrieve a paginated list of sprout tags from Sprout Social.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{customer_id}/metadata/customer/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprout tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprout_tag",
+      "title": "Get Sprout Social sprout tag",
+      "description": "Fetch full details for one Sprout Social sprout tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{customer_id}/metadata/customer/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Sprout Social sprout tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sprout_tag",
+      "title": "Create Sprout Social sprout tag",
+      "description": "Create a new sprout tag record in Sprout Social.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{customer_id}/metadata/customer/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign or inbox tag label"
+          },
+          "type": {
+            "type": "string",
+            "description": "LABEL or CAMPAIGN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sprout_tag",
+      "title": "Update Sprout Social sprout tag",
+      "description": "Update fields on an existing Sprout Social sprout tag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{customer_id}/metadata/customer/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Sprout Social sprout tag identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign or inbox tag label"
+          },
+          "type": {
+            "type": "string",
+            "description": "LABEL or CAMPAIGN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sprout_tag",
+      "title": "Delete Sprout Social sprout tag",
+      "description": "Permanently delete a sprout tag from Sprout Social.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{customer_id}/metadata/customer/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Sprout Social sprout tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sprout_groups",
+      "title": "List Sprout Social sprout groups",
+      "description": "Retrieve a paginated list of sprout groups from Sprout Social.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{customer_id}/metadata/customer/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprout groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprout_group",
+      "title": "Get Sprout Social sprout group",
+      "description": "Fetch full details for one Sprout Social sprout group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{customer_id}/metadata/customer/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Sprout Social sprout group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sprout_group",
+      "title": "Create Sprout Social sprout group",
+      "description": "Create a new sprout group record in Sprout Social.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{customer_id}/metadata/customer/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brand profile group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sprout_group",
+      "title": "Update Sprout Social sprout group",
+      "description": "Update fields on an existing Sprout Social sprout group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{customer_id}/metadata/customer/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Sprout Social sprout group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brand profile group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprout_profile_analytics",
+      "title": "Get Sprout Social profile analytics",
+      "description": "Fetch daily impressions, engagements, and follower growth for social profiles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{customer_id}/analytics/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "filters": {
+            "type": "array",
+            "description": "Date and profile ID filters",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "description": "Requested metrics",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "filters",
+          "metrics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprout_post_analytics",
+      "title": "Get Sprout Social post performance",
+      "description": "Retrieve per-post reach, clicks, reactions, and shares across connected networks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{customer_id}/analytics/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Sprout Social customer id parameter"
+          },
+          "filters": {
+            "type": "array",
+            "description": "Post filter rules",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "description": "Post metrics",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sproutsocial.com",
+        "required": [
+          "customer_id",
+          "filters",
+          "metrics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

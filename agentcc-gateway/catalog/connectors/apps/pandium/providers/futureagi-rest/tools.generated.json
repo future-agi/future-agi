@@ -1,0 +1,660 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.pandium.com",
+    "sha256": "97a3aeb44f9c761decd716785cf0c417abf704d65069a581b2562798ee122a7f"
+  },
+  "tools": [
+    {
+      "name": "list_pandium_tenants",
+      "title": "List Pandium pandium tenants",
+      "description": "Retrieve a paginated list of pandium tenants from Pandium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/tenants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pandium tenants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pandium_tenant",
+      "title": "Get Pandium pandium tenant",
+      "description": "Fetch full details for one Pandium pandium tenant by pandium_tenant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/tenants/{pandium_tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pandium_tenant_id": {
+            "type": "string",
+            "description": "Pandium pandium tenant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "pandium_tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pandium_tenant",
+      "title": "Create Pandium pandium tenant",
+      "description": "Create a new pandium tenant record in Pandium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/tenants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer tenant name"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Tenant slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "name",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pandium_tenant",
+      "title": "Update Pandium pandium tenant",
+      "description": "Update fields on an existing Pandium pandium tenant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/tenants/{pandium_tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pandium_tenant_id": {
+            "type": "string",
+            "description": "Pandium pandium tenant identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer tenant name"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Tenant slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "pandium_tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pandium_tenant",
+      "title": "Delete Pandium pandium tenant",
+      "description": "Permanently delete a pandium tenant from Pandium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/tenants/{pandium_tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pandium_tenant_id": {
+            "type": "string",
+            "description": "Pandium pandium tenant identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "pandium_tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tenant_configs",
+      "title": "List Pandium tenant configs",
+      "description": "Retrieve a paginated list of tenant configs from Pandium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tenant configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tenant_config",
+      "title": "Get Pandium tenant config",
+      "description": "Fetch full details for one Pandium tenant config by tenant_config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/configs/{tenant_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_config_id": {
+            "type": "string",
+            "description": "Pandium tenant config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "tenant_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tenant_config",
+      "title": "Create Pandium tenant config",
+      "description": "Create a new tenant config record in Pandium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Tenant ID"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "settings": {
+            "type": "object",
+            "description": "Tenant sync settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "tenant_id",
+          "integration_id",
+          "settings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tenant_config",
+      "title": "Update Pandium tenant config",
+      "description": "Update fields on an existing Pandium tenant config.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/configs/{tenant_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_config_id": {
+            "type": "string",
+            "description": "Pandium tenant config identifier"
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Tenant ID"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "settings": {
+            "type": "object",
+            "description": "Tenant sync settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "tenant_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pandium_runs",
+      "title": "List Pandium pandium runs",
+      "description": "Retrieve a paginated list of pandium runs from Pandium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pandium runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pandium_run",
+      "title": "Get Pandium pandium run",
+      "description": "Fetch full details for one Pandium pandium run by pandium_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/runs/{pandium_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config ID"
+          },
+          "pandium_run_id": {
+            "type": "string",
+            "description": "Pandium pandium run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "pandium_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pandium_runs",
+      "title": "Search Pandium pandium runs",
+      "description": "Search and filter Pandium pandium runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pandium runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pandium_secrets",
+      "title": "List Pandium pandium secrets",
+      "description": "Retrieve a paginated list of pandium secrets from Pandium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pandium secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pandium_secret",
+      "title": "Get Pandium pandium secret",
+      "description": "Fetch full details for one Pandium pandium secret by pandium_secret_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/secrets/{pandium_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pandium_secret_id": {
+            "type": "string",
+            "description": "Pandium pandium secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "pandium_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pandium_secret",
+      "title": "Create Pandium pandium secret",
+      "description": "Create a new pandium secret record in Pandium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config ID"
+          },
+          "key": {
+            "type": "string",
+            "description": "Secret key name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Encrypted value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "config_id",
+          "key",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pandium_secret",
+      "title": "Delete Pandium pandium secret",
+      "description": "Permanently delete a pandium secret from Pandium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/secrets/{pandium_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pandium_secret_id": {
+            "type": "string",
+            "description": "Pandium pandium secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "pandium_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_pandium_run",
+      "title": "Trigger Pandium tenant sync",
+      "description": "Launch an out-of-band containerized sync run for a customer config.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/configs/{config_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Config ID"
+          },
+          "mode": {
+            "type": "string",
+            "description": "normal or backfill"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pandium_run_logs",
+      "title": "Fetch Pandium run logs",
+      "description": "Retrieve structured stdout and error logs for a tenant sync run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/runs/{run_id}/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandium.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

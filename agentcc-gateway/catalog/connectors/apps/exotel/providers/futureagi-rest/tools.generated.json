@@ -1,0 +1,782 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.exotel.com/api/",
+    "sha256": "c9b5856c38e178c2701e1873c59eec8c5aa7971941ecef11d6932f9d6c143810"
+  },
+  "tools": [
+    {
+      "name": "list_exo_calls",
+      "title": "List Exotel exo calls",
+      "description": "Retrieve a paginated list of exo calls from Exotel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/Calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exo calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exo_call",
+      "title": "Get Exotel exo call",
+      "description": "Fetch full details for one Exotel exo call by call_sid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/Calls/{call_sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "call_sid": {
+            "type": "string",
+            "description": "Exotel exo call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "call_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exo_call",
+      "title": "Create Exotel exo call",
+      "description": "Create a new exo call record in Exotel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Accounts/{account_sid}/Calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "from": {
+            "type": "string",
+            "description": "First leg phone"
+          },
+          "to": {
+            "type": "string",
+            "description": "Second leg phone"
+          },
+          "caller_id": {
+            "type": "string",
+            "description": "ExoPhone virtual number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "from",
+          "to",
+          "caller_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exo_call",
+      "title": "Delete Exotel exo call",
+      "description": "Permanently delete a exo call from Exotel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/Accounts/{account_sid}/Calls/{call_sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "call_sid": {
+            "type": "string",
+            "description": "Exotel exo call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "call_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exo_sms",
+      "title": "List Exotel exo sms",
+      "description": "Retrieve a paginated list of exo sms from Exotel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/Sms/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exo sms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exo_sms_msg",
+      "title": "Get Exotel exo sms msg",
+      "description": "Fetch full details for one Exotel exo sms msg by sms_sid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/Sms/send/{sms_sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "sms_sid": {
+            "type": "string",
+            "description": "Exotel exo sms msg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "sms_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exo_sms_msg",
+      "title": "Create Exotel exo sms msg",
+      "description": "Create a new exo sms msg record in Exotel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Accounts/{account_sid}/Sms/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "from": {
+            "type": "string",
+            "description": "Registered Sender ID"
+          },
+          "to": {
+            "type": "string",
+            "description": "Recipient phone"
+          },
+          "body": {
+            "type": "string",
+            "description": "DLT SMS content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "from",
+          "to",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exo_sms_msg",
+      "title": "Delete Exotel exo sms msg",
+      "description": "Permanently delete a exo sms msg from Exotel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/Accounts/{account_sid}/Sms/send/{sms_sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "sms_sid": {
+            "type": "string",
+            "description": "Exotel exo sms msg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "sms_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_virtual_numbers",
+      "title": "List Exotel virtual numbers",
+      "description": "Retrieve a paginated list of virtual numbers from Exotel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/IncomingPhoneNumbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum virtual numbers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_virtual_number",
+      "title": "Get Exotel virtual number",
+      "description": "Fetch full details for one Exotel virtual number by number_sid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/IncomingPhoneNumbers/{number_sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "number_sid": {
+            "type": "string",
+            "description": "Exotel virtual number identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "number_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_virtual_numbers",
+      "title": "Search Exotel virtual numbers",
+      "description": "Search and filter Exotel virtual numbers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/IncomingPhoneNumbers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for virtual numbers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_virtual_number",
+      "title": "Update Exotel virtual number",
+      "description": "Update fields on an existing Exotel virtual number.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/Accounts/{account_sid}/IncomingPhoneNumbers/{number_sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "number_sid": {
+            "type": "string",
+            "description": "Exotel virtual number identifier"
+          },
+          "friendly_name": {
+            "type": "string",
+            "description": "ExoPhone label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "number_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exo_campaigns",
+      "title": "List Exotel exo campaigns",
+      "description": "Retrieve a paginated list of exo campaigns from Exotel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/v2/accounts/{account_sid}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exo campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exo_campaign",
+      "title": "Get Exotel exo campaign",
+      "description": "Fetch full details for one Exotel exo campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/v2/accounts/{account_sid}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Exotel exo campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exo_campaign",
+      "title": "Create Exotel exo campaign",
+      "description": "Create a new exo campaign record in Exotel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Accounts/{account_sid}/v2/accounts/{account_sid}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Outbound voice campaign"
+          },
+          "caller_id": {
+            "type": "string",
+            "description": "ExoPhone caller ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "name",
+          "caller_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exo_campaign",
+      "title": "Update Exotel exo campaign",
+      "description": "Update fields on an existing Exotel exo campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/Accounts/{account_sid}/v2/accounts/{account_sid}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Exotel exo campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Outbound voice campaign"
+          },
+          "caller_id": {
+            "type": "string",
+            "description": "ExoPhone caller ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exo_campaign",
+      "title": "Delete Exotel exo campaign",
+      "description": "Permanently delete a exo campaign from Exotel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/Accounts/{account_sid}/v2/accounts/{account_sid}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Exotel exo campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "connect_exotel_masked_call",
+      "title": "Connect Exotel number-masked call",
+      "description": "Bridge driver/customer or buyer/seller voice call without exposing personal numbers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/Accounts/{account_sid}/Calls/connect.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "from": {
+            "type": "string",
+            "description": "Party A phone"
+          },
+          "to": {
+            "type": "string",
+            "description": "Party B phone"
+          },
+          "caller_id": {
+            "type": "string",
+            "description": "ExoPhone mask number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "from",
+          "to",
+          "caller_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exotel_number_metadata",
+      "title": "Check Exotel DND & telecom circle",
+      "description": "Look up telecom operator, circle region, and DND preference for an Indian phone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/Accounts/{account_sid}/Numbers/{phone_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "Exotel account sid parameter"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exotel.com",
+        "required": [
+          "account_sid",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

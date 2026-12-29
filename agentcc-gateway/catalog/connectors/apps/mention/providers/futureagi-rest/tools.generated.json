@@ -1,0 +1,824 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.mention.com/",
+    "sha256": "5404bb2c70d344b703b08044eccdb614bf23dba4c112808250ae311b6ac5fd52"
+  },
+  "tools": [
+    {
+      "name": "list_monitoring_alerts",
+      "title": "List Mention monitoring alerts",
+      "description": "Retrieve a paginated list of monitoring alerts from Mention.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum monitoring alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_monitoring_alert",
+      "title": "Get Mention monitoring alert",
+      "description": "Fetch full details for one Mention monitoring alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Mention monitoring alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id",
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_monitoring_alert",
+      "title": "Create Mention monitoring alert",
+      "description": "Create a new monitoring alert record in Mention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brand alert title"
+          },
+          "query": {
+            "type": "object",
+            "description": "Keyword monitoring query"
+          },
+          "sources": {
+            "type": "array",
+            "description": "twitter, news, blogs, or reddit",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id",
+          "name",
+          "query",
+          "sources"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_monitoring_alert",
+      "title": "Update Mention monitoring alert",
+      "description": "Update fields on an existing Mention monitoring alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Mention monitoring alert identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brand alert title"
+          },
+          "query": {
+            "type": "object",
+            "description": "Keyword monitoring query"
+          },
+          "sources": {
+            "type": "array",
+            "description": "twitter, news, blogs, or reddit",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id",
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_monitoring_alert",
+      "title": "Delete Mention monitoring alert",
+      "description": "Permanently delete a monitoring alert from Mention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Mention monitoring alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id",
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_brand_mentions",
+      "title": "List Mention brand mentions",
+      "description": "Retrieve a paginated list of brand mentions from Mention.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/mentions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Mention alert id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum brand mentions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "alert_id",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brand_mention",
+      "title": "Get Mention brand mention",
+      "description": "Fetch full details for one Mention brand mention by mention_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/mentions/{mention_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Mention alert id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "mention_id": {
+            "type": "string",
+            "description": "Mention brand mention identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "alert_id",
+          "account_id",
+          "mention_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_brand_mentions",
+      "title": "Search Mention brand mentions",
+      "description": "Search and filter Mention brand mentions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/mentions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Mention alert id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for brand mentions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "alert_id",
+          "account_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_brand_mention",
+      "title": "Update Mention brand mention",
+      "description": "Update fields on an existing Mention brand mention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/mentions/{mention_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Mention alert id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "mention_id": {
+            "type": "string",
+            "description": "Mention brand mention identifier"
+          },
+          "favorite": {
+            "type": "boolean",
+            "description": "Starred mention flag"
+          },
+          "tone": {
+            "type": "integer",
+            "description": "-1 negative, 0 neutral, 1 positive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "alert_id",
+          "account_id",
+          "mention_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alert_tags",
+      "title": "List Mention alert tags",
+      "description": "Retrieve a paginated list of alert tags from Mention.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Mention alert id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alert tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "alert_id",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alert_tag",
+      "title": "Get Mention alert tag",
+      "description": "Fetch full details for one Mention alert tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Mention alert id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Mention alert tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "alert_id",
+          "account_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alert_tag",
+      "title": "Create Mention alert tag",
+      "description": "Create a new alert tag record in Mention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Mention alert id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mention classification tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "alert_id",
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alert_tag",
+      "title": "Delete Mention alert tag",
+      "description": "Permanently delete a alert tag from Mention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Mention alert id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "tag_id": {
+            "type": "string",
+            "description": "Mention alert tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "alert_id",
+          "account_id",
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mention_reports",
+      "title": "List Mention mention reports",
+      "description": "Retrieve a paginated list of mention reports from Mention.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mention reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mention_report",
+      "title": "Get Mention mention report",
+      "description": "Fetch full details for one Mention mention report by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "report_id": {
+            "type": "string",
+            "description": "Mention mention report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id",
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mention_report",
+      "title": "Create Mention mention report",
+      "description": "Create a new mention report record in Mention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Listening report title"
+          },
+          "alert_ids": {
+            "type": "array",
+            "description": "Included alert IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id",
+          "title",
+          "alert_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mention_report",
+      "title": "Delete Mention mention report",
+      "description": "Permanently delete a mention report from Mention.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/accounts/{account_id}/reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "report_id": {
+            "type": "string",
+            "description": "Mention mention report identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id",
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mention_alert_stats",
+      "title": "Get Mention share-of-voice stats",
+      "description": "Retrieve mention counts by source, country, language, and tone for an alert.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Alert ID"
+          },
+          "from_date": {
+            "type": "string",
+            "description": "ISO start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id",
+          "alert_id",
+          "from_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_mention_read_batch",
+      "title": "Mark Mention items reviewed",
+      "description": "Bulk mark matched web and social mentions as read or archived.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/alerts/{alert_id}/mentions/mark_all_read"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Mention account id parameter"
+          },
+          "alert_id": {
+            "type": "string",
+            "description": "Alert ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mention.net",
+        "required": [
+          "account_id",
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

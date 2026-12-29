@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.cordial.io/docs/v2/",
+    "sha256": "deecfd136f64f8c86c50785d3df12374399b3e1a1841b5efd93cb809a963e353"
+  },
+  "tools": [
+    {
+      "name": "list_cordial_contacts",
+      "title": "List Cordial cordial contacts",
+      "description": "Retrieve a paginated list of cordial contacts from Cordial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cordial contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cordial_contact",
+      "title": "Get Cordial cordial contact",
+      "description": "Fetch full details for one Cordial cordial contact by contact_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/contacts/{contact_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_key": {
+            "type": "string",
+            "description": "Cordial cordial contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "contact_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cordial_contact",
+      "title": "Create Cordial cordial contact",
+      "description": "Create a new cordial contact record in Cordial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channels": {
+            "type": "object",
+            "description": "Email and SMS channel objects"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Custom contact attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "channels"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cordial_contact",
+      "title": "Update Cordial cordial contact",
+      "description": "Update fields on an existing Cordial cordial contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/contacts/{contact_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_key": {
+            "type": "string",
+            "description": "Cordial cordial contact identifier"
+          },
+          "channels": {
+            "type": "object",
+            "description": "Email and SMS channel objects"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Custom contact attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "contact_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cordial_contact",
+      "title": "Delete Cordial cordial contact",
+      "description": "Permanently delete a cordial contact from Cordial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/contacts/{contact_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_key": {
+            "type": "string",
+            "description": "Cordial cordial contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "contact_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_supplements",
+      "title": "List Cordial data supplements",
+      "description": "Retrieve a paginated list of data supplements from Cordial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/supplements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data supplements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_supplement",
+      "title": "Get Cordial data supplement",
+      "description": "Fetch full details for one Cordial data supplement by supplement_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/supplements/{supplement_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supplement_key": {
+            "type": "string",
+            "description": "Cordial data supplement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "supplement_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_supplement",
+      "title": "Create Cordial data supplement",
+      "description": "Create a new data supplement record in Cordial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/supplements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Supplement table key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_data_supplement",
+      "title": "Update Cordial data supplement",
+      "description": "Update fields on an existing Cordial data supplement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/supplements/{supplement_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supplement_key": {
+            "type": "string",
+            "description": "Cordial data supplement identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Supplement table key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "supplement_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_batch_messages",
+      "title": "List Cordial batch messages",
+      "description": "Retrieve a paginated list of batch messages from Cordial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/batchmessages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum batch messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_batch_message",
+      "title": "Get Cordial batch message",
+      "description": "Fetch full details for one Cordial batch message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/batchmessages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Cordial batch message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_batch_message",
+      "title": "Create Cordial batch message",
+      "description": "Create a new batch message record in Cordial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/batchmessages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Batch campaign title"
+          },
+          "channel": {
+            "type": "string",
+            "description": "email, sms, or push"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject line"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "name",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_batch_message",
+      "title": "Delete Cordial batch message",
+      "description": "Permanently delete a batch message from Cordial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/batchmessages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Cordial batch message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_podium_orchestrations",
+      "title": "List Cordial podium orchestrations",
+      "description": "Retrieve a paginated list of podium orchestrations from Cordial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/podiums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum podium orchestrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_podium_orchestration",
+      "title": "Get Cordial podium orchestration",
+      "description": "Fetch full details for one Cordial podium orchestration by podium_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/podiums/{podium_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podium_id": {
+            "type": "string",
+            "description": "Cordial podium orchestration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "podium_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_podium_orchestration",
+      "title": "Create Cordial podium orchestration",
+      "description": "Create a new podium orchestration record in Cordial.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/podiums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Podium journey title"
+          },
+          "status": {
+            "type": "string",
+            "description": "running or paused"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_podium_orchestration",
+      "title": "Update Cordial podium orchestration",
+      "description": "Update fields on an existing Cordial podium orchestration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/podiums/{podium_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podium_id": {
+            "type": "string",
+            "description": "Cordial podium orchestration identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Podium journey title"
+          },
+          "status": {
+            "type": "string",
+            "description": "running or paused"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "podium_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_cordial_automation",
+      "title": "Trigger Cordial automated message",
+      "description": "Fire a real-time triggered email or SMS automation template for a contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/automationtemplates/{template_key}/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_key": {
+            "type": "string",
+            "description": "Automation template key"
+          },
+          "to": {
+            "type": "object",
+            "description": "Recipient identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "template_key",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_cordial_contact_activity",
+      "title": "Export Cordial message events",
+      "description": "Start a bulk export job of opens, clicks, and conversions for a date window.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/contactactivityexports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End ISO datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cordial.io",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

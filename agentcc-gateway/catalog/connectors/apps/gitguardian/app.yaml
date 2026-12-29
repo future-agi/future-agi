@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: gitguardian
+version: 1.0.0
+name: GitGuardian
+description: "Secrets scanning, incidents and honeytokens from GitGuardian."
+vendor:
+  name: GitGuardian
+  domains: [gitguardian.com]
+eeCategory: developer
+group: other
+categories: [developer, security]
+tags: [secrets, security]
+docsUrl: https://github.com/GitGuardian/ggmcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://github.com/GitGuardian/ggmcp
+    fetchedAt: 2026-11-20

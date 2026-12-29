@@ -1,0 +1,931 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/firestore/docs/reference/rest",
+    "sha256": "ea14a47b665e7990774879df1a3624711183666eef5e969de21299338f2cfc36"
+  },
+  "tools": [
+    {
+      "name": "list_firestore_databases",
+      "title": "List Google Cloud Firestore firestore databases",
+      "description": "Retrieve a paginated list of firestore databases from Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum firestore databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_firestore_database",
+      "title": "Get Google Cloud Firestore firestore database",
+      "description": "Fetch full details for one Google Cloud Firestore firestore database by database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/databases/{database}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_firestore_database",
+      "title": "Create Google Cloud Firestore firestore database",
+      "description": "Create a new firestore database record in Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "databaseId": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "locationId": {
+            "type": "string",
+            "description": "Multi-region or region ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "FIRESTORE_NATIVE or DATASTORE_MODE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "databaseId",
+          "locationId",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_firestore_database",
+      "title": "Update Google Cloud Firestore firestore database",
+      "description": "Update fields on an existing Google Cloud Firestore firestore database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/databases/{database}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore database identifier"
+          },
+          "databaseId": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "locationId": {
+            "type": "string",
+            "description": "Multi-region or region ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "FIRESTORE_NATIVE or DATASTORE_MODE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_firestore_database",
+      "title": "Delete Google Cloud Firestore firestore database",
+      "description": "Permanently delete a firestore database from Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/databases/{database}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_firestore_documents",
+      "title": "List Google Cloud Firestore firestore documents",
+      "description": "Retrieve a paginated list of firestore documents from Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/databases/{database}/documents/{collection}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection": {
+            "type": "string",
+            "description": "Collection path"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum firestore documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "collection"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_firestore_document",
+      "title": "Get Google Cloud Firestore firestore document",
+      "description": "Fetch full details for one Google Cloud Firestore firestore document by document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/databases/{database}/documents/{collection}/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection": {
+            "type": "string",
+            "description": "Collection path"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "collection",
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_firestore_document",
+      "title": "Create Google Cloud Firestore firestore document",
+      "description": "Create a new firestore document record in Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/databases/{database}/documents/{collection}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection": {
+            "type": "string",
+            "description": "Collection path"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Typed Firestore field map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "collection",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_firestore_document",
+      "title": "Update Google Cloud Firestore firestore document",
+      "description": "Update fields on an existing Google Cloud Firestore firestore document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/databases/{database}/documents/{collection}/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection": {
+            "type": "string",
+            "description": "Collection path"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore document identifier"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Typed Firestore field map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "collection",
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_firestore_document",
+      "title": "Delete Google Cloud Firestore firestore document",
+      "description": "Permanently delete a firestore document from Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/databases/{database}/documents/{collection}/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "collection": {
+            "type": "string",
+            "description": "Collection path"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "collection",
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_firestore_indexes",
+      "title": "List Google Cloud Firestore firestore indexes",
+      "description": "Retrieve a paginated list of firestore indexes from Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/databases/{database}/collectionGroups/{group}/indexes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "group": {
+            "type": "string",
+            "description": "Collection group ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum firestore indexes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_firestore_index",
+      "title": "Get Google Cloud Firestore firestore index",
+      "description": "Fetch full details for one Google Cloud Firestore firestore index by index_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/databases/{database}/collectionGroups/{group}/indexes/{index_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "group": {
+            "type": "string",
+            "description": "Collection group ID"
+          },
+          "index_id": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore index identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "group",
+          "index_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_firestore_index",
+      "title": "Create Google Cloud Firestore firestore index",
+      "description": "Create a new firestore index record in Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/databases/{database}/collectionGroups/{group}/indexes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "group": {
+            "type": "string",
+            "description": "Collection group ID"
+          },
+          "queryScope": {
+            "type": "string",
+            "description": "COLLECTION or COLLECTION_GROUP"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Indexed fields and order",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "group",
+          "queryScope",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_firestore_index",
+      "title": "Delete Google Cloud Firestore firestore index",
+      "description": "Permanently delete a firestore index from Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/databases/{database}/collectionGroups/{group}/indexes/{index_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "group": {
+            "type": "string",
+            "description": "Collection group ID"
+          },
+          "index_id": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore index identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "group",
+          "index_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_firestore_schedules",
+      "title": "List Google Cloud Firestore firestore schedules",
+      "description": "Retrieve a paginated list of firestore schedules from Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/databases/{database}/backupSchedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum firestore schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_firestore_schedule",
+      "title": "Get Google Cloud Firestore firestore schedule",
+      "description": "Fetch full details for one Google Cloud Firestore firestore schedule by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/databases/{database}/backupSchedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "schedule_id": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_firestore_schedule",
+      "title": "Create Google Cloud Firestore firestore schedule",
+      "description": "Create a new firestore schedule record in Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/databases/{database}/backupSchedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "retention": {
+            "type": "string",
+            "description": "Retention duration (e.g. 604800s)"
+          },
+          "dailyRecurrence": {
+            "type": "object",
+            "description": "Daily schedule config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "retention"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_firestore_schedule",
+      "title": "Delete Google Cloud Firestore firestore schedule",
+      "description": "Permanently delete a firestore schedule from Google Cloud Firestore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/databases/{database}/backupSchedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "schedule_id": {
+            "type": "string",
+            "description": "Google Cloud Firestore firestore schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_firestore_query",
+      "title": "Run Firestore structured query",
+      "description": "Execute a filtered and ordered Firestore structured document query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/databases/{database}/documents:runQuery"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "structuredQuery": {
+            "type": "object",
+            "description": "StructuredQuery JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "structuredQuery"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_firestore_docs",
+      "title": "Export Firestore documents to GCS",
+      "description": "Export selected Firestore collections to a Google Cloud Storage bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/databases/{database}:exportDocuments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "outputUriPrefix": {
+            "type": "string",
+            "description": "gs:// destination prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firestore.googleapis.com",
+        "required": [
+          "project",
+          "database",
+          "outputUriPrefix"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

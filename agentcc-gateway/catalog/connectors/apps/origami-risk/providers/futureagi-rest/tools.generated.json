@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.origamirisk.com/",
+    "sha256": "ca5d859f2ab22b56c1425d7f2eee01003c45094d301ca08e0f090eba0012cd2f"
+  },
+  "tools": [
+    {
+      "name": "list_rmis_claims",
+      "title": "List Origami Risk rmis claims",
+      "description": "Retrieve a paginated list of rmis claims from Origami Risk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rmis claims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rmis_claim",
+      "title": "Get Origami Risk rmis claim",
+      "description": "Fetch full details for one Origami Risk rmis claim by claim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/claims/{claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Origami Risk rmis claim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rmis_claims",
+      "title": "Search Origami Risk rmis claims",
+      "description": "Search and filter Origami Risk rmis claims by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/claims/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rmis claims"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rmis_claim",
+      "title": "Create Origami Risk rmis claim",
+      "description": "Create a new rmis claim record in Origami Risk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_number": {
+            "type": "string",
+            "description": "Workers comp or liability claim code"
+          },
+          "loss_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD incident date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "claim_number",
+          "loss_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rmis_claim",
+      "title": "Update Origami Risk rmis claim",
+      "description": "Update fields on an existing Origami Risk rmis claim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/claims/{claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Origami Risk rmis claim identifier"
+          },
+          "claim_number": {
+            "type": "string",
+            "description": "Workers comp or liability claim code"
+          },
+          "loss_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD incident date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_insurance_policies",
+      "title": "List Origami Risk insurance policies",
+      "description": "Retrieve a paginated list of insurance policies from Origami Risk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insurance policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insurance_policy",
+      "title": "Get Origami Risk insurance policy",
+      "description": "Fetch full details for one Origami Risk insurance policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Origami Risk insurance policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insurance_policy",
+      "title": "Create Origami Risk insurance policy",
+      "description": "Create a new insurance policy record in Origami Risk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_number": {
+            "type": "string",
+            "description": "Commercial policy number"
+          },
+          "coverage_line": {
+            "type": "string",
+            "description": "GL, Auto, Cyber, or WC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "policy_number",
+          "coverage_line"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_insurance_policy",
+      "title": "Update Origami Risk insurance policy",
+      "description": "Update fields on an existing Origami Risk insurance policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Origami Risk insurance policy identifier"
+          },
+          "policy_number": {
+            "type": "string",
+            "description": "Commercial policy number"
+          },
+          "coverage_line": {
+            "type": "string",
+            "description": "GL, Auto, Cyber, or WC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_insurance_policy",
+      "title": "Delete Origami Risk insurance policy",
+      "description": "Permanently delete a insurance policy from Origami Risk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Origami Risk insurance policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coi_certificates",
+      "title": "List Origami Risk coi certificates",
+      "description": "Retrieve a paginated list of coi certificates from Origami Risk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coi certificates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coi_certificate",
+      "title": "Get Origami Risk coi certificate",
+      "description": "Fetch full details for one Origami Risk coi certificate by cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/certificates/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "string",
+            "description": "Origami Risk coi certificate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coi_certificate",
+      "title": "Create Origami Risk coi certificate",
+      "description": "Create a new coi certificate record in Origami Risk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vendor_id": {
+            "type": "string",
+            "description": "Third-party vendor ID"
+          },
+          "expiration_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD COI expiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "vendor_id",
+          "expiration_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coi_certificate",
+      "title": "Delete Origami Risk coi certificate",
+      "description": "Permanently delete a coi certificate from Origami Risk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/certificates/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "string",
+            "description": "Origami Risk coi certificate identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_risk_locations",
+      "title": "List Origami Risk risk locations",
+      "description": "Retrieve a paginated list of risk locations from Origami Risk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum risk locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_risk_location",
+      "title": "Get Origami Risk risk location",
+      "description": "Fetch full details for one Origami Risk risk location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Origami Risk risk location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_risk_location",
+      "title": "Create Origami Risk risk location",
+      "description": "Create a new risk location record in Origami Risk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Insured facility name"
+          },
+          "tiv_usd": {
+            "type": "number",
+            "description": "Total insured value USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_risk_location",
+      "title": "Update Origami Risk risk location",
+      "description": "Update fields on an existing Origami Risk risk location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Origami Risk risk location identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Insured facility name"
+          },
+          "tiv_usd": {
+            "type": "number",
+            "description": "Total insured value USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_coi_compliance",
+      "title": "Audit vendor COI compliance",
+      "description": "Check whether a contractor's active insurance certificates meet policy limits.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/certificates/{cert_id}/compliance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "string",
+            "description": "Certificate UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_loss_run_summary",
+      "title": "Fetch Origami loss run totals",
+      "description": "Retrieve paid, reserved, and incurred workers' comp totals by policy year.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/analytics/loss-run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_year": {
+            "type": "integer",
+            "description": "Policy year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.origamirisk.com",
+        "required": [
+          "policy_year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

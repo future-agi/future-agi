@@ -1,0 +1,199 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ai.google.dev/api",
+    "sha256": "59750dce63b1b5cbc4c2d5e42a80b3813cb546da786028d82d356943dadd35b8"
+  },
+  "tools": [
+    {
+      "name": "list_models",
+      "title": "List Gemini models",
+      "description": "List available Gemini and embedding models in Google AI Studio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1beta/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://generativelanguage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_content",
+      "title": "Generate Gemini content",
+      "description": "Run multimodal text/tool generation with a Gemini model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1beta/models/{model}:generateContent"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model ID (e.g. gemini-2.5-pro)"
+          },
+          "contents": {
+            "type": "array",
+            "description": "Content parts",
+            "items": {
+              "type": "object"
+            }
+          },
+          "generationConfig": {
+            "type": "object",
+            "description": "Temperature, maxOutputTokens, responseMimeType",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "contents"
+        ],
+        "x-origin": "https://generativelanguage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "count_tokens",
+      "title": "Count Gemini tokens",
+      "description": "Count input tokens for a Gemini prompt before inference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1beta/models/{model}:countTokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "contents": {
+            "type": "array",
+            "description": "Content parts",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "contents"
+        ],
+        "x-origin": "https://generativelanguage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "embed_content",
+      "title": "Create Gemini text embedding",
+      "description": "Generate dense semantic embedding vectors with a Gemini embedding model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1beta/models/{model}:embedContent"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Embedding model ID"
+          },
+          "content": {
+            "type": "object",
+            "description": "Content parts object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "content"
+        ],
+        "x-origin": "https://generativelanguage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_files",
+      "title": "List Gemini Files API uploads",
+      "description": "List media files uploaded to the Gemini Files API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1beta/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://generativelanguage.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

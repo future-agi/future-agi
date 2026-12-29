@@ -1,0 +1,639 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.swipedon.com/",
+    "sha256": "8878274adac35ae4fb69e5a8ddb6921219eda752472f35f683d079dfde48ef36"
+  },
+  "tools": [
+    {
+      "name": "list_so_visitors",
+      "title": "List SwipedOn so visitors",
+      "description": "Retrieve a paginated list of so visitors from SwipedOn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/visitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum so visitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_so_visitor",
+      "title": "Get SwipedOn so visitor",
+      "description": "Fetch full details for one SwipedOn so visitor by visitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/visitors/{visitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visitor_id": {
+            "type": "string",
+            "description": "SwipedOn so visitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "visitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_so_visitors",
+      "title": "Search SwipedOn so visitors",
+      "description": "Search and filter SwipedOn so visitors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/visitors/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for so visitors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_so_visitor",
+      "title": "Create SwipedOn so visitor",
+      "description": "Create a new so visitor record in SwipedOn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/visitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "description": "Visitor full name"
+          },
+          "location_id": {
+            "type": "integer",
+            "description": "Office kiosk location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "full_name",
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_so_visitor",
+      "title": "Update SwipedOn so visitor",
+      "description": "Update fields on an existing SwipedOn so visitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/visitors/{visitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visitor_id": {
+            "type": "string",
+            "description": "SwipedOn so visitor identifier"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Visitor full name"
+          },
+          "location_id": {
+            "type": "integer",
+            "description": "Office kiosk location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "visitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_so_employees",
+      "title": "List SwipedOn so employees",
+      "description": "Retrieve a paginated list of so employees from SwipedOn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum so employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_so_employee",
+      "title": "Get SwipedOn so employee",
+      "description": "Fetch full details for one SwipedOn so employee by employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/{employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "SwipedOn so employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_so_employee",
+      "title": "Create SwipedOn so employee",
+      "description": "Create a new so employee record in SwipedOn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Staff first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Staff surname"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_so_employee",
+      "title": "Update SwipedOn so employee",
+      "description": "Update fields on an existing SwipedOn so employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/employees/{employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "SwipedOn so employee identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Staff first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Staff surname"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_so_employee",
+      "title": "Delete SwipedOn so employee",
+      "description": "Permanently delete a so employee from SwipedOn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/employees/{employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "SwipedOn so employee identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_contractor_passes",
+      "title": "List SwipedOn contractor passes",
+      "description": "Retrieve a paginated list of contractor passes from SwipedOn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contractors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum contractor passes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_contractor_pass",
+      "title": "Get SwipedOn contractor pass",
+      "description": "Fetch full details for one SwipedOn contractor pass by contractor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contractors/{contractor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contractor_id": {
+            "type": "string",
+            "description": "SwipedOn contractor pass identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "contractor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_contractor_pass",
+      "title": "Create SwipedOn contractor pass",
+      "description": "Create a new contractor pass record in SwipedOn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contractors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "Contractor firm name"
+          },
+          "induction_valid_until": {
+            "type": "string",
+            "description": "ISO safety induction expiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "company",
+          "induction_valid_until"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_contractor_pass",
+      "title": "Delete SwipedOn contractor pass",
+      "description": "Permanently delete a contractor pass from SwipedOn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/contractors/{contractor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contractor_id": {
+            "type": "string",
+            "description": "SwipedOn contractor pass identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "contractor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kiosk_locations",
+      "title": "List SwipedOn kiosk locations",
+      "description": "Retrieve a paginated list of kiosk locations from SwipedOn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kiosk locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kiosk_location",
+      "title": "Get SwipedOn kiosk location",
+      "description": "Fetch full details for one SwipedOn kiosk location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "SwipedOn kiosk location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sign_out_so_visitor",
+      "title": "Sign out SwipedOn visitor",
+      "description": "Mark an on-site office visitor as departed on the reception log.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/visitors/{visitor_id}/sign-out"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visitor_id": {
+            "type": "string",
+            "description": "SwipedOn visitor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "visitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_evacuation_list",
+      "title": "Fetch SwipedOn evacuation roll call",
+      "description": "Pull real-time headcount of all signed-in staff and visitors during drills.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/locations/{location_id}/evacuation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Office location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swipedon.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

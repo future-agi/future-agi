@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "forter"
+version: "1.0.0"
+name: "Forter"
+description: "Real-time eCommerce fraud decisioning platform powered by a global merchant identity graph."
+vendor:
+  name: "Forter"
+  domains:
+    - "forter.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "fraud-prevention"
+  - "payments"
+  - "risk"
+tags:
+  - "forter"
+  - "identity-graph"
+  - "emv-3ds"
+  - "abuse-prevention"
+docsUrl: "https://portal.forter.com/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://portal.forter.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

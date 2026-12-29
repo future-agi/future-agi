@@ -1,0 +1,657 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.truepill.com/",
+    "sha256": "780d55b539551c9de4d1f64030674b4838e19d917f4e63fe2dff084bb453445e"
+  },
+  "tools": [
+    {
+      "name": "list_fill_requests",
+      "title": "List Truepill fill requests",
+      "description": "Retrieve a paginated list of fill requests from Truepill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fill_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fill requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fill_request",
+      "title": "Get Truepill fill request",
+      "description": "Fetch full details for one Truepill fill request by fill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fill_requests/{fill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fill_id": {
+            "type": "string",
+            "description": "Truepill fill request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "fill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fill_request",
+      "title": "Create Truepill fill request",
+      "description": "Create a new fill request record in Truepill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/fill_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_token": {
+            "type": "string",
+            "description": "Truepill patient token"
+          },
+          "rx_number": {
+            "type": "string",
+            "description": "Verified prescription number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "patient_token",
+          "rx_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fill_request",
+      "title": "Update Truepill fill request",
+      "description": "Update fields on an existing Truepill fill request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/fill_requests/{fill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fill_id": {
+            "type": "string",
+            "description": "Truepill fill request identifier"
+          },
+          "patient_token": {
+            "type": "string",
+            "description": "Truepill patient token"
+          },
+          "rx_number": {
+            "type": "string",
+            "description": "Verified prescription number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "fill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fill_request",
+      "title": "Delete Truepill fill request",
+      "description": "Permanently delete a fill request from Truepill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/fill_requests/{fill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fill_id": {
+            "type": "string",
+            "description": "Truepill fill request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "fill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tp_patients",
+      "title": "List Truepill tp patients",
+      "description": "Retrieve a paginated list of tp patients from Truepill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/patients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tp patients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tp_patient",
+      "title": "Get Truepill tp patient",
+      "description": "Fetch full details for one Truepill tp patient by patient_token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/patients/{patient_token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_token": {
+            "type": "string",
+            "description": "Truepill tp patient identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "patient_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tp_patient",
+      "title": "Create Truepill tp patient",
+      "description": "Create a new tp patient record in Truepill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/patients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Patient first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Patient surname"
+          },
+          "shipping_address": {
+            "type": "object",
+            "description": "Delivery address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "shipping_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tp_patient",
+      "title": "Update Truepill tp patient",
+      "description": "Update fields on an existing Truepill tp patient.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/patients/{patient_token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_token": {
+            "type": "string",
+            "description": "Truepill tp patient identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Patient first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Patient surname"
+          },
+          "shipping_address": {
+            "type": "object",
+            "description": "Delivery address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "patient_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_diagnostic_kits",
+      "title": "List Truepill diagnostic kits",
+      "description": "Retrieve a paginated list of diagnostic kits from Truepill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lab_kits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum diagnostic kits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_diagnostic_kit",
+      "title": "Get Truepill diagnostic kit",
+      "description": "Fetch full details for one Truepill diagnostic kit by kit_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lab_kits/{kit_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kit_order_id": {
+            "type": "string",
+            "description": "Truepill diagnostic kit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "kit_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_diagnostic_kit",
+      "title": "Create Truepill diagnostic kit",
+      "description": "Create a new diagnostic kit record in Truepill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lab_kits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_token": {
+            "type": "string",
+            "description": "Patient token"
+          },
+          "panel_sku": {
+            "type": "string",
+            "description": "At-home lab test kit SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "patient_token",
+          "panel_sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_diagnostic_kit",
+      "title": "Update Truepill diagnostic kit",
+      "description": "Update fields on an existing Truepill diagnostic kit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/lab_kits/{kit_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kit_order_id": {
+            "type": "string",
+            "description": "Truepill diagnostic kit identifier"
+          },
+          "patient_token": {
+            "type": "string",
+            "description": "Patient token"
+          },
+          "panel_sku": {
+            "type": "string",
+            "description": "At-home lab test kit SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "kit_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rx_transfers",
+      "title": "List Truepill rx transfers",
+      "description": "Retrieve a paginated list of rx transfers from Truepill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rx transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rx_transfer",
+      "title": "Get Truepill rx transfer",
+      "description": "Fetch full details for one Truepill rx transfer by transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/{transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Truepill rx transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rx_transfer",
+      "title": "Create Truepill rx transfer",
+      "description": "Create a new rx transfer record in Truepill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_token": {
+            "type": "string",
+            "description": "Patient token"
+          },
+          "from_pharmacy_phone": {
+            "type": "string",
+            "description": "Originating pharmacy phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "patient_token",
+          "from_pharmacy_phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_cash_rx_price",
+      "title": "Quote Truepill cash Rx price",
+      "description": "Fetch real-time cash or insurance copay pricing for a medication quantity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pricing/quote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ndc": {
+            "type": "string",
+            "description": "11-digit medication NDC"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Dispense quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "ndc",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_rx_shipment",
+      "title": "Track Truepill prescription parcel",
+      "description": "Retrieve courier tracking events and delivery proof for a pharmacy fill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fill_requests/{fill_id}/shipment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fill_id": {
+            "type": "string",
+            "description": "Truepill fill request ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truepill.com",
+        "required": [
+          "fill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

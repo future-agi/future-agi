@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "bluenotary"
+version: "1.0.1"
+name: "BlueNotary"
+description: "Remote Online Notarization (RON) platform with biometric KBA proofing and digital notary seals."
+vendor:
+  name: "BlueNotary"
+  domains:
+    - "bluenotary.us"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "notarization"
+  - "identity"
+  - "legal"
+tags:
+  - "bluenotary"
+  - "ron"
+  - "kba"
+  - "eclosing"
+docsUrl: "https://bluenotary.us/api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://bluenotary.us/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

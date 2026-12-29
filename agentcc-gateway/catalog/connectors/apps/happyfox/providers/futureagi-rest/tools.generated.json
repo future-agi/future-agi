@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.happyfox.com/kb/article/242-api-for-happyfox/",
+    "sha256": "8c1c6fde7d63fce3536b26bb3df0d08faa9d61d80b532d409e87ad51e0c5ced3"
+  },
+  "tools": [
+    {
+      "name": "list_happyfox_tickets",
+      "title": "List HappyFox happyfox tickets",
+      "description": "Retrieve a paginated list of happyfox tickets from HappyFox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.1/json/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum happyfox tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_happyfox_ticket",
+      "title": "Get HappyFox happyfox ticket",
+      "description": "Fetch full details for one HappyFox happyfox ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.1/json/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "HappyFox happyfox ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_happyfox_ticket",
+      "title": "Create HappyFox happyfox ticket",
+      "description": "Create a new happyfox ticket record in HappyFox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.1/json/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "text": {
+            "type": "string",
+            "description": "Ticket message body"
+          },
+          "category": {
+            "type": "integer",
+            "description": "Category ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Requester email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "subject",
+          "text",
+          "category",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_happyfox_ticket",
+      "title": "Update HappyFox happyfox ticket",
+      "description": "Update fields on an existing HappyFox happyfox ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1.1/json/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "HappyFox happyfox ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "text": {
+            "type": "string",
+            "description": "Ticket message body"
+          },
+          "category": {
+            "type": "integer",
+            "description": "Category ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Requester email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_happyfox_ticket",
+      "title": "Delete HappyFox happyfox ticket",
+      "description": "Permanently delete a happyfox ticket from HappyFox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1.1/json/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "HappyFox happyfox ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ticket_categories",
+      "title": "List HappyFox ticket categories",
+      "description": "Retrieve a paginated list of ticket categories from HappyFox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.1/json/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ticket categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ticket_category",
+      "title": "Get HappyFox ticket category",
+      "description": "Fetch full details for one HappyFox ticket category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.1/json/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "HappyFox ticket category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ticket_category",
+      "title": "Create HappyFox ticket category",
+      "description": "Create a new ticket category record in HappyFox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.1/json/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Support category title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Category scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ticket_category",
+      "title": "Update HappyFox ticket category",
+      "description": "Update fields on an existing HappyFox ticket category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1.1/json/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "HappyFox ticket category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Support category title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Category scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_canned_actions",
+      "title": "List HappyFox canned actions",
+      "description": "Retrieve a paginated list of canned actions from HappyFox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.1/json/canned_actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canned actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canned_action",
+      "title": "Get HappyFox canned action",
+      "description": "Fetch full details for one HappyFox canned action by action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.1/json/canned_actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "HappyFox canned action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canned_action",
+      "title": "Create HappyFox canned action",
+      "description": "Create a new canned action record in HappyFox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.1/json/canned_actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Canned response title"
+          },
+          "reply_text": {
+            "type": "string",
+            "description": "Reply content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "name",
+          "reply_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_canned_action",
+      "title": "Update HappyFox canned action",
+      "description": "Update fields on an existing HappyFox canned action.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1.1/json/canned_actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "HappyFox canned action identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Canned response title"
+          },
+          "reply_text": {
+            "type": "string",
+            "description": "Reply content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_happyfox_contacts",
+      "title": "List HappyFox happyfox contacts",
+      "description": "Retrieve a paginated list of happyfox contacts from HappyFox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.1/json/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum happyfox contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_happyfox_contact",
+      "title": "Get HappyFox happyfox contact",
+      "description": "Fetch full details for one HappyFox happyfox contact by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.1/json/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "HappyFox happyfox contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_happyfox_contact",
+      "title": "Create HappyFox happyfox contact",
+      "description": "Create a new happyfox contact record in HappyFox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.1/json/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_happyfox_contact",
+      "title": "Delete HappyFox happyfox contact",
+      "description": "Permanently delete a happyfox contact from HappyFox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1.1/json/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "HappyFox happyfox contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reply_happyfox_staff",
+      "title": "Post HappyFox staff reply",
+      "description": "Send a customer reply or private staff update on a HappyFox ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.1/json/ticket/{ticket_id}/staff_update"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Reply content"
+          },
+          "staff": {
+            "type": "integer",
+            "description": "Staff ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com",
+        "required": [
+          "ticket_id",
+          "text",
+          "staff"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_happyfox_statuses",
+      "title": "List HappyFox ticket statuses",
+      "description": "Retrieve custom ticket statuses and closed-state behavior mappings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.1/json/statuses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.happyfox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

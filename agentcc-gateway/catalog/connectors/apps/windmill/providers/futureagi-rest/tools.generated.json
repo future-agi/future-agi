@@ -1,0 +1,777 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.windmill.dev/docs",
+    "sha256": "ca94df72a36179d3c9c1fc969bb2b03f54da2a888b21707fb8ee6601ad638265"
+  },
+  "tools": [
+    {
+      "name": "list_wm_flows",
+      "title": "List Windmill wm flows",
+      "description": "Retrieve a paginated list of wm flows from Windmill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/w/{workspace}/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wm flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wm_flow",
+      "title": "Get Windmill wm flow",
+      "description": "Fetch full details for one Windmill wm flow by wm_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/w/{workspace}/flows/{wm_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "wm_flow_id": {
+            "type": "string",
+            "description": "Windmill wm flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "wm_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wm_flow",
+      "title": "Create Windmill wm flow",
+      "description": "Create a new wm flow record in Windmill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/w/{workspace}/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "path": {
+            "type": "string",
+            "description": "Flow path slug"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Flow summary"
+          },
+          "value": {
+            "type": "object",
+            "description": "DAG module definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "path",
+          "summary",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wm_flow",
+      "title": "Update Windmill wm flow",
+      "description": "Update fields on an existing Windmill wm flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/w/{workspace}/flows/{wm_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "wm_flow_id": {
+            "type": "string",
+            "description": "Windmill wm flow identifier"
+          },
+          "path": {
+            "type": "string",
+            "description": "Flow path slug"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Flow summary"
+          },
+          "value": {
+            "type": "object",
+            "description": "DAG module definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "wm_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wm_flow",
+      "title": "Delete Windmill wm flow",
+      "description": "Permanently delete a wm flow from Windmill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/w/{workspace}/flows/{wm_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "wm_flow_id": {
+            "type": "string",
+            "description": "Windmill wm flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "wm_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wm_scripts",
+      "title": "List Windmill wm scripts",
+      "description": "Retrieve a paginated list of wm scripts from Windmill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/w/{workspace}/scripts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wm scripts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wm_script",
+      "title": "Get Windmill wm script",
+      "description": "Fetch full details for one Windmill wm script by wm_script_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/w/{workspace}/scripts/{wm_script_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "wm_script_id": {
+            "type": "string",
+            "description": "Windmill wm script identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "wm_script_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wm_script",
+      "title": "Create Windmill wm script",
+      "description": "Create a new wm script record in Windmill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/w/{workspace}/scripts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "path": {
+            "type": "string",
+            "description": "Script path slug"
+          },
+          "language": {
+            "type": "string",
+            "description": "python3, deno, go, or bash"
+          },
+          "content": {
+            "type": "string",
+            "description": "Script source code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "path",
+          "language",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wm_script",
+      "title": "Update Windmill wm script",
+      "description": "Update fields on an existing Windmill wm script.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/w/{workspace}/scripts/{wm_script_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "wm_script_id": {
+            "type": "string",
+            "description": "Windmill wm script identifier"
+          },
+          "path": {
+            "type": "string",
+            "description": "Script path slug"
+          },
+          "language": {
+            "type": "string",
+            "description": "python3, deno, go, or bash"
+          },
+          "content": {
+            "type": "string",
+            "description": "Script source code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "wm_script_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wm_schedules",
+      "title": "List Windmill wm schedules",
+      "description": "Retrieve a paginated list of wm schedules from Windmill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/w/{workspace}/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wm schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wm_schedule",
+      "title": "Get Windmill wm schedule",
+      "description": "Fetch full details for one Windmill wm schedule by wm_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/w/{workspace}/schedules/{wm_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "wm_schedule_id": {
+            "type": "string",
+            "description": "Windmill wm schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "wm_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wm_schedule",
+      "title": "Create Windmill wm schedule",
+      "description": "Create a new wm schedule record in Windmill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/w/{workspace}/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "path": {
+            "type": "string",
+            "description": "Schedule path"
+          },
+          "schedule": {
+            "type": "string",
+            "description": "Cron string"
+          },
+          "script_path": {
+            "type": "string",
+            "description": "Target flow or script path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "path",
+          "schedule",
+          "script_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wm_schedule",
+      "title": "Update Windmill wm schedule",
+      "description": "Update fields on an existing Windmill wm schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/w/{workspace}/schedules/{wm_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "wm_schedule_id": {
+            "type": "string",
+            "description": "Windmill wm schedule identifier"
+          },
+          "path": {
+            "type": "string",
+            "description": "Schedule path"
+          },
+          "schedule": {
+            "type": "string",
+            "description": "Cron string"
+          },
+          "script_path": {
+            "type": "string",
+            "description": "Target flow or script path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "wm_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wm_jobs",
+      "title": "List Windmill wm jobs",
+      "description": "Retrieve a paginated list of wm jobs from Windmill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/w/{workspace}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wm jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wm_job",
+      "title": "Get Windmill wm job",
+      "description": "Fetch full details for one Windmill wm job by wm_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/w/{workspace}/jobs/{wm_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "wm_job_id": {
+            "type": "string",
+            "description": "Windmill wm job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "wm_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wm_jobs",
+      "title": "Search Windmill wm jobs",
+      "description": "Search and filter Windmill wm jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/w/{workspace}/jobs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for wm jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_windmill_flow",
+      "title": "Run Windmill flow asynchronously",
+      "description": "Enqueue a Windmill DAG flow job with typed input arguments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/w/{workspace}/jobs/run/f/{path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "path": {
+            "type": "string",
+            "description": "Flow path"
+          },
+          "args": {
+            "type": "object",
+            "description": "Flow input args"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "path",
+          "args"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_windmill_approval",
+      "title": "Resume Windmill approval step",
+      "description": "Approve or reject a suspended human-in-the-loop Windmill flow step.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/w/{workspace}/jobs_u/resume/{job_id}/{resume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Suspended job UUID"
+          },
+          "resume_id": {
+            "type": "integer",
+            "description": "Resume token ID"
+          },
+          "approver_note": {
+            "type": "string",
+            "description": "Approval payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.windmill.dev",
+        "required": [
+          "workspace",
+          "job_id",
+          "resume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

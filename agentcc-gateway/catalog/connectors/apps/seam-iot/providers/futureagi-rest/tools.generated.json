@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.seam.co/latest/api",
+    "sha256": "40b178ff03825756b817ce3ece66d56d4baa90ad10033da16b847df5bb9d6146"
+  },
+  "tools": [
+    {
+      "name": "list_seam_devices",
+      "title": "List Seam seam devices",
+      "description": "Retrieve a paginated list of seam devices from Seam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum seam devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_seam_device",
+      "title": "Get Seam seam device",
+      "description": "Fetch full details for one Seam seam device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Seam seam device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_seam_devices",
+      "title": "Search Seam seam devices",
+      "description": "Search and filter Seam seam devices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/devices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for seam devices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_seam_device",
+      "title": "Update Seam seam device",
+      "description": "Update fields on an existing Seam seam device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Seam seam device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lock or thermostat display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_seam_device",
+      "title": "Delete Seam seam device",
+      "description": "Permanently delete a seam device from Seam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Seam seam device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_access_codes",
+      "title": "List Seam access codes",
+      "description": "Retrieve a paginated list of access codes from Seam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/access_codes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum access codes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_access_code",
+      "title": "Get Seam access code",
+      "description": "Fetch full details for one Seam access code by access_code_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/access_codes/{access_code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_code_id": {
+            "type": "string",
+            "description": "Seam access code identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "access_code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_access_code",
+      "title": "Create Seam access code",
+      "description": "Create a new access code record in Seam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/access_codes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Target smart lock UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Guest or staff PIN label"
+          },
+          "code": {
+            "type": "string",
+            "description": "4-to-8 digit door PIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "device_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_access_code",
+      "title": "Update Seam access code",
+      "description": "Update fields on an existing Seam access code.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/access_codes/{access_code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_code_id": {
+            "type": "string",
+            "description": "Seam access code identifier"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Target smart lock UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Guest or staff PIN label"
+          },
+          "code": {
+            "type": "string",
+            "description": "4-to-8 digit door PIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "access_code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_access_code",
+      "title": "Delete Seam access code",
+      "description": "Permanently delete a access code from Seam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/access_codes/{access_code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_code_id": {
+            "type": "string",
+            "description": "Seam access code identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "access_code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_climate_presets",
+      "title": "List Seam climate presets",
+      "description": "Retrieve a paginated list of climate presets from Seam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/thermostats/climate_presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum climate presets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_climate_preset",
+      "title": "Get Seam climate preset",
+      "description": "Fetch full details for one Seam climate preset by preset_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/thermostats/climate_presets/{preset_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_key": {
+            "type": "string",
+            "description": "Seam climate preset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "preset_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_climate_preset",
+      "title": "Create Seam climate preset",
+      "description": "Create a new climate preset record in Seam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/thermostats/climate_presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Smart thermostat UUID"
+          },
+          "heating_set_point_f": {
+            "type": "number",
+            "description": "Heat setpoint Fahrenheit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "device_id",
+          "heating_set_point_f"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_climate_preset",
+      "title": "Delete Seam climate preset",
+      "description": "Permanently delete a climate preset from Seam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/thermostats/climate_presets/{preset_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_key": {
+            "type": "string",
+            "description": "Seam climate preset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "preset_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_connect_webviews",
+      "title": "List Seam connect webviews",
+      "description": "Retrieve a paginated list of connect webviews from Seam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect_webviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum connect webviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_connect_webview",
+      "title": "Get Seam connect webview",
+      "description": "Fetch full details for one Seam connect webview by webview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect_webviews/{webview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webview_id": {
+            "type": "string",
+            "description": "Seam connect webview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "webview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_connect_webview",
+      "title": "Create Seam connect webview",
+      "description": "Create a new connect webview record in Seam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/connect_webviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accepted_providers": {
+            "type": "array",
+            "description": "Allowed lock/HVAC brand slugs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "accepted_providers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unlock_smart_door",
+      "title": "Unlock smart lock via Seam",
+      "description": "Send a remote unlock command to an authorized commercial or rental lock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locks/unlock_door"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Seam lock device UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lock_smart_door",
+      "title": "Lock smart lock via Seam",
+      "description": "Send a remote deadbolt lock command to a Seam-connected door.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locks/lock_door"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Seam lock device UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.getseam.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://app.metricool.com/resources/apidocs/",
+    "sha256": "14941d44dc31635e3ea23ebb4025b51ee6b2c96b4b17bbac55afa2d40e47145b"
+  },
+  "tools": [
+    {
+      "name": "list_mc_brands",
+      "title": "List Metricool mc brands",
+      "description": "Retrieve a paginated list of mc brands from Metricool.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/simpleProfiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mc brands per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mc_brand",
+      "title": "Get Metricool mc brand",
+      "description": "Fetch full details for one Metricool mc brand by blog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/simpleProfiles/{blog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blog_id": {
+            "type": "string",
+            "description": "Metricool mc brand identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "blog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mc_brand",
+      "title": "Create Metricool mc brand",
+      "description": "Create a new mc brand record in Metricool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/simpleProfiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Managed brand workspace name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mc_brand",
+      "title": "Update Metricool mc brand",
+      "description": "Update fields on an existing Metricool mc brand.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/admin/simpleProfiles/{blog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blog_id": {
+            "type": "string",
+            "description": "Metricool mc brand identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Managed brand workspace name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "blog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mc_scheduled_posts",
+      "title": "List Metricool mc scheduled posts",
+      "description": "Retrieve a paginated list of mc scheduled posts from Metricool.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/scheduler/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mc scheduled posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mc_scheduled_post",
+      "title": "Get Metricool mc scheduled post",
+      "description": "Fetch full details for one Metricool mc scheduled post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/scheduler/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Metricool mc scheduled post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mc_scheduled_post",
+      "title": "Create Metricool mc scheduled post",
+      "description": "Create a new mc scheduled post record in Metricool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/scheduler/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Post text copy"
+          },
+          "providers": {
+            "type": "array",
+            "description": "Target social networks",
+            "items": {
+              "type": "string"
+            }
+          },
+          "publication_date": {
+            "type": "object",
+            "description": "Scheduled date and timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "text",
+          "providers",
+          "publication_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mc_scheduled_post",
+      "title": "Update Metricool mc scheduled post",
+      "description": "Update fields on an existing Metricool mc scheduled post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/scheduler/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Metricool mc scheduled post identifier"
+          },
+          "text": {
+            "type": "string",
+            "description": "Post text copy"
+          },
+          "providers": {
+            "type": "array",
+            "description": "Target social networks",
+            "items": {
+              "type": "string"
+            }
+          },
+          "publication_date": {
+            "type": "object",
+            "description": "Scheduled date and timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mc_scheduled_post",
+      "title": "Delete Metricool mc scheduled post",
+      "description": "Permanently delete a mc scheduled post from Metricool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/scheduler/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Metricool mc scheduled post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_social_autolists",
+      "title": "List Metricool social autolists",
+      "description": "Retrieve a paginated list of social autolists from Metricool.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/scheduler/autolists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum social autolists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_social_autolist",
+      "title": "Get Metricool social autolist",
+      "description": "Fetch full details for one Metricool social autolist by autolist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/scheduler/autolists/{autolist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "autolist_id": {
+            "type": "string",
+            "description": "Metricool social autolist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "autolist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_social_autolist",
+      "title": "Create Metricool social autolist",
+      "description": "Create a new social autolist record in Metricool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/scheduler/autolists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Evergreen AutoList title"
+          },
+          "repeat": {
+            "type": "boolean",
+            "description": "Loop evergreen queue"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_social_autolist",
+      "title": "Update Metricool social autolist",
+      "description": "Update fields on an existing Metricool social autolist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/scheduler/autolists/{autolist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "autolist_id": {
+            "type": "string",
+            "description": "Metricool social autolist identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Evergreen AutoList title"
+          },
+          "repeat": {
+            "type": "boolean",
+            "description": "Loop evergreen queue"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "autolist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tracked_competitors",
+      "title": "List Metricool tracked competitors",
+      "description": "Retrieve a paginated list of tracked competitors from Metricool.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/stats/competitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tracked competitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tracked_competitor",
+      "title": "Get Metricool tracked competitor",
+      "description": "Fetch full details for one Metricool tracked competitor by competitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/stats/competitors/{competitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "competitor_id": {
+            "type": "string",
+            "description": "Metricool tracked competitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "competitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tracked_competitor",
+      "title": "Create Metricool tracked competitor",
+      "description": "Create a new tracked competitor record in Metricool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/stats/competitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "Competitor social handle"
+          },
+          "network": {
+            "type": "string",
+            "description": "instagram, x, or tiktok"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "handle",
+          "network"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tracked_competitor",
+      "title": "Delete Metricool tracked competitor",
+      "description": "Permanently delete a tracked competitor from Metricool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/stats/competitors/{competitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "competitor_id": {
+            "type": "string",
+            "description": "Metricool tracked competitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "competitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metricool_timeline_stats",
+      "title": "Get Metricool growth timeline",
+      "description": "Fetch daily follower count and engagement timelines for a social channel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/stats/timeline/{metric}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "string",
+            "description": "igFollowers or tiktokViews"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start YYYYMMDD"
+          },
+          "end": {
+            "type": "string",
+            "description": "End YYYYMMDD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "metric",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_metricool_brand_report",
+      "title": "Generate Metricool PDF report",
+      "description": "Generate a branded monthly social performance PDF report for a client.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/reports/generate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blog_id": {
+            "type": "integer",
+            "description": "Brand blog ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.metricool.com",
+        "required": [
+          "blog_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

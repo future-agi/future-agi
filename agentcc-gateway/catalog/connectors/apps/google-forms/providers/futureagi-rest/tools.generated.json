@@ -1,0 +1,172 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.google.com/forms/api/reference/rest",
+    "sha256": "b54960d3eb368c489704b388eff1a59e4b0dda606e527014e71f7f28f7c679da"
+  },
+  "tools": [
+    {
+      "name": "get_form",
+      "title": "Get Google Form",
+      "description": "Retrieve title, items, and settings of a Google Form.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/forms.body",
+        "https://www.googleapis.com/auth/forms.responses.readonly"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{formId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "formId": {
+            "type": "string",
+            "description": "Google Form ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "formId"
+        ],
+        "x-origin": "https://forms.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_form",
+      "title": "Create Google Form",
+      "description": "Create a new Google Form with title and documentTitle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "https://www.googleapis.com/auth/forms.body",
+        "https://www.googleapis.com/auth/forms.responses.readonly"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1/forms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "info": {
+            "type": "object",
+            "description": "Form info object with title and documentTitle",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "info"
+        ],
+        "x-origin": "https://forms.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "batch_update_form",
+      "title": "Update Google Form questions",
+      "description": "Add, modify, or reorder questions on a Google Form via batchUpdate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "https://www.googleapis.com/auth/forms.body",
+        "https://www.googleapis.com/auth/forms.responses.readonly"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1/forms/{formId}:batchUpdate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "formId": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "requests": {
+            "type": "array",
+            "description": "BatchUpdate request objects",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "formId",
+          "requests"
+        ],
+        "x-origin": "https://forms.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_responses",
+      "title": "List Google Form responses",
+      "description": "Read all submitted responses for a Google Form.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/forms.body",
+        "https://www.googleapis.com/auth/forms.responses.readonly"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forms/{formId}/responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "formId": {
+            "type": "string",
+            "description": "Form ID"
+          },
+          "pageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 5000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "formId"
+        ],
+        "x-origin": "https://forms.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

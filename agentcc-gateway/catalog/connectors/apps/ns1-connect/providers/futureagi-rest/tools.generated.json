@@ -1,0 +1,781 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.ibm.com/docs/en/ns1-connect",
+    "sha256": "400e51b1e1cffdd2b76bca02adf92a73fd1b666097869dd8b56adb3ae2091c1c"
+  },
+  "tools": [
+    {
+      "name": "list_ns1_zones",
+      "title": "List IBM NS1 Connect ns1 zones",
+      "description": "Retrieve a paginated list of ns1 zones from IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/zones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ns1 zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ns1_zone",
+      "title": "Get IBM NS1 Connect ns1 zone",
+      "description": "Fetch full details for one IBM NS1 Connect ns1 zone by zone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/zones/{zone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ns1_zone",
+      "title": "Create IBM NS1 Connect ns1 zone",
+      "description": "Create a new ns1 zone record in IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/zones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_name": {
+            "type": "string",
+            "description": "DNS zone domain"
+          },
+          "ttl": {
+            "type": "integer",
+            "description": "Default TTL seconds"
+          },
+          "nx_ttl": {
+            "type": "integer",
+            "description": "NXDOMAIN TTL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ns1_zone",
+      "title": "Update IBM NS1 Connect ns1 zone",
+      "description": "Update fields on an existing IBM NS1 Connect ns1 zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/zones/{zone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 zone identifier"
+          },
+          "zone_name": {
+            "type": "string",
+            "description": "DNS zone domain"
+          },
+          "ttl": {
+            "type": "integer",
+            "description": "Default TTL seconds"
+          },
+          "nx_ttl": {
+            "type": "integer",
+            "description": "NXDOMAIN TTL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ns1_zone",
+      "title": "Delete IBM NS1 Connect ns1 zone",
+      "description": "Permanently delete a ns1 zone from IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/zones/{zone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 zone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ns1_records",
+      "title": "List IBM NS1 Connect ns1 records",
+      "description": "Retrieve a paginated list of ns1 records from IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/zones/{zone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Parent DNS zone"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ns1 records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ns1_record",
+      "title": "Get IBM NS1 Connect ns1 record",
+      "description": "Fetch full details for one IBM NS1 Connect ns1 record by record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/zones/{zone}/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Parent DNS zone"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ns1_record",
+      "title": "Create IBM NS1 Connect ns1 record",
+      "description": "Create a new ns1 record record in IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/zones/{zone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Parent DNS zone"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Record FQDN"
+          },
+          "type": {
+            "type": "string",
+            "description": "DNS type (A/AAAA/CNAME)"
+          },
+          "answers": {
+            "type": "array",
+            "description": "Answer objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone",
+          "domain",
+          "type",
+          "answers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ns1_record",
+      "title": "Update IBM NS1 Connect ns1 record",
+      "description": "Update fields on an existing IBM NS1 Connect ns1 record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/zones/{zone}/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Parent DNS zone"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 record identifier"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Record FQDN"
+          },
+          "type": {
+            "type": "string",
+            "description": "DNS type (A/AAAA/CNAME)"
+          },
+          "answers": {
+            "type": "array",
+            "description": "Answer objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ns1_record",
+      "title": "Delete IBM NS1 Connect ns1 record",
+      "description": "Permanently delete a ns1 record from IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/zones/{zone}/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Parent DNS zone"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 record identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ns1_monitors",
+      "title": "List IBM NS1 Connect ns1 monitors",
+      "description": "Retrieve a paginated list of ns1 monitors from IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitoring/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ns1 monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ns1_monitor",
+      "title": "Get IBM NS1 Connect ns1 monitor",
+      "description": "Fetch full details for one IBM NS1 Connect ns1 monitor by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitoring/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ns1_monitor",
+      "title": "Create IBM NS1 Connect ns1 monitor",
+      "description": "Create a new ns1 monitor record in IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/monitoring/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Monitor job label"
+          },
+          "job_type": {
+            "type": "string",
+            "description": "tcp, http, or ping"
+          },
+          "frequency": {
+            "type": "integer",
+            "description": "Probe interval seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "name",
+          "job_type",
+          "frequency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ns1_monitor",
+      "title": "Delete IBM NS1 Connect ns1 monitor",
+      "description": "Permanently delete a ns1 monitor from IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/monitoring/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ns1_data_feeds",
+      "title": "List IBM NS1 Connect ns1 data feeds",
+      "description": "Retrieve a paginated list of ns1 data feeds from IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/sources/{source_id}/feeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "NS1 data source ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ns1 data feeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ns1_data_feed",
+      "title": "Get IBM NS1 Connect ns1 data feed",
+      "description": "Fetch full details for one IBM NS1 Connect ns1 data feed by feed_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/sources/{source_id}/feeds/{feed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "NS1 data source ID"
+          },
+          "feed_id": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 data feed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "source_id",
+          "feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ns1_data_feed",
+      "title": "Create IBM NS1 Connect ns1 data feed",
+      "description": "Create a new ns1 data feed record in IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data/sources/{source_id}/feeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "NS1 data source ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Telemetry feed name"
+          },
+          "config": {
+            "type": "object",
+            "description": "Feed metadata config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "source_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ns1_data_feed",
+      "title": "Delete IBM NS1 Connect ns1 data feed",
+      "description": "Permanently delete a ns1 data feed from IBM NS1 Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/data/sources/{source_id}/feeds/{feed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "NS1 data source ID"
+          },
+          "feed_id": {
+            "type": "string",
+            "description": "IBM NS1 Connect ns1 data feed identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "source_id",
+          "feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ns1_qps_stats",
+      "title": "Fetch NS1 zone QPS stats",
+      "description": "Retrieve real-time queries-per-second telemetry for an NS1 DNS zone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stats/qps/{zone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "DNS zone name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "push_ns1_feed_update",
+      "title": "Push NS1 telemetry feed data",
+      "description": "Send live load or availability metrics to an NS1 Filter Chain feed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/feed/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Data source UUID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Feed key-value metrics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nsone.net",
+        "required": [
+          "source_id",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

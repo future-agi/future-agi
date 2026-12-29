@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://questdb.io/docs/reference/api/rest/",
+    "sha256": "fb4efdacd79dd055c3f0cb7bbe1d1d879d96bb0774b54decc7216bad5fcf9958"
+  },
+  "tools": [
+    {
+      "name": "list_questdb_instances",
+      "title": "List QuestDB questdb instances",
+      "description": "Retrieve a paginated list of questdb instances from QuestDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum questdb instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_questdb_instance",
+      "title": "Get QuestDB questdb instance",
+      "description": "Fetch full details for one QuestDB questdb instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "QuestDB questdb instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_questdb_instance",
+      "title": "Create QuestDB questdb instance",
+      "description": "Create a new questdb instance record in QuestDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "region": {
+            "type": "string",
+            "description": "AWS/GCP region"
+          },
+          "cpu": {
+            "type": "integer",
+            "description": "vCPU count"
+          },
+          "storage_gb": {
+            "type": "integer",
+            "description": "NVMe volume GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "name",
+          "region",
+          "cpu",
+          "storage_gb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_questdb_instance",
+      "title": "Update QuestDB questdb instance",
+      "description": "Update fields on an existing QuestDB questdb instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "QuestDB questdb instance identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "region": {
+            "type": "string",
+            "description": "AWS/GCP region"
+          },
+          "cpu": {
+            "type": "integer",
+            "description": "vCPU count"
+          },
+          "storage_gb": {
+            "type": "integer",
+            "description": "NVMe volume GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_questdb_instance",
+      "title": "Delete QuestDB questdb instance",
+      "description": "Permanently delete a questdb instance from QuestDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "QuestDB questdb instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_questdb_tables",
+      "title": "List QuestDB questdb tables",
+      "description": "Retrieve a paginated list of questdb tables from QuestDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum questdb tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_questdb_table",
+      "title": "Get QuestDB questdb table",
+      "description": "Fetch full details for one QuestDB questdb table by table_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}/tables/{table_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "QuestDB questdb table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id",
+          "table_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_questdb_table",
+      "title": "Delete QuestDB questdb table",
+      "description": "Permanently delete a questdb table from QuestDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/instances/{instance_id}/tables/{table_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "QuestDB questdb table identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id",
+          "table_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_questdb_snapshots",
+      "title": "List QuestDB questdb snapshots",
+      "description": "Retrieve a paginated list of questdb snapshots from QuestDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum questdb snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_questdb_snapshot",
+      "title": "Get QuestDB questdb snapshot",
+      "description": "Fetch full details for one QuestDB questdb snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "QuestDB questdb snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_questdb_snapshot",
+      "title": "Create QuestDB questdb snapshot",
+      "description": "Create a new questdb snapshot record in QuestDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Snapshot note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_questdb_snapshot",
+      "title": "Delete QuestDB questdb snapshot",
+      "description": "Permanently delete a questdb snapshot from QuestDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/instances/{instance_id}/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "QuestDB questdb snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_questdb_tokens",
+      "title": "List QuestDB questdb tokens",
+      "description": "Retrieve a paginated list of questdb tokens from QuestDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum questdb tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_questdb_token",
+      "title": "Create QuestDB questdb token",
+      "description": "Create a new questdb token record in QuestDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "ILP ingest token label"
+          },
+          "permissions": {
+            "type": "array",
+            "description": "SQL/ILP scopes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id",
+          "name",
+          "permissions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_questdb_token",
+      "title": "Delete QuestDB questdb token",
+      "description": "Permanently delete a questdb token from QuestDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/instances/{instance_id}/tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "QuestDB questdb token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "exec_questdb_sql",
+      "title": "Execute QuestDB SQL query",
+      "description": "Run an ASOF JOIN or time-bucket SQL query via QuestDB REST /exec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}/exec"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "SQL query text"
+          },
+          "limit": {
+            "type": "string",
+            "description": "Row slice e.g. 0,1000"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_questdb_ilp",
+      "title": "Ingest QuestDB ILP batch",
+      "description": "Write high-throughput InfluxDB Line Protocol rows to QuestDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/write"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "payload": {
+            "type": "string",
+            "description": "ILP newline-delimited lines"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.questdb.io",
+        "required": [
+          "instance_id",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

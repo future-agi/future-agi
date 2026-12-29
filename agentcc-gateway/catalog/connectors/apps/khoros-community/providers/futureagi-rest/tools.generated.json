@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.khoros.com/khoroscommunitydevdocs/docs",
+    "sha256": "df0621c06720c09bde2d913d6140dfd547a8387d6c5606c6401451fc00af210b"
+  },
+  "tools": [
+    {
+      "name": "list_kc_boards",
+      "title": "List Khoros Communities kc boards",
+      "description": "Retrieve a paginated list of kc boards from Khoros Communities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/boards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kc boards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kc_board",
+      "title": "Get Khoros Communities kc board",
+      "description": "Fetch full details for one Khoros Communities kc board by board_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Khoros Communities kc board identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kc_board",
+      "title": "Create Khoros Communities kc board",
+      "description": "Create a new kc board record in Khoros Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/boards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Community board title"
+          },
+          "conversation_style": {
+            "type": "string",
+            "description": "forum, blog, or tkb"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "title",
+          "conversation_style"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kc_board",
+      "title": "Update Khoros Communities kc board",
+      "description": "Update fields on an existing Khoros Communities kc board.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2.0/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Khoros Communities kc board identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Community board title"
+          },
+          "conversation_style": {
+            "type": "string",
+            "description": "forum, blog, or tkb"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kc_messages",
+      "title": "List Khoros Communities kc messages",
+      "description": "Retrieve a paginated list of kc messages from Khoros Communities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kc messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kc_message",
+      "title": "Get Khoros Communities kc message",
+      "description": "Fetch full details for one Khoros Communities kc message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Khoros Communities kc message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kc_message",
+      "title": "Create Khoros Communities kc message",
+      "description": "Create a new kc message record in Khoros Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Thread or article subject"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML content"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Board ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "subject",
+          "body",
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kc_message",
+      "title": "Update Khoros Communities kc message",
+      "description": "Update fields on an existing Khoros Communities kc message.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2.0/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Khoros Communities kc message identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Thread or article subject"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML content"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Board ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kc_message",
+      "title": "Delete Khoros Communities kc message",
+      "description": "Permanently delete a kc message from Khoros Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/2.0/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Khoros Communities kc message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kc_members",
+      "title": "List Khoros Communities kc members",
+      "description": "Retrieve a paginated list of kc members from Khoros Communities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kc members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kc_member",
+      "title": "Get Khoros Communities kc member",
+      "description": "Fetch full details for one Khoros Communities kc member by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Khoros Communities kc member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_kc_members",
+      "title": "Search Khoros Communities kc members",
+      "description": "Search and filter Khoros Communities kc members by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for kc members"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kc_member",
+      "title": "Update Khoros Communities kc member",
+      "description": "Update fields on an existing Khoros Communities kc member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2.0/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Khoros Communities kc member identifier"
+          },
+          "login": {
+            "type": "string",
+            "description": "Community username"
+          },
+          "rank_id": {
+            "type": "string",
+            "description": "Member rank ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kc_kudos",
+      "title": "List Khoros Communities kc kudos",
+      "description": "Retrieve a paginated list of kc kudos from Khoros Communities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/messages/{message_id}/kudos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Khoros Communities message id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kc kudos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kc_kudo",
+      "title": "Get Khoros Communities kc kudo",
+      "description": "Fetch full details for one Khoros Communities kc kudo by kudo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/messages/{message_id}/kudos/{kudo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Khoros Communities message id parameter"
+          },
+          "kudo_id": {
+            "type": "string",
+            "description": "Khoros Communities kc kudo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "message_id",
+          "kudo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kc_kudo",
+      "title": "Create Khoros Communities kc kudo",
+      "description": "Create a new kc kudo record in Khoros Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/messages/{message_id}/kudos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Message ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kc_kudo",
+      "title": "Delete Khoros Communities kc kudo",
+      "description": "Permanently delete a kc kudo from Khoros Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/2.0/messages/{message_id}/kudos/{kudo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Khoros Communities message id parameter"
+          },
+          "kudo_id": {
+            "type": "string",
+            "description": "Khoros Communities kc kudo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "message_id",
+          "kudo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_khoros_liql",
+      "title": "Execute Khoros Community LiQL query",
+      "description": "Run a read-only LiQL query across boards, threads, solutions, and kudos.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "LiQL SELECT statement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_khoros_solution",
+      "title": "Mark Khoros reply as accepted solution",
+      "description": "Flag a community member reply as the official accepted solution on a thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/messages/{message_id}/solutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Reply message ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://community.khoros.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

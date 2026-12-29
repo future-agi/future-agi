@@ -1,0 +1,672 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.formstack.com",
+    "sha256": "8e7c36c85d2b5a0b267f8a68d0f404e5f6bc037a965e0e2e196099a664748a50"
+  },
+  "tools": [
+    {
+      "name": "list_fs_forms",
+      "title": "List Formstack fs forms",
+      "description": "Retrieve a paginated list of fs forms from Formstack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/form"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_form",
+      "title": "Get Formstack fs form",
+      "description": "Fetch full details for one Formstack fs form by fs_form_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/form/{fs_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_form_id": {
+            "type": "string",
+            "description": "Formstack fs form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "fs_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fs_form",
+      "title": "Create Formstack fs form",
+      "description": "Create a new fs form record in Formstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/form"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Form title"
+          },
+          "folder": {
+            "type": "integer",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fs_form",
+      "title": "Update Formstack fs form",
+      "description": "Update fields on an existing Formstack fs form.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/form/{fs_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_form_id": {
+            "type": "string",
+            "description": "Formstack fs form identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Form title"
+          },
+          "folder": {
+            "type": "integer",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "fs_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fs_form",
+      "title": "Delete Formstack fs form",
+      "description": "Permanently delete a fs form from Formstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/form/{fs_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_form_id": {
+            "type": "string",
+            "description": "Formstack fs form identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "fs_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fs_fields",
+      "title": "List Formstack fs fields",
+      "description": "Retrieve a paginated list of fs fields from Formstack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/form/{form_id}/field"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs fields per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_field",
+      "title": "Get Formstack fs field",
+      "description": "Fetch full details for one Formstack fs field by fs_field_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/form/{form_id}/field/{fs_field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          },
+          "fs_field_id": {
+            "type": "string",
+            "description": "Formstack fs field identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "form_id",
+          "fs_field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fs_field",
+      "title": "Create Formstack fs field",
+      "description": "Create a new fs field record in Formstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/form/{form_id}/field"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          },
+          "field_type": {
+            "type": "string",
+            "description": "text, email, select, or file"
+          },
+          "label": {
+            "type": "string",
+            "description": "Field label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "form_id",
+          "field_type",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fs_field",
+      "title": "Update Formstack fs field",
+      "description": "Update fields on an existing Formstack fs field.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/form/{form_id}/field/{fs_field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          },
+          "fs_field_id": {
+            "type": "string",
+            "description": "Formstack fs field identifier"
+          },
+          "field_type": {
+            "type": "string",
+            "description": "text, email, select, or file"
+          },
+          "label": {
+            "type": "string",
+            "description": "Field label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "form_id",
+          "fs_field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fs_submissions",
+      "title": "List Formstack fs submissions",
+      "description": "Retrieve a paginated list of fs submissions from Formstack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/form/{form_id}/submission"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs submissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_submission",
+      "title": "Get Formstack fs submission",
+      "description": "Fetch full details for one Formstack fs submission by fs_submission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/form/{form_id}/submission/{fs_submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          },
+          "fs_submission_id": {
+            "type": "string",
+            "description": "Formstack fs submission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "form_id",
+          "fs_submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fs_submission",
+      "title": "Create Formstack fs submission",
+      "description": "Create a new fs submission record in Formstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/form/{form_id}/submission"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          },
+          "field_values": {
+            "type": "object",
+            "description": "Field ID to value map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "form_id",
+          "field_values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fs_submission",
+      "title": "Delete Formstack fs submission",
+      "description": "Permanently delete a fs submission from Formstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/form/{form_id}/submission/{fs_submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          },
+          "fs_submission_id": {
+            "type": "string",
+            "description": "Formstack fs submission identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "form_id",
+          "fs_submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fs_folders",
+      "title": "List Formstack fs folders",
+      "description": "Retrieve a paginated list of fs folders from Formstack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/folder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_folder",
+      "title": "Get Formstack fs folder",
+      "description": "Fetch full details for one Formstack fs folder by fs_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/folder/{fs_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_folder_id": {
+            "type": "string",
+            "description": "Formstack fs folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "fs_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fs_folder",
+      "title": "Create Formstack fs folder",
+      "description": "Create a new fs folder record in Formstack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/folder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "copy_formstack_form",
+      "title": "Copy Formstack form",
+      "description": "Clone a Formstack form with all fields and conditional logic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/form/{form_id}/copy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "integer",
+            "description": "Form ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_fs_submission",
+      "title": "Approve Formstack submission",
+      "description": "Advance a pending Formstack approval workflow submission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/submission/{submission_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "submission_id": {
+            "type": "integer",
+            "description": "Submission ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Approver note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.formstack.com",
+        "required": [
+          "submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

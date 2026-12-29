@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "btcpay-mcp"
+version: "1.0.0"
+name: "BTCPay Server MCP"
+description: "Local stdio MCP server managing self-hosted BTCPay Server invoices, Lightning payouts, and webhooks."
+vendor:
+  name: "BTCPay Server"
+  domains:
+    - "btcpayserver.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "crypto-payments"
+  - "payments"
+  - "open-source"
+tags:
+  - "btcpay"
+  - "bitcoin"
+  - "lightning"
+  - "invoices"
+docsUrl: "https://docs.btcpayserver.org/API/Greenfield/v1/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.btcpayserver.org/API/Greenfield/v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

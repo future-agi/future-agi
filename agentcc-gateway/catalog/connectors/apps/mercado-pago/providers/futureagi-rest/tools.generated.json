@@ -1,0 +1,749 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.mercadopago.com/developers/en/reference",
+    "sha256": "f24bbde8108b6f033a10b992e12473e9efad0341341799d76421a4dff6e43592"
+  },
+  "tools": [
+    {
+      "name": "list_mp_payments",
+      "title": "List Mercado Pago mp payments",
+      "description": "Retrieve a paginated list of mp payments from Mercado Pago.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/pending/rejected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mp payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mp_payment",
+      "title": "Get Mercado Pago mp payment",
+      "description": "Fetch full details for one Mercado Pago mp payment by mp_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{mp_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/pending/rejected"
+          },
+          "mp_payment_id": {
+            "type": "string",
+            "description": "Mercado Pago mp payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "mp_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mp_payments",
+      "title": "Search Mercado Pago mp payments",
+      "description": "Search and filter Mercado Pago mp payments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/pending/rejected"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mp payments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mp_payment",
+      "title": "Create Mercado Pago mp payment",
+      "description": "Create a new mp payment record in Mercado Pago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/pending/rejected"
+          },
+          "transaction_amount": {
+            "type": "number",
+            "description": "Payment amount"
+          },
+          "payment_method_id": {
+            "type": "string",
+            "description": "pix/visa/bolbradesco"
+          },
+          "payer_email": {
+            "type": "string",
+            "description": "Payer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "transaction_amount",
+          "payment_method_id",
+          "payer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mp_payment",
+      "title": "Update Mercado Pago mp payment",
+      "description": "Update fields on an existing Mercado Pago mp payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/{mp_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/pending/rejected"
+          },
+          "mp_payment_id": {
+            "type": "string",
+            "description": "Mercado Pago mp payment identifier"
+          },
+          "transaction_amount": {
+            "type": "number",
+            "description": "Payment amount"
+          },
+          "payment_method_id": {
+            "type": "string",
+            "description": "pix/visa/bolbradesco"
+          },
+          "payer_email": {
+            "type": "string",
+            "description": "Payer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "mp_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mp_preferences",
+      "title": "List Mercado Pago mp preferences",
+      "description": "Retrieve a paginated list of mp preferences from Mercado Pago.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checkout/preferences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mp preferences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mp_preference",
+      "title": "Get Mercado Pago mp preference",
+      "description": "Fetch full details for one Mercado Pago mp preference by mp_preference_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checkout/preferences/{mp_preference_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mp_preference_id": {
+            "type": "string",
+            "description": "Mercado Pago mp preference identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "mp_preference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mp_preference",
+      "title": "Create Mercado Pago mp preference",
+      "description": "Create a new mp preference record in Mercado Pago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/checkout/preferences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "Checkout line items",
+            "items": {
+              "type": "string"
+            }
+          },
+          "external_reference": {
+            "type": "string",
+            "description": "Order reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mp_preference",
+      "title": "Update Mercado Pago mp preference",
+      "description": "Update fields on an existing Mercado Pago mp preference.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/checkout/preferences/{mp_preference_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mp_preference_id": {
+            "type": "string",
+            "description": "Mercado Pago mp preference identifier"
+          },
+          "items": {
+            "type": "array",
+            "description": "Checkout line items",
+            "items": {
+              "type": "string"
+            }
+          },
+          "external_reference": {
+            "type": "string",
+            "description": "Order reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "mp_preference_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mp_preapprovals",
+      "title": "List Mercado Pago mp preapprovals",
+      "description": "Retrieve a paginated list of mp preapprovals from Mercado Pago.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/preapproval"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/paused/cancelled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mp preapprovals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mp_preapproval",
+      "title": "Get Mercado Pago mp preapproval",
+      "description": "Fetch full details for one Mercado Pago mp preapproval by mp_preapproval_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/preapproval/{mp_preapproval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/paused/cancelled"
+          },
+          "mp_preapproval_id": {
+            "type": "string",
+            "description": "Mercado Pago mp preapproval identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "mp_preapproval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mp_preapproval",
+      "title": "Create Mercado Pago mp preapproval",
+      "description": "Create a new mp preapproval record in Mercado Pago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/preapproval"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/paused/cancelled"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Subscription description"
+          },
+          "payer_email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "auto_recurring": {
+            "type": "object",
+            "description": "Billing cadence"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "reason",
+          "payer_email",
+          "auto_recurring"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mp_preapproval",
+      "title": "Update Mercado Pago mp preapproval",
+      "description": "Update fields on an existing Mercado Pago mp preapproval.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/preapproval/{mp_preapproval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/paused/cancelled"
+          },
+          "mp_preapproval_id": {
+            "type": "string",
+            "description": "Mercado Pago mp preapproval identifier"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Subscription description"
+          },
+          "payer_email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "auto_recurring": {
+            "type": "object",
+            "description": "Billing cadence"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "mp_preapproval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mp_pos_stores",
+      "title": "List Mercado Pago mp pos stores",
+      "description": "Retrieve a paginated list of mp pos stores from Mercado Pago.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mp pos stores per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mp_pos_store",
+      "title": "Get Mercado Pago mp pos store",
+      "description": "Fetch full details for one Mercado Pago mp pos store by mp_pos_store_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pos/{mp_pos_store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mp_pos_store_id": {
+            "type": "string",
+            "description": "Mercado Pago mp pos store identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "mp_pos_store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mp_pos_store",
+      "title": "Create Mercado Pago mp pos store",
+      "description": "Create a new mp pos store record in Mercado Pago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Point-of-sale terminal name"
+          },
+          "store_id": {
+            "type": "string",
+            "description": "Parent store ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "name",
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mp_pos_store",
+      "title": "Delete Mercado Pago mp pos store",
+      "description": "Permanently delete a mp pos store from Mercado Pago.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pos/{mp_pos_store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mp_pos_store_id": {
+            "type": "string",
+            "description": "Mercado Pago mp pos store identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "mp_pos_store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refund_mp_payment",
+      "title": "Refund Mercado Pago Payment",
+      "description": "Execute a full or partial refund on an approved Mercado Pago charge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments/{payment_id}/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Mercado Pago payment ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Partial refund amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mp_pix_qr",
+      "title": "Generate Mercado Pago Pix QR",
+      "description": "Create a dynamic QR code order for instant Pix or wallet checkout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/instore/orders/qr/seller/collectors/{user_id}/pos/{pos_id}/qrs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Collector ID"
+          },
+          "pos_id": {
+            "type": "string",
+            "description": "External POS ID"
+          },
+          "total_amount": {
+            "type": "number",
+            "description": "Order total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadopago.com",
+        "required": [
+          "user_id",
+          "pos_id",
+          "total_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

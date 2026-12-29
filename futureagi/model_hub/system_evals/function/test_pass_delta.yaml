@@ -1,0 +1,121 @@
+eval_id: 285
+name: test_pass_delta
+display_name: "Test Pass Delta"
+description: Computes the net change in passing test count before and after a code edit, normalized to [0, 1] where 0.5 is neutral and net gains score above 0.5.
+criteria: Measures pre-to-post passing test count delta; no regressions scores >= 0.5 and newly passing tests increase the score toward 1.0.
+eval_tags:
+- Code
+- Static Analysis
+- Security
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: JSON dict with tests_before/tests_after maps or passed_before/passed_after counts.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_bool(val, label):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)) and val in (0, 1):
+                return bool(val)
+            if isinstance(val, str):
+                norm = val.strip().lower()
+                if norm in ("true", "yes", "1", "pass", "passed"):
+                    return True
+                if norm in ("false", "no", "0", "fail", "failed", "error"):
+                    return False
+            raise ValueError(f"Invalid boolean test status for {label}: {val!r}")
+
+        def _num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num) or num < 0:
+                raise ValueError(f"{label} must be finite and >= 0: {val!r}")
+            return num
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        payload = _load(output)
+        before = _load(kwargs.get("tests_before"))
+        after = _load(kwargs.get("tests_after"))
+        if isinstance(payload, dict):
+            if before is None:
+                before = payload.get("tests_before")
+            if after is None:
+                after = payload.get("tests_after")
+
+        if isinstance(before, dict) and isinstance(after, dict):
+            all_tests = set(before.keys()) | set(after.keys())
+            if not all_tests:
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): empty test suites",
+                }
+            p_before = sum(
+                1 for k, v in before.items() if _parse_bool(v, f"before.{k}")
+            )
+            p_after = sum(
+                1 for k, v in after.items() if _parse_bool(v, f"after.{k}")
+            )
+            total = float(len(all_tests))
+        elif (
+            isinstance(payload, dict)
+            and payload.get("passed_before") is not None
+            and payload.get("passed_after") is not None
+        ):
+            p_before = _num(payload["passed_before"], "passed_before")
+            p_after = _num(payload["passed_after"], "passed_after")
+            total = (
+                _num(payload["total_tests"], "total_tests")
+                if payload.get("total_tests") is not None
+                else max(p_before, p_after, 1.0)
+            )
+            if total == 0:
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): total_tests is zero",
+                }
+        else:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): provide tests_before/tests_after or passed counts",
+            }
+
+        delta = p_after - p_before
+        score = round(max(0.0, min(1.0, 0.5 + 0.5 * (delta / total))), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Test pass delta: {int(p_before)} -> {int(p_after)} "
+                f"(delta {delta:+.0f} / {int(total)} tests, score {score:.4f})"
+            ),
+        }

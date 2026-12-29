@@ -1,0 +1,561 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.classlink.com/",
+    "sha256": "4c76acf4c0f0bd0b242f807a7a062b694ad4b07e42828f6ba01e9996a14bd70c"
+  },
+  "tools": [
+    {
+      "name": "list_or_orgs",
+      "title": "List ClassLink or orgs",
+      "description": "Retrieve a paginated list of or orgs from ClassLink.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/orgs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum or orgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_or_org",
+      "title": "Get ClassLink or org",
+      "description": "Fetch full details for one ClassLink or org by sourced_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/orgs/{sourced_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourced_id": {
+            "type": "string",
+            "description": "ClassLink or org identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "sourced_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_or_orgs",
+      "title": "Search ClassLink or orgs",
+      "description": "Search and filter ClassLink or orgs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/orgs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for or orgs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_or_classes",
+      "title": "List ClassLink or classes",
+      "description": "Retrieve a paginated list of or classes from ClassLink.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/classes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum or classes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_or_class",
+      "title": "Get ClassLink or class",
+      "description": "Fetch full details for one ClassLink or class by sourced_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/classes/{sourced_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourced_id": {
+            "type": "string",
+            "description": "ClassLink or class identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "sourced_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_or_classes",
+      "title": "Search ClassLink or classes",
+      "description": "Search and filter ClassLink or classes by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/classes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for or classes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_or_enrollments",
+      "title": "List ClassLink or enrollments",
+      "description": "Retrieve a paginated list of or enrollments from ClassLink.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum or enrollments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_or_enrollment",
+      "title": "Get ClassLink or enrollment",
+      "description": "Fetch full details for one ClassLink or enrollment by sourced_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/enrollments/{sourced_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourced_id": {
+            "type": "string",
+            "description": "ClassLink or enrollment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "sourced_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_or_enrollments",
+      "title": "Search ClassLink or enrollments",
+      "description": "Search and filter ClassLink or enrollments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/enrollments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for or enrollments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grade_line_items",
+      "title": "List ClassLink grade line items",
+      "description": "Retrieve a paginated list of grade line items from ClassLink.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/lineItems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grade line items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grade_line_item",
+      "title": "Get ClassLink grade line item",
+      "description": "Fetch full details for one ClassLink grade line item by sourced_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/lineItems/{sourced_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourced_id": {
+            "type": "string",
+            "description": "ClassLink grade line item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "sourced_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grade_line_item",
+      "title": "Create ClassLink grade line item",
+      "description": "Create a new grade line item record in ClassLink.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ims/oneroster/v1p1/lineItems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "OneRoster graded assignment title"
+          },
+          "class_sourced_id": {
+            "type": "string",
+            "description": "Target class sourcedId"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "title",
+          "class_sourced_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_grade_line_item",
+      "title": "Update ClassLink grade line item",
+      "description": "Update fields on an existing ClassLink grade line item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ims/oneroster/v1p1/lineItems/{sourced_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourced_id": {
+            "type": "string",
+            "description": "ClassLink grade line item identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "OneRoster graded assignment title"
+          },
+          "class_sourced_id": {
+            "type": "string",
+            "description": "Target class sourcedId"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "sourced_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_grade_line_item",
+      "title": "Delete ClassLink grade line item",
+      "description": "Permanently delete a grade line item from ClassLink.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/ims/oneroster/v1p1/lineItems/{sourced_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourced_id": {
+            "type": "string",
+            "description": "ClassLink grade line item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "sourced_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_oneroster_result",
+      "title": "Post OneRoster assignment score",
+      "description": "Write back a student assignment score into the district SIS gradebook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/ims/oneroster/v1p1/results/{result_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "description": "Result sourcedId"
+          },
+          "line_item_id": {
+            "type": "string",
+            "description": "LineItem sourcedId"
+          },
+          "student_id": {
+            "type": "string",
+            "description": "Student sourcedId"
+          },
+          "score": {
+            "type": "number",
+            "description": "Numeric earned score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "result_id",
+          "line_item_id",
+          "student_id",
+          "score"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_student_demographics",
+      "title": "Fetch OneRoster demographics",
+      "description": "Retrieve standardized demographic reporting flags for a district student.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ims/oneroster/v1p1/demographics/{sourced_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sourced_id": {
+            "type": "string",
+            "description": "Student sourcedId"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://oneroster-api.classlink.com",
+        "required": [
+          "sourced_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

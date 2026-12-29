@@ -1,0 +1,37 @@
+overlay: 1.0.0
+x-speakeasy-jsonpath: rfc9535
+info:
+  title: Go names
+  version: 1.0.0
+actions:
+  - target: "$.paths['/tracer/topics/split-suggest/'].post"
+    update:
+      operationId: tracer_topics_split_dash_suggest_create
+  - target: "$.components.schemas.TestExecution.properties.status"
+    update:
+      x-go-type-name: TestExecutionStatusEnum
+  - target: "$.components.schemas.DatasetNameItem.properties.datasetId"
+    update:
+      x-go-name: LegacyDatasetId
+  - target: "$.components.schemas.DatasetNameItem.properties.modelType"
+    update:
+      x-go-name: LegacyModelType
+  - target: "$.components.schemas.EvalTaskDetailsEval.properties.templateId"
+    update:
+      x-go-name: LegacyTemplateId
+  - target: "$.paths['/tracer/trace/voice_call_detail/'].get.parameters[?@.name == 'traceId']"
+    update:
+      x-go-name: LegacyTraceId
+  # RawMessage includes JSON null. Avoid the generator's incompatible map
+  # setter for nullable additionalProperties.
+  - target: "$.components.schemas.TraceSessionTableRow.additionalProperties"
+    update:
+      x-go-type: json.RawMessage
+      nullable: false
+  - target: "$..[?@.type == 'number' && @.format == 'decimal']"
+    update:
+      x-go-type: json.Number
+  # Null is represented by Go pointers, not an enum constant. The generator
+  # otherwise emits the invalid integer literal <nil>. Keep nullable: true.
+  - target: "$..enum[?@ == null]"
+    remove: true

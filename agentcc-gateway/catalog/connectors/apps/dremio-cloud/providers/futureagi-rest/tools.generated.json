@@ -1,0 +1,761 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dremio.com",
+    "sha256": "afb7b7eab24587a9379d52a1ae52c4817596b2b94dd16bdbb17b29fa4b599aed"
+  },
+  "tools": [
+    {
+      "name": "list_dremio_engines",
+      "title": "List Dremio Cloud dremio engines",
+      "description": "Retrieve a paginated list of dremio engines from Dremio Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{project_id}/engines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dremio engines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dremio_engine",
+      "title": "Get Dremio Cloud dremio engine",
+      "description": "Fetch full details for one Dremio Cloud dremio engine by dremio_engine_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{project_id}/engines/{dremio_engine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "dremio_engine_id": {
+            "type": "string",
+            "description": "Dremio Cloud dremio engine identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "dremio_engine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dremio_engine",
+      "title": "Create Dremio Cloud dremio engine",
+      "description": "Create a new dremio engine record in Dremio Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/projects/{project_id}/engines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Compute engine name"
+          },
+          "size": {
+            "type": "string",
+            "description": "XX_SMALL_V1 to XX_LARGE_V1"
+          },
+          "min_replicas": {
+            "type": "integer",
+            "description": "Min replicas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "name",
+          "size",
+          "min_replicas"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dremio_engine",
+      "title": "Update Dremio Cloud dremio engine",
+      "description": "Update fields on an existing Dremio Cloud dremio engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/projects/{project_id}/engines/{dremio_engine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "dremio_engine_id": {
+            "type": "string",
+            "description": "Dremio Cloud dremio engine identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Compute engine name"
+          },
+          "size": {
+            "type": "string",
+            "description": "XX_SMALL_V1 to XX_LARGE_V1"
+          },
+          "min_replicas": {
+            "type": "integer",
+            "description": "Min replicas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "dremio_engine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dremio_engine",
+      "title": "Delete Dremio Cloud dremio engine",
+      "description": "Permanently delete a dremio engine from Dremio Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/projects/{project_id}/engines/{dremio_engine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "dremio_engine_id": {
+            "type": "string",
+            "description": "Dremio Cloud dremio engine identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "dremio_engine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_iceberg_reflections",
+      "title": "List Dremio Cloud iceberg reflections",
+      "description": "Retrieve a paginated list of iceberg reflections from Dremio Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{project_id}/reflections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum iceberg reflections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_iceberg_reflection",
+      "title": "Get Dremio Cloud iceberg reflection",
+      "description": "Fetch full details for one Dremio Cloud iceberg reflection by iceberg_reflection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{project_id}/reflections/{iceberg_reflection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "iceberg_reflection_id": {
+            "type": "string",
+            "description": "Dremio Cloud iceberg reflection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "iceberg_reflection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_iceberg_reflection",
+      "title": "Create Dremio Cloud iceberg reflection",
+      "description": "Create a new iceberg reflection record in Dremio Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/projects/{project_id}/reflections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reflection name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "reflection_type": {
+            "type": "string",
+            "description": "RAW or AGGREGATION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "name",
+          "dataset_id",
+          "reflection_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_iceberg_reflection",
+      "title": "Update Dremio Cloud iceberg reflection",
+      "description": "Update fields on an existing Dremio Cloud iceberg reflection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/projects/{project_id}/reflections/{iceberg_reflection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "iceberg_reflection_id": {
+            "type": "string",
+            "description": "Dremio Cloud iceberg reflection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reflection name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "reflection_type": {
+            "type": "string",
+            "description": "RAW or AGGREGATION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "iceberg_reflection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dremio_sources",
+      "title": "List Dremio Cloud dremio sources",
+      "description": "Retrieve a paginated list of dremio sources from Dremio Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{project_id}/catalog/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dremio sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dremio_source",
+      "title": "Get Dremio Cloud dremio source",
+      "description": "Fetch full details for one Dremio Cloud dremio source by dremio_source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{project_id}/catalog/sources/{dremio_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "dremio_source_id": {
+            "type": "string",
+            "description": "Dremio Cloud dremio source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "dremio_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dremio_source",
+      "title": "Create Dremio Cloud dremio source",
+      "description": "Create a new dremio source record in Dremio Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/projects/{project_id}/catalog/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Source name"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "S3, GLUE, or SNOWFLAKE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "name",
+          "source_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dremio_source",
+      "title": "Update Dremio Cloud dremio source",
+      "description": "Update fields on an existing Dremio Cloud dremio source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/projects/{project_id}/catalog/sources/{dremio_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "dremio_source_id": {
+            "type": "string",
+            "description": "Dremio Cloud dremio source identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Source name"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "S3, GLUE, or SNOWFLAKE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "dremio_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dremio_sql_jobs",
+      "title": "List Dremio Cloud dremio sql jobs",
+      "description": "Retrieve a paginated list of dremio sql jobs from Dremio Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{project_id}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dremio sql jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dremio_sql_job",
+      "title": "Get Dremio Cloud dremio sql job",
+      "description": "Fetch full details for one Dremio Cloud dremio sql job by dremio_sql_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{project_id}/jobs/{dremio_sql_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "dremio_sql_job_id": {
+            "type": "string",
+            "description": "Dremio Cloud dremio sql job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "dremio_sql_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dremio_sql_jobs",
+      "title": "Search Dremio Cloud dremio sql jobs",
+      "description": "Search and filter Dremio Cloud dremio sql jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{project_id}/jobs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dremio sql jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_dremio_sql",
+      "title": "Submit Dremio SQL query",
+      "description": "Execute an asynchronous SQL query against the Dremio lakehouse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/projects/{project_id}/sql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "sql": {
+            "type": "string",
+            "description": "SQL query statement"
+          },
+          "context": {
+            "type": "array",
+            "description": "Default schema path",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_reflection",
+      "title": "Refresh Dremio reflection",
+      "description": "Trigger an incremental refresh of an Iceberg reflection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/projects/{project_id}/reflections/{reflection_id}/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "reflection_id": {
+            "type": "string",
+            "description": "Reflection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dremio.cloud",
+        "required": [
+          "project_id",
+          "reflection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

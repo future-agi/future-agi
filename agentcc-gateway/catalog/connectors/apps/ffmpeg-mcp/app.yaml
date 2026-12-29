@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ffmpeg-mcp"
+version: "1.0.0"
+name: "FFmpeg Media Local MCP"
+description: "Transcode, trim, concatenate, burn subtitles, and probe local media streams via FFmpeg MCP."
+vendor:
+  name: "FFmpeg Project"
+  domains:
+    - "ffmpeg.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "video"
+  - "audio"
+  - "mcp-local"
+tags:
+  - "ffmpeg"
+  - "transcoding"
+  - "ffprobe"
+  - "stdio"
+docsUrl: "https://ffmpeg.org/documentation.html"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ffmpeg.org/documentation.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

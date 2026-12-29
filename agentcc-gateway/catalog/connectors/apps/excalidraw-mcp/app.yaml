@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "excalidraw-mcp"
+version: "1.0.0"
+name: "Excalidraw MCP"
+description: "Create and edit hand-drawn technical architecture diagrams and boards on Excalidraw MCP."
+vendor:
+  name: "Excalidraw"
+  domains:
+    - "excalidraw.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "diagramming"
+  - "whiteboard"
+  - "mcp"
+tags:
+  - "excalidraw"
+  - "sketches"
+  - "architecture"
+  - "mcp"
+docsUrl: "https://docs.excalidraw.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.excalidraw.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,658 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://qlik.dev",
+    "sha256": "cff9d8cb7d032d61ec601d37bb89cee383553e4e4adda64741d04a925b1a1783"
+  },
+  "tools": [
+    {
+      "name": "list_qlik_apps",
+      "title": "List Qlik Cloud qlik apps",
+      "description": "Retrieve a paginated list of qlik apps from Qlik Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qlik apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qlik_app",
+      "title": "Get Qlik Cloud qlik app",
+      "description": "Fetch full details for one Qlik Cloud qlik app by qlik_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/apps/{qlik_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qlik_app_id": {
+            "type": "string",
+            "description": "Qlik Cloud qlik app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "qlik_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qlik_app",
+      "title": "Create Qlik Cloud qlik app",
+      "description": "Create a new qlik app record in Qlik Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "App name"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Target space ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "App summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qlik_app",
+      "title": "Update Qlik Cloud qlik app",
+      "description": "Update fields on an existing Qlik Cloud qlik app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/apps/{qlik_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qlik_app_id": {
+            "type": "string",
+            "description": "Qlik Cloud qlik app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "App name"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Target space ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "App summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "qlik_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qlik_app",
+      "title": "Delete Qlik Cloud qlik app",
+      "description": "Permanently delete a qlik app from Qlik Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/apps/{qlik_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qlik_app_id": {
+            "type": "string",
+            "description": "Qlik Cloud qlik app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "qlik_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qlik_spaces",
+      "title": "List Qlik Cloud qlik spaces",
+      "description": "Retrieve a paginated list of qlik spaces from Qlik Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qlik spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qlik_space",
+      "title": "Get Qlik Cloud qlik space",
+      "description": "Fetch full details for one Qlik Cloud qlik space by qlik_space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/spaces/{qlik_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qlik_space_id": {
+            "type": "string",
+            "description": "Qlik Cloud qlik space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "qlik_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qlik_space",
+      "title": "Create Qlik Cloud qlik space",
+      "description": "Create a new qlik space record in Qlik Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Space name"
+          },
+          "space_type": {
+            "type": "string",
+            "description": "shared or managed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "name",
+          "space_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qlik_space",
+      "title": "Update Qlik Cloud qlik space",
+      "description": "Update fields on an existing Qlik Cloud qlik space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/spaces/{qlik_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qlik_space_id": {
+            "type": "string",
+            "description": "Qlik Cloud qlik space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Space name"
+          },
+          "space_type": {
+            "type": "string",
+            "description": "shared or managed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "qlik_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qlik_reloads",
+      "title": "List Qlik Cloud qlik reloads",
+      "description": "Retrieve a paginated list of qlik reloads from Qlik Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reloads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qlik reloads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qlik_reload",
+      "title": "Get Qlik Cloud qlik reload",
+      "description": "Fetch full details for one Qlik Cloud qlik reload by qlik_reload_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reloads/{qlik_reload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qlik_reload_id": {
+            "type": "string",
+            "description": "Qlik Cloud qlik reload identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "qlik_reload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qlik_reload",
+      "title": "Create Qlik Cloud qlik reload",
+      "description": "Create a new qlik reload record in Qlik Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/reloads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Qlik app ID"
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "Partial reload flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qlik_automations",
+      "title": "List Qlik Cloud qlik automations",
+      "description": "Retrieve a paginated list of qlik automations from Qlik Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/automations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qlik automations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qlik_automation",
+      "title": "Get Qlik Cloud qlik automation",
+      "description": "Fetch full details for one Qlik Cloud qlik automation by qlik_automation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/automations/{qlik_automation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qlik_automation_id": {
+            "type": "string",
+            "description": "Qlik Cloud qlik automation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "qlik_automation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qlik_automation",
+      "title": "Create Qlik Cloud qlik automation",
+      "description": "Create a new qlik automation record in Qlik Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/automations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Automation name"
+          },
+          "state": {
+            "type": "string",
+            "description": "enabled or disabled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qlik_automation",
+      "title": "Update Qlik Cloud qlik automation",
+      "description": "Update fields on an existing Qlik Cloud qlik automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/automations/{qlik_automation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qlik_automation_id": {
+            "type": "string",
+            "description": "Qlik Cloud qlik automation identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Automation name"
+          },
+          "state": {
+            "type": "string",
+            "description": "enabled or disabled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "qlik_automation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_qlik_app",
+      "title": "Publish Qlik app to managed space",
+      "description": "Promote a Qlik analytics app into a governed managed space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/apps/{app_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Qlik app ID"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Managed space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "app_id",
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_qlik_expression",
+      "title": "Evaluate Qlik chart expression",
+      "description": "Calculate an associative hypercube measure inside a Qlik app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/apps/{app_id}/evaluate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Qlik app ID"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Qlik set analysis expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qlikcloud.com",
+        "required": [
+          "app_id",
+          "expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

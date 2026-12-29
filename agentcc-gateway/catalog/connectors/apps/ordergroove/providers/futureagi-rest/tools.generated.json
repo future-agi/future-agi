@@ -1,0 +1,753 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.ordergroove.com/",
+    "sha256": "21ad0ec79403e2dee5c336b87d5b7351496976e960240ee6a76c3c3699e4679d"
+  },
+  "tools": [
+    {
+      "name": "list_og_subscriptions",
+      "title": "List Ordergroove og subscriptions",
+      "description": "Retrieve a paginated list of og subscriptions from Ordergroove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum og subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_og_subscription",
+      "title": "Get Ordergroove og subscription",
+      "description": "Fetch full details for one Ordergroove og subscription by public_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{public_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "Ordergroove og subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "public_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_og_subscription",
+      "title": "Create Ordergroove og subscription",
+      "description": "Create a new og subscription record in Ordergroove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer": {
+            "type": "string",
+            "description": "Merchant customer ID"
+          },
+          "product": {
+            "type": "string",
+            "description": "External product SKU"
+          },
+          "every": {
+            "type": "integer",
+            "description": "Interval count"
+          },
+          "every_period": {
+            "type": "integer",
+            "description": "1=Days, 2=Weeks, 3=Months"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "customer",
+          "product",
+          "every",
+          "every_period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_og_subscription",
+      "title": "Update Ordergroove og subscription",
+      "description": "Update fields on an existing Ordergroove og subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{public_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "Ordergroove og subscription identifier"
+          },
+          "customer": {
+            "type": "string",
+            "description": "Merchant customer ID"
+          },
+          "product": {
+            "type": "string",
+            "description": "External product SKU"
+          },
+          "every": {
+            "type": "integer",
+            "description": "Interval count"
+          },
+          "every_period": {
+            "type": "integer",
+            "description": "1=Days, 2=Weeks, 3=Months"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "public_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_og_subscription",
+      "title": "Delete Ordergroove og subscription",
+      "description": "Permanently delete a og subscription from Ordergroove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{public_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "Ordergroove og subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "public_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_og_orders",
+      "title": "List Ordergroove og orders",
+      "description": "Retrieve a paginated list of og orders from Ordergroove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum og orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_og_order",
+      "title": "Get Ordergroove og order",
+      "description": "Fetch full details for one Ordergroove og order by public_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/{public_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "Ordergroove og order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "public_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_og_orders",
+      "title": "Search Ordergroove og orders",
+      "description": "Search and filter Ordergroove og orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for og orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_og_order",
+      "title": "Update Ordergroove og order",
+      "description": "Update fields on an existing Ordergroove og order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orders/{public_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "Ordergroove og order identifier"
+          },
+          "place": {
+            "type": "string",
+            "description": "Scheduled placement ISO date"
+          },
+          "status": {
+            "type": "integer",
+            "description": "Unsent, Sent, or Cancelled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "public_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_og_items",
+      "title": "List Ordergroove og items",
+      "description": "Retrieve a paginated list of og items from Ordergroove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum og items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_og_item",
+      "title": "Get Ordergroove og item",
+      "description": "Fetch full details for one Ordergroove og item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Ordergroove og item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_og_item",
+      "title": "Create Ordergroove og item",
+      "description": "Create a new og item record in Ordergroove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order": {
+            "type": "string",
+            "description": "Autoship order ID"
+          },
+          "product": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Item units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "order",
+          "product",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_og_item",
+      "title": "Update Ordergroove og item",
+      "description": "Update fields on an existing Ordergroove og item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Ordergroove og item identifier"
+          },
+          "order": {
+            "type": "string",
+            "description": "Autoship order ID"
+          },
+          "product": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Item units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_og_item",
+      "title": "Delete Ordergroove og item",
+      "description": "Permanently delete a og item from Ordergroove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Ordergroove og item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_og_addresses",
+      "title": "List Ordergroove og addresses",
+      "description": "Retrieve a paginated list of og addresses from Ordergroove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/addresses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum og addresses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_og_address",
+      "title": "Get Ordergroove og address",
+      "description": "Fetch full details for one Ordergroove og address by address_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/addresses/{address_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address_id": {
+            "type": "string",
+            "description": "Ordergroove og address identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "address_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_og_address",
+      "title": "Create Ordergroove og address",
+      "description": "Create a new og address record in Ordergroove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/addresses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "address": {
+            "type": "string",
+            "description": "Street line"
+          },
+          "zip_postal_code": {
+            "type": "string",
+            "description": "Postal code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "customer",
+          "address",
+          "zip_postal_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_og_address",
+      "title": "Update Ordergroove og address",
+      "description": "Update fields on an existing Ordergroove og address.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/addresses/{address_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address_id": {
+            "type": "string",
+            "description": "Ordergroove og address identifier"
+          },
+          "customer": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "address": {
+            "type": "string",
+            "description": "Street line"
+          },
+          "zip_postal_code": {
+            "type": "string",
+            "description": "Postal code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "address_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_ordergroove_order_now",
+      "title": "Trigger Ordergroove autoship now",
+      "description": "Move a scheduled replenishment order to process immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orders/{public_id}/send_now/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "Order public ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "public_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_ordergroove_subscription",
+      "title": "Cancel Ordergroove autoship",
+      "description": "Cancel a customer's replenishment subscription with a structured churn reason.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{public_id}/cancel/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "description": "Subscription ID"
+          },
+          "cancel_reason_code": {
+            "type": "string",
+            "description": "Churn reason code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://restapi.ordergroove.com",
+        "required": [
+          "public_id",
+          "cancel_reason_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

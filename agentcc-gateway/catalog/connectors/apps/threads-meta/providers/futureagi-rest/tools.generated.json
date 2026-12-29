@@ -1,0 +1,722 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.facebook.com/docs/threads",
+    "sha256": "56a78715a935780db57de6e85dce6480b8b7aa15bc28169f10ce610029074d55"
+  },
+  "tools": [
+    {
+      "name": "list_threads_posts",
+      "title": "List Threads threads posts",
+      "description": "Retrieve a paginated list of threads posts from Threads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{threads_user_id}/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threads_user_id": {
+            "type": "string",
+            "description": "Threads threads user id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum threads posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "threads_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_threads_post",
+      "title": "Get Threads threads post",
+      "description": "Fetch full details for one Threads threads post by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{threads_user_id}/threads/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threads_user_id": {
+            "type": "string",
+            "description": "Threads threads user id parameter"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "Threads threads post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "threads_user_id",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_threads_post",
+      "title": "Create Threads threads post",
+      "description": "Create a new threads post record in Threads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/{threads_user_id}/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threads_user_id": {
+            "type": "string",
+            "description": "Threads threads user id parameter"
+          },
+          "media_type": {
+            "type": "string",
+            "description": "TEXT, IMAGE, VIDEO, or CAROUSEL"
+          },
+          "text": {
+            "type": "string",
+            "description": "Thread post copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "threads_user_id",
+          "media_type",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_threads_post",
+      "title": "Delete Threads threads post",
+      "description": "Permanently delete a threads post from Threads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/{threads_user_id}/threads/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threads_user_id": {
+            "type": "string",
+            "description": "Threads threads user id parameter"
+          },
+          "media_id": {
+            "type": "string",
+            "description": "Threads threads post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "threads_user_id",
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_threads_replies",
+      "title": "List Threads threads replies",
+      "description": "Retrieve a paginated list of threads replies from Threads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{media_id}/replies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Threads media id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum threads replies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_threads_reply",
+      "title": "Get Threads threads reply",
+      "description": "Fetch full details for one Threads threads reply by reply_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{media_id}/replies/{reply_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Threads media id parameter"
+          },
+          "reply_id": {
+            "type": "string",
+            "description": "Threads threads reply identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "media_id",
+          "reply_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_threads_reply",
+      "title": "Create Threads threads reply",
+      "description": "Create a new threads reply record in Threads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/{media_id}/replies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Threads media id parameter"
+          },
+          "text": {
+            "type": "string",
+            "description": "Reply copy"
+          },
+          "hide": {
+            "type": "boolean",
+            "description": "Hide reply moderation flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "media_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_threads_reply",
+      "title": "Update Threads threads reply",
+      "description": "Update fields on an existing Threads threads reply.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/{media_id}/replies/{reply_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Threads media id parameter"
+          },
+          "reply_id": {
+            "type": "string",
+            "description": "Threads threads reply identifier"
+          },
+          "text": {
+            "type": "string",
+            "description": "Reply copy"
+          },
+          "hide": {
+            "type": "boolean",
+            "description": "Hide reply moderation flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "media_id",
+          "reply_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_threads_conversations",
+      "title": "List Threads threads conversations",
+      "description": "Retrieve a paginated list of threads conversations from Threads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{media_id}/conversation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Threads media id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum threads conversations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_threads_conversation",
+      "title": "Get Threads threads conversation",
+      "description": "Fetch full details for one Threads threads conversation by conv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{media_id}/conversation/{conv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Threads media id parameter"
+          },
+          "conv_id": {
+            "type": "string",
+            "description": "Threads threads conversation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "media_id",
+          "conv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_threads_conversations",
+      "title": "Search Threads threads conversations",
+      "description": "Search and filter Threads threads conversations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{media_id}/conversation/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Threads media id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for threads conversations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "media_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_threads_conversation",
+      "title": "Update Threads threads conversation",
+      "description": "Update fields on an existing Threads threads conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/{media_id}/conversation/{conv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Threads media id parameter"
+          },
+          "conv_id": {
+            "type": "string",
+            "description": "Threads threads conversation identifier"
+          },
+          "reverse": {
+            "type": "boolean",
+            "description": "Reverse chronological order"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "media_id",
+          "conv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_threads_profiles",
+      "title": "List Threads threads profiles",
+      "description": "Retrieve a paginated list of threads profiles from Threads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{threads_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threads_user_id": {
+            "type": "string",
+            "description": "Threads threads user id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum threads profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "threads_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_threads_profile",
+      "title": "Get Threads threads profile",
+      "description": "Fetch full details for one Threads threads profile by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{threads_user_id}/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threads_user_id": {
+            "type": "string",
+            "description": "Threads threads user id parameter"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Threads threads profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "threads_user_id",
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_threads_profiles",
+      "title": "Search Threads threads profiles",
+      "description": "Search and filter Threads threads profiles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{threads_user_id}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threads_user_id": {
+            "type": "string",
+            "description": "Threads threads user id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for threads profiles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "threads_user_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_threads_profile",
+      "title": "Update Threads threads profile",
+      "description": "Update fields on an existing Threads threads profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/{threads_user_id}/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threads_user_id": {
+            "type": "string",
+            "description": "Threads threads user id parameter"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Threads threads profile identifier"
+          },
+          "fields": {
+            "type": "string",
+            "description": "Profile fields to retrieve"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "threads_user_id",
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_threads_container",
+      "title": "Publish Threads media container",
+      "description": "Publish a prepared Threads text, image, or carousel container live.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/{threads_user_id}/threads_publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threads_user_id": {
+            "type": "string",
+            "description": "Threads user ID"
+          },
+          "creation_id": {
+            "type": "string",
+            "description": "Container ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "threads_user_id",
+          "creation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_threads_post_insights",
+      "title": "Get Threads post insights",
+      "description": "Retrieve views, likes, replies, reposts, and quotes for a Threads post.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/{media_id}/insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Threads post ID"
+          },
+          "metric": {
+            "type": "string",
+            "description": "views,likes,replies,reposts,quotes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.threads.net",
+        "required": [
+          "media_id",
+          "metric"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

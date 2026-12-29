@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://knowledgebase.jedox.com/",
+    "sha256": "2bbf81c4e166a42399e588fc968dc218a7869a395e6496b942c39f6e0e7a35e2"
+  },
+  "tools": [
+    {
+      "name": "list_jedox_databases",
+      "title": "List Jedox EPM jedox databases",
+      "description": "Retrieve a paginated list of jedox databases from Jedox EPM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "LOADED/UNLOADED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jedox databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jedox_database",
+      "title": "Get Jedox EPM jedox database",
+      "description": "Fetch full details for one Jedox EPM jedox database by jedox_database_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/databases/{jedox_database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "LOADED/UNLOADED"
+          },
+          "jedox_database_id": {
+            "type": "string",
+            "description": "Jedox EPM jedox database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "jedox_database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jedox_database",
+      "title": "Create Jedox EPM jedox database",
+      "description": "Create a new jedox database record in Jedox EPM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "LOADED/UNLOADED"
+          },
+          "name": {
+            "type": "string",
+            "description": "OLAP database name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Model scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jedox_database",
+      "title": "Delete Jedox EPM jedox database",
+      "description": "Permanently delete a jedox database from Jedox EPM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/databases/{jedox_database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "LOADED/UNLOADED"
+          },
+          "jedox_database_id": {
+            "type": "string",
+            "description": "Jedox EPM jedox database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "jedox_database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jedox_cubes",
+      "title": "List Jedox EPM jedox cubes",
+      "description": "Retrieve a paginated list of jedox cubes from Jedox EPM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cubes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "NORMAL/ATTRIBUTE/GPU"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jedox cubes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jedox_cube",
+      "title": "Get Jedox EPM jedox cube",
+      "description": "Fetch full details for one Jedox EPM jedox cube by jedox_cube_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cubes/{jedox_cube_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "NORMAL/ATTRIBUTE/GPU"
+          },
+          "jedox_cube_id": {
+            "type": "string",
+            "description": "Jedox EPM jedox cube identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "jedox_cube_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jedox_cube",
+      "title": "Create Jedox EPM jedox cube",
+      "description": "Create a new jedox cube record in Jedox EPM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cubes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "NORMAL/ATTRIBUTE/GPU"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "OLAP database ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Financial cube name"
+          },
+          "dimensions": {
+            "type": "array",
+            "description": "Dimension IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "database_id",
+          "name",
+          "dimensions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jedox_cube",
+      "title": "Delete Jedox EPM jedox cube",
+      "description": "Permanently delete a jedox cube from Jedox EPM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/cubes/{jedox_cube_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "NORMAL/ATTRIBUTE/GPU"
+          },
+          "jedox_cube_id": {
+            "type": "string",
+            "description": "Jedox EPM jedox cube identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "jedox_cube_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jedox_integrators",
+      "title": "List Jedox EPM jedox integrators",
+      "description": "Retrieve a paginated list of jedox integrators from Jedox EPM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/integrator/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPLETED/RUNNING/FAILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jedox integrators per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jedox_integrator",
+      "title": "Get Jedox EPM jedox integrator",
+      "description": "Fetch full details for one Jedox EPM jedox integrator by jedox_integrator_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/integrator/jobs/{jedox_integrator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPLETED/RUNNING/FAILED"
+          },
+          "jedox_integrator_id": {
+            "type": "string",
+            "description": "Jedox EPM jedox integrator identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "jedox_integrator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jedox_integrator",
+      "title": "Create Jedox EPM jedox integrator",
+      "description": "Create a new jedox integrator record in Jedox EPM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/integrator/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPLETED/RUNNING/FAILED"
+          },
+          "project": {
+            "type": "string",
+            "description": "ETL project name"
+          },
+          "job_name": {
+            "type": "string",
+            "description": "Data load job name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "project",
+          "job_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jedox_integrator",
+      "title": "Update Jedox EPM jedox integrator",
+      "description": "Update fields on an existing Jedox EPM jedox integrator.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/integrator/jobs/{jedox_integrator_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPLETED/RUNNING/FAILED"
+          },
+          "jedox_integrator_id": {
+            "type": "string",
+            "description": "Jedox EPM jedox integrator identifier"
+          },
+          "project": {
+            "type": "string",
+            "description": "ETL project name"
+          },
+          "job_name": {
+            "type": "string",
+            "description": "Data load job name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "jedox_integrator_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jedox_reports",
+      "title": "List Jedox EPM jedox reports",
+      "description": "Retrieve a paginated list of jedox reports from Jedox EPM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published decks"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jedox reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jedox_report",
+      "title": "Get Jedox EPM jedox report",
+      "description": "Fetch full details for one Jedox EPM jedox report by jedox_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/{jedox_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published decks"
+          },
+          "jedox_report_id": {
+            "type": "string",
+            "description": "Jedox EPM jedox report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "jedox_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_jedox_reports",
+      "title": "Search Jedox EPM jedox reports",
+      "description": "Search and filter Jedox EPM jedox reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "published": {
+            "type": "boolean",
+            "description": "Filter published decks"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for jedox reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_jedox_ai_forecast",
+      "title": "Run Jedox AIssisted Forecast",
+      "description": "Generate statistical time-series revenue or cost projections in Jedox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cubes/{cube_id}/predict"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_id": {
+            "type": "string",
+            "description": "Cube UUID"
+          },
+          "horizon_months": {
+            "type": "integer",
+            "description": "Projection horizon months"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "cube_id",
+          "horizon_months"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "write_jedox_cube_cells",
+      "title": "Splash Jedox Cube Values",
+      "description": "Write or splash proportional budget allocations across OLAP dimensions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cubes/{cube_id}/cells/splash"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_id": {
+            "type": "string",
+            "description": "Cube UUID"
+          },
+          "coordinates": {
+            "type": "array",
+            "description": "Dimension member path",
+            "items": {
+              "type": "string"
+            }
+          },
+          "value": {
+            "type": "number",
+            "description": "Target numeric value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jedox.com",
+        "required": [
+          "cube_id",
+          "coordinates",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,648 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.jbhunt.com/",
+    "sha256": "d496a7c0715b62993e3e7f817fe992ebd0a3e84e0cbdb7874b7b63768e71fe4e"
+  },
+  "tools": [
+    {
+      "name": "list_intermodal_quotes",
+      "title": "List J.B. Hunt 360 intermodal quotes",
+      "description": "Retrieve a paginated list of intermodal quotes from J.B. Hunt 360.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum intermodal quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_intermodal_quote",
+      "title": "Get J.B. Hunt 360 intermodal quote",
+      "description": "Fetch full details for one J.B. Hunt 360 intermodal quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "J.B. Hunt 360 intermodal quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_intermodal_quote",
+      "title": "Create J.B. Hunt 360 intermodal quote",
+      "description": "Create a new intermodal quote record in J.B. Hunt 360.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shipper/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_zip": {
+            "type": "string",
+            "description": "Origin postal code"
+          },
+          "dest_zip": {
+            "type": "string",
+            "description": "Destination postal code"
+          },
+          "service_mode": {
+            "type": "string",
+            "description": "INTERMODAL or TRUCKLOAD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "origin_zip",
+          "dest_zip",
+          "service_mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jbh_tenders",
+      "title": "List J.B. Hunt 360 jbh tenders",
+      "description": "Retrieve a paginated list of jbh tenders from J.B. Hunt 360.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/tenders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jbh tenders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jbh_tender",
+      "title": "Get J.B. Hunt 360 jbh tender",
+      "description": "Fetch full details for one J.B. Hunt 360 jbh tender by tender_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/tenders/{tender_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tender_id": {
+            "type": "string",
+            "description": "J.B. Hunt 360 jbh tender identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "tender_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jbh_tender",
+      "title": "Create J.B. Hunt 360 jbh tender",
+      "description": "Create a new jbh tender record in J.B. Hunt 360.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shipper/tenders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Accepted 360 quote ID"
+          },
+          "bol_number": {
+            "type": "string",
+            "description": "Bill of lading number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "quote_id",
+          "bol_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jbh_tender",
+      "title": "Update J.B. Hunt 360 jbh tender",
+      "description": "Update fields on an existing J.B. Hunt 360 jbh tender.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/shipper/tenders/{tender_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tender_id": {
+            "type": "string",
+            "description": "J.B. Hunt 360 jbh tender identifier"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Accepted 360 quote ID"
+          },
+          "bol_number": {
+            "type": "string",
+            "description": "Bill of lading number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "tender_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jbh_tender",
+      "title": "Delete J.B. Hunt 360 jbh tender",
+      "description": "Permanently delete a jbh tender from J.B. Hunt 360.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/shipper/tenders/{tender_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tender_id": {
+            "type": "string",
+            "description": "J.B. Hunt 360 jbh tender identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "tender_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jbh_orders",
+      "title": "List J.B. Hunt 360 jbh orders",
+      "description": "Retrieve a paginated list of jbh orders from J.B. Hunt 360.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jbh orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jbh_order",
+      "title": "Get J.B. Hunt 360 jbh order",
+      "description": "Fetch full details for one J.B. Hunt 360 jbh order by load_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/orders/{load_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_number": {
+            "type": "string",
+            "description": "J.B. Hunt 360 jbh order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "load_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_jbh_orders",
+      "title": "Search J.B. Hunt 360 jbh orders",
+      "description": "Search and filter J.B. Hunt 360 jbh orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for jbh orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jbh_order",
+      "title": "Update J.B. Hunt 360 jbh order",
+      "description": "Update fields on an existing J.B. Hunt 360 jbh order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/shipper/orders/{load_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_number": {
+            "type": "string",
+            "description": "J.B. Hunt 360 jbh order identifier"
+          },
+          "special_instructions": {
+            "type": "string",
+            "description": "Dock appointment or tarping note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "load_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jbh_appointments",
+      "title": "List J.B. Hunt 360 jbh appointments",
+      "description": "Retrieve a paginated list of jbh appointments from J.B. Hunt 360.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jbh appointments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jbh_appointment",
+      "title": "Get J.B. Hunt 360 jbh appointment",
+      "description": "Fetch full details for one J.B. Hunt 360 jbh appointment by appt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/appointments/{appt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appt_id": {
+            "type": "string",
+            "description": "J.B. Hunt 360 jbh appointment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "appt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jbh_appointment",
+      "title": "Create J.B. Hunt 360 jbh appointment",
+      "description": "Create a new jbh appointment record in J.B. Hunt 360.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shipper/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_number": {
+            "type": "string",
+            "description": "J.B. Hunt load number"
+          },
+          "stop_number": {
+            "type": "integer",
+            "description": "Stop index"
+          },
+          "window_start": {
+            "type": "string",
+            "description": "ISO dock window start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "load_number",
+          "stop_number",
+          "window_start"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jbh_appointment",
+      "title": "Update J.B. Hunt 360 jbh appointment",
+      "description": "Update fields on an existing J.B. Hunt 360 jbh appointment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/shipper/appointments/{appt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appt_id": {
+            "type": "string",
+            "description": "J.B. Hunt 360 jbh appointment identifier"
+          },
+          "load_number": {
+            "type": "string",
+            "description": "J.B. Hunt load number"
+          },
+          "stop_number": {
+            "type": "integer",
+            "description": "Stop index"
+          },
+          "window_start": {
+            "type": "string",
+            "description": "ISO dock window start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "appt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_intermodal_rail",
+      "title": "Track J.B. Hunt 360 rail/truck",
+      "description": "Pull current rail ramp or highway GPS position and updated ETA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/orders/{load_number}/tracking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_number": {
+            "type": "string",
+            "description": "J.B. Hunt load number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "load_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_jbh_pod",
+      "title": "Fetch J.B. Hunt signed POD",
+      "description": "Download signed Proof of Delivery imaging document for a completed load.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipper/orders/{load_number}/documents/pod"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_number": {
+            "type": "string",
+            "description": "J.B. Hunt load number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jbhunt.com",
+        "required": [
+          "load_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://relevanceai.com/docs",
+    "sha256": "66570cd8579dcfef652b9002b477c2c7f939d8e42fe7d897131f54066f7f8961"
+  },
+  "tools": [
+    {
+      "name": "list_rel_agents",
+      "title": "List Relevance AI rel agents",
+      "description": "Retrieve a paginated list of rel agents from Relevance AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/latest/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rel agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rel_agent",
+      "title": "Get Relevance AI rel agent",
+      "description": "Fetch full details for one Relevance AI rel agent by rel_agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/latest/agents/{rel_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rel_agent_id": {
+            "type": "string",
+            "description": "Relevance AI rel agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "rel_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rel_agent",
+      "title": "Create Relevance AI rel agent",
+      "description": "Create a new rel agent record in Relevance AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/latest/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "AI agent name"
+          },
+          "system_prompt": {
+            "type": "string",
+            "description": "Agent behavior prompt"
+          },
+          "model": {
+            "type": "string",
+            "description": "Underlying LLM slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "name",
+          "system_prompt",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rel_agent",
+      "title": "Update Relevance AI rel agent",
+      "description": "Update fields on an existing Relevance AI rel agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/latest/agents/{rel_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rel_agent_id": {
+            "type": "string",
+            "description": "Relevance AI rel agent identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "AI agent name"
+          },
+          "system_prompt": {
+            "type": "string",
+            "description": "Agent behavior prompt"
+          },
+          "model": {
+            "type": "string",
+            "description": "Underlying LLM slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "rel_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rel_agent",
+      "title": "Delete Relevance AI rel agent",
+      "description": "Permanently delete a rel agent from Relevance AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/latest/agents/{rel_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rel_agent_id": {
+            "type": "string",
+            "description": "Relevance AI rel agent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "rel_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rel_tools",
+      "title": "List Relevance AI rel tools",
+      "description": "Retrieve a paginated list of rel tools from Relevance AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/latest/studios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rel tools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rel_tool",
+      "title": "Get Relevance AI rel tool",
+      "description": "Fetch full details for one Relevance AI rel tool by rel_tool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/latest/studios/{rel_tool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rel_tool_id": {
+            "type": "string",
+            "description": "Relevance AI rel tool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "rel_tool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rel_tool",
+      "title": "Create Relevance AI rel tool",
+      "description": "Create a new rel tool record in Relevance AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/latest/studios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Agent tool title"
+          },
+          "params_schema": {
+            "type": "object",
+            "description": "Input parameter JSON schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "title",
+          "params_schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rel_tool",
+      "title": "Update Relevance AI rel tool",
+      "description": "Update fields on an existing Relevance AI rel tool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/latest/studios/{rel_tool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rel_tool_id": {
+            "type": "string",
+            "description": "Relevance AI rel tool identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Agent tool title"
+          },
+          "params_schema": {
+            "type": "object",
+            "description": "Input parameter JSON schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "rel_tool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_knowledge_tables",
+      "title": "List Relevance AI knowledge tables",
+      "description": "Retrieve a paginated list of knowledge tables from Relevance AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/latest/knowledge/sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum knowledge tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_knowledge_table",
+      "title": "Get Relevance AI knowledge table",
+      "description": "Fetch full details for one Relevance AI knowledge table by knowledge_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/latest/knowledge/sets/{knowledge_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "knowledge_table_id": {
+            "type": "string",
+            "description": "Relevance AI knowledge table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "knowledge_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_knowledge_table",
+      "title": "Create Relevance AI knowledge table",
+      "description": "Create a new knowledge table record in Relevance AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/latest/knowledge/sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "knowledge_set": {
+            "type": "string",
+            "description": "Knowledge table slug"
+          },
+          "data": {
+            "type": "array",
+            "description": "Structured rows to embed",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "knowledge_set",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_knowledge_table",
+      "title": "Update Relevance AI knowledge table",
+      "description": "Update fields on an existing Relevance AI knowledge table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/latest/knowledge/sets/{knowledge_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "knowledge_table_id": {
+            "type": "string",
+            "description": "Relevance AI knowledge table identifier"
+          },
+          "knowledge_set": {
+            "type": "string",
+            "description": "Knowledge table slug"
+          },
+          "data": {
+            "type": "array",
+            "description": "Structured rows to embed",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "knowledge_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agent_tasks",
+      "title": "List Relevance AI agent tasks",
+      "description": "Retrieve a paginated list of agent tasks from Relevance AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/latest/agents/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agent tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agent_task",
+      "title": "Get Relevance AI agent task",
+      "description": "Fetch full details for one Relevance AI agent task by agent_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/latest/agents/conversations/{agent_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_task_id": {
+            "type": "string",
+            "description": "Relevance AI agent task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "agent_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agent_task",
+      "title": "Create Relevance AI agent task",
+      "description": "Create a new agent task record in Relevance AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/latest/agents/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Agent UUID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Initial task prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "agent_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_relevance_agent",
+      "title": "Trigger Relevance AI agent",
+      "description": "Dispatch an asynchronous task to a Relevance AI agent and track status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/latest/agents/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Agent UUID"
+          },
+          "message": {
+            "type": "object",
+            "description": "Task role and text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "agent_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_relevance_tool",
+      "title": "Execute Relevance AI tool",
+      "description": "Run a published multi-step Relevance tool studio with parameters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/latest/studios/{studio_id}/trigger_limited"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "studio_id": {
+            "type": "string",
+            "description": "Tool studio ID"
+          },
+          "params": {
+            "type": "object",
+            "description": "Tool input parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relevanceai.com",
+        "required": [
+          "studio_id",
+          "params"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

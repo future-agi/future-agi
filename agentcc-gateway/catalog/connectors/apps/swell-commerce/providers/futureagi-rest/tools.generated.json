@@ -1,0 +1,740 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.swell.is/backend-api/introduction",
+    "sha256": "ca2c433eb23f47fdad1b9b3c555cabb12c3588ca7ec968acf99f6e0f0420ed54"
+  },
+  "tools": [
+    {
+      "name": "list_swell_products",
+      "title": "List Swell swell products",
+      "description": "Retrieve a paginated list of swell products from Swell.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swell products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swell_product",
+      "title": "Get Swell swell product",
+      "description": "Fetch full details for one Swell swell product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Swell swell product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swell_product",
+      "title": "Create Swell swell product",
+      "description": "Create a new swell product record in Swell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product name"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Storefront visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "name",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_swell_product",
+      "title": "Update Swell swell product",
+      "description": "Update fields on an existing Swell swell product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Swell swell product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product name"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Storefront visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_swell_product",
+      "title": "Delete Swell swell product",
+      "description": "Permanently delete a swell product from Swell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Swell swell product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_swell_carts",
+      "title": "List Swell swell carts",
+      "description": "Retrieve a paginated list of swell carts from Swell.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/carts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swell carts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swell_cart",
+      "title": "Get Swell swell cart",
+      "description": "Fetch full details for one Swell swell cart by cart_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/carts/{cart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cart_id": {
+            "type": "string",
+            "description": "Swell swell cart identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "cart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swell_cart",
+      "title": "Create Swell swell cart",
+      "description": "Create a new swell cart record in Swell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/carts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Shopper account ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Cart item specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_swell_cart",
+      "title": "Update Swell swell cart",
+      "description": "Update fields on an existing Swell swell cart.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/carts/{cart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cart_id": {
+            "type": "string",
+            "description": "Swell swell cart identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Shopper account ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Cart item specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "cart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_swell_cart",
+      "title": "Delete Swell swell cart",
+      "description": "Permanently delete a swell cart from Swell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/carts/{cart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cart_id": {
+            "type": "string",
+            "description": "Swell swell cart identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "cart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_swell_orders",
+      "title": "List Swell swell orders",
+      "description": "Retrieve a paginated list of swell orders from Swell.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swell orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swell_order",
+      "title": "Get Swell swell order",
+      "description": "Fetch full details for one Swell swell order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Swell swell order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swell_order",
+      "title": "Create Swell swell order",
+      "description": "Create a new swell order record in Swell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Order items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "account_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_swell_order",
+      "title": "Update Swell swell order",
+      "description": "Update fields on an existing Swell swell order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Swell swell order identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Order items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_swell_coupons",
+      "title": "List Swell swell coupons",
+      "description": "Retrieve a paginated list of swell coupons from Swell.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swell coupons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swell_coupon",
+      "title": "Get Swell swell coupon",
+      "description": "Fetch full details for one Swell swell coupon by coupon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "description": "Swell swell coupon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swell_coupon",
+      "title": "Create Swell swell coupon",
+      "description": "Create a new swell coupon record in Swell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Coupon title"
+          },
+          "codes": {
+            "type": "array",
+            "description": "Promo code entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "name",
+          "codes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_swell_coupon",
+      "title": "Delete Swell swell coupon",
+      "description": "Permanently delete a swell coupon from Swell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_id": {
+            "type": "string",
+            "description": "Swell swell coupon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "convert_swell_cart_order",
+      "title": "Convert Swell cart into order",
+      "description": "Finalize checkout by converting a validated Swell shopping cart into an order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cart_id": {
+            "type": "string",
+            "description": "Cart ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "cart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swell_shipment",
+      "title": "Record Swell order shipment",
+      "description": "Log fulfillment shipment quantities and carrier tracking for a Swell order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Shipped line items",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tracking_code": {
+            "type": "string",
+            "description": "Tracking code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.swell.store",
+        "required": [
+          "order_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

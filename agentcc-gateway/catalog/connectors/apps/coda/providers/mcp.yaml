@@ -1,0 +1,64 @@
+# Coda's hosted MCP server (named "Superhuman Docs MCP Server" in its
+# metadata) with OAuth from Coda's authorization server, which advertises a
+# registration endpoint, so clients register dynamically. The one scope is
+# mcp:all. The token endpoint accepts client_secret_post only. Coda's pages
+# mention personal access tokens for the MCP server but none states the
+# header, so only OAuth is recorded. EE reads a pre-registered client from
+# its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: coda
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://coda.io/apis/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://coda.io/v4/api/oauth2/authorize
+    tokenUrl: https://coda.io/v4/api/oauth2/token
+    scopes: [mcp:all]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://coda.io/developers/apis/v1
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://coda.io/.well-known/oauth-protected-resource/apis/mcp
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://coda.io/.well-known/oauth-protected-resource/apis/mcp
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://coda.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://coda.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://coda.io/.well-known/oauth-protected-resource/apis/mcp
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://coda.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.clientAuth
+    url: https://coda.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://coda.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

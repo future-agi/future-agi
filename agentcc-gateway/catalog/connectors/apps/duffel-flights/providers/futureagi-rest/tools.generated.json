@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://duffel.com/docs/api",
+    "sha256": "c6eb8aa6d12c071f0a15c43af18d6032123945710fdb9b2e64c47fb7ce09367c"
+  },
+  "tools": [
+    {
+      "name": "list_offer_requests",
+      "title": "List Duffel offer requests",
+      "description": "Retrieve a paginated list of offer requests from Duffel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/air/offer_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum offer requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_offer_request",
+      "title": "Get Duffel offer request",
+      "description": "Fetch full details for one Duffel offer request by offer_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/air/offer_requests/{offer_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_request_id": {
+            "type": "string",
+            "description": "Duffel offer request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "offer_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_offer_request",
+      "title": "Create Duffel offer request",
+      "description": "Create a new offer request record in Duffel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/air/offer_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slices": {
+            "type": "array",
+            "description": "Origin, destination, and date segments",
+            "items": {
+              "type": "string"
+            }
+          },
+          "passengers": {
+            "type": "array",
+            "description": "Adult/child passenger array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "slices",
+          "passengers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_air_orders",
+      "title": "List Duffel air orders",
+      "description": "Retrieve a paginated list of air orders from Duffel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/air/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum air orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_air_order",
+      "title": "Get Duffel air order",
+      "description": "Fetch full details for one Duffel air order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/air/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Duffel air order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_air_order",
+      "title": "Create Duffel air order",
+      "description": "Create a new air order record in Duffel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/air/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "selected_offers": {
+            "type": "array",
+            "description": "Duffel offer IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "passengers": {
+            "type": "array",
+            "description": "Traveler identities",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "selected_offers",
+          "passengers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_air_order",
+      "title": "Update Duffel air order",
+      "description": "Update fields on an existing Duffel air order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/air/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Duffel air order identifier"
+          },
+          "selected_offers": {
+            "type": "array",
+            "description": "Duffel offer IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "passengers": {
+            "type": "array",
+            "description": "Traveler identities",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_order_cancellations",
+      "title": "List Duffel order cancellations",
+      "description": "Retrieve a paginated list of order cancellations from Duffel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/air/order_cancellations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum order cancellations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_order_cancellation",
+      "title": "Get Duffel order cancellation",
+      "description": "Fetch full details for one Duffel order cancellation by cancellation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/air/order_cancellations/{cancellation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cancellation_id": {
+            "type": "string",
+            "description": "Duffel order cancellation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "cancellation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_order_cancellation",
+      "title": "Create Duffel order cancellation",
+      "description": "Create a new order cancellation record in Duffel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/air/order_cancellations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Duffel air order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stay_bookings",
+      "title": "List Duffel stay bookings",
+      "description": "Retrieve a paginated list of stay bookings from Duffel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stays/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stay bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stay_booking",
+      "title": "Get Duffel stay booking",
+      "description": "Fetch full details for one Duffel stay booking by booking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stays/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Duffel stay booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stay_booking",
+      "title": "Create Duffel stay booking",
+      "description": "Create a new stay booking record in Duffel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/stays/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Duffel Stays quote ID"
+          },
+          "guests": {
+            "type": "array",
+            "description": "Hotel guest names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "quote_id",
+          "guests"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stay_booking",
+      "title": "Update Duffel stay booking",
+      "description": "Update fields on an existing Duffel stay booking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/stays/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Duffel stay booking identifier"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Duffel Stays quote ID"
+          },
+          "guests": {
+            "type": "array",
+            "description": "Hotel guest names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stay_booking",
+      "title": "Delete Duffel stay booking",
+      "description": "Permanently delete a stay booking from Duffel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/stays/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Duffel stay booking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_air_cancel",
+      "title": "Confirm Duffel ticket refund",
+      "description": "Commit a quoted airline cancellation and trigger refund to balance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/air/order_cancellations/{cancellation_id}/actions/confirm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cancellation_id": {
+            "type": "string",
+            "description": "Cancellation quote ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "cancellation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_duffel_seatmaps",
+      "title": "Get Duffel NDC seat maps",
+      "description": "Retrieve live seat availability and paid extra-legroom pricing for an offer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/air/seat_maps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Duffel offer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "request_flight_change",
+      "title": "Quote Duffel itinerary change",
+      "description": "Price airline fare difference and change fees to rebook an existing ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/air/order_change_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Duffel order ID"
+          },
+          "slices": {
+            "type": "object",
+            "description": "Removed and added flight slices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duffel.com",
+        "required": [
+          "order_id",
+          "slices"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

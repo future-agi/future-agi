@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.spike.sh/api-reference",
+    "sha256": "950fee45d02951fc0ae75e5f112e23a88192d9939d92070129a3bfd47b97e9ff"
+  },
+  "tools": [
+    {
+      "name": "list_spike_incidents",
+      "title": "List Spike.sh spike incidents",
+      "description": "Retrieve a paginated list of spike incidents from Spike.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spike incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spike_incident",
+      "title": "Get Spike.sh spike incident",
+      "description": "Fetch full details for one Spike.sh spike incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Spike.sh spike incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spike_incident",
+      "title": "Create Spike.sh spike incident",
+      "description": "Create a new spike incident record in Spike.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Incident title"
+          },
+          "message": {
+            "type": "string",
+            "description": "Alert body"
+          },
+          "severity": {
+            "type": "string",
+            "description": "sev1, sev2, or sev3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "title",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spike_incident",
+      "title": "Update Spike.sh spike incident",
+      "description": "Update fields on an existing Spike.sh spike incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Spike.sh spike incident identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Incident title"
+          },
+          "message": {
+            "type": "string",
+            "description": "Alert body"
+          },
+          "severity": {
+            "type": "string",
+            "description": "sev1, sev2, or sev3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spike_escalations",
+      "title": "List Spike.sh spike escalations",
+      "description": "Retrieve a paginated list of spike escalations from Spike.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/escalations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spike escalations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spike_escalation",
+      "title": "Get Spike.sh spike escalation",
+      "description": "Fetch full details for one Spike.sh spike escalation by escalation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/escalations/{escalation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "escalation_id": {
+            "type": "string",
+            "description": "Spike.sh spike escalation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "escalation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spike_escalation",
+      "title": "Create Spike.sh spike escalation",
+      "description": "Create a new spike escalation record in Spike.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/escalations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Escalation policy name"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Channel and delay steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "name",
+          "steps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spike_escalation",
+      "title": "Update Spike.sh spike escalation",
+      "description": "Update fields on an existing Spike.sh spike escalation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/escalations/{escalation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "escalation_id": {
+            "type": "string",
+            "description": "Spike.sh spike escalation identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Escalation policy name"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Channel and delay steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "escalation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spike_escalation",
+      "title": "Delete Spike.sh spike escalation",
+      "description": "Permanently delete a spike escalation from Spike.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/escalations/{escalation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "escalation_id": {
+            "type": "string",
+            "description": "Spike.sh spike escalation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "escalation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spike_oncalls",
+      "title": "List Spike.sh spike oncalls",
+      "description": "Retrieve a paginated list of spike oncalls from Spike.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/on-call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spike oncalls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spike_oncall",
+      "title": "Get Spike.sh spike oncall",
+      "description": "Fetch full details for one Spike.sh spike oncall by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/on-call/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "Spike.sh spike oncall identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spike_oncall",
+      "title": "Create Spike.sh spike oncall",
+      "description": "Create a new spike oncall record in Spike.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/on-call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "On-call schedule name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          },
+          "layers": {
+            "type": "array",
+            "description": "Rotation layers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "name",
+          "timezone",
+          "layers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spike_oncall",
+      "title": "Delete Spike.sh spike oncall",
+      "description": "Permanently delete a spike oncall from Spike.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/on-call/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "Spike.sh spike oncall identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spike_playbooks",
+      "title": "List Spike.sh spike playbooks",
+      "description": "Retrieve a paginated list of spike playbooks from Spike.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spike playbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spike_playbook",
+      "title": "Get Spike.sh spike playbook",
+      "description": "Fetch full details for one Spike.sh spike playbook by playbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks/{playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Spike.sh spike playbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spike_playbook",
+      "title": "Create Spike.sh spike playbook",
+      "description": "Create a new spike playbook record in Spike.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Playbook title"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Response checklist items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "name",
+          "steps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spike_playbook",
+      "title": "Delete Spike.sh spike playbook",
+      "description": "Permanently delete a spike playbook from Spike.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/playbooks/{playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Spike.sh spike playbook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ack_spike_incident",
+      "title": "Acknowledge Spike.sh incident",
+      "description": "Acknowledge a live Spike.sh alert and stop phone/SMS escalation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/incidents/{incident_id}/acknowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_spike_incident",
+      "title": "Resolve Spike.sh incident",
+      "description": "Close a resolved Spike.sh incident and record MTTR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/incidents/{incident_id}/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spike.sh",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

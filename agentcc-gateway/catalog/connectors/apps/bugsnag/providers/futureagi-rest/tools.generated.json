@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://bugsnagapiv2.docs.apiary.io/",
+    "sha256": "755d3d6c15227ce3ef27527c682178527a0b91206289a6a8ea6796cba6e7ed8c"
+  },
+  "tools": [
+    {
+      "name": "list_bugsnag_projects",
+      "title": "List SmartBear BugSnag bugsnag projects",
+      "description": "Retrieve a paginated list of bugsnag projects from SmartBear BugSnag.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/{org_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "BugSnag org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bugsnag projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bugsnag_project",
+      "title": "Get SmartBear BugSnag bugsnag project",
+      "description": "Fetch full details for one SmartBear BugSnag bugsnag project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/{org_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "BugSnag org ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "SmartBear BugSnag bugsnag project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "org_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bugsnag_project",
+      "title": "Create SmartBear BugSnag bugsnag project",
+      "description": "Create a new bugsnag project record in SmartBear BugSnag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/organizations/{org_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "BugSnag org ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "ios, android, rails, or node"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "org_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bugsnag_project",
+      "title": "Update SmartBear BugSnag bugsnag project",
+      "description": "Update fields on an existing SmartBear BugSnag bugsnag project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/organizations/{org_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "BugSnag org ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "SmartBear BugSnag bugsnag project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "ios, android, rails, or node"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "org_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bugsnag_project",
+      "title": "Delete SmartBear BugSnag bugsnag project",
+      "description": "Permanently delete a bugsnag project from SmartBear BugSnag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/organizations/{org_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "BugSnag org ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "SmartBear BugSnag bugsnag project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "org_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bugsnag_errors",
+      "title": "List SmartBear BugSnag bugsnag errors",
+      "description": "Retrieve a paginated list of bugsnag errors from SmartBear BugSnag.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/errors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bugsnag errors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bugsnag_error",
+      "title": "Get SmartBear BugSnag bugsnag error",
+      "description": "Fetch full details for one SmartBear BugSnag bugsnag error by error_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/errors/{error_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "error_id": {
+            "type": "string",
+            "description": "SmartBear BugSnag bugsnag error identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id",
+          "error_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bugsnag_error",
+      "title": "Update SmartBear BugSnag bugsnag error",
+      "description": "Update fields on an existing SmartBear BugSnag bugsnag error.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/errors/{error_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "error_id": {
+            "type": "string",
+            "description": "SmartBear BugSnag bugsnag error identifier"
+          },
+          "operation": {
+            "type": "string",
+            "description": "fix, ignore, open, or snooze"
+          },
+          "assigned_collaborator_id": {
+            "type": "string",
+            "description": "Assignee user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id",
+          "error_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bugsnag_error",
+      "title": "Delete SmartBear BugSnag bugsnag error",
+      "description": "Permanently delete a bugsnag error from SmartBear BugSnag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/errors/{error_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "error_id": {
+            "type": "string",
+            "description": "SmartBear BugSnag bugsnag error identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id",
+          "error_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bugsnag_releases",
+      "title": "List SmartBear BugSnag bugsnag releases",
+      "description": "Retrieve a paginated list of bugsnag releases from SmartBear BugSnag.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bugsnag releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bugsnag_release",
+      "title": "Get SmartBear BugSnag bugsnag release",
+      "description": "Fetch full details for one SmartBear BugSnag bugsnag release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "SmartBear BugSnag bugsnag release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bugsnag_pivots",
+      "title": "List SmartBear BugSnag bugsnag pivots",
+      "description": "Retrieve a paginated list of bugsnag pivots from SmartBear BugSnag.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/pivots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bugsnag pivots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bugsnag_pivot",
+      "title": "Get SmartBear BugSnag bugsnag pivot",
+      "description": "Fetch full details for one SmartBear BugSnag bugsnag pivot by pivot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/pivots/{pivot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "pivot_id": {
+            "type": "string",
+            "description": "SmartBear BugSnag bugsnag pivot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id",
+          "pivot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bugsnag_pivot",
+      "title": "Create SmartBear BugSnag bugsnag pivot",
+      "description": "Create a new bugsnag pivot record in SmartBear BugSnag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/pivots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom metadata pivot field"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bugsnag_pivot",
+      "title": "Delete SmartBear BugSnag bugsnag pivot",
+      "description": "Permanently delete a bugsnag pivot from SmartBear BugSnag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/pivots/{pivot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "pivot_id": {
+            "type": "string",
+            "description": "SmartBear BugSnag bugsnag pivot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id",
+          "pivot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bugsnag_stability",
+      "title": "Fetch BugSnag stability trend",
+      "description": "Retrieve crash-free session and user stability trends for a project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/stability_trend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "release_stage": {
+            "type": "string",
+            "description": "production or staging"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "comment_bugsnag_error",
+      "title": "Comment on BugSnag error",
+      "description": "Add a diagnostic triage comment onto an active BugSnag error group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/errors/{error_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "error_id": {
+            "type": "string",
+            "description": "Error ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Triage comment text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bugsnag.com",
+        "required": [
+          "project_id",
+          "error_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: freshbooks
+version: 1.0.0
+name: FreshBooks
+description: "Invoices, clients, estimates, expenses, payments and accounting reports in a FreshBooks account."
+vendor:
+  name: FreshBooks
+  domains: [freshbooks.com]
+eeCategory: data
+group: other
+categories: [finance, accounting]
+tags: [accounting, invoicing]
+docsUrl: https://support.freshbooks.com/hc/en-us/articles/47907329443597-How-does-the-FreshBooks-connector-in-Claude-work
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://support.freshbooks.com/hc/en-us/articles/47907329443597-How-does-the-FreshBooks-connector-in-Claude-work
+    fetchedAt: 2026-11-19

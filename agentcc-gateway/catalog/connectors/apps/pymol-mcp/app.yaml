@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "pymol-mcp"
+version: "1.0.0"
+name: "PyMOL Molecular Local MCP"
+description: "Visualize local PDB protein complexes, measure binding pocket distances, and ray-trace via PyMOL."
+vendor:
+  name: "Schrodinger Open-Source PyMOL"
+  domains:
+    - "pymol.org"
+    - "pymolwiki.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "structural-biology"
+  - "visualization"
+  - "mcp-local"
+tags:
+  - "pymol"
+  - "pdb"
+  - "ligands"
+  - "stdio"
+docsUrl: "https://pymolwiki.org/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://pymolwiki.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

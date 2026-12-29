@@ -1,0 +1,57 @@
+# Runs the pinned E2E coverage classifier (`e2e/scripts/e2e-coverage.mjs`) in CI
+# so PR `E2E:` markers are validated against the actual diff rather than only
+# checking that the line is non-empty.
+# Skips drafts, release-please PRs, and dev<->main promotion/back-merge PRs.
+name: e2e-coverage
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Reruns use a separate slot so diagnosing an old SHA cannot cancel newer work.
+  group: >-
+    e2e-coverage-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == '1' &&
+    (github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened') &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      !github.event.pull_request.draft &&
+      !startsWith(github.head_ref, 'release-please--') &&
+      github.head_ref != 'dev' && github.head_ref != 'main'
+    steps:
+      - name: Checkout PR head and base history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Self-test E2E coverage classifier
+        run: node --test e2e/scripts/e2e-coverage.test.mjs e2e/scripts/e2e-coverage-workflow.test.mjs
+
+      - name: Run E2E coverage classifier against PR diff and marker
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          body_file="$RUNNER_TEMP/pr-body.md"
+          printf '%s' "$PR_BODY" > "$body_file"
+          node e2e/scripts/e2e-coverage.mjs \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --title "$PR_TITLE" \
+            --body "$body_file"

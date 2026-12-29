@@ -1,0 +1,54 @@
+# Razorpay's hosted MCP server. Razorpay's docs say to send "Authorization:
+# Basic <merchant token>", where the merchant token is the base64 of
+# "<key id>:<key secret>". The token is one value that the customer encodes
+# beforehand, so it is modelled as a single secret part with the "Basic "
+# prefix, which the gateway places before the stored token (credtemplate declared
+# prefix). OSS Omega's api_key setup sends Bearer, so OSS does not list it.
+# Razorpay's docs also describe OAuth, which this provider does not use.
+schema: "connector-manifest/v1#provider"
+app: razorpay
+id: api-key
+version: 2.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.razorpay.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Basic "
+      secret: true
+      label: Merchant token
+      help: "The base64 of your Razorpay Key ID and Key Secret joined by a colon (key_id:key_secret), made from API keys in the Razorpay Dashboard."
+      helpUrl: https://razorpay.com/docs/mcp-server/remote.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  source: https://razorpay.com/pricing/
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://razorpay.com/docs/mcp-server/remote.md
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://github.com/razorpay/razorpay-mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://razorpay.com/docs/mcp-server/remote.md
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://razorpay.com/docs/mcp-server/remote.md
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://razorpay.com/docs/mcp-server/integrations/cursor.md
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude }

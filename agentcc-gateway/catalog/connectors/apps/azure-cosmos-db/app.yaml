@@ -1,0 +1,34 @@
+schema: "connector-manifest/v1#app"
+id: "azure-cosmos-db"
+version: "1.0.1"
+name: "Azure Cosmos DB"
+description: "Manage Azure Cosmos DB multi-region accounts, SQL databases, containers, and RU throughput."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "azure.microsoft.com"
+    - "azure.com"
+    - "microsoft.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "nosql"
+  - "globally-distributed"
+  - "azure"
+tags:
+  - "azure"
+  - "cosmosdb"
+  - "nosql"
+  - "throughput"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/cosmos-db-resource-provider/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/cosmos-db-resource-provider/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

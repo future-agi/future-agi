@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.helpcrunch.com/en/rest-api-v1/",
+    "sha256": "68db315841ad7a32a248b02178e7a31fc210a44182a1dce6b2fd42bc572ba77b"
+  },
+  "tools": [
+    {
+      "name": "list_hc_customers",
+      "title": "List HelpCrunch hc customers",
+      "description": "Retrieve a paginated list of hc customers from HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hc customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hc_customer",
+      "title": "Get HelpCrunch hc customer",
+      "description": "Fetch full details for one HelpCrunch hc customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "HelpCrunch hc customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hc_customer",
+      "title": "Create HelpCrunch hc customer",
+      "description": "Create a new hc customer record in HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "External app user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hc_customer",
+      "title": "Update HelpCrunch hc customer",
+      "description": "Update fields on an existing HelpCrunch hc customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "HelpCrunch hc customer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "External app user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hc_customer",
+      "title": "Delete HelpCrunch hc customer",
+      "description": "Permanently delete a hc customer from HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "HelpCrunch hc customer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hc_chats",
+      "title": "List HelpCrunch hc chats",
+      "description": "Retrieve a paginated list of hc chats from HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/chats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hc chats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hc_chat",
+      "title": "Get HelpCrunch hc chat",
+      "description": "Fetch full details for one HelpCrunch hc chat by chat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/chats/{chat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chat_id": {
+            "type": "string",
+            "description": "HelpCrunch hc chat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "chat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hc_chat",
+      "title": "Create HelpCrunch hc chat",
+      "description": "Create a new hc chat record in HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer": {
+            "type": "integer",
+            "description": "Customer ID"
+          },
+          "application": {
+            "type": "integer",
+            "description": "Widget app ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "customer",
+          "application"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hc_chat",
+      "title": "Update HelpCrunch hc chat",
+      "description": "Update fields on an existing HelpCrunch hc chat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/chats/{chat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chat_id": {
+            "type": "string",
+            "description": "HelpCrunch hc chat identifier"
+          },
+          "customer": {
+            "type": "integer",
+            "description": "Customer ID"
+          },
+          "application": {
+            "type": "integer",
+            "description": "Widget app ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "chat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hc_messages",
+      "title": "List HelpCrunch hc messages",
+      "description": "Retrieve a paginated list of hc messages from HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hc messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hc_message",
+      "title": "Get HelpCrunch hc message",
+      "description": "Fetch full details for one HelpCrunch hc message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "HelpCrunch hc message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hc_message",
+      "title": "Create HelpCrunch hc message",
+      "description": "Create a new hc message record in HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "integer",
+            "description": "Chat ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Message text"
+          },
+          "type": {
+            "type": "string",
+            "description": "message or private"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "chat",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hc_message",
+      "title": "Delete HelpCrunch hc message",
+      "description": "Permanently delete a hc message from HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "HelpCrunch hc message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hc_articles",
+      "title": "List HelpCrunch hc articles",
+      "description": "Retrieve a paginated list of hc articles from HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hc articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hc_article",
+      "title": "Get HelpCrunch hc article",
+      "description": "Fetch full details for one HelpCrunch hc article by article_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "HelpCrunch hc article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hc_article",
+      "title": "Create HelpCrunch hc article",
+      "description": "Create a new hc article record in HelpCrunch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Help article title"
+          },
+          "text": {
+            "type": "string",
+            "description": "Article HTML"
+          },
+          "section_id": {
+            "type": "integer",
+            "description": "Section ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "title",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hc_article",
+      "title": "Update HelpCrunch hc article",
+      "description": "Update fields on an existing HelpCrunch hc article.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "HelpCrunch hc article identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Help article title"
+          },
+          "text": {
+            "type": "string",
+            "description": "Article HTML"
+          },
+          "section_id": {
+            "type": "integer",
+            "description": "Section ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_helpcrunch_chats",
+      "title": "Search HelpCrunch chats",
+      "description": "Filter live chat and email threads by status, assignee, and department.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chats/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "array",
+            "description": "Filter condition objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max results",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_helpcrunch_chat",
+      "title": "Close HelpCrunch chat",
+      "description": "Update a HelpCrunch customer conversation status to closed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/chats/{chat_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chat_id": {
+            "type": "integer",
+            "description": "Chat ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "closed or on-hold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpcrunch.com",
+        "required": [
+          "chat_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

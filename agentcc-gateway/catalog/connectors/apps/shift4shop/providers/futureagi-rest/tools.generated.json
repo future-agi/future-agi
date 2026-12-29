@@ -1,0 +1,728 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apirest.3dcart.com/v2/getting-started/index.html",
+    "sha256": "b68967b41b43e44742776f8bc671f27fc38437e8edf0a9973954a082ee88a35f"
+  },
+  "tools": [
+    {
+      "name": "list_s4_products",
+      "title": "List Shift4Shop s4 products",
+      "description": "Retrieve a paginated list of s4 products from Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3dCartWebAPI/v2/Products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s4 products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s4_product",
+      "title": "Get Shift4Shop s4 product",
+      "description": "Fetch full details for one Shift4Shop s4 product by catalog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3dCartWebAPI/v2/Products/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s4_product",
+      "title": "Create Shift4Shop s4 product",
+      "description": "Create a new s4 product record in Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3dCartWebAPI/v2/Products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "SKU identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "sku",
+          "name",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s4_product",
+      "title": "Update Shift4Shop s4 product",
+      "description": "Update fields on an existing Shift4Shop s4 product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3dCartWebAPI/v2/Products/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 product identifier"
+          },
+          "sku": {
+            "type": "string",
+            "description": "SKU identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s4_product",
+      "title": "Delete Shift4Shop s4 product",
+      "description": "Permanently delete a s4 product from Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/3dCartWebAPI/v2/Products/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s4_orders",
+      "title": "List Shift4Shop s4 orders",
+      "description": "Retrieve a paginated list of s4 orders from Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3dCartWebAPI/v2/Orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s4 orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s4_order",
+      "title": "Get Shift4Shop s4 order",
+      "description": "Fetch full details for one Shift4Shop s4 order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3dCartWebAPI/v2/Orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s4_order",
+      "title": "Create Shift4Shop s4 order",
+      "description": "Create a new s4 order record in Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3dCartWebAPI/v2/Orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "integer",
+            "description": "Customer ID"
+          },
+          "order_status_id": {
+            "type": "integer",
+            "description": "Status code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "customer_id",
+          "order_status_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s4_order",
+      "title": "Update Shift4Shop s4 order",
+      "description": "Update fields on an existing Shift4Shop s4 order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3dCartWebAPI/v2/Orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 order identifier"
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "Customer ID"
+          },
+          "order_status_id": {
+            "type": "integer",
+            "description": "Status code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s4_customers",
+      "title": "List Shift4Shop s4 customers",
+      "description": "Retrieve a paginated list of s4 customers from Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3dCartWebAPI/v2/Customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s4 customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s4_customer",
+      "title": "Get Shift4Shop s4 customer",
+      "description": "Fetch full details for one Shift4Shop s4 customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3dCartWebAPI/v2/Customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s4_customer",
+      "title": "Create Shift4Shop s4 customer",
+      "description": "Create a new s4 customer record in Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3dCartWebAPI/v2/Customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "billing_first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "email",
+          "billing_first_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s4_customer",
+      "title": "Update Shift4Shop s4 customer",
+      "description": "Update fields on an existing Shift4Shop s4 customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3dCartWebAPI/v2/Customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 customer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "billing_first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s4_customer",
+      "title": "Delete Shift4Shop s4 customer",
+      "description": "Permanently delete a s4 customer from Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/3dCartWebAPI/v2/Customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 customer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s4_rmas",
+      "title": "List Shift4Shop s4 rmas",
+      "description": "Retrieve a paginated list of s4 rmas from Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3dCartWebAPI/v2/RMA"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s4 rmas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s4_rma",
+      "title": "Get Shift4Shop s4 rma",
+      "description": "Fetch full details for one Shift4Shop s4 rma by rma_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3dCartWebAPI/v2/RMA/{rma_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 rma identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "rma_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s4_rma",
+      "title": "Create Shift4Shop s4 rma",
+      "description": "Create a new s4 rma record in Shift4Shop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3dCartWebAPI/v2/RMA"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Return reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "order_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s4_rma",
+      "title": "Update Shift4Shop s4 rma",
+      "description": "Update fields on an existing Shift4Shop s4 rma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3dCartWebAPI/v2/RMA/{rma_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "Shift4Shop s4 rma identifier"
+          },
+          "order_id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Return reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "rma_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_s4_order_shipment",
+      "title": "Attach Shift4Shop shipment tracking",
+      "description": "Record carrier tracking code and shipped date on a Shift4Shop order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3dCartWebAPI/v2/Orders/{order_id}/Shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "tracking_code": {
+            "type": "string",
+            "description": "Tracking number"
+          },
+          "carrier": {
+            "type": "string",
+            "description": "Carrier name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com",
+        "required": [
+          "order_id",
+          "tracking_code",
+          "carrier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s4_order_statuses",
+      "title": "List Shift4Shop order statuses",
+      "description": "Fetch configured store order lifecycle status IDs and labels.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3dCartWebAPI/v2/OrderStatus"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://apirest.3dcart.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.bunny.net/reference/bunnynet-api-overview",
+    "sha256": "a3af34ebc21fade0bf9fc8a48b4f3dd7c8c7adfb1c5532748f0c60720d703d4f"
+  },
+  "tools": [
+    {
+      "name": "list_bunny_pull_zones",
+      "title": "List Bunny.net bunny pull zones",
+      "description": "Retrieve a paginated list of bunny pull zones from Bunny.net.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pullzone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bunny pull zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bunny_pull_zone",
+      "title": "Get Bunny.net bunny pull zone",
+      "description": "Fetch full details for one Bunny.net bunny pull zone by pull_zone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pullzone/{pull_zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pull_zone_id": {
+            "type": "string",
+            "description": "Bunny.net bunny pull zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "pull_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bunny_pull_zone",
+      "title": "Create Bunny.net bunny pull zone",
+      "description": "Create a new bunny pull zone record in Bunny.net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/pullzone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Pull zone name"
+          },
+          "OriginUrl": {
+            "type": "string",
+            "description": "Origin HTTPS URL"
+          },
+          "StorageZoneId": {
+            "type": "integer",
+            "description": "Linked storage zone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "Name",
+          "OriginUrl"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bunny_pull_zone",
+      "title": "Update Bunny.net bunny pull zone",
+      "description": "Update fields on an existing Bunny.net bunny pull zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/pullzone/{pull_zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pull_zone_id": {
+            "type": "string",
+            "description": "Bunny.net bunny pull zone identifier"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Pull zone name"
+          },
+          "OriginUrl": {
+            "type": "string",
+            "description": "Origin HTTPS URL"
+          },
+          "StorageZoneId": {
+            "type": "integer",
+            "description": "Linked storage zone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "pull_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bunny_pull_zone",
+      "title": "Delete Bunny.net bunny pull zone",
+      "description": "Permanently delete a bunny pull zone from Bunny.net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/pullzone/{pull_zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pull_zone_id": {
+            "type": "string",
+            "description": "Bunny.net bunny pull zone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "pull_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bunny_storage_zones",
+      "title": "List Bunny.net bunny storage zones",
+      "description": "Retrieve a paginated list of bunny storage zones from Bunny.net.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storagezone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bunny storage zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bunny_storage_zone",
+      "title": "Get Bunny.net bunny storage zone",
+      "description": "Fetch full details for one Bunny.net bunny storage zone by storage_zone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/storagezone/{storage_zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_zone_id": {
+            "type": "string",
+            "description": "Bunny.net bunny storage zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "storage_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bunny_storage_zone",
+      "title": "Create Bunny.net bunny storage zone",
+      "description": "Create a new bunny storage zone record in Bunny.net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/storagezone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Storage zone name"
+          },
+          "Region": {
+            "type": "string",
+            "description": "Primary storage region"
+          },
+          "ReplicationRegions": {
+            "type": "array",
+            "description": "Geo-replication regions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "Name",
+          "Region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bunny_storage_zone",
+      "title": "Delete Bunny.net bunny storage zone",
+      "description": "Permanently delete a bunny storage zone from Bunny.net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/storagezone/{storage_zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_zone_id": {
+            "type": "string",
+            "description": "Bunny.net bunny storage zone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "storage_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bunny_dns_zones",
+      "title": "List Bunny.net bunny dns zones",
+      "description": "Retrieve a paginated list of bunny dns zones from Bunny.net.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dnszone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bunny dns zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bunny_dns_zone",
+      "title": "Get Bunny.net bunny dns zone",
+      "description": "Fetch full details for one Bunny.net bunny dns zone by dns_zone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dnszone/{dns_zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dns_zone_id": {
+            "type": "string",
+            "description": "Bunny.net bunny dns zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "dns_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bunny_dns_zone",
+      "title": "Create Bunny.net bunny dns zone",
+      "description": "Create a new bunny dns zone record in Bunny.net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dnszone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Domain": {
+            "type": "string",
+            "description": "Root domain name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "Domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bunny_dns_zone",
+      "title": "Delete Bunny.net bunny dns zone",
+      "description": "Permanently delete a bunny dns zone from Bunny.net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dnszone/{dns_zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dns_zone_id": {
+            "type": "string",
+            "description": "Bunny.net bunny dns zone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "dns_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bunny_edge_scripts",
+      "title": "List Bunny.net bunny edge scripts",
+      "description": "Retrieve a paginated list of bunny edge scripts from Bunny.net.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/script"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bunny edge scripts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bunny_edge_script",
+      "title": "Get Bunny.net bunny edge script",
+      "description": "Fetch full details for one Bunny.net bunny edge script by script_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/script/{script_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "Bunny.net bunny edge script identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "script_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bunny_edge_script",
+      "title": "Create Bunny.net bunny edge script",
+      "description": "Create a new bunny edge script record in Bunny.net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/script"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Edge script name"
+          },
+          "ScriptType": {
+            "type": "integer",
+            "description": "Standalone or middleware"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "Name",
+          "ScriptType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bunny_edge_script",
+      "title": "Delete Bunny.net bunny edge script",
+      "description": "Permanently delete a bunny edge script from Bunny.net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/script/{script_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_id": {
+            "type": "string",
+            "description": "Bunny.net bunny edge script identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "script_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_bunny_pull_zone",
+      "title": "Purge Bunny Pull Zone cache",
+      "description": "Flush all cached assets for a Bunny.net CDN pull zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/pullzone/{pull_zone_id}/purgeCache"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pull_zone_id": {
+            "type": "integer",
+            "description": "Pull zone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "pull_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_bunny_url",
+      "title": "Purge single Bunny CDN URL",
+      "description": "Evict a specific URL or wildcard path from Bunny.net edge caches.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/purge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Full HTTPS URL to purge"
+          },
+          "async": {
+            "type": "boolean",
+            "description": "Execute purge asynchronously"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bunny.net",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

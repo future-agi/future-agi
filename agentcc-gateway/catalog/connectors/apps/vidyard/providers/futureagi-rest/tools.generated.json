@@ -1,0 +1,712 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://knowledge.vidyard.com/hc/en-us/articles/360019034753",
+    "sha256": "0556c2a5f61f45755d5182e3f31d2368065dc0b6cf57c8db2e5e4c0403ca9db6"
+  },
+  "tools": [
+    {
+      "name": "list_vidyard_players",
+      "title": "List Vidyard vidyard players",
+      "description": "Retrieve a paginated list of vidyard players from Vidyard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboard/v1/players"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vidyard players per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vidyard_player",
+      "title": "Get Vidyard vidyard player",
+      "description": "Fetch full details for one Vidyard vidyard player by player_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboard/v1/players/{player_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "player_id": {
+            "type": "string",
+            "description": "Vidyard vidyard player identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "player_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vidyard_player",
+      "title": "Create Vidyard vidyard player",
+      "description": "Create a new vidyard player record in Vidyard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dashboard/v1/players"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Vidyard player title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Player summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vidyard_player",
+      "title": "Update Vidyard vidyard player",
+      "description": "Update fields on an existing Vidyard vidyard player.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dashboard/v1/players/{player_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "player_id": {
+            "type": "string",
+            "description": "Vidyard vidyard player identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vidyard player title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Player summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "player_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vidyard_player",
+      "title": "Delete Vidyard vidyard player",
+      "description": "Permanently delete a vidyard player from Vidyard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dashboard/v1/players/{player_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "player_id": {
+            "type": "string",
+            "description": "Vidyard vidyard player identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "player_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vidyard_videos",
+      "title": "List Vidyard vidyard videos",
+      "description": "Retrieve a paginated list of vidyard videos from Vidyard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboard/v1/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vidyard videos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vidyard_video",
+      "title": "Get Vidyard vidyard video",
+      "description": "Fetch full details for one Vidyard vidyard video by video_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboard/v1/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vidyard vidyard video identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vidyard_video",
+      "title": "Create Vidyard vidyard video",
+      "description": "Create a new vidyard video record in Vidyard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dashboard/v1/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Video clip title"
+          },
+          "upload_url": {
+            "type": "string",
+            "description": "Remote video upload URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "name",
+          "upload_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vidyard_video",
+      "title": "Update Vidyard vidyard video",
+      "description": "Update fields on an existing Vidyard vidyard video.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dashboard/v1/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vidyard vidyard video identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Video clip title"
+          },
+          "upload_url": {
+            "type": "string",
+            "description": "Remote video upload URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vidyard_video",
+      "title": "Delete Vidyard vidyard video",
+      "description": "Permanently delete a vidyard video from Vidyard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dashboard/v1/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vidyard vidyard video identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_video_hubs",
+      "title": "List Vidyard video hubs",
+      "description": "Retrieve a paginated list of video hubs from Vidyard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboard/v1/hubs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum video hubs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_video_hub",
+      "title": "Get Vidyard video hub",
+      "description": "Fetch full details for one Vidyard video hub by hub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboard/v1/hubs/{hub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hub_id": {
+            "type": "string",
+            "description": "Vidyard video hub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "hub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_video_hub",
+      "title": "Create Vidyard video hub",
+      "description": "Create a new video hub record in Vidyard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dashboard/v1/hubs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Branded video hub title"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Custom hub subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_video_hub",
+      "title": "Update Vidyard video hub",
+      "description": "Update fields on an existing Vidyard video hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dashboard/v1/hubs/{hub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hub_id": {
+            "type": "string",
+            "description": "Vidyard video hub identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Branded video hub title"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Custom hub subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "hub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cta_events",
+      "title": "List Vidyard cta events",
+      "description": "Retrieve a paginated list of cta events from Vidyard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboard/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cta events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cta_event",
+      "title": "Get Vidyard cta event",
+      "description": "Fetch full details for one Vidyard cta event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboard/v1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Vidyard cta event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cta_event",
+      "title": "Create Vidyard cta event",
+      "description": "Create a new cta event record in Vidyard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dashboard/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "In-video CTA overlay name"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "annotation or form CTA type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "name",
+          "event_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cta_event",
+      "title": "Delete Vidyard cta event",
+      "description": "Permanently delete a cta event from Vidyard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dashboard/v1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Vidyard cta event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_video_to_player",
+      "title": "Attach video to Vidyard player",
+      "description": "Append a hosted video chapter into a Vidyard player container.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dashboard/v1/players/{player_id}/chapters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "player_id": {
+            "type": "string",
+            "description": "Vidyard player ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Video ID to attach"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "player_id",
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_viewer_sessions",
+      "title": "List Vidyard viewer sessions",
+      "description": "Retrieve viewer attention span logs and email attributions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dashboard/v1/players/{player_id}/views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "player_id": {
+            "type": "string",
+            "description": "Vidyard player ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vidyard.com",
+        "required": [
+          "player_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

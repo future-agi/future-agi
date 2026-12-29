@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "markitdown-mcp"
+version: "1.0.0"
+name: "Microsoft MarkItDown MCP"
+description: "Local stdio MCP converting PDF, DOCX, PPTX, XLSX, and audio into clean Markdown."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "microsoft.com"
+    - "github.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "document-extraction"
+  - "markdown"
+  - "parsing"
+tags:
+  - "markitdown"
+  - "pdf"
+  - "docx"
+  - "conversion"
+docsUrl: "https://github.com/microsoft/markitdown"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/microsoft/markitdown"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,815 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://openpath.readme.io/",
+    "sha256": "f8d7bc3cc6389320ebbd09da0630a2855a0eadf0a65e23f0172a0407eef3ed63"
+  },
+  "tools": [
+    {
+      "name": "list_alta_entries",
+      "title": "List Avigilon Alta alta entries",
+      "description": "Retrieve a paginated list of alta entries from Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alta entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alta_entry",
+      "title": "Get Avigilon Alta alta entry",
+      "description": "Fetch full details for one Avigilon Alta alta entry by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alta_entry",
+      "title": "Update Avigilon Alta alta entry",
+      "description": "Update fields on an existing Avigilon Alta alta entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orgs/{org_id}/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta entry identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Controlled building entry name"
+          },
+          "entry_state_code": {
+            "type": "string",
+            "description": "convenience, unlocked, or locked"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alta_zones",
+      "title": "List Avigilon Alta alta zones",
+      "description": "Retrieve a paginated list of alta zones from Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/zones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alta zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alta_zone",
+      "title": "Get Avigilon Alta alta zone",
+      "description": "Fetch full details for one Avigilon Alta alta zone by zone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/zones/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "zone_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alta_zone",
+      "title": "Create Avigilon Alta alta zone",
+      "description": "Create a new alta zone record in Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orgs/{org_id}/zones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Security perimeter zone title"
+          },
+          "site_id": {
+            "type": "integer",
+            "description": "Building site ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "name",
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alta_zone",
+      "title": "Update Avigilon Alta alta zone",
+      "description": "Update fields on an existing Avigilon Alta alta zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orgs/{org_id}/zones/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "zone_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta zone identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Security perimeter zone title"
+          },
+          "site_id": {
+            "type": "integer",
+            "description": "Building site ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alta_zone",
+      "title": "Delete Avigilon Alta alta zone",
+      "description": "Permanently delete a alta zone from Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orgs/{org_id}/zones/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "zone_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta zone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alta_users",
+      "title": "List Avigilon Alta alta users",
+      "description": "Retrieve a paginated list of alta users from Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alta users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alta_user",
+      "title": "Get Avigilon Alta alta user",
+      "description": "Fetch full details for one Avigilon Alta alta user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_alta_users",
+      "title": "Search Avigilon Alta alta users",
+      "description": "Search and filter Avigilon Alta alta users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for alta users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alta_user",
+      "title": "Create Avigilon Alta alta user",
+      "description": "Create a new alta user record in Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orgs/{org_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee identity email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "email",
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alta_user",
+      "title": "Update Avigilon Alta alta user",
+      "description": "Update fields on an existing Avigilon Alta alta user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orgs/{org_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee identity email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alta_user",
+      "title": "Delete Avigilon Alta alta user",
+      "description": "Permanently delete a alta user from Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orgs/{org_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alta_schedules",
+      "title": "List Avigilon Alta alta schedules",
+      "description": "Retrieve a paginated list of alta schedules from Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alta schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alta_schedule",
+      "title": "Get Avigilon Alta alta schedule",
+      "description": "Fetch full details for one Avigilon Alta alta schedule by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "schedule_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alta_schedule",
+      "title": "Create Avigilon Alta alta schedule",
+      "description": "Create a new alta schedule record in Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orgs/{org_id}/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Door business-hours schedule name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alta_schedule",
+      "title": "Delete Avigilon Alta alta schedule",
+      "description": "Permanently delete a alta schedule from Avigilon Alta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orgs/{org_id}/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Avigilon Alta org ID"
+          },
+          "schedule_id": {
+            "type": "string",
+            "description": "Avigilon Alta alta schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_lockdown_plan",
+      "title": "Trigger Avigilon Alta lockdown",
+      "description": "Activate a pre-configured emergency lockdown plan across designated zones.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orgs/{org_id}/lockdownPlans/{plan_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Lockdown plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_entry_audit_logs",
+      "title": "Query Avigilon Alta entry events",
+      "description": "Retrieve timestamped badge-in grants, denials, and forced-door alarms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orgs/{org_id}/reports/auditLogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Optional entry or user filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openpath.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

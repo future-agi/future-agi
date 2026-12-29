@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "expo-eas-mcp"
+version: "1.0.0"
+name: "Expo EAS MCP Server"
+description: "Official Expo remote MCP server for EAS builds, OTA updates, crash diagnostics, and Expo docs."
+vendor:
+  name: "Expo"
+  domains:
+    - "expo.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mobile-ci"
+  - "react-native"
+  - "mcp"
+tags:
+  - "expo"
+  - "eas"
+  - "updates"
+  - "mcp"
+docsUrl: "https://docs.expo.dev/eas/ai/mcp/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.expo.dev/eas/ai/mcp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

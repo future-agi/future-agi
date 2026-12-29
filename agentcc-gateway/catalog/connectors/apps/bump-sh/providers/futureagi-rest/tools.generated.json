@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.bump.sh/help/api-reference/",
+    "sha256": "7395b3cbf4a45d9252b7256a32573a28c068047a0b7c3d75e2741c05c6faec43"
+  },
+  "tools": [
+    {
+      "name": "list_bump_docs",
+      "title": "List Bump.sh bump docs",
+      "description": "Retrieve a paginated list of bump docs from Bump.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/docs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bump docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bump_doc",
+      "title": "Get Bump.sh bump doc",
+      "description": "Fetch full details for one Bump.sh bump doc by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/docs/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Bump.sh bump doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bump_doc",
+      "title": "Create Bump.sh bump doc",
+      "description": "Create a new bump doc record in Bump.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/docs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "API documentation portal name"
+          },
+          "hub": {
+            "type": "string",
+            "description": "Parent hub slug"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Public portal flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bump_doc",
+      "title": "Update Bump.sh bump doc",
+      "description": "Update fields on an existing Bump.sh bump doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/docs/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Bump.sh bump doc identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "API documentation portal name"
+          },
+          "hub": {
+            "type": "string",
+            "description": "Parent hub slug"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Public portal flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bump_doc",
+      "title": "Delete Bump.sh bump doc",
+      "description": "Permanently delete a bump doc from Bump.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/docs/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Bump.sh bump doc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bump_versions",
+      "title": "List Bump.sh bump versions",
+      "description": "Retrieve a paginated list of bump versions from Bump.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/docs/{doc_id}/versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Documentation ID or slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bump versions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bump_version",
+      "title": "Get Bump.sh bump version",
+      "description": "Fetch full details for one Bump.sh bump version by version_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/docs/{doc_id}/versions/{version_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Documentation ID or slug"
+          },
+          "version_id": {
+            "type": "string",
+            "description": "Bump.sh bump version identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "doc_id",
+          "version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bump_version",
+      "title": "Create Bump.sh bump version",
+      "description": "Create a new bump version record in Bump.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/docs/{doc_id}/versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Documentation ID or slug"
+          },
+          "definition": {
+            "type": "string",
+            "description": "OpenAPI/AsyncAPI specification content"
+          },
+          "branch_name": {
+            "type": "string",
+            "description": "Target doc branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "doc_id",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bump_previews",
+      "title": "List Bump.sh bump previews",
+      "description": "Retrieve a paginated list of bump previews from Bump.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/previews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bump previews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bump_preview",
+      "title": "Get Bump.sh bump preview",
+      "description": "Fetch full details for one Bump.sh bump preview by preview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/previews/{preview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "description": "Bump.sh bump preview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "preview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bump_preview",
+      "title": "Create Bump.sh bump preview",
+      "description": "Create a new bump preview record in Bump.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/previews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "definition": {
+            "type": "string",
+            "description": "Draft OpenAPI spec for preview"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bump_hubs",
+      "title": "List Bump.sh bump hubs",
+      "description": "Retrieve a paginated list of bump hubs from Bump.sh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/hubs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bump hubs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bump_hub",
+      "title": "Get Bump.sh bump hub",
+      "description": "Fetch full details for one Bump.sh bump hub by hub_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/hubs/{hub_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hub_slug": {
+            "type": "string",
+            "description": "Bump.sh bump hub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "hub_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bump_hub",
+      "title": "Update Bump.sh bump hub",
+      "description": "Update fields on an existing Bump.sh bump hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/hubs/{hub_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hub_slug": {
+            "type": "string",
+            "description": "Bump.sh bump hub identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "API Hub display name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Hub tagline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "hub_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "diff_bump_spec",
+      "title": "Compute Bump.sh breaking API diff",
+      "description": "Compare a proposed OpenAPI/AsyncAPI spec against live docs for breaking changes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/diffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "documentation": {
+            "type": "string",
+            "description": "Doc ID or slug"
+          },
+          "definition": {
+            "type": "string",
+            "description": "Proposed spec payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "documentation",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_bump_spec",
+      "title": "Validate OpenAPI/AsyncAPI contract",
+      "description": "Run structural OpenAPI 3.1 and AsyncAPI validation on a specification.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/validations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "documentation": {
+            "type": "string",
+            "description": "Doc ID or slug"
+          },
+          "definition": {
+            "type": "string",
+            "description": "Spec content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "documentation",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bump_branch",
+      "title": "Delete Bump.sh doc branch",
+      "description": "Remove a temporary pull-request documentation branch from Bump.sh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/docs/{doc_id}/branches/{branch_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Doc ID or slug"
+          },
+          "branch_name": {
+            "type": "string",
+            "description": "Branch slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://bump.sh",
+        "required": [
+          "doc_id",
+          "branch_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

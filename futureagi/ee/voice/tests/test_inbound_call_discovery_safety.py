@@ -1,0 +1,810 @@
+"""Regression tests for inbound call discovery pair matching and unique attachment."""
+
+import json
+import os
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.db import connection
+from requests import Response
+from temporalio.testing import ActivityEnvironment
+
+from ee.voice.semantics import FAGICallData
+from ee.voice.services.types.voice import CustomerMetrics
+from ee.voice.services.vapi_service import VapiService
+from ee.voice.temporal.activities.voice_xl import fetch_verified_client_call_data
+from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from simulate.models import AgentDefinition, Scenarios
+from simulate.models.agent_version import AgentVersion
+from simulate.models.run_test import RunTest
+from simulate.models.simulator_agent import SimulatorAgent
+from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
+from simulate.semantics import CallExecutionStatus, CallType
+from simulate.services.customer_call_claim import (
+    DUPLICATE_CUSTOMER_CALL_ID_ERROR,
+    persist_claimed_customer_call,
+)
+from simulate.services.harness_agent_versions import advisory_xact_lock
+from simulate.services.test_executor import TestExecutor
+from simulate.temporal.retry_policies import RESULT_READ_RETRY_POLICY
+from simulate.temporal.types.activities import FetchClientCallInput
+from tracer.models.observability_provider import ProviderChoices
+
+VAPI_TEST_ENV = {
+    "VAPI_API_KEY": "system-test-key",
+    "VAPI_API_BASE_URL": "https://vapi.example",
+}
+SYSTEM_NUMBER = "+15550001111"
+CUSTOMER_NUMBER = "+15550002222"
+STARTED_AT = "2026-01-01T00:00:00Z"
+ENDED_AT = "2026-01-01T00:02:00Z"
+MESSAGES = [
+    {"role": "bot", "message": "Hello, how can I help you today?"},
+    {"role": "user", "message": "Please check my recent order status."},
+]
+
+
+def _make_vapi_service() -> VapiService:
+    with patch.dict(os.environ, VAPI_TEST_ENV):
+        return VapiService(api_key="customer-key")
+
+
+def _make_our_call(
+    *,
+    system_phone: str = SYSTEM_NUMBER,
+    customer_phone: str = CUSTOMER_NUMBER,
+    raw_phone: str | None = SYSTEM_NUMBER,
+    messages: list[dict[str, Any]] | None = None,
+    use_artifact_messages: bool = False,
+) -> FAGICallData:
+    msg_list = MESSAGES if messages is None else messages
+    artifact: dict[str, Any] = {}
+    if raw_phone is not None:
+        artifact["variableValues"] = {"phoneNumber": {"number": raw_phone}}
+    raw_vapi: dict[str, Any] = {
+        "id": "our-initiated-call",
+        "startedAt": STARTED_AT,
+        "endedAt": ENDED_AT,
+        "artifact": artifact,
+    }
+    if use_artifact_messages:
+        artifact["messages"] = msg_list
+    else:
+        raw_vapi["messages"] = msg_list
+    return FAGICallData(
+        call_id="our-call-exec",
+        call_type=CallType.INBOUND,
+        status=CallExecutionStatus.COMPLETED,
+        assistant_id="system-assistant",
+        system_phone_number=system_phone,
+        customer_phone_number=customer_phone,
+        system_phone_number_id="phone-id-1",
+        transcript_available=True,
+        recording_available=False,
+        recording_url=None,
+        log_url=None,
+        ended_reason=None,
+        summary=None,
+        transcript={},
+        recording={},
+        performance_metrics={},
+        cost_breakdown={},
+        analysis_data={},
+        evaluation_data={},
+        metadata={},
+        created_at=STARTED_AT,
+        started_at=STARTED_AT,
+        ended_at=ENDED_AT,
+        updated_at=ENDED_AT,
+        cost=0.05,
+        raw_log={ProviderChoices.VAPI.value: raw_vapi},
+    )
+
+
+def _make_candidate(
+    call_id: str = "cust-leg-1",
+    *,
+    phone_number: Any = CUSTOMER_NUMBER,
+    customer_number: Any = SYSTEM_NUMBER,
+    started_at: str = STARTED_AT,
+    ended_at: str | None = ENDED_AT,
+    messages: list[dict[str, Any]] | None = None,
+    use_artifact_messages: bool = False,
+    include_artifact: bool = True,
+    raw_customer: Any = None,
+) -> dict[str, Any]:
+    msg_list = MESSAGES if messages is None else messages
+    payload: dict[str, Any] = {
+        "id": call_id,
+        "type": "inboundPhoneCall",
+        "startedAt": started_at,
+    }
+    if ended_at is not None:
+        payload["endedAt"] = ended_at
+    if raw_customer is not None:
+        payload["customer"] = raw_customer
+    elif customer_number is not None:
+        payload["customer"] = {"number": customer_number}
+    if include_artifact:
+        artifact: dict[str, Any] = {}
+        if phone_number is not None:
+            artifact["variableValues"] = {"phoneNumber": {"number": phone_number}}
+        if use_artifact_messages:
+            artifact["messages"] = msg_list
+        payload["artifact"] = artifact
+    if not use_artifact_messages:
+        payload["messages"] = msg_list
+    return payload
+
+
+def _vapi_json_response(
+    status: int, body: dict[str, Any], request: Any = None
+) -> Response:
+    response = Response()
+    response.status_code = status
+    response._content = json.dumps(body).encode()
+    if request is not None:
+        response.request = request
+        response.url = request.url
+    return response
+
+
+def _activity_env() -> ActivityEnvironment:
+    now = datetime.now(UTC)
+    env = ActivityEnvironment()
+    env.info = replace(
+        env.info,
+        attempt=1,
+        scheduled_time=now,
+        current_attempt_scheduled_time=now,
+        started_time=now,
+        start_to_close_timeout=timedelta(seconds=90),
+        schedule_to_close_timeout=timedelta(seconds=360),
+        retry_policy=RESULT_READ_RETRY_POLICY,
+        workflow_run_id="run-discovery-test",
+    )
+    return env
+
+
+def _primary_vapi_payload(call_id: str) -> dict[str, Any]:
+    return {
+        "id": call_id,
+        "status": "ended",
+        "type": "outboundPhoneCall",
+        "startedAt": STARTED_AT,
+        "endedAt": ENDED_AT,
+        "endedReason": "customer-ended-call",
+        "cost": 0.05,
+        "costBreakdown": {"tts": 0.05},
+        "customer": {"number": CUSTOMER_NUMBER},
+        "artifact": {
+            "variableValues": {"phoneNumber": {"number": SYSTEM_NUMBER}},
+            "messages": MESSAGES,
+        },
+    }
+
+
+def _customer_leg_payload(call_id: str) -> dict[str, Any]:
+    return {
+        "id": call_id,
+        "status": "ended",
+        "type": "inboundPhoneCall",
+        "startedAt": STARTED_AT,
+        "endedAt": ENDED_AT,
+        "endedReason": "assistant-ended-call",
+        "cost": 0.05,
+        "costs": [{"type": "voice", "characters": 100, "cost": 0.05}],
+        "customer": {"number": SYSTEM_NUMBER},
+        "artifact": {
+            "variableValues": {"phoneNumber": {"number": CUSTOMER_NUMBER}},
+            "messages": [
+                *MESSAGES,
+                {
+                    "role": "tool_calls",
+                    "toolCalls": [{"function": {"name": "lookup_order"}}],
+                    "secondsFromStart": 3,
+                },
+            ],
+        },
+    }
+
+
+@pytest.fixture
+def make_call_execution(db, organization, workspace, user):
+    agent_def = AgentDefinition.objects.create(
+        agent_name="Inbound Discovery Agent",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        contact_number=CUSTOMER_NUMBER,
+        inbound=True,
+        description="Discovery safety test agent",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    sim_agent = SimulatorAgent.objects.create(
+        name="Inbound Discovery Simulator",
+        prompt="Test prompt",
+        voice_provider="elevenlabs",
+        voice_name="marissa",
+        model="gpt-4",
+        organization=organization,
+        workspace=workspace,
+        conversation_speed=1.0,
+        interrupt_sensitivity=0.5,
+        finished_speaking_sensitivity=0.5,
+        max_call_duration_in_minutes=15,
+        initial_message_delay=0,
+        initial_message="Hello",
+    )
+    agent_version = AgentVersion.objects.create(
+        agent_definition=agent_def,
+        organization=organization,
+        workspace=workspace,
+        version_number=1,
+        version_name="v1",
+        configuration_snapshot={
+            "contact_number": CUSTOMER_NUMBER,
+            "assistant_id": "customer-assistant",
+            "api_key": "customer-key",
+            "workspace_id": str(workspace.id),
+        },
+    )
+    dataset = Dataset.no_workspace_objects.create(
+        name="Discovery Dataset",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        source=DatasetSourceChoices.SCENARIO.value,
+    )
+    col = Column.objects.create(
+        dataset=dataset,
+        name="situation",
+        data_type="text",
+        source=SourceChoices.OTHERS.value,
+    )
+    dataset.column_order = [str(col.id)]
+    dataset.save()
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(dataset=dataset, column=col, row=row, value="Check order")
+    scenario = Scenarios.objects.create(
+        name="Discovery Scenario",
+        description="Scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+        dataset=dataset,
+        agent_definition=agent_def,
+        simulator_agent=sim_agent,
+        status=StatusType.COMPLETED.value,
+    )
+    run_test = RunTest.objects.create(
+        name="Discovery Run",
+        description="Run",
+        agent_definition=agent_def,
+        simulator_agent=sim_agent,
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test.scenarios.add(scenario)
+    test_exec = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.PENDING,
+        total_scenarios=1,
+        total_calls=2,
+        simulator_agent=sim_agent,
+        agent_definition=agent_def,
+        agent_version=agent_version,
+    )
+
+    def _create(
+        *,
+        primary_call_id: str,
+        customer_call_id: str | None = None,
+        deleted: bool = False,
+    ) -> CallExecution:
+        call = CallExecution.objects.create(
+            test_execution=test_exec,
+            scenario=scenario,
+            phone_number=CUSTOMER_NUMBER,
+            service_provider_call_id=primary_call_id,
+            customer_call_id=customer_call_id,
+            status=CallExecution.CallStatus.COMPLETED,
+            agent_version=agent_version,
+            provider_call_data={"vapi": _primary_vapi_payload(primary_call_id)},
+        )
+        if deleted:
+            call.deleted = True
+            call.save(update_fields=["deleted"])
+        return call
+
+    async def _create_async(
+        *,
+        primary_call_id: str,
+        customer_call_id: str | None = None,
+        deleted: bool = False,
+    ) -> CallExecution:
+        call = await CallExecution.objects.acreate(
+            test_execution=test_exec,
+            scenario=scenario,
+            phone_number=CUSTOMER_NUMBER,
+            service_provider_call_id=primary_call_id,
+            customer_call_id=customer_call_id,
+            status=CallExecution.CallStatus.COMPLETED,
+            agent_version=agent_version,
+            provider_call_data={"vapi": _primary_vapi_payload(primary_call_id)},
+        )
+        if deleted:
+            call.deleted = True
+            await call.asave(update_fields=["deleted"])
+        return call
+
+    return _create, _create_async
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        pytest.param(
+            _make_candidate("wrong-caller", customer_number="+15559999999"),
+            id="mismatched-system-caller-id",
+        ),
+        pytest.param(
+            _make_candidate("wrong-receiver", phone_number="+15558888888"),
+            id="mismatched-customer-receiver",
+        ),
+        pytest.param(
+            _make_candidate(
+                "reversed-pair",
+                phone_number=SYSTEM_NUMBER,
+                customer_number=CUSTOMER_NUMBER,
+            ),
+            id="reversed-number-pair",
+        ),
+        pytest.param(
+            _make_candidate("missing-receiver", phone_number=None),
+            id="incomplete-missing-candidate-receiver",
+        ),
+        pytest.param(
+            _make_candidate("missing-caller", customer_number=None),
+            id="incomplete-missing-candidate-caller",
+        ),
+        pytest.param(
+            _make_candidate("no-artifact", include_artifact=False),
+            id="incomplete-no-artifact",
+        ),
+        pytest.param(
+            _make_candidate("non-object-customer", raw_customer=SYSTEM_NUMBER),
+            id="incomplete-non-object-customer",
+        ),
+        pytest.param(
+            _make_candidate("punctuation-only", phone_number="---"),
+            id="incomplete-non-digit-number",
+        ),
+    ],
+)
+def test_single_candidate_with_mismatched_or_incomplete_pair_is_refused(candidate):
+    service = _make_vapi_service()
+    ours = _make_our_call()
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls", return_value=[candidate]),
+    ):
+        matched = service._find_customer_vapi_call_id(
+            "customer-key", "customer-assistant", ours
+        )
+
+    assert matched is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("system_phone", "customer_phone", "raw_phone"),
+    [
+        ("", CUSTOMER_NUMBER, None),
+        (SYSTEM_NUMBER, "", SYSTEM_NUMBER),
+        ("---", CUSTOMER_NUMBER, "---"),
+    ],
+    ids=["missing-our-system", "missing-our-customer", "punctuation-our-system"],
+)
+def test_incomplete_our_number_pair_refuses_even_valid_candidate(
+    system_phone, customer_phone, raw_phone
+):
+    service = _make_vapi_service()
+    ours = _make_our_call(
+        system_phone=system_phone,
+        customer_phone=customer_phone,
+        raw_phone=raw_phone,
+    )
+    candidate = _make_candidate("cust-leg-1")
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls", return_value=[candidate]),
+    ):
+        matched = service._find_customer_vapi_call_id(
+            "customer-key", "customer-assistant", ours
+        )
+
+    assert matched is None
+
+
+@pytest.mark.unit
+def test_inbound_primary_phone_id_alone_does_not_supply_a_number():
+    service = _make_vapi_service()
+    ours = _make_our_call(system_phone="", raw_phone=None)
+    primary = _primary_vapi_payload("primary-id-only")
+    del primary["artifact"]["variableValues"]
+    primary["phoneNumberId"] = "phone-id-1"
+    ours.raw_log[ProviderChoices.VAPI.value] = primary
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls", return_value=[]) as list_calls,
+    ):
+        matched = service._find_customer_vapi_call_id(
+            "customer-key", "customer-assistant", ours
+        )
+
+    assert matched is None
+    list_calls.assert_not_called()
+
+
+@pytest.mark.unit
+@patch("ee.voice.services.vapi_service.send_critical_slack_notification")
+def test_single_low_score_candidate_is_refused(mock_slack):
+    service = _make_vapi_service()
+    ours = _make_our_call()
+    low_score_candidate = _make_candidate(
+        "low-score-leg",
+        started_at="2026-01-01T00:00:08Z",
+        ended_at="2026-01-01T00:04:00Z",
+        messages=[
+            {"role": "bot", "message": "Unrelated automated message."},
+            {"role": "user", "message": "Completely different topic."},
+        ],
+    )
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls", return_value=[low_score_candidate]),
+    ):
+        matched = service._find_customer_vapi_call_id(
+            "customer-key", "customer-assistant", ours
+        )
+
+    assert matched is None
+    mock_slack.assert_called_once()
+
+
+@pytest.mark.unit
+def test_single_valid_matching_pair_and_artifact_messages_attaches():
+    service = _make_vapi_service()
+    ours = _make_our_call(use_artifact_messages=True)
+    candidate = _make_candidate(
+        "valid-leg",
+        phone_number="+1 (555) 000-2222",
+        customer_number="1-555-000-1111",
+        use_artifact_messages=True,
+    )
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls", return_value=[candidate]),
+    ):
+        matched = service._find_customer_vapi_call_id(
+            "customer-key", "customer-assistant", ours
+        )
+
+    assert matched == "valid-leg"
+
+
+@pytest.mark.unit
+def test_ambiguous_tied_distinct_candidates_are_refused():
+    service = _make_vapi_service()
+    ours = _make_our_call()
+    candidates = [_make_candidate("leg-a"), _make_candidate("leg-b")]
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls", return_value=candidates),
+    ):
+        matched = service._find_customer_vapi_call_id(
+            "customer-key", "customer-assistant", ours
+        )
+
+    assert matched is None
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_verified_enrichment_refuses_unchecked_single_candidate(
+    make_call_execution,
+):
+    _, create_async = make_call_execution
+    call = await create_async(primary_call_id="primary-1")
+    unchecked_candidate = {
+        "id": "wrong-leg",
+        "type": "inboundPhoneCall",
+        "startedAt": STARTED_AT,
+    }
+    sent_requests: list[str] = []
+
+    def _fake_send(_adapter, request, **_kwargs):
+        sent_requests.append(request.url)
+        return _vapi_json_response(200, _customer_leg_payload("wrong-leg"), request)
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch(
+            "requests.adapters.HTTPAdapter.send",
+            autospec=True,
+            side_effect=_fake_send,
+        ),
+        patch.object(VapiService, "list_calls", return_value=[unchecked_candidate]),
+    ):
+        result = await _activity_env().run(
+            fetch_verified_client_call_data,
+            FetchClientCallInput(
+                call_id=str(call.pk),
+                call_type=CallType.INBOUND.value,
+                client_provider="vapi",
+                client_api_key="customer-key",
+                client_assistant_id="customer-assistant",
+                system_phone_number=SYSTEM_NUMBER,
+                customer_phone_number=CUSTOMER_NUMBER,
+                expected_provider_call_id="primary-1",
+            ),
+        )
+
+    assert not result.success
+    assert sent_requests == []
+    await call.arefresh_from_db()
+    assert call.customer_call_id is None
+    assert call.provider_call_data["vapi"]["id"] == "primary-1"
+    transcripts = CallTranscript.objects.filter(call_execution=call)
+    assert not await transcripts.aexists()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("holder_deleted", [False, True], ids=["active", "deleted"])
+async def test_duplicate_customer_call_id_is_refused_in_discovery_and_race(
+    make_call_execution,
+    holder_deleted: bool,
+):
+    _, create_async = make_call_execution
+    await create_async(
+        primary_call_id="primary-existing",
+        customer_call_id="shared-leg-id",
+        deleted=holder_deleted,
+    )
+    second_call = await create_async(primary_call_id="primary-second")
+    duplicate_candidate = _make_candidate("shared-leg-id", use_artifact_messages=True)
+    sent_requests: list[str] = []
+
+    def _fake_send(_adapter, request, **_kwargs):
+        sent_requests.append(request.url)
+        body = _customer_leg_payload("shared-leg-id")
+        return _vapi_json_response(200, body, request)
+
+    enrichment_input = FetchClientCallInput(
+        call_id=str(second_call.pk),
+        call_type=CallType.INBOUND.value,
+        client_provider="vapi",
+        client_api_key="customer-key",
+        client_assistant_id="customer-assistant",
+        system_phone_number=SYSTEM_NUMBER,
+        customer_phone_number=CUSTOMER_NUMBER,
+        expected_provider_call_id="primary-second",
+    )
+
+    # 1. Discovery skips already-claimed customer_call_id and makes zero GETs.
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch(
+            "requests.adapters.HTTPAdapter.send",
+            autospec=True,
+            side_effect=_fake_send,
+        ),
+        patch.object(VapiService, "list_calls", return_value=[duplicate_candidate]),
+    ):
+        discovery_result = await _activity_env().run(
+            fetch_verified_client_call_data, enrichment_input
+        )
+
+    assert not discovery_result.success
+    assert sent_requests == []
+    await second_call.arefresh_from_db()
+    assert second_call.customer_call_id is None
+
+    # 2. Even if find_client_call returns the duplicate (concurrent race),
+    #    atomic claim refuses it without modifying the row or injecting tools.
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch(
+            "requests.adapters.HTTPAdapter.send",
+            autospec=True,
+            side_effect=_fake_send,
+        ),
+        patch.object(VapiService, "find_client_call", return_value="shared-leg-id"),
+        patch(
+            "ee.voice.temporal.activities.voice_xl.is_customer_call_id_claimed",
+            return_value=False,
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.advisory_xact_lock",
+            wraps=advisory_xact_lock,
+        ) as lock_spy,
+    ):
+        race_result = await _activity_env().run(
+            fetch_verified_client_call_data, enrichment_input
+        )
+
+    assert not race_result.success
+    assert race_result.error == DUPLICATE_CUSTOMER_CALL_ID_ERROR
+    if connection.vendor == "postgresql":
+        lock_spy.assert_called_once_with("voice-customer-call-id:shared-leg-id")
+    await second_call.arefresh_from_db()
+    assert second_call.customer_call_id is None
+    assert second_call.provider_call_data["vapi"]["id"] == "primary-second"
+    transcripts = CallTranscript.objects.filter(call_execution=second_call)
+    assert not await transcripts.aexists()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("workflow_number", "primary_phone_field"),
+    [
+        pytest.param(SYSTEM_NUMBER, None, id="workflow-number"),
+        pytest.param(None, None, id="inbound-artifact-number"),
+        pytest.param(None, "number", id="inbound-phone-number"),
+        pytest.param(None, "twilioPhoneNumber", id="inbound-twilio-number"),
+    ],
+)
+async def test_discovery_skips_claimed_leg_and_attaches_unclaimed_match(
+    make_call_execution,
+    workflow_number,
+    primary_phone_field,
+):
+    _, create_async = make_call_execution
+    await create_async(
+        primary_call_id="primary-first",
+        customer_call_id="claimed-leg",
+    )
+    second_call = await create_async(primary_call_id="primary-second")
+    # Inbound simulations dial out from the primary leg. The workflow only
+    # acquires a system number for outbound simulations.
+    if primary_phone_field:
+        primary = second_call.provider_call_data["vapi"]
+        del primary["artifact"]["variableValues"]
+        primary["phoneNumberId"] = "phone-id-1"
+        primary["phoneNumber"] = {primary_phone_field: SYSTEM_NUMBER}
+        await second_call.asave(update_fields=["provider_call_data"])
+    candidates = [
+        _make_candidate("claimed-leg", use_artifact_messages=True),
+        _make_candidate("unclaimed-leg", use_artifact_messages=True),
+    ]
+    sent_requests: list[str] = []
+
+    def _fake_send(_adapter, request, **_kwargs):
+        sent_requests.append(request.url)
+        body = _customer_leg_payload("unclaimed-leg")
+        return _vapi_json_response(200, body, request)
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch(
+            "requests.adapters.HTTPAdapter.send",
+            autospec=True,
+            side_effect=_fake_send,
+        ),
+        patch.object(VapiService, "list_calls", return_value=candidates),
+    ):
+        result = await _activity_env().run(
+            fetch_verified_client_call_data,
+            FetchClientCallInput(
+                call_id=str(second_call.pk),
+                call_type=CallType.INBOUND.value,
+                client_provider="vapi",
+                client_api_key="customer-key",
+                client_assistant_id="customer-assistant",
+                system_phone_number=workflow_number,
+                customer_phone_number=CUSTOMER_NUMBER,
+                expected_provider_call_id="primary-second",
+            ),
+        )
+
+    assert result.success, result.error
+    assert sent_requests == ["https://vapi.example/call/unclaimed-leg"]
+    await second_call.arefresh_from_db()
+    assert second_call.customer_call_id == "unclaimed-leg"
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+@pytest.mark.django_db(transaction=True)
+def test_persist_claimed_customer_call_allows_same_call_retry_and_refuses_other(
+    make_call_execution,
+):
+    create_sync, _ = make_call_execution
+    first_call = create_sync(
+        primary_call_id="primary-first",
+        customer_call_id="unique-leg",
+    )
+    second_call = create_sync(primary_call_id="primary-second")
+
+    same_call = persist_claimed_customer_call(
+        first_call.id, "unique-leg", lambda _call: []
+    )
+    other_call = persist_claimed_customer_call(
+        second_call.id, "unique-leg", lambda _call: []
+    )
+
+    assert same_call is not None
+    assert same_call.id == first_call.id
+    assert other_call is None
+    second_call.refresh_from_db()
+    assert second_call.customer_call_id is None
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+@pytest.mark.django_db(transaction=True)
+def test_store_customer_call_artifacts_refuses_duplicate_customer_call_id(
+    make_call_execution,
+):
+    create_sync, _ = make_call_execution
+    create_sync(
+        primary_call_id="primary-first",
+        customer_call_id="taken-leg-id",
+    )
+    second_call = create_sync(primary_call_id="primary-second")
+
+    executor = object.__new__(TestExecutor)
+    mock_vsm = MagicMock()
+    mock_vsm.get_customer_metrics.return_value = CustomerMetrics(
+        system_metrics={"tts": 120.0},
+        cost_breakdown={"tts": {"cost": 0.05}},
+        total_cost=0.05,
+    )
+    executor.voice_service_manager = mock_vsm
+    customer_data = _make_our_call()
+    customer_data.log_url = "https://logs.example/taken-leg.txt"
+
+    with (
+        patch(
+            "ee.voice.tasks.call_log_tasks.ingest_call_logs_task.apply_async"
+        ) as mock_ingest,
+        patch(
+            "simulate.services.test_executor.persist_claimed_customer_call",
+            wraps=persist_claimed_customer_call,
+        ) as persist_spy,
+    ):
+        executor._store_customer_call_artifacts(
+            call_execution=second_call,
+            customer_call_id="taken-leg-id",
+            call_data=customer_data,
+        )
+
+    mock_vsm.get_customer_metrics.assert_called_once_with(customer_data)
+    persist_spy.assert_called_once()
+    mock_ingest.assert_not_called()
+    assert second_call.customer_call_id is None
+    second_call.refresh_from_db()
+    assert second_call.customer_call_id is None
+    assert second_call.customer_cost_breakdown is None
+    assert second_call.customer_log_url is None

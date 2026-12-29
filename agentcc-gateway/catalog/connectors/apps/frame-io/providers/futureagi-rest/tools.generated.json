@@ -1,0 +1,738 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.frame.io/api/reference/",
+    "sha256": "31e917388a98fd2b9d0c2aede30c0193c0d956499855b5645856aef55cfbbbe0"
+  },
+  "tools": [
+    {
+      "name": "list_review_links",
+      "title": "List Frame.io review links",
+      "description": "Retrieve a paginated list of review links from Frame.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/review_links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum review links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_review_link",
+      "title": "Get Frame.io review link",
+      "description": "Fetch full details for one Frame.io review link by review_link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/review_links/{review_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_link_id": {
+            "type": "string",
+            "description": "Frame.io review link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "review_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_review_link",
+      "title": "Create Frame.io review link",
+      "description": "Create a new review link record in Frame.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/review_links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Client review link title"
+          },
+          "passphrase": {
+            "type": "string",
+            "description": "Optional viewer password"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_review_link",
+      "title": "Update Frame.io review link",
+      "description": "Update fields on an existing Frame.io review link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/review_links/{review_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_link_id": {
+            "type": "string",
+            "description": "Frame.io review link identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Client review link title"
+          },
+          "passphrase": {
+            "type": "string",
+            "description": "Optional viewer password"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "review_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_review_link",
+      "title": "Delete Frame.io review link",
+      "description": "Permanently delete a review link from Frame.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/review_links/{review_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_link_id": {
+            "type": "string",
+            "description": "Frame.io review link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "review_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_media_stacks",
+      "title": "List Frame.io media stacks",
+      "description": "Retrieve a paginated list of media stacks from Frame.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/version_stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum media stacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_media_stack",
+      "title": "Get Frame.io media stack",
+      "description": "Fetch full details for one Frame.io media stack by stack_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/version_stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Frame.io media stack identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_media_stack",
+      "title": "Create Frame.io media stack",
+      "description": "Create a new media stack record in Frame.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/version_stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Frame.io project ID"
+          },
+          "asset_ids": {
+            "type": "array",
+            "description": "Ordered version asset IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "project_id",
+          "asset_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_media_stack",
+      "title": "Delete Frame.io media stack",
+      "description": "Permanently delete a media stack from Frame.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/version_stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Frame.io media stack identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_timecode_comments",
+      "title": "List Frame.io timecode comments",
+      "description": "Retrieve a paginated list of timecode comments from Frame.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assets/{asset_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Target video asset ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum timecode comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_timecode_comment",
+      "title": "Get Frame.io timecode comment",
+      "description": "Fetch full details for one Frame.io timecode comment by comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assets/{asset_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Target video asset ID"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Frame.io timecode comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "asset_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_timecode_comment",
+      "title": "Create Frame.io timecode comment",
+      "description": "Create a new timecode comment record in Frame.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/assets/{asset_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Target video asset ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Frame-accurate review comment"
+          },
+          "timestamp": {
+            "type": "number",
+            "description": "Timecode position in seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "asset_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_timecode_comment",
+      "title": "Update Frame.io timecode comment",
+      "description": "Update fields on an existing Frame.io timecode comment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/assets/{asset_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Target video asset ID"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Frame.io timecode comment identifier"
+          },
+          "text": {
+            "type": "string",
+            "description": "Frame-accurate review comment"
+          },
+          "timestamp": {
+            "type": "number",
+            "description": "Timecode position in seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "asset_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_timecode_comment",
+      "title": "Delete Frame.io timecode comment",
+      "description": "Permanently delete a timecode comment from Frame.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/assets/{asset_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Target video asset ID"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Frame.io timecode comment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "asset_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_c2c_devices",
+      "title": "List Frame.io c2c devices",
+      "description": "Retrieve a paginated list of c2c devices from Frame.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/c2c/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum c2c devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_c2c_device",
+      "title": "Get Frame.io c2c device",
+      "description": "Fetch full details for one Frame.io c2c device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/c2c/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Frame.io c2c device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_c2c_device",
+      "title": "Create Frame.io c2c device",
+      "description": "Create a new c2c device record in Frame.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/c2c/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_name": {
+            "type": "string",
+            "description": "Camera-to-cloud recorder name"
+          },
+          "pairing_code": {
+            "type": "string",
+            "description": "6-digit C2C pairing code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "device_name",
+          "pairing_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_c2c_device",
+      "title": "Delete Frame.io c2c device",
+      "description": "Permanently delete a c2c device from Frame.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/c2c/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Frame.io c2c device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_review_cut",
+      "title": "Approve Frame.io cut",
+      "description": "Set approval status label on a video asset cut for final delivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/assets/{asset_id}/label"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Video asset ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Status label such as approved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "asset_id",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_edl_markers",
+      "title": "Export Frame.io EDL markers",
+      "description": "Export timecode comments as Premiere or Resolve marker EDL data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/assets/{asset_id}/markers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Video asset ID"
+          },
+          "format": {
+            "type": "string",
+            "description": "Marker format edl or xml"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.frame.io",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

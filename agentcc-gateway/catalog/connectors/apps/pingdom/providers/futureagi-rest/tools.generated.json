@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.pingdom.com/api/",
+    "sha256": "fcef49eb6304e04f69d53fbbff33b27688a82979eb7b4bd65b3111becc7c370a"
+  },
+  "tools": [
+    {
+      "name": "list_pingdom_checks",
+      "title": "List SolarWinds Pingdom pingdom checks",
+      "description": "Retrieve a paginated list of pingdom checks from SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pingdom checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pingdom_check",
+      "title": "Get SolarWinds Pingdom pingdom check",
+      "description": "Fetch full details for one SolarWinds Pingdom pingdom check by check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "SolarWinds Pingdom pingdom check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pingdom_check",
+      "title": "Create SolarWinds Pingdom pingdom check",
+      "description": "Create a new pingdom check record in SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/3.1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Uptime check name"
+          },
+          "host": {
+            "type": "string",
+            "description": "Target hostname"
+          },
+          "type": {
+            "type": "string",
+            "description": "http, tcp, dns, or ping"
+          },
+          "resolution": {
+            "type": "integer",
+            "description": "Check interval minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "name",
+          "host",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pingdom_check",
+      "title": "Update SolarWinds Pingdom pingdom check",
+      "description": "Update fields on an existing SolarWinds Pingdom pingdom check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/3.1/checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "SolarWinds Pingdom pingdom check identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Uptime check name"
+          },
+          "host": {
+            "type": "string",
+            "description": "Target hostname"
+          },
+          "type": {
+            "type": "string",
+            "description": "http, tcp, dns, or ping"
+          },
+          "resolution": {
+            "type": "integer",
+            "description": "Check interval minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pingdom_check",
+      "title": "Delete SolarWinds Pingdom pingdom check",
+      "description": "Permanently delete a pingdom check from SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/3.1/checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "SolarWinds Pingdom pingdom check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pingdom_tms_checks",
+      "title": "List SolarWinds Pingdom pingdom tms checks",
+      "description": "Retrieve a paginated list of pingdom tms checks from SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/tms/check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pingdom tms checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pingdom_tms_check",
+      "title": "Get SolarWinds Pingdom pingdom tms check",
+      "description": "Fetch full details for one SolarWinds Pingdom pingdom tms check by tms_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/tms/check/{tms_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tms_id": {
+            "type": "string",
+            "description": "SolarWinds Pingdom pingdom tms check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "tms_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pingdom_tms_check",
+      "title": "Create SolarWinds Pingdom pingdom tms check",
+      "description": "Create a new pingdom tms check record in SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/3.1/tms/check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Transaction monitor name"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Synthetic click/assert steps",
+            "items": {
+              "type": "string"
+            }
+          },
+          "region": {
+            "type": "string",
+            "description": "Probe region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "name",
+          "steps",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pingdom_tms_check",
+      "title": "Delete SolarWinds Pingdom pingdom tms check",
+      "description": "Permanently delete a pingdom tms check from SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/3.1/tms/check/{tms_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tms_id": {
+            "type": "string",
+            "description": "SolarWinds Pingdom pingdom tms check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "tms_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pingdom_maintenance",
+      "title": "List SolarWinds Pingdom pingdom maintenance",
+      "description": "Retrieve a paginated list of pingdom maintenance from SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/maintenance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pingdom maintenance per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pingdom_maint_window",
+      "title": "Get SolarWinds Pingdom pingdom maint window",
+      "description": "Fetch full details for one SolarWinds Pingdom pingdom maint window by maint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/maintenance/{maint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "maint_id": {
+            "type": "string",
+            "description": "SolarWinds Pingdom pingdom maint window identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "maint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pingdom_maint_window",
+      "title": "Create SolarWinds Pingdom pingdom maint window",
+      "description": "Create a new pingdom maint window record in SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/3.1/maintenance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Maintenance reason"
+          },
+          "from": {
+            "type": "integer",
+            "description": "Start epoch seconds"
+          },
+          "to": {
+            "type": "integer",
+            "description": "End epoch seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "description",
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pingdom_maint_window",
+      "title": "Delete SolarWinds Pingdom pingdom maint window",
+      "description": "Permanently delete a pingdom maint window from SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/3.1/maintenance/{maint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "maint_id": {
+            "type": "string",
+            "description": "SolarWinds Pingdom pingdom maint window identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "maint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pingdom_contacts",
+      "title": "List SolarWinds Pingdom pingdom contacts",
+      "description": "Retrieve a paginated list of pingdom contacts from SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/alerting/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pingdom contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pingdom_contact",
+      "title": "Get SolarWinds Pingdom pingdom contact",
+      "description": "Fetch full details for one SolarWinds Pingdom pingdom contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/alerting/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "SolarWinds Pingdom pingdom contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pingdom_contact",
+      "title": "Create SolarWinds Pingdom pingdom contact",
+      "description": "Create a new pingdom contact record in SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/3.1/alerting/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Alert contact name"
+          },
+          "notification_targets": {
+            "type": "object",
+            "description": "Email/SMS targets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "name",
+          "notification_targets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pingdom_contact",
+      "title": "Delete SolarWinds Pingdom pingdom contact",
+      "description": "Permanently delete a pingdom contact from SolarWinds Pingdom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/3.1/alerting/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "SolarWinds Pingdom pingdom contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pingdom_outages",
+      "title": "Fetch Pingdom outage summary",
+      "description": "Retrieve historical downtime periods and uptime percentage for a check.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/summary.outage/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "integer",
+            "description": "Pingdom check ID"
+          },
+          "from": {
+            "type": "integer",
+            "description": "Start epoch"
+          },
+          "to": {
+            "type": "integer",
+            "description": "End epoch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pingdom_latency",
+      "title": "Fetch Pingdom response latency",
+      "description": "Retrieve hourly response-time averages across global Pingdom probes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3.1/summary.performance/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "integer",
+            "description": "Pingdom check ID"
+          },
+          "includeuptime": {
+            "type": "boolean",
+            "description": "Include uptime ratio"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingdom.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

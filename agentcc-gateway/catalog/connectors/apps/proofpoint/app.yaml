@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "proofpoint"
+version: "1.0.1"
+name: "Proofpoint Email Security"
+description: "Enterprise email threat protection, Targeted Attack Protection (TAP), and VAP risk analytics."
+vendor:
+  name: "Proofpoint"
+  domains:
+    - "proofpoint.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "email-security"
+  - "threat-intel"
+  - "security"
+tags:
+  - "proofpoint"
+  - "tap"
+  - "phishing"
+  - "vap"
+docsUrl: "https://help.proofpoint.com/Threat_Insight_Dashboard/API_Documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.proofpoint.com/Threat_Insight_Dashboard/API_Documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

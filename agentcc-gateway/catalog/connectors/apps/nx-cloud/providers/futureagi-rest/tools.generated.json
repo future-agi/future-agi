@@ -1,0 +1,606 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://nx.dev/ci/intro/ci-with-nx",
+    "sha256": "b7ec504a0c3043d2b73697089f6d0075f8de00b5334a0ae8e1dd32a030db8ecf"
+  },
+  "tools": [
+    {
+      "name": "list_nx_workspaces",
+      "title": "List Nx Cloud nx workspaces",
+      "description": "Retrieve a paginated list of nx workspaces from Nx Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nx workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nx_workspace",
+      "title": "Get Nx Cloud nx workspace",
+      "description": "Fetch full details for one Nx Cloud nx workspace by workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Nx Cloud nx workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nx_workspace",
+      "title": "Update Nx Cloud nx workspace",
+      "description": "Update fields on an existing Nx Cloud nx workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Nx Cloud nx workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Nx workspace name"
+          },
+          "cacheRetentionDays": {
+            "type": "integer",
+            "description": "Cache TTL days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nx_ci_executions",
+      "title": "List Nx Cloud nx ci executions",
+      "description": "Retrieve a paginated list of nx ci executions from Nx Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/ci-pipeline-executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nx ci executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nx_ci_execution",
+      "title": "Get Nx Cloud nx ci execution",
+      "description": "Fetch full details for one Nx Cloud nx ci execution by cipe_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/ci-pipeline-executions/{cipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "cipe_id": {
+            "type": "string",
+            "description": "Nx Cloud nx ci execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id",
+          "cipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nx_runs",
+      "title": "List Nx Cloud nx runs",
+      "description": "Retrieve a paginated list of nx runs from Nx Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nx runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nx_run",
+      "title": "Get Nx Cloud nx run",
+      "description": "Fetch full details for one Nx Cloud nx run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Nx Cloud nx run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nx_access_tokens",
+      "title": "List Nx Cloud nx access tokens",
+      "description": "Retrieve a paginated list of nx access tokens from Nx Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/access-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nx access tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nx_access_token",
+      "title": "Create Nx Cloud nx access token",
+      "description": "Create a new nx access token record in Nx Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/access-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Token label"
+          },
+          "accessLevel": {
+            "type": "string",
+            "description": "read-only or read-write"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id",
+          "name",
+          "accessLevel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nx_access_token",
+      "title": "Delete Nx Cloud nx access token",
+      "description": "Permanently delete a nx access token from Nx Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/access-tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "Nx Cloud nx access token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_nx_cache_savings",
+      "title": "Fetch Nx Cloud time saved metrics",
+      "description": "Retrieve computation hours saved via remote cache hits and DTE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/stats/time-saved"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Lookback window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nx_flaky_tasks",
+      "title": "List Nx Cloud flaky tasks",
+      "description": "Retrieve automatically detected flaky monorepo targets and rerun rates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/flaky-tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_nx_cipe",
+      "title": "Cancel Nx Cloud CI pipeline",
+      "description": "Stop distributed agent execution for a running Nx Cloud CI pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/ci-pipeline-executions/{cipe_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "cipe_id": {
+            "type": "string",
+            "description": "CIPE UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id",
+          "cipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_nx_remote_cache",
+      "title": "Purge Nx Cloud remote cache",
+      "description": "Invalidate stored task outputs in an Nx Cloud workspace cache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/cache"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_nx_run_tasks",
+      "title": "List Nx Cloud run target tasks",
+      "description": "Inspect task-level cache hits, durations, and exit codes for a run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/runs/{run_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nx_dte_agents",
+      "title": "List Nx Cloud active DTE agents",
+      "description": "Inspect distributed task execution agent pool utilization for a CI run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/nx-cloud/api/v1/workspaces/{workspace_id}/ci-pipeline-executions/{cipe_id}/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "cipe_id": {
+            "type": "string",
+            "description": "CIPE UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.nx.app",
+        "required": [
+          "workspace_id",
+          "cipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

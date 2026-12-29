@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.pingidentity.com/pingone/platform/v1/api/",
+    "sha256": "679a263e849954870661b027202204fa2ced293abcfd859a3ba70cde5871afce"
+  },
+  "tools": [
+    {
+      "name": "list_pingone_populations",
+      "title": "List PingOne pingone populations",
+      "description": "Retrieve a paginated list of pingone populations from PingOne.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/populations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "PingOne environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pingone populations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pingone_population",
+      "title": "Get PingOne pingone population",
+      "description": "Fetch full details for one PingOne pingone population by pingone_population_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/populations/{pingone_population_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "PingOne environment ID"
+          },
+          "pingone_population_id": {
+            "type": "string",
+            "description": "PingOne pingone population identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "pingone_population_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pingone_population",
+      "title": "Create PingOne pingone population",
+      "description": "Create a new pingone population record in PingOne.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/populations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "PingOne environment ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Population display name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Population purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pingone_population",
+      "title": "Delete PingOne pingone population",
+      "description": "Permanently delete a pingone population from PingOne.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/populations/{pingone_population_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "PingOne environment ID"
+          },
+          "pingone_population_id": {
+            "type": "string",
+            "description": "PingOne pingone population identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "pingone_population_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pingone_identities",
+      "title": "List PingOne pingone identities",
+      "description": "Retrieve a paginated list of pingone identities from PingOne.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pingone identities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pingone_identity",
+      "title": "Get PingOne pingone identity",
+      "description": "Fetch full details for one PingOne pingone identity by pingone_identity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/identities/{pingone_identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pingone_identity_id": {
+            "type": "string",
+            "description": "PingOne pingone identity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "pingone_identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pingone_identities",
+      "title": "Search PingOne pingone identities",
+      "description": "Search and filter PingOne pingone identities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/identities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for pingone identities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pingone_identity",
+      "title": "Create PingOne pingone identity",
+      "description": "Create a new pingone identity record in PingOne.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Unique directory username"
+          },
+          "email": {
+            "type": "string",
+            "description": "Primary email address"
+          },
+          "population_id": {
+            "type": "string",
+            "description": "Target population ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "username",
+          "email",
+          "population_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pingone_identity",
+      "title": "Update PingOne pingone identity",
+      "description": "Update fields on an existing PingOne pingone identity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/identities/{pingone_identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pingone_identity_id": {
+            "type": "string",
+            "description": "PingOne pingone identity identifier"
+          },
+          "username": {
+            "type": "string",
+            "description": "Unique directory username"
+          },
+          "email": {
+            "type": "string",
+            "description": "Primary email address"
+          },
+          "population_id": {
+            "type": "string",
+            "description": "Target population ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "pingone_identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pingone_signon_policies",
+      "title": "List PingOne pingone signon policies",
+      "description": "Retrieve a paginated list of pingone signon policies from PingOne.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/signon-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pingone signon policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pingone_signon_policy",
+      "title": "Get PingOne pingone signon policy",
+      "description": "Fetch full details for one PingOne pingone signon policy by pingone_signon_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/signon-policies/{pingone_signon_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "pingone_signon_policy_id": {
+            "type": "string",
+            "description": "PingOne pingone signon policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "pingone_signon_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pingone_signon_policy",
+      "title": "Create PingOne pingone signon policy",
+      "description": "Create a new pingone signon policy record in PingOne.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/signon-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sign-on policy name"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Evaluation priority"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "name",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pingone_signon_policy",
+      "title": "Update PingOne pingone signon policy",
+      "description": "Update fields on an existing PingOne pingone signon policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/signon-policies/{pingone_signon_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "pingone_signon_policy_id": {
+            "type": "string",
+            "description": "PingOne pingone signon policy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sign-on policy name"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Evaluation priority"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "pingone_signon_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pingone_mfa_devices",
+      "title": "List PingOne pingone mfa devices",
+      "description": "Retrieve a paginated list of pingone mfa devices from PingOne.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mfa-devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "Filter by identity ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pingone mfa devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pingone_mfa_device",
+      "title": "Get PingOne pingone mfa device",
+      "description": "Fetch full details for one PingOne pingone mfa device by pingone_mfa_device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mfa-devices/{pingone_mfa_device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "Filter by identity ID"
+          },
+          "pingone_mfa_device_id": {
+            "type": "string",
+            "description": "PingOne pingone mfa device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "pingone_mfa_device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pingone_mfa_device",
+      "title": "Delete PingOne pingone mfa device",
+      "description": "Permanently delete a pingone mfa device from PingOne.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/mfa-devices/{pingone_mfa_device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "Filter by identity ID"
+          },
+          "pingone_mfa_device_id": {
+            "type": "string",
+            "description": "PingOne pingone mfa device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "pingone_mfa_device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_pingone_password",
+      "title": "Reset PingOne Password",
+      "description": "Trigger administrative password reset for a PingOne identity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/identities/{identity_id}/password/reset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "Identity identifier"
+          },
+          "force_change": {
+            "type": "boolean",
+            "description": "Require change on next login"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_pingone_mfa",
+      "title": "Verify PingOne MFA Challenge",
+      "description": "Validate an active PingOne MFA push or OTP challenge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mfa-challenges/{challenge_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "description": "MFA challenge ID"
+          },
+          "otp_code": {
+            "type": "string",
+            "description": "One-time verification code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pingone.com",
+        "required": [
+          "challenge_id",
+          "otp_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

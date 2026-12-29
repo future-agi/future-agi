@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "oscal-nist-mcp"
+version: "1.0.0"
+name: "NIST OSCAL Local MCP"
+description: "Validate and query NIST OSCAL System Security Plans and control catalogs locally via MCP."
+vendor:
+  name: "NIST"
+  domains:
+    - "pages.nist.gov"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "grc"
+  - "compliance"
+  - "mcp-local"
+tags:
+  - "oscal"
+  - "fedramp"
+  - "nist-800-53"
+  - "stdio"
+docsUrl: "https://pages.nist.gov/OSCAL/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://pages.nist.gov/OSCAL/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

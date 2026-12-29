@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: tally
+version: 1.0.0
+name: Tally
+description: "Build Tally forms and list forms and submissions (the vendor's server is in beta)."
+vendor:
+  name: Tally
+  domains: [tally.so]
+eeCategory: productivity
+group: other
+categories: [productivity, forms]
+tags: [forms, submissions]
+docsUrl: https://developers.tally.so/api-reference/mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.tally.so/api-reference/mcp
+    fetchedAt: 2026-11-20

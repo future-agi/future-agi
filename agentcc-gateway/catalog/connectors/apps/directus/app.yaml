@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "directus"
+version: "1.0.0"
+name: "Directus"
+description: "Open-source headless CMS and data studio powering structured editorial collections and flows."
+vendor:
+  name: "Directus"
+  domains:
+    - "directus.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "headless-cms"
+  - "open-source-cms"
+  - "publishing"
+tags:
+  - "directus"
+  - "collections"
+  - "assets"
+  - "cms"
+docsUrl: "https://docs.directus.io/reference/introduction.html"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.directus.io/reference/introduction.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

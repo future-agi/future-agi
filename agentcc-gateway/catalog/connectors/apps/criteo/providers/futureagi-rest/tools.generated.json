@@ -1,0 +1,728 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.criteo.com/marketing-solutions/docs",
+    "sha256": "1b2dbfc2a17135404a48a3f9288b7aaf8f50fbe4e1ba7d27442b1d1d609f9405"
+  },
+  "tools": [
+    {
+      "name": "list_criteo_adsets",
+      "title": "List Criteo criteo adsets",
+      "description": "Retrieve a paginated list of criteo adsets from Criteo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-07/marketing-solutions/ad-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum criteo adsets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_criteo_adset",
+      "title": "Get Criteo criteo adset",
+      "description": "Fetch full details for one Criteo criteo adset by ad_set_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-07/marketing-solutions/ad-sets/{ad_set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_set_id": {
+            "type": "string",
+            "description": "Criteo criteo adset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "ad_set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_criteo_adset",
+      "title": "Create Criteo criteo adset",
+      "description": "Create a new criteo adset record in Criteo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-07/marketing-solutions/ad-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ad set title"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "objective": {
+            "type": "string",
+            "description": "Conversions or Visits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "name",
+          "campaign_id",
+          "objective"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_criteo_adset",
+      "title": "Update Criteo criteo adset",
+      "description": "Update fields on an existing Criteo criteo adset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-07/marketing-solutions/ad-sets/{ad_set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_set_id": {
+            "type": "string",
+            "description": "Criteo criteo adset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad set title"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "objective": {
+            "type": "string",
+            "description": "Conversions or Visits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "ad_set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_criteo_audiences",
+      "title": "List Criteo criteo audiences",
+      "description": "Retrieve a paginated list of criteo audiences from Criteo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-07/marketing-solutions/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum criteo audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_criteo_audience",
+      "title": "Get Criteo criteo audience",
+      "description": "Fetch full details for one Criteo criteo audience by audience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-07/marketing-solutions/audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "description": "Criteo criteo audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_criteo_audience",
+      "title": "Create Criteo criteo audience",
+      "description": "Create a new criteo audience record in Criteo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-07/marketing-solutions/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Retargeting audience title"
+          },
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "name",
+          "advertiser_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_criteo_audience",
+      "title": "Update Criteo criteo audience",
+      "description": "Update fields on an existing Criteo criteo audience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-07/marketing-solutions/audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "description": "Criteo criteo audience identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retargeting audience title"
+          },
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_criteo_audience",
+      "title": "Delete Criteo criteo audience",
+      "description": "Permanently delete a criteo audience from Criteo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2024-07/marketing-solutions/audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "description": "Criteo criteo audience identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_criteo_campaigns",
+      "title": "List Criteo criteo campaigns",
+      "description": "Retrieve a paginated list of criteo campaigns from Criteo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-07/marketing-solutions/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum criteo campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_criteo_campaign",
+      "title": "Get Criteo criteo campaign",
+      "description": "Fetch full details for one Criteo criteo campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-07/marketing-solutions/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Criteo criteo campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_criteo_campaign",
+      "title": "Create Criteo criteo campaign",
+      "description": "Create a new criteo campaign record in Criteo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-07/marketing-solutions/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Commerce campaign title"
+          },
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "name",
+          "advertiser_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_criteo_campaign",
+      "title": "Update Criteo criteo campaign",
+      "description": "Update fields on an existing Criteo criteo campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-07/marketing-solutions/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Criteo criteo campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Commerce campaign title"
+          },
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_criteo_coupons",
+      "title": "List Criteo criteo coupons",
+      "description": "Retrieve a paginated list of criteo coupons from Criteo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-07/marketing-solutions/advertisers/{advertiser_id}/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Criteo advertiser id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum criteo coupons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "advertiser_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_criteo_coupon",
+      "title": "Get Criteo criteo coupon",
+      "description": "Fetch full details for one Criteo criteo coupon by coupon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-07/marketing-solutions/advertisers/{advertiser_id}/coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Criteo advertiser id parameter"
+          },
+          "coupon_id": {
+            "type": "string",
+            "description": "Criteo criteo coupon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "advertiser_id",
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_criteo_coupon",
+      "title": "Create Criteo criteo coupon",
+      "description": "Create a new criteo coupon record in Criteo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-07/marketing-solutions/advertisers/{advertiser_id}/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Criteo advertiser id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dynamic ad coupon banner"
+          },
+          "landing_page_url": {
+            "type": "string",
+            "description": "Offer destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "advertiser_id",
+          "name",
+          "landing_page_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_criteo_coupon",
+      "title": "Delete Criteo criteo coupon",
+      "description": "Permanently delete a criteo coupon from Criteo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2024-07/marketing-solutions/advertisers/{advertiser_id}/coupons/{coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Criteo advertiser id parameter"
+          },
+          "coupon_id": {
+            "type": "string",
+            "description": "Criteo criteo coupon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "advertiser_id",
+          "coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_criteo_stats_report",
+      "title": "Run Criteo ROAS analytics report",
+      "description": "Fetch displays, clicks, advertiser cost, and sales attributed by ad set.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-07/marketing-solutions/statistics/report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_ids": {
+            "type": "string",
+            "description": "Comma-separated advertiser IDs"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "ISO end date"
+          },
+          "metrics": {
+            "type": "array",
+            "description": "Metric columns",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "advertiser_ids",
+          "start_date",
+          "end_date",
+          "metrics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_criteo_adset_bids",
+      "title": "Update Criteo ad set bids",
+      "description": "Patch CPC or target-COS bidding parameters across active Criteo ad sets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-07/marketing-solutions/ad-sets/bids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "description": "Ad set bid update entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.criteo.com",
+        "required": [
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

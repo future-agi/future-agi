@@ -1,0 +1,677 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.loopreturns.com/reference",
+    "sha256": "f73d3e3abda5c3846f54d9be7bd13d37ed6795d1d1064ea69d465913558b3201"
+  },
+  "tools": [
+    {
+      "name": "list_loop_rmas",
+      "title": "List Loop Returns loop rmas",
+      "description": "Retrieve a paginated list of loop rmas from Loop Returns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/warehouse/return/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum loop rmas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_loop_rma",
+      "title": "Get Loop Returns loop rma",
+      "description": "Fetch full details for one Loop Returns loop rma by return_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/warehouse/return/list/{return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "Loop Returns loop rma identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_loop_rmas",
+      "title": "Search Loop Returns loop rmas",
+      "description": "Search and filter Loop Returns loop rmas by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/warehouse/return/list/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for loop rmas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_loop_rma",
+      "title": "Update Loop Returns loop rma",
+      "description": "Update fields on an existing Loop Returns loop rma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/warehouse/return/list/{return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "Loop Returns loop rma identifier"
+          },
+          "state": {
+            "type": "string",
+            "description": "open, closed, or flagged"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exchange_orders",
+      "title": "List Loop Returns exchange orders",
+      "description": "Retrieve a paginated list of exchange orders from Loop Returns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/exchanges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exchange orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exchange_order",
+      "title": "Get Loop Returns exchange order",
+      "description": "Fetch full details for one Loop Returns exchange order by exchange_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/exchanges/{exchange_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exchange_id": {
+            "type": "string",
+            "description": "Loop Returns exchange order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "exchange_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exchange_order",
+      "title": "Create Loop Returns exchange order",
+      "description": "Create a new exchange order record in Loop Returns.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/exchanges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "Source Loop return ID"
+          },
+          "replacement_sku": {
+            "type": "string",
+            "description": "Requested exchange variant SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "return_id",
+          "replacement_sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exchange_order",
+      "title": "Update Loop Returns exchange order",
+      "description": "Update fields on an existing Loop Returns exchange order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/exchanges/{exchange_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exchange_id": {
+            "type": "string",
+            "description": "Loop Returns exchange order identifier"
+          },
+          "return_id": {
+            "type": "string",
+            "description": "Source Loop return ID"
+          },
+          "replacement_sku": {
+            "type": "string",
+            "description": "Requested exchange variant SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "exchange_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_return_policies",
+      "title": "List Loop Returns return policies",
+      "description": "Retrieve a paginated list of return policies from Loop Returns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum return policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_return_policy",
+      "title": "Get Loop Returns return policy",
+      "description": "Fetch full details for one Loop Returns return policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Loop Returns return policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_return_policy",
+      "title": "Create Loop Returns return policy",
+      "description": "Create a new return policy record in Loop Returns.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Return window rule name"
+          },
+          "window_days": {
+            "type": "integer",
+            "description": "Eligible return days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "name",
+          "window_days"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_return_policy",
+      "title": "Update Loop Returns return policy",
+      "description": "Update fields on an existing Loop Returns return policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Loop Returns return policy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Return window rule name"
+          },
+          "window_days": {
+            "type": "integer",
+            "description": "Eligible return days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_return_policy",
+      "title": "Delete Loop Returns return policy",
+      "description": "Permanently delete a return policy from Loop Returns.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Loop Returns return policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gift_returns",
+      "title": "List Loop Returns gift returns",
+      "description": "Retrieve a paginated list of gift returns from Loop Returns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/gifts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gift returns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gift_return",
+      "title": "Get Loop Returns gift return",
+      "description": "Fetch full details for one Loop Returns gift return by gift_return_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/gifts/{gift_return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gift_return_id": {
+            "type": "string",
+            "description": "Loop Returns gift return identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "gift_return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gift_return",
+      "title": "Create Loop Returns gift return",
+      "description": "Create a new gift return record in Loop Returns.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/gifts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_name": {
+            "type": "string",
+            "description": "Original gift order code"
+          },
+          "recipient_email": {
+            "type": "string",
+            "description": "Gift recipient email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "order_name",
+          "recipient_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "process_loop_return",
+      "title": "Process inspected Loop return",
+      "description": "Trigger instant refund or store credit after warehouse intake inspection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/warehouse/return/{return_id}/process"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "Loop return ID"
+          },
+          "condition": {
+            "type": "string",
+            "description": "restockable or damaged"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "return_id",
+          "condition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "flag_damaged_rma",
+      "title": "Flag Loop return discrepancy",
+      "description": "Hold refund payout and alert CX when returned item fails QC inspection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/warehouse/return/{return_id}/flag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "Loop return ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Inspection discrepancy reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "return_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_loop_rma",
+      "title": "Cancel pending Loop return",
+      "description": "Void an unused return label and cancel an unshipped RMA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/warehouse/return/{return_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "Loop return ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loopreturns.com",
+        "required": [
+          "return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

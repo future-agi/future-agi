@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.getharvest.com/api-v2",
+    "sha256": "c887f163325ec0224958a7525f573b41c0d89fb32ea42948c4303949f8860565"
+  },
+  "tools": [
+    {
+      "name": "list_harvest_time_entries",
+      "title": "List Harvest harvest time entries",
+      "description": "Retrieve a paginated list of harvest time entries from Harvest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/time_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harvest time entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harvest_time_entry",
+      "title": "Get Harvest harvest time entry",
+      "description": "Fetch full details for one Harvest harvest time entry by harvest_time_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/time_entries/{harvest_time_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "harvest_time_entry_id": {
+            "type": "string",
+            "description": "Harvest harvest time entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "harvest_time_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harvest_time_entry",
+      "title": "Create Harvest harvest time entry",
+      "description": "Create a new harvest time entry record in Harvest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/time_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "task_id": {
+            "type": "integer",
+            "description": "Task ID"
+          },
+          "spent_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Logged hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "project_id",
+          "task_id",
+          "spent_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_harvest_time_entry",
+      "title": "Update Harvest harvest time entry",
+      "description": "Update fields on an existing Harvest harvest time entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/time_entries/{harvest_time_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "harvest_time_entry_id": {
+            "type": "string",
+            "description": "Harvest harvest time entry identifier"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "task_id": {
+            "type": "integer",
+            "description": "Task ID"
+          },
+          "spent_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Logged hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "harvest_time_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_harvest_time_entry",
+      "title": "Delete Harvest harvest time entry",
+      "description": "Permanently delete a harvest time entry from Harvest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/time_entries/{harvest_time_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "harvest_time_entry_id": {
+            "type": "string",
+            "description": "Harvest harvest time entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "harvest_time_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_harvest_projects",
+      "title": "List Harvest harvest projects",
+      "description": "Retrieve a paginated list of harvest projects from Harvest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harvest projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harvest_project",
+      "title": "Get Harvest harvest project",
+      "description": "Fetch full details for one Harvest harvest project by harvest_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{harvest_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "harvest_project_id": {
+            "type": "string",
+            "description": "Harvest harvest project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "harvest_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harvest_project",
+      "title": "Create Harvest harvest project",
+      "description": "Create a new harvest project record in Harvest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "bill_by": {
+            "type": "string",
+            "description": "Project, Tasks, or People"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "client_id",
+          "name",
+          "bill_by"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_harvest_project",
+      "title": "Update Harvest harvest project",
+      "description": "Update fields on an existing Harvest harvest project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{harvest_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "harvest_project_id": {
+            "type": "string",
+            "description": "Harvest harvest project identifier"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "bill_by": {
+            "type": "string",
+            "description": "Project, Tasks, or People"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "harvest_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_harvest_expenses",
+      "title": "List Harvest harvest expenses",
+      "description": "Retrieve a paginated list of harvest expenses from Harvest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harvest expenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harvest_expense",
+      "title": "Get Harvest harvest expense",
+      "description": "Fetch full details for one Harvest harvest expense by harvest_expense_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/expenses/{harvest_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "harvest_expense_id": {
+            "type": "string",
+            "description": "Harvest harvest expense identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "harvest_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harvest_expense",
+      "title": "Create Harvest harvest expense",
+      "description": "Create a new harvest expense record in Harvest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "expense_category_id": {
+            "type": "integer",
+            "description": "Expense category ID"
+          },
+          "spent_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "total_cost": {
+            "type": "number",
+            "description": "Expense amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "project_id",
+          "expense_category_id",
+          "spent_date",
+          "total_cost"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_harvest_expense",
+      "title": "Update Harvest harvest expense",
+      "description": "Update fields on an existing Harvest harvest expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/expenses/{harvest_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "harvest_expense_id": {
+            "type": "string",
+            "description": "Harvest harvest expense identifier"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "expense_category_id": {
+            "type": "integer",
+            "description": "Expense category ID"
+          },
+          "spent_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "total_cost": {
+            "type": "number",
+            "description": "Expense amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "harvest_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_harvest_clients",
+      "title": "List Harvest harvest clients",
+      "description": "Retrieve a paginated list of harvest clients from Harvest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harvest clients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harvest_client",
+      "title": "Get Harvest harvest client",
+      "description": "Fetch full details for one Harvest harvest client by harvest_client_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/clients/{harvest_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "harvest_client_id": {
+            "type": "string",
+            "description": "Harvest harvest client identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "harvest_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harvest_client",
+      "title": "Create Harvest harvest client",
+      "description": "Create a new harvest client record in Harvest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Client name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_harvest_timer",
+      "title": "Stop Harvest running timer",
+      "description": "Stop an active Harvest timer entry and finalize logged duration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/time_entries/{entry_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "integer",
+            "description": "Time entry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_project_budget_report",
+      "title": "Fetch Harvest budget report",
+      "description": "Retrieve remaining billable hours and spend against project budgets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reports/project_budget"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Active projects only"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.harvestapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

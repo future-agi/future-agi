@@ -1,0 +1,20 @@
+schema: "connector-manifest/v1#app"
+id: productboard
+version: 1.0.0
+name: Productboard
+description: "Product management: features, notes and customer feedback."
+vendor:
+  name: Productboard
+  domains: [productboard.com]
+eeCategory: productivity
+group: other
+categories: [productivity, product-management]
+tags: [product, roadmap, feedback]
+docsUrl: https://developer.productboard.com/reference/mcp-install
+archetype: issue-tracker
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developer.productboard.com/reference/mcp-install
+    fetchedAt: 2026-11-19

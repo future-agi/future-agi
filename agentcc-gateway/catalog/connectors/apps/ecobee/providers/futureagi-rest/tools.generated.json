@@ -1,0 +1,649 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.ecobee.com/home/developer/api/documentation/v1/",
+    "sha256": "69a17f80ce92ee1faf19280a1fd673a6b11adc78f5669ff95173f106eb025c59"
+  },
+  "tools": [
+    {
+      "name": "list_ecobee_thermostats",
+      "title": "List ecobee ecobee thermostats",
+      "description": "Retrieve a paginated list of ecobee thermostats from ecobee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/thermostat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecobee thermostats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecobee_thermostat",
+      "title": "Get ecobee ecobee thermostat",
+      "description": "Fetch full details for one ecobee ecobee thermostat by thermostat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/thermostat/{thermostat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thermostat_id": {
+            "type": "string",
+            "description": "ecobee ecobee thermostat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "thermostat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ecobee_thermostat",
+      "title": "Update ecobee ecobee thermostat",
+      "description": "Update fields on an existing ecobee ecobee thermostat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1/thermostat/{thermostat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thermostat_id": {
+            "type": "string",
+            "description": "ecobee ecobee thermostat identifier"
+          },
+          "hvac_mode": {
+            "type": "string",
+            "description": "heat, cool, auto, or off"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "thermostat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_thermostat_groups",
+      "title": "List ecobee thermostat groups",
+      "description": "Retrieve a paginated list of thermostat groups from ecobee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum thermostat groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_thermostat_group",
+      "title": "Get ecobee thermostat group",
+      "description": "Fetch full details for one ecobee thermostat group by group_ref.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/group/{group_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_ref": {
+            "type": "string",
+            "description": "ecobee thermostat group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "group_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_thermostat_group",
+      "title": "Create ecobee thermostat group",
+      "description": "Create a new thermostat group record in ecobee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_name": {
+            "type": "string",
+            "description": "Building HVAC zone group name"
+          },
+          "synchronize_alerts": {
+            "type": "boolean",
+            "description": "Sync alerts across group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_thermostat_group",
+      "title": "Update ecobee thermostat group",
+      "description": "Update fields on an existing ecobee thermostat group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1/group/{group_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_ref": {
+            "type": "string",
+            "description": "ecobee thermostat group identifier"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Building HVAC zone group name"
+          },
+          "synchronize_alerts": {
+            "type": "boolean",
+            "description": "Sync alerts across group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "group_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_thermostat_group",
+      "title": "Delete ecobee thermostat group",
+      "description": "Permanently delete a thermostat group from ecobee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1/group/{group_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_ref": {
+            "type": "string",
+            "description": "ecobee thermostat group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "group_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_runtime_reports",
+      "title": "List ecobee runtime reports",
+      "description": "Retrieve a paginated list of runtime reports from ecobee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/runtimeReport"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum runtime reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_runtime_report",
+      "title": "Get ecobee runtime report",
+      "description": "Fetch full details for one ecobee runtime report by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/runtimeReport/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "ecobee runtime report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_runtime_reports",
+      "title": "Search ecobee runtime reports",
+      "description": "Search and filter ecobee runtime reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/runtimeReport/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for runtime reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vacation_holds",
+      "title": "List ecobee vacation holds",
+      "description": "Retrieve a paginated list of vacation holds from ecobee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/thermostat/{thermostat_id}/vacations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thermostat_id": {
+            "type": "string",
+            "description": "ecobee thermostat serial"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vacation holds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "thermostat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vacation_hold",
+      "title": "Get ecobee vacation hold",
+      "description": "Fetch full details for one ecobee vacation hold by vacation_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/thermostat/{thermostat_id}/vacations/{vacation_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thermostat_id": {
+            "type": "string",
+            "description": "ecobee thermostat serial"
+          },
+          "vacation_name": {
+            "type": "string",
+            "description": "ecobee vacation hold identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "thermostat_id",
+          "vacation_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vacation_hold",
+      "title": "Create ecobee vacation hold",
+      "description": "Create a new vacation hold record in ecobee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/thermostat/{thermostat_id}/vacations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thermostat_id": {
+            "type": "string",
+            "description": "ecobee thermostat serial"
+          },
+          "name": {
+            "type": "string",
+            "description": "Away schedule name"
+          },
+          "cool_hold_temp": {
+            "type": "integer",
+            "description": "Cooling setpoint F*10"
+          },
+          "heat_hold_temp": {
+            "type": "integer",
+            "description": "Heating setpoint F*10"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "thermostat_id",
+          "name",
+          "cool_hold_temp",
+          "heat_hold_temp"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vacation_hold",
+      "title": "Delete ecobee vacation hold",
+      "description": "Permanently delete a vacation hold from ecobee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1/thermostat/{thermostat_id}/vacations/{vacation_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thermostat_id": {
+            "type": "string",
+            "description": "ecobee thermostat serial"
+          },
+          "vacation_name": {
+            "type": "string",
+            "description": "ecobee vacation hold identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "thermostat_id",
+          "vacation_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_temperature_hold",
+      "title": "Set ecobee temperature hold",
+      "description": "Override thermostat cooling and heating setpoints until next transition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/thermostat/{thermostat_id}/hold"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thermostat_id": {
+            "type": "string",
+            "description": "Thermostat serial ID"
+          },
+          "cool_hold_temp": {
+            "type": "integer",
+            "description": "Cool setpoint F*10"
+          },
+          "heat_hold_temp": {
+            "type": "integer",
+            "description": "Heat setpoint F*10"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "thermostat_id",
+          "cool_hold_temp",
+          "heat_hold_temp"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_hvac_program",
+      "title": "Resume ecobee normal schedule",
+      "description": "Clear active manual temperature overrides and resume programmed climate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/thermostat/{thermostat_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thermostat_id": {
+            "type": "string",
+            "description": "Thermostat serial ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com",
+        "required": [
+          "thermostat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_thermostat_summary",
+      "title": "Poll ecobee revision summary",
+      "description": "Efficiently check state revision hashes across all managed thermostats.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/thermostatSummary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.ecobee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

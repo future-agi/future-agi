@@ -1,0 +1,763 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://compass.coupa.com/en-us/products/core-platform/integration-playbooks-and-resources/integration-knowledge-articles/coupa-rest-api-documentation",
+    "sha256": "cc458408d37a5b2d9180c6e1133301fda7f23e6a3a571eaa02a6bd979428bf7f"
+  },
+  "tools": [
+    {
+      "name": "list_coupa_requisitions",
+      "title": "List Coupa coupa requisitions",
+      "description": "Retrieve a paginated list of coupa requisitions from Coupa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/requisitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/pending_approval/ordered"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coupa requisitions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coupa_requisition",
+      "title": "Get Coupa coupa requisition",
+      "description": "Fetch full details for one Coupa coupa requisition by coupa_requisition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/requisitions/{coupa_requisition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/pending_approval/ordered"
+          },
+          "coupa_requisition_id": {
+            "type": "string",
+            "description": "Coupa coupa requisition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "coupa_requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coupa_requisition",
+      "title": "Create Coupa coupa requisition",
+      "description": "Create a new coupa requisition record in Coupa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/requisitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/pending_approval/ordered"
+          },
+          "requested_by_login": {
+            "type": "string",
+            "description": "Requester login"
+          },
+          "requisition_lines": {
+            "type": "array",
+            "description": "Catalog or free-text lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "requested_by_login",
+          "requisition_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coupa_requisition",
+      "title": "Update Coupa coupa requisition",
+      "description": "Update fields on an existing Coupa coupa requisition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/requisitions/{coupa_requisition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/pending_approval/ordered"
+          },
+          "coupa_requisition_id": {
+            "type": "string",
+            "description": "Coupa coupa requisition identifier"
+          },
+          "requested_by_login": {
+            "type": "string",
+            "description": "Requester login"
+          },
+          "requisition_lines": {
+            "type": "array",
+            "description": "Catalog or free-text lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "coupa_requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coupa_purch_orders",
+      "title": "List Coupa coupa purch orders",
+      "description": "Retrieve a paginated list of coupa purch orders from Coupa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/purchase_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "issued/closed/cancelled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coupa purch orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coupa_purch_order",
+      "title": "Get Coupa coupa purch order",
+      "description": "Fetch full details for one Coupa coupa purch order by coupa_purch_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/purchase_orders/{coupa_purch_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "issued/closed/cancelled"
+          },
+          "coupa_purch_order_id": {
+            "type": "string",
+            "description": "Coupa coupa purch order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "coupa_purch_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coupa_purch_order",
+      "title": "Create Coupa coupa purch order",
+      "description": "Create a new coupa purch order record in Coupa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/purchase_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "issued/closed/cancelled"
+          },
+          "supplier_id": {
+            "type": "integer",
+            "description": "Coupa supplier ID"
+          },
+          "order_lines": {
+            "type": "array",
+            "description": "PO line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "supplier_id",
+          "order_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coupa_purch_order",
+      "title": "Update Coupa coupa purch order",
+      "description": "Update fields on an existing Coupa coupa purch order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/purchase_orders/{coupa_purch_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "issued/closed/cancelled"
+          },
+          "coupa_purch_order_id": {
+            "type": "string",
+            "description": "Coupa coupa purch order identifier"
+          },
+          "supplier_id": {
+            "type": "integer",
+            "description": "Coupa supplier ID"
+          },
+          "order_lines": {
+            "type": "array",
+            "description": "PO line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "coupa_purch_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coupa_invoices",
+      "title": "List Coupa coupa invoices",
+      "description": "Retrieve a paginated list of coupa invoices from Coupa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/pending_receipt/disputed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coupa invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coupa_invoice",
+      "title": "Get Coupa coupa invoice",
+      "description": "Fetch full details for one Coupa coupa invoice by coupa_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/invoices/{coupa_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/pending_receipt/disputed"
+          },
+          "coupa_invoice_id": {
+            "type": "string",
+            "description": "Coupa coupa invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "coupa_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coupa_invoice",
+      "title": "Create Coupa coupa invoice",
+      "description": "Create a new coupa invoice record in Coupa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/pending_receipt/disputed"
+          },
+          "supplier_id": {
+            "type": "integer",
+            "description": "Supplier ID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Supplier invoice ref"
+          },
+          "invoice_lines": {
+            "type": "array",
+            "description": "3-way match lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "supplier_id",
+          "invoice_number",
+          "invoice_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coupa_invoice",
+      "title": "Update Coupa coupa invoice",
+      "description": "Update fields on an existing Coupa coupa invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/invoices/{coupa_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "approved/pending_receipt/disputed"
+          },
+          "coupa_invoice_id": {
+            "type": "string",
+            "description": "Coupa coupa invoice identifier"
+          },
+          "supplier_id": {
+            "type": "integer",
+            "description": "Supplier ID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Supplier invoice ref"
+          },
+          "invoice_lines": {
+            "type": "array",
+            "description": "3-way match lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "coupa_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coupa_suppliers",
+      "title": "List Coupa coupa suppliers",
+      "description": "Retrieve a paginated list of coupa suppliers from Coupa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coupa suppliers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coupa_supplier",
+      "title": "Get Coupa coupa supplier",
+      "description": "Fetch full details for one Coupa coupa supplier by coupa_supplier_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/suppliers/{coupa_supplier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupa_supplier_id": {
+            "type": "string",
+            "description": "Coupa coupa supplier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "coupa_supplier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_coupa_suppliers",
+      "title": "Search Coupa coupa suppliers",
+      "description": "Search and filter Coupa coupa suppliers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/suppliers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for coupa suppliers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coupa_supplier",
+      "title": "Create Coupa coupa supplier",
+      "description": "Create a new coupa supplier record in Coupa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Supplier legal name"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or inactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "name",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coupa_supplier",
+      "title": "Update Coupa coupa supplier",
+      "description": "Update fields on an existing Coupa coupa supplier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/suppliers/{coupa_supplier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupa_supplier_id": {
+            "type": "string",
+            "description": "Coupa coupa supplier identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Supplier legal name"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or inactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "coupa_supplier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_coupa_approval",
+      "title": "Approve Coupa Spend Request",
+      "description": "Approve a pending Coupa requisition, invoice, or expense report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/approvals/{approval_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "description": "Coupa approval ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Approver comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "approval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_coupa_po",
+      "title": "Cancel Coupa Purchase Order",
+      "description": "Cancel an open Coupa purchase order and notify the supplier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/purchase_orders/{po_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "description": "Coupa PO ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.coupahost.com",
+        "required": [
+          "po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

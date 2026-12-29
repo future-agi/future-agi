@@ -1,0 +1,707 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.meltwater.com/",
+    "sha256": "c92e469d6b46413bf853ab05057a88a5d7ed2aabd9d66b5169407dcc2e45a9a4"
+  },
+  "tools": [
+    {
+      "name": "list_saved_monitoring_searches",
+      "title": "List Meltwater saved monitoring searches",
+      "description": "Retrieve a paginated list of saved monitoring searches from Meltwater.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved monitoring searches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_monitoring_search",
+      "title": "Get Meltwater saved monitoring search",
+      "description": "Fetch full details for one Meltwater saved monitoring search by search_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/searches/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "Meltwater saved monitoring search identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_monitoring_search",
+      "title": "Create Meltwater saved monitoring search",
+      "description": "Create a new saved monitoring search record in Meltwater.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Media monitoring query title"
+          },
+          "query": {
+            "type": "object",
+            "description": "Boolean keyword query"
+          },
+          "type": {
+            "type": "string",
+            "description": "news, social, or broadcast"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "name",
+          "query",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_saved_monitoring_search",
+      "title": "Update Meltwater saved monitoring search",
+      "description": "Update fields on an existing Meltwater saved monitoring search.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/searches/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "Meltwater saved monitoring search identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Media monitoring query title"
+          },
+          "query": {
+            "type": "object",
+            "description": "Boolean keyword query"
+          },
+          "type": {
+            "type": "string",
+            "description": "news, social, or broadcast"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_saved_monitoring_search",
+      "title": "Delete Meltwater saved monitoring search",
+      "description": "Permanently delete a saved monitoring search from Meltwater.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/searches/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "Meltwater saved monitoring search identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_media_exports",
+      "title": "List Meltwater media exports",
+      "description": "Retrieve a paginated list of media exports from Meltwater.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/exports/one-time"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum media exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_media_export",
+      "title": "Get Meltwater media export",
+      "description": "Fetch full details for one Meltwater media export by export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/exports/one-time/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "description": "Meltwater media export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_media_export",
+      "title": "Create Meltwater media export",
+      "description": "Create a new media export record in Meltwater.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/exports/one-time"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_ids": {
+            "type": "array",
+            "description": "Saved search IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "start": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          },
+          "end": {
+            "type": "string",
+            "description": "End ISO datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "search_ids",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_media_export",
+      "title": "Delete Meltwater media export",
+      "description": "Permanently delete a media export from Meltwater.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/exports/one-time/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "description": "Meltwater media export identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_recurring_streams",
+      "title": "List Meltwater recurring streams",
+      "description": "Retrieve a paginated list of recurring streams from Meltwater.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/exports/recurring"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum recurring streams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_recurring_stream",
+      "title": "Get Meltwater recurring stream",
+      "description": "Fetch full details for one Meltwater recurring stream by stream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/exports/recurring/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Meltwater recurring stream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_recurring_stream",
+      "title": "Create Meltwater recurring stream",
+      "description": "Create a new recurring stream record in Meltwater.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/exports/recurring"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Scheduled mention export title"
+          },
+          "search_ids": {
+            "type": "array",
+            "description": "Search IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "window_time_unit": {
+            "type": "string",
+            "description": "DAY or HOUR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "name",
+          "search_ids",
+          "window_time_unit"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_recurring_stream",
+      "title": "Update Meltwater recurring stream",
+      "description": "Update fields on an existing Meltwater recurring stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/exports/recurring/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Meltwater recurring stream identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Scheduled mention export title"
+          },
+          "search_ids": {
+            "type": "array",
+            "description": "Search IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "window_time_unit": {
+            "type": "string",
+            "description": "DAY or HOUR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alert_hooks",
+      "title": "List Meltwater alert hooks",
+      "description": "Retrieve a paginated list of alert hooks from Meltwater.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/hooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alert hooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alert_hook",
+      "title": "Get Meltwater alert hook",
+      "description": "Fetch full details for one Meltwater alert hook by hook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/hooks/{hook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hook_id": {
+            "type": "string",
+            "description": "Meltwater alert hook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "hook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alert_hook",
+      "title": "Create Meltwater alert hook",
+      "description": "Create a new alert hook record in Meltwater.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/hooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_url": {
+            "type": "string",
+            "description": "Webhook callback URL"
+          },
+          "search_id": {
+            "type": "integer",
+            "description": "Monitored search ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "target_url",
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alert_hook",
+      "title": "Delete Meltwater alert hook",
+      "description": "Permanently delete a alert hook from Meltwater.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/hooks/{hook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hook_id": {
+            "type": "string",
+            "description": "Meltwater alert hook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "hook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meltwater_analytics",
+      "title": "Run Meltwater media analytics",
+      "description": "Fetch mention volume, sentiment split, reach, and top publishers for a search.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/analytics/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "integer",
+            "description": "Saved search ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start ISO8601"
+          },
+          "end": {
+            "type": "string",
+            "description": "End ISO8601"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com",
+        "required": [
+          "search_id",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meltwater_spike_alerts",
+      "title": "Check Meltwater PR spike alerts",
+      "description": "Retrieve detected abnormal mention spikes across news and social channels.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/alerts/spikes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "integer",
+            "description": "Search ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltwater.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

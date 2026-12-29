@@ -1,0 +1,640 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.appfigures.com",
+    "sha256": "30b0ba18747e43da6ede7b6da46da7499e838f3fdbcf0b3f6bad3093db7e7297"
+  },
+  "tools": [
+    {
+      "name": "list_tracked_products",
+      "title": "List Appfigures tracked products",
+      "description": "Retrieve a paginated list of tracked products from Appfigures.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/products/mine"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tracked products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tracked_product",
+      "title": "Get Appfigures tracked product",
+      "description": "Fetch full details for one Appfigures tracked product by tracked_product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/products/mine/{tracked_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracked_product_id": {
+            "type": "string",
+            "description": "Appfigures tracked product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "tracked_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tracked_product",
+      "title": "Create Appfigures tracked product",
+      "description": "Create a new tracked product record in Appfigures.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/products/mine"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product alias"
+          },
+          "store": {
+            "type": "string",
+            "description": "apple or google_play"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "name",
+          "store"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tracked_product",
+      "title": "Update Appfigures tracked product",
+      "description": "Update fields on an existing Appfigures tracked product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/products/mine/{tracked_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracked_product_id": {
+            "type": "string",
+            "description": "Appfigures tracked product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product alias"
+          },
+          "store": {
+            "type": "string",
+            "description": "apple or google_play"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "tracked_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aso_keywords",
+      "title": "List Appfigures aso keywords",
+      "description": "Retrieve a paginated list of aso keywords from Appfigures.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/keywords"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aso keywords per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aso_keyword",
+      "title": "Get Appfigures aso keyword",
+      "description": "Fetch full details for one Appfigures aso keyword by aso_keyword_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/keywords/{aso_keyword_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aso_keyword_id": {
+            "type": "string",
+            "description": "Appfigures aso keyword identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "aso_keyword_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aso_keyword",
+      "title": "Create Appfigures aso keyword",
+      "description": "Create a new aso keyword record in Appfigures.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/keywords"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "description": "ASO search keyword"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Tracked app ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "term",
+          "country",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aso_keyword",
+      "title": "Update Appfigures aso keyword",
+      "description": "Update fields on an existing Appfigures aso keyword.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/keywords/{aso_keyword_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aso_keyword_id": {
+            "type": "string",
+            "description": "Appfigures aso keyword identifier"
+          },
+          "term": {
+            "type": "string",
+            "description": "ASO search keyword"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "product_id": {
+            "type": "integer",
+            "description": "Tracked app ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "aso_keyword_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aso_keyword",
+      "title": "Delete Appfigures aso keyword",
+      "description": "Permanently delete a aso keyword from Appfigures.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/keywords/{aso_keyword_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aso_keyword_id": {
+            "type": "string",
+            "description": "Appfigures aso keyword identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "aso_keyword_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_store_reviews",
+      "title": "List Appfigures store reviews",
+      "description": "Retrieve a paginated list of store reviews from Appfigures.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "products": {
+            "type": "string",
+            "description": "Product IDs filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum store reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_store_review",
+      "title": "Get Appfigures store review",
+      "description": "Fetch full details for one Appfigures store review by store_review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reviews/{store_review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "products": {
+            "type": "string",
+            "description": "Product IDs filter"
+          },
+          "store_review_id": {
+            "type": "string",
+            "description": "Appfigures store review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "store_review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_store_reviews",
+      "title": "Search Appfigures store reviews",
+      "description": "Search and filter Appfigures store reviews by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reviews/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "products": {
+            "type": "string",
+            "description": "Product IDs filter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for store reviews"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_featured_placements",
+      "title": "List Appfigures featured placements",
+      "description": "Retrieve a paginated list of featured placements from Appfigures.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/featured/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "description": "Product ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum featured placements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_featured_placement",
+      "title": "Get Appfigures featured placement",
+      "description": "Fetch full details for one Appfigures featured placement by featured_placement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/featured/history/{featured_placement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "description": "Product ID"
+          },
+          "featured_placement_id": {
+            "type": "string",
+            "description": "Appfigures featured placement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "featured_placement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_featured_placements",
+      "title": "Search Appfigures featured placements",
+      "description": "Search and filter Appfigures featured placements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/featured/history/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "description": "Product ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for featured placements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_app_sales_report",
+      "title": "Fetch Appfigures sales report",
+      "description": "Query downloads, proceeds, and subscriptions grouped by country.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reports/sales"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_by": {
+            "type": "string",
+            "description": "product, country, or date"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "group_by",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reply_to_store_review",
+      "title": "Reply to Appfigures store review",
+      "description": "Publish a developer response to an App Store or Play Store review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/reviews/{review_id}/response"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Review ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Developer reply text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfigures.com",
+        "required": [
+          "review_id",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

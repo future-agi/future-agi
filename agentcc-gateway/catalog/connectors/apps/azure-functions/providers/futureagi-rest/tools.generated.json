@@ -1,0 +1,854 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/rest/api/appservice/web-apps",
+    "sha256": "75774e41c382288b2f3031c2269d7dd9e4d97542905d8b1b3f55532fba4962a0"
+  },
+  "tools": [
+    {
+      "name": "list_azfunc_apps",
+      "title": "List Azure Functions azfunc apps",
+      "description": "Retrieve a paginated list of azfunc apps from Azure Functions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azfunc apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azfunc_app",
+      "title": "Get Azure Functions azfunc app",
+      "description": "Fetch full details for one Azure Functions azfunc app by site_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Azure Functions azfunc app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azfunc_app",
+      "title": "Create Azure Functions azfunc app",
+      "description": "Create a new azfunc app record in Azure Functions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "kind": {
+            "type": "string",
+            "description": "functionapp,linux"
+          },
+          "serverFarmId": {
+            "type": "string",
+            "description": "App Service plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "location",
+          "kind",
+          "serverFarmId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_azfunc_app",
+      "title": "Update Azure Functions azfunc app",
+      "description": "Update fields on an existing Azure Functions azfunc app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Azure Functions azfunc app identifier"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "kind": {
+            "type": "string",
+            "description": "functionapp,linux"
+          },
+          "serverFarmId": {
+            "type": "string",
+            "description": "App Service plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azfunc_app",
+      "title": "Delete Azure Functions azfunc app",
+      "description": "Permanently delete a azfunc app from Azure Functions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Azure Functions azfunc app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azfunc_slots",
+      "title": "List Azure Functions azfunc slots",
+      "description": "Retrieve a paginated list of azfunc slots from Azure Functions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}/slots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Function app name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azfunc slots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azfunc_slot",
+      "title": "Get Azure Functions azfunc slot",
+      "description": "Fetch full details for one Azure Functions azfunc slot by slot_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}/slots/{slot_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Function app name"
+          },
+          "slot_name": {
+            "type": "string",
+            "description": "Azure Functions azfunc slot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name",
+          "slot_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azfunc_slot",
+      "title": "Create Azure Functions azfunc slot",
+      "description": "Create a new azfunc slot record in Azure Functions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}/slots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Function app name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azfunc_slot",
+      "title": "Delete Azure Functions azfunc slot",
+      "description": "Permanently delete a azfunc slot from Azure Functions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}/slots/{slot_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Function app name"
+          },
+          "slot_name": {
+            "type": "string",
+            "description": "Azure Functions azfunc slot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name",
+          "slot_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azfunc_triggers",
+      "title": "List Azure Functions azfunc triggers",
+      "description": "Retrieve a paginated list of azfunc triggers from Azure Functions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}/functions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Function app name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azfunc triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azfunc_trigger",
+      "title": "Get Azure Functions azfunc trigger",
+      "description": "Fetch full details for one Azure Functions azfunc trigger by function_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}/functions/{function_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Function app name"
+          },
+          "function_name": {
+            "type": "string",
+            "description": "Azure Functions azfunc trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name",
+          "function_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azfunc_trigger",
+      "title": "Delete Azure Functions azfunc trigger",
+      "description": "Permanently delete a azfunc trigger from Azure Functions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}/functions/{function_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Function app name"
+          },
+          "function_name": {
+            "type": "string",
+            "description": "Azure Functions azfunc trigger identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name",
+          "function_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azfunc_plans",
+      "title": "List Azure Functions azfunc plans",
+      "description": "Retrieve a paginated list of azfunc plans from Azure Functions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/serverfarms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azfunc plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azfunc_plan",
+      "title": "Get Azure Functions azfunc plan",
+      "description": "Fetch full details for one Azure Functions azfunc plan by plan_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/serverfarms/{plan_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "plan_name": {
+            "type": "string",
+            "description": "Azure Functions azfunc plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "plan_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azfunc_plan",
+      "title": "Create Azure Functions azfunc plan",
+      "description": "Create a new azfunc plan record in Azure Functions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/serverfarms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "sku": {
+            "type": "object",
+            "description": "Plan SKU tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "location",
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azfunc_plan",
+      "title": "Delete Azure Functions azfunc plan",
+      "description": "Permanently delete a azfunc plan from Azure Functions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/serverfarms/{plan_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "plan_name": {
+            "type": "string",
+            "description": "Azure Functions azfunc plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "plan_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_azfunc_triggers",
+      "title": "Sync Azure Functions triggers",
+      "description": "Synchronize HTTP, timer, and queue triggers after deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}/syncfunctiontriggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Function app name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "swap_azfunc_slot",
+      "title": "Swap Azure Functions slot",
+      "description": "Swap staging and production deployment slots for an Azure Function app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Web/sites/{site_name}/slotsswap"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "site_name": {
+            "type": "string",
+            "description": "Function app name"
+          },
+          "targetSlot": {
+            "type": "string",
+            "description": "Target slot name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "site_name",
+          "targetSlot"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

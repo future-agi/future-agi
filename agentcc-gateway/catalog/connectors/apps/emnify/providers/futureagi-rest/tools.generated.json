@@ -1,0 +1,712 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.emnify.com/rest-api/",
+    "sha256": "70396cd7d912de07cec5681a7ad4b8d198fab20326761d0a4af1f41fe2631f91"
+  },
+  "tools": [
+    {
+      "name": "list_iot_endpoints",
+      "title": "List emnify iot endpoints",
+      "description": "Retrieve a paginated list of iot endpoints from emnify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/endpoint"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum iot endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_iot_endpoint",
+      "title": "Get emnify iot endpoint",
+      "description": "Fetch full details for one emnify iot endpoint by endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/endpoint/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "emnify iot endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_iot_endpoint",
+      "title": "Create emnify iot endpoint",
+      "description": "Create a new iot endpoint record in emnify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/endpoint"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Connected IoT endpoint name"
+          },
+          "service_profile_id": {
+            "type": "integer",
+            "description": "Assigned connectivity profile ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "name",
+          "service_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_iot_endpoint",
+      "title": "Update emnify iot endpoint",
+      "description": "Update fields on an existing emnify iot endpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/endpoint/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "emnify iot endpoint identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connected IoT endpoint name"
+          },
+          "service_profile_id": {
+            "type": "integer",
+            "description": "Assigned connectivity profile ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_iot_endpoint",
+      "title": "Delete emnify iot endpoint",
+      "description": "Permanently delete a iot endpoint from emnify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/endpoint/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "emnify iot endpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_emnify_sims",
+      "title": "List emnify emnify sims",
+      "description": "Retrieve a paginated list of emnify sims from emnify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sim"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emnify sims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emnify_sim",
+      "title": "Get emnify emnify sim",
+      "description": "Fetch full details for one emnify emnify sim by sim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sim/{sim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "emnify emnify sim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_emnify_sims",
+      "title": "Search emnify emnify sims",
+      "description": "Search and filter emnify emnify sims by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sim/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for emnify sims"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_emnify_sim",
+      "title": "Update emnify emnify sim",
+      "description": "Update fields on an existing emnify emnify sim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sim/{sim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "emnify emnify sim identifier"
+          },
+          "status_id": {
+            "type": "integer",
+            "description": "0 Issued, 1 Activated, or 2 Suspended"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_service_profiles",
+      "title": "List emnify service profiles",
+      "description": "Retrieve a paginated list of service profiles from emnify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/service_profile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum service profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_service_profile",
+      "title": "Get emnify service profile",
+      "description": "Fetch full details for one emnify service profile by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/service_profile/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "emnify service profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_service_profile",
+      "title": "Create emnify service profile",
+      "description": "Create a new service profile record in emnify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/service_profile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Firewall and breakout profile name"
+          },
+          "apply_sms_quota": {
+            "type": "boolean",
+            "description": "Enforce SMS limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_service_profile",
+      "title": "Update emnify service profile",
+      "description": "Update fields on an existing emnify service profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/service_profile/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "emnify service profile identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Firewall and breakout profile name"
+          },
+          "apply_sms_quota": {
+            "type": "boolean",
+            "description": "Enforce SMS limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_service_profile",
+      "title": "Delete emnify service profile",
+      "description": "Permanently delete a service profile from emnify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/service_profile/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "emnify service profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tariff_profiles",
+      "title": "List emnify tariff profiles",
+      "description": "Retrieve a paginated list of tariff profiles from emnify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tariff_profile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tariff profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tariff_profile",
+      "title": "Get emnify tariff profile",
+      "description": "Fetch full details for one emnify tariff profile by tariff_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tariff_profile/{tariff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tariff_id": {
+            "type": "string",
+            "description": "emnify tariff profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "tariff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tariff_profile",
+      "title": "Create emnify tariff profile",
+      "description": "Create a new tariff profile record in emnify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tariff_profile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Roaming tariff profile name"
+          },
+          "ratezone_id": {
+            "type": "integer",
+            "description": "Active roaming zone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "name",
+          "ratezone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tariff_profile",
+      "title": "Update emnify tariff profile",
+      "description": "Update fields on an existing emnify tariff profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tariff_profile/{tariff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tariff_id": {
+            "type": "string",
+            "description": "emnify tariff profile identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Roaming tariff profile name"
+          },
+          "ratezone_id": {
+            "type": "integer",
+            "description": "Active roaming zone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "tariff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_endpoint_conn",
+      "title": "Reset emnify cellular session",
+      "description": "Force a clean PDP context reconnect for a stalled cellular IoT modem.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/endpoint/{endpoint_id}/connectivity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "emnify endpoint ID"
+          },
+          "location_reset": {
+            "type": "boolean",
+            "description": "Reset HLR network attachment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "endpoint_id",
+          "location_reset"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_endpoint_stats",
+      "title": "Fetch emnify traffic stats",
+      "description": "Retrieve hourly data volume, SMS counts, and monthly cost per endpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/endpoint/{endpoint_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "emnify endpoint ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cdn.emnify.net",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

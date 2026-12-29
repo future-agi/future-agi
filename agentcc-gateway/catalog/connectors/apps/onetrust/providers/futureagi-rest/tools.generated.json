@@ -1,0 +1,768 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.onetrust.com/",
+    "sha256": "c0fd4192716d79bd1c3176d6bad3245abe77b63b4ded2b1e902d6ce6ceeeb924"
+  },
+  "tools": [
+    {
+      "name": "list_ot_dsar_requests",
+      "title": "List OneTrust ot dsar requests",
+      "description": "Retrieve a paginated list of ot dsar requests from OneTrust.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/datasubject/v3/datadiscovery/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/IN_PROGRESS/COMPLETE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ot dsar requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ot_dsar_request",
+      "title": "Get OneTrust ot dsar request",
+      "description": "Fetch full details for one OneTrust ot dsar request by ot_dsar_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/datasubject/v3/datadiscovery/requests/{ot_dsar_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/IN_PROGRESS/COMPLETE"
+          },
+          "ot_dsar_request_id": {
+            "type": "string",
+            "description": "OneTrust ot dsar request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "ot_dsar_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ot_dsar_requests",
+      "title": "Search OneTrust ot dsar requests",
+      "description": "Search and filter OneTrust ot dsar requests by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/datasubject/v3/datadiscovery/requests/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/IN_PROGRESS/COMPLETE"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ot dsar requests"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ot_dsar_request",
+      "title": "Create OneTrust ot dsar request",
+      "description": "Create a new ot dsar request record in OneTrust.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/datasubject/v3/datadiscovery/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/IN_PROGRESS/COMPLETE"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "Access/Deletion/OptOut"
+          },
+          "email": {
+            "type": "string",
+            "description": "Data subject email"
+          },
+          "country": {
+            "type": "string",
+            "description": "Subject jurisdiction"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "request_type",
+          "email",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ot_dsar_request",
+      "title": "Update OneTrust ot dsar request",
+      "description": "Update fields on an existing OneTrust ot dsar request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/datasubject/v3/datadiscovery/requests/{ot_dsar_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/IN_PROGRESS/COMPLETE"
+          },
+          "ot_dsar_request_id": {
+            "type": "string",
+            "description": "OneTrust ot dsar request identifier"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "Access/Deletion/OptOut"
+          },
+          "email": {
+            "type": "string",
+            "description": "Data subject email"
+          },
+          "country": {
+            "type": "string",
+            "description": "Subject jurisdiction"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "ot_dsar_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ot_consent_receipts",
+      "title": "List OneTrust ot consent receipts",
+      "description": "Retrieve a paginated list of ot consent receipts from OneTrust.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/consentmanager/v1/datasubjects/receipts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purpose_id": {
+            "type": "string",
+            "description": "Filter by purpose UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ot consent receipts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ot_consent_receipt",
+      "title": "Get OneTrust ot consent receipt",
+      "description": "Fetch full details for one OneTrust ot consent receipt by ot_consent_receipt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/consentmanager/v1/datasubjects/receipts/{ot_consent_receipt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purpose_id": {
+            "type": "string",
+            "description": "Filter by purpose UUID"
+          },
+          "ot_consent_receipt_id": {
+            "type": "string",
+            "description": "OneTrust ot consent receipt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "ot_consent_receipt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ot_consent_receipt",
+      "title": "Create OneTrust ot consent receipt",
+      "description": "Create a new ot consent receipt record in OneTrust.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/consentmanager/v1/datasubjects/receipts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purpose_id": {
+            "type": "string",
+            "description": "Filter by purpose UUID"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Data subject ID"
+          },
+          "purposes": {
+            "type": "array",
+            "description": "Opted-in consent purposes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "identifier",
+          "purposes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ot_consent_receipt",
+      "title": "Update OneTrust ot consent receipt",
+      "description": "Update fields on an existing OneTrust ot consent receipt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/consentmanager/v1/datasubjects/receipts/{ot_consent_receipt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purpose_id": {
+            "type": "string",
+            "description": "Filter by purpose UUID"
+          },
+          "ot_consent_receipt_id": {
+            "type": "string",
+            "description": "OneTrust ot consent receipt identifier"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Data subject ID"
+          },
+          "purposes": {
+            "type": "array",
+            "description": "Opted-in consent purposes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "ot_consent_receipt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ot_assessments",
+      "title": "List OneTrust ot assessments",
+      "description": "Retrieve a paginated list of ot assessments from OneTrust.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/assessment/v2/assessments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NOT_STARTED/UNDER_REVIEW/COMPLETED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ot assessments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ot_assessment",
+      "title": "Get OneTrust ot assessment",
+      "description": "Fetch full details for one OneTrust ot assessment by ot_assessment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/assessment/v2/assessments/{ot_assessment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NOT_STARTED/UNDER_REVIEW/COMPLETED"
+          },
+          "ot_assessment_id": {
+            "type": "string",
+            "description": "OneTrust ot assessment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "ot_assessment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ot_assessment",
+      "title": "Create OneTrust ot assessment",
+      "description": "Create a new ot assessment record in OneTrust.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/assessment/v2/assessments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NOT_STARTED/UNDER_REVIEW/COMPLETED"
+          },
+          "name": {
+            "type": "string",
+            "description": "PIA/DPIA assessment title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Assessment template UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ot_assessment",
+      "title": "Delete OneTrust ot assessment",
+      "description": "Permanently delete a ot assessment from OneTrust.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/assessment/v2/assessments/{ot_assessment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NOT_STARTED/UNDER_REVIEW/COMPLETED"
+          },
+          "ot_assessment_id": {
+            "type": "string",
+            "description": "OneTrust ot assessment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "ot_assessment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ot_processing_acts",
+      "title": "List OneTrust ot processing acts",
+      "description": "Retrieve a paginated list of ot processing acts from OneTrust.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/inventory/v2/inventories/processing-activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Draft/Retired"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ot processing acts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ot_processing_act",
+      "title": "Get OneTrust ot processing act",
+      "description": "Fetch full details for one OneTrust ot processing act by ot_processing_act_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/inventory/v2/inventories/processing-activities/{ot_processing_act_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Draft/Retired"
+          },
+          "ot_processing_act_id": {
+            "type": "string",
+            "description": "OneTrust ot processing act identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "ot_processing_act_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ot_processing_act",
+      "title": "Create OneTrust ot processing act",
+      "description": "Create a new ot processing act record in OneTrust.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/inventory/v2/inventories/processing-activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Draft/Retired"
+          },
+          "name": {
+            "type": "string",
+            "description": "RoPA processing activity"
+          },
+          "legal_basis": {
+            "type": "string",
+            "description": "Consent/Contract/LegitimateInterest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "name",
+          "legal_basis"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ot_processing_act",
+      "title": "Update OneTrust ot processing act",
+      "description": "Update fields on an existing OneTrust ot processing act.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/inventory/v2/inventories/processing-activities/{ot_processing_act_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Draft/Retired"
+          },
+          "ot_processing_act_id": {
+            "type": "string",
+            "description": "OneTrust ot processing act identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "RoPA processing activity"
+          },
+          "legal_basis": {
+            "type": "string",
+            "description": "Consent/Contract/LegitimateInterest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "ot_processing_act_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "complete_ot_dsar_subtask",
+      "title": "Complete OneTrust DSAR Subtask",
+      "description": "Confirm system-level data erasure or export on an active DSAR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/datasubject/v3/requests/{request_id}/subtasks/{subtask_id}/complete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "DSAR UUID"
+          },
+          "subtask_id": {
+            "type": "string",
+            "description": "Subtask UUID"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Fulfillment evidence"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "request_id",
+          "subtask_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_ot_subject_consent",
+      "title": "Query OneTrust Consent Profile",
+      "description": "Check active marketing and analytics opt-in flags for a data subject.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/consentmanager/v1/datasubjects/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Subject email or user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.onetrust.com",
+        "required": [
+          "identifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

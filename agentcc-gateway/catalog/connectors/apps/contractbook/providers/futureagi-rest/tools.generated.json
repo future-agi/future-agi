@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.contractbook.com/",
+    "sha256": "6001606717a9da54611941fcfe1bb3257ca97cffaa603057a90c0eba9496a534"
+  },
+  "tools": [
+    {
+      "name": "list_cb_contracts",
+      "title": "List Contractbook cb contracts",
+      "description": "Retrieve a paginated list of cb contracts from Contractbook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/pending/signed/rejected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cb contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cb_contract",
+      "title": "Get Contractbook cb contract",
+      "description": "Fetch full details for one Contractbook cb contract by cb_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts/{cb_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/pending/signed/rejected"
+          },
+          "cb_contract_id": {
+            "type": "string",
+            "description": "Contractbook cb contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "cb_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cb_contracts",
+      "title": "Search Contractbook cb contracts",
+      "description": "Search and filter Contractbook cb contracts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/pending/signed/rejected"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cb contracts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cb_contract",
+      "title": "Create Contractbook cb contract",
+      "description": "Create a new cb contract record in Contractbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/pending/signed/rejected"
+          },
+          "title": {
+            "type": "string",
+            "description": "Contract title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          },
+          "data_fields": {
+            "type": "object",
+            "description": "Structured field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "title",
+          "template_id",
+          "data_fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cb_contract",
+      "title": "Update Contractbook cb contract",
+      "description": "Update fields on an existing Contractbook cb contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contracts/{cb_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/pending/signed/rejected"
+          },
+          "cb_contract_id": {
+            "type": "string",
+            "description": "Contractbook cb contract identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Contract title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template ID"
+          },
+          "data_fields": {
+            "type": "object",
+            "description": "Structured field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "cb_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cb_tasks",
+      "title": "List Contractbook cb tasks",
+      "description": "Retrieve a paginated list of cb tasks from Contractbook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Filter completed tasks"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cb tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cb_task",
+      "title": "Get Contractbook cb task",
+      "description": "Fetch full details for one Contractbook cb task by cb_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks/{cb_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Filter completed tasks"
+          },
+          "cb_task_id": {
+            "type": "string",
+            "description": "Contractbook cb task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "cb_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cb_task",
+      "title": "Create Contractbook cb task",
+      "description": "Create a new cb task record in Contractbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Filter completed tasks"
+          },
+          "contract_id": {
+            "type": "string",
+            "description": "Linked contract ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Renewal or obligation task"
+          },
+          "due_at": {
+            "type": "string",
+            "description": "ISO due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "contract_id",
+          "title",
+          "due_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cb_task",
+      "title": "Delete Contractbook cb task",
+      "description": "Permanently delete a cb task from Contractbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tasks/{cb_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Filter completed tasks"
+          },
+          "cb_task_id": {
+            "type": "string",
+            "description": "Contractbook cb task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "cb_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cb_templates",
+      "title": "List Contractbook cb templates",
+      "description": "Retrieve a paginated list of cb templates from Contractbook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Filter by space"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cb templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cb_template",
+      "title": "Get Contractbook cb template",
+      "description": "Fetch full details for one Contractbook cb template by cb_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates/{cb_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Filter by space"
+          },
+          "cb_template_id": {
+            "type": "string",
+            "description": "Contractbook cb template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "cb_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cb_templates",
+      "title": "Search Contractbook cb templates",
+      "description": "Search and filter Contractbook cb templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Filter by space"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cb templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cb_spaces",
+      "title": "List Contractbook cb spaces",
+      "description": "Retrieve a paginated list of cb spaces from Contractbook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "type": "string",
+            "description": "private or organization"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cb spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cb_space",
+      "title": "Get Contractbook cb space",
+      "description": "Fetch full details for one Contractbook cb space by cb_space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{cb_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "type": "string",
+            "description": "private or organization"
+          },
+          "cb_space_id": {
+            "type": "string",
+            "description": "Contractbook cb space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "cb_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cb_space",
+      "title": "Create Contractbook cb space",
+      "description": "Create a new cb space record in Contractbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "type": "string",
+            "description": "private or organization"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared contract repository space"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cb_space",
+      "title": "Delete Contractbook cb space",
+      "description": "Permanently delete a cb space from Contractbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/spaces/{cb_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "type": "string",
+            "description": "private or organization"
+          },
+          "cb_space_id": {
+            "type": "string",
+            "description": "Contractbook cb space identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "cb_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sign_cb_contract",
+      "title": "Send Contractbook Signing Invite",
+      "description": "Dispatch signing notifications to all configured Contractbook parties.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contracts/{contract_id}/sign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Contractbook contract ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Invitation message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cb_data_fields",
+      "title": "Read Contractbook Data Fields",
+      "description": "Extract structured commercial metadata fields from an executed contract.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contracts/{contract_id}/fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "description": "Contractbook contract ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contractbook.com",
+        "required": [
+          "contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

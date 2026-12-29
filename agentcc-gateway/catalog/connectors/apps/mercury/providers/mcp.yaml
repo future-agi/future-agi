@@ -1,0 +1,39 @@
+# Mercury's hosted MCP server. It is its own authorization server and
+# advertises a registration endpoint, so clients register dynamically. It
+# lists many scopes, more than an oauth2 record holds, so the record
+# declares none and the client discovers them. EE takes only a declared
+# oauth2 spec, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: mercury
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.mercury.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.mercury.com/docs/connecting-mercury-mcp
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://mcp.mercury.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://docs.mercury.com/docs/connecting-mercury-mcp
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp.mercury.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

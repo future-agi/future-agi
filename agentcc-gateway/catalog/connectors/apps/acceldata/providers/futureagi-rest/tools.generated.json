@@ -1,0 +1,677 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.acceldata.io",
+    "sha256": "169c781e72e0bf403838e5f0cdbea01ba44de58b299b96e6ffad23ab80edb2e1"
+  },
+  "tools": [
+    {
+      "name": "list_reliability_policies",
+      "title": "List Acceldata reliability policies",
+      "description": "Retrieve a paginated list of reliability policies from Acceldata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reliability policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reliability_policy",
+      "title": "Get Acceldata reliability policy",
+      "description": "Fetch full details for one Acceldata reliability policy by reliability_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies/{reliability_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reliability_policy_id": {
+            "type": "string",
+            "description": "Acceldata reliability policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "reliability_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reliability_policy",
+      "title": "Create Acceldata reliability policy",
+      "description": "Create a new reliability policy record in Acceldata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Policy name"
+          },
+          "asset_uid": {
+            "type": "string",
+            "description": "Monitored asset UID"
+          },
+          "rule_type": {
+            "type": "string",
+            "description": "DATA_QUALITY, RECONCILIATION, or DRIFT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "name",
+          "asset_uid",
+          "rule_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_reliability_policy",
+      "title": "Update Acceldata reliability policy",
+      "description": "Update fields on an existing Acceldata reliability policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/policies/{reliability_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reliability_policy_id": {
+            "type": "string",
+            "description": "Acceldata reliability policy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Policy name"
+          },
+          "asset_uid": {
+            "type": "string",
+            "description": "Monitored asset UID"
+          },
+          "rule_type": {
+            "type": "string",
+            "description": "DATA_QUALITY, RECONCILIATION, or DRIFT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "reliability_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reliability_policy",
+      "title": "Delete Acceldata reliability policy",
+      "description": "Permanently delete a reliability policy from Acceldata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/policies/{reliability_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reliability_policy_id": {
+            "type": "string",
+            "description": "Acceldata reliability policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "reliability_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_compute_spend_budgets",
+      "title": "List Acceldata compute spend budgets",
+      "description": "Retrieve a paginated list of compute spend budgets from Acceldata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spend/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum compute spend budgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_compute_spend_budget",
+      "title": "Get Acceldata compute spend budget",
+      "description": "Fetch full details for one Acceldata compute spend budget by compute_spend_budget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spend/budgets/{compute_spend_budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compute_spend_budget_id": {
+            "type": "string",
+            "description": "Acceldata compute spend budget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "compute_spend_budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_compute_spend_budget",
+      "title": "Create Acceldata compute spend budget",
+      "description": "Create a new compute spend budget record in Acceldata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/spend/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Budget name"
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Warehouse ID"
+          },
+          "monthly_limit_usd": {
+            "type": "number",
+            "description": "Monthly spend threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "name",
+          "warehouse_id",
+          "monthly_limit_usd"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_compute_spend_budget",
+      "title": "Update Acceldata compute spend budget",
+      "description": "Update fields on an existing Acceldata compute spend budget.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/spend/budgets/{compute_spend_budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compute_spend_budget_id": {
+            "type": "string",
+            "description": "Acceldata compute spend budget identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Budget name"
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Warehouse ID"
+          },
+          "monthly_limit_usd": {
+            "type": "number",
+            "description": "Monthly spend threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "compute_spend_budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reconciliation_jobs",
+      "title": "List Acceldata reconciliation jobs",
+      "description": "Retrieve a paginated list of reconciliation jobs from Acceldata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reconciliations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reconciliation jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reconciliation_job",
+      "title": "Get Acceldata reconciliation job",
+      "description": "Fetch full details for one Acceldata reconciliation job by reconciliation_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reconciliations/{reconciliation_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reconciliation_job_id": {
+            "type": "string",
+            "description": "Acceldata reconciliation job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "reconciliation_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reconciliation_job",
+      "title": "Create Acceldata reconciliation job",
+      "description": "Create a new reconciliation job record in Acceldata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reconciliations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Reconciliation name"
+          },
+          "left_asset_uid": {
+            "type": "string",
+            "description": "Source table UID"
+          },
+          "right_asset_uid": {
+            "type": "string",
+            "description": "Target table UID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "name",
+          "left_asset_uid",
+          "right_asset_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_reconciliation_job",
+      "title": "Update Acceldata reconciliation job",
+      "description": "Update fields on an existing Acceldata reconciliation job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/reconciliations/{reconciliation_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reconciliation_job_id": {
+            "type": "string",
+            "description": "Acceldata reconciliation job identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reconciliation name"
+          },
+          "left_asset_uid": {
+            "type": "string",
+            "description": "Source table UID"
+          },
+          "right_asset_uid": {
+            "type": "string",
+            "description": "Target table UID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "reconciliation_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_spans",
+      "title": "List Acceldata pipeline spans",
+      "description": "Retrieve a paginated list of pipeline spans from Acceldata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipelines/spans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_uid": {
+            "type": "string",
+            "description": "Pipeline UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline spans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_span",
+      "title": "Get Acceldata pipeline span",
+      "description": "Fetch full details for one Acceldata pipeline span by pipeline_span_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipelines/spans/{pipeline_span_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_uid": {
+            "type": "string",
+            "description": "Pipeline UID"
+          },
+          "pipeline_span_id": {
+            "type": "string",
+            "description": "Acceldata pipeline span identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "pipeline_span_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pipeline_spans",
+      "title": "Search Acceldata pipeline spans",
+      "description": "Search and filter Acceldata pipeline spans by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipelines/spans/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_uid": {
+            "type": "string",
+            "description": "Pipeline UID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pipeline spans"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_reliability_policy",
+      "title": "Execute Acceldata policy",
+      "description": "Run an on-demand data reliability or reconciliation policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/policies/{policy_id}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Policy ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_spend_anomalies",
+      "title": "Fetch Acceldata spend anomalies",
+      "description": "Retrieve warehouse compute cost spikes and inefficient query alerts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spend/anomalies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "string",
+            "description": "Warehouse ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acceldata.io",
+        "required": [
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

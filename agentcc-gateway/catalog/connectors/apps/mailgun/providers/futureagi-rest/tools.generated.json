@@ -1,0 +1,914 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/mailgun/mailgun-mcp-server/3e639097c17f8a8aee694577d422286f1b2e3972/src/openapi.yaml",
+    "sha256": "ae7f7e941e53fb65a95562cecfc7158a2278b2ada5dd6edefb99b8abc0b7c370"
+  },
+  "tools": [
+    {
+      "name": "list_domains",
+      "title": "List sending domains",
+      "description": "List the sending domains of the account with state and DNS status. Page with limit and skip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Max count of items. Max: 1000. Default: 100"
+          },
+          "skip": {
+            "type": "integer",
+            "description": "Get the list of items starting at the nth element. Default: 0"
+          },
+          "state": {
+            "type": "string",
+            "description": "Get only domains with a specific state. Can be either active, unverified or disabled."
+          },
+          "sort": {
+            "type": "string",
+            "description": "Valid sort options are `name` which defaults to asc order, `name:asc`, or `name:desc`. If sorting is not specified domains are returned in reverse creation date order."
+          },
+          "authority": {
+            "type": "string",
+            "description": "Get only domains with a specific authority. If state is specified then only state filtering will be proceed"
+          },
+          "search": {
+            "type": "string",
+            "description": "Search domains by the given partial or complete name. Does not support wildcards"
+          },
+          "include_subaccounts": {
+            "type": "boolean",
+            "description": "Search on every domain that belongs to any subaccounts under this account. Default to false."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_domain",
+      "title": "Get a domain",
+      "description": "Get one sending domain by name, with its DNS records and settings. Example: name=mg.example.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/domains/{name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the domain you want to fetch"
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_domain_tracking",
+      "title": "Get a domain's tracking settings",
+      "description": "Get click, open and unsubscribe tracking settings of a domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/domains/{name}/tracking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the domain to fetch tracking details for."
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_events",
+      "title": "List events",
+      "description": "List events of a domain (accepted, delivered, failed, opened, clicked and more), newest first. Filter by event, recipient, from, to, subject, tags and a begin or end time (RFC 2822 date or Unix epoch seconds). Example: event=failed, limit=50.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain_name}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Filter by sending domain"
+          },
+          "begin": {
+            "type": "string",
+            "description": "The beginning of the search time range in epoch seconds"
+          },
+          "end": {
+            "type": "string",
+            "description": "The end of the search time range in epoch seconds"
+          },
+          "ascending": {
+            "type": "string",
+            "enum": ["yes", "no"],
+            "description": "Sort direction by time. Must be provided if the range end time is not specified. Can be either yes or no"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 300,
+            "description": "The number of entries to return (300 max)"
+          },
+          "event": {
+            "type": "string",
+            "description": "Filter by event type"
+          },
+          "list": {
+            "type": "string",
+            "description": "Filter by mailing list email address that message was originally sent to"
+          },
+          "attachment": {
+            "type": "string",
+            "description": "Filter by the name of an attached file"
+          },
+          "from": {
+            "type": "string",
+            "description": "Filter by email address mentioned in the From MIME header"
+          },
+          "message-id": {
+            "type": "string",
+            "description": "Filter by Mailgun message id returned by the messages API"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Filter by subject line"
+          },
+          "to": {
+            "type": "string",
+            "description": "Filter by email address mentioned in the To MIME header"
+          },
+          "size": {
+            "type": "string",
+            "description": "Filter by message size. Mostly intended to be used with range filtering expressions"
+          },
+          "recipient": {
+            "type": "string",
+            "description": "Filter by email address of a recipient. While messages are addressable to one or more recipients, each event (with one exception) tracks one recipient. See stored events for use of recipients"
+          },
+          "recipients": {
+            "type": "string",
+            "description": "Specific to stored events, this field tracks all of the potential message recipients."
+          },
+          "tags": {
+            "type": "string",
+            "description": "Filter by user defined tags"
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["temporary", "permanent"],
+            "description": "Filter by event severity, if exists. Currently for failed events only. See [Tracking Failures](https://documentation.mailgun.com/docs/mailgun/user-manual/tracking-messages/#tracking-failures)"
+          }
+        },
+        "required": ["domain_name"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_stats_total",
+      "title": "Get account stats",
+      "description": "Get account-wide email stats for events such as accepted, delivered, failed, opened and clicked. Give event (repeat for several), start, end and resolution (hour, day or month).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/stats/total"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "description": "The start date in RFC 2822 format or unix epoch (default: 7 days ago)"
+          },
+          "end": {
+            "type": "string",
+            "description": "The end date in RFC 2822 format or unix epoch (default: current time)"
+          },
+          "resolution": {
+            "type": "string",
+            "description": "The gregorian resolution the query is for 'day, month, hour` (default: day)"
+          },
+          "duration": {
+            "type": "string",
+            "description": "If duration is provided than it's calculated from the 'end' date and overwrites the 'start' date"
+          },
+          "event": {
+            "type": "string",
+            "description": "Name of the event(s) to receive the stats for (Multiple events are allowed). Supported events are: accepted, delivered, failed, opened, clicked, unsubscribed, complained, stored"
+          }
+        },
+        "required": ["event"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_domain_stats",
+      "title": "Get domain stats",
+      "description": "Get email stats of one domain for events such as accepted, delivered, failed, opened and clicked. Give event, start, end and resolution.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain}/stats/total"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "The domain name"
+          },
+          "start": {
+            "type": "string",
+            "description": "The start date in RFC 2822 format or unix epoch (default: 7 days ago)"
+          },
+          "end": {
+            "type": "string",
+            "description": "The end date in RFC 2822 format or unix epoch (default: current time)"
+          },
+          "resolution": {
+            "type": "string",
+            "description": "The gregorian resolution the query is for 'day, month, hour` (default: day)"
+          },
+          "duration": {
+            "type": "string",
+            "description": "If duration is provided than it's calculated from the 'end' date and overwrites the 'start' date"
+          },
+          "event": {
+            "type": "string",
+            "description": "Name of the event(s) to receive the stats for (Multiple events are allowed). Supported events are: accepted, delivered, failed, opened, clicked, unsubscribed, complained, stored"
+          }
+        },
+        "required": ["domain", "event"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_tags",
+      "title": "List tags",
+      "description": "List the message tags of a domain, with paging.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "The domain name"
+          },
+          "page": {
+            "type": "string",
+            "description": "The page direction based on the tag parameter; valid choices are (first, last, next, prev)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Limits the number of items returned in a request"
+          },
+          "tag": {
+            "type": "string",
+            "description": "The tag that marks the end of the current page and the start of the next"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "List only tags that begin with this prefix"
+          }
+        },
+        "required": ["domain"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_bounces",
+      "title": "List bounces",
+      "description": "List the bounced addresses of a domain, with paging (limit, page, term).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain_name}/bounces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain to retrieve bounces from"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of records to return (optional, default: 100, max: 1000)"
+          },
+          "page": {
+            "type": "string",
+            "description": "Page direction relative to the above address, can be `next`, `previous` or `last`, if empty, returns the first page"
+          },
+          "term": {
+            "type": "string",
+            "description": "Filter records based on addresses that start with the specified substring."
+          }
+        },
+        "required": ["domain_name"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_bounce",
+      "title": "Get a bounce",
+      "description": "Get the bounce record of one address in a domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain_name}/bounces/{address}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain to retrieve the bounce from"
+          },
+          "address": {
+            "type": "string",
+            "description": "The address to search for"
+          }
+        },
+        "required": ["domain_name", "address"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_complaints",
+      "title": "List complaints",
+      "description": "List the addresses that marked mail from a domain as spam, with paging.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain_name}/complaints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain to retrieve complaints from"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of records to return (optional, default: 100, max: 1000)"
+          },
+          "page": {
+            "type": "string",
+            "description": "Page direction relative to the above address, can be `next`, `previous` or `last`, if empty, returns the first page"
+          },
+          "address": {
+            "type": "string",
+            "description": "address serving as a \"divider\" between pages"
+          },
+          "term": {
+            "type": "string",
+            "description": "Filter records based on addresses that start with the specified substring."
+          }
+        },
+        "required": ["domain_name"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_unsubscribes",
+      "title": "List unsubscribes",
+      "description": "List the addresses that unsubscribed from a domain, with paging.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain_name}/unsubscribes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain to retrieve unsubscribes from"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of records to return (optional, default: 100, max: 1000)"
+          },
+          "page": {
+            "type": "string",
+            "description": "Page direction relative to the above address, can be `next`, `previous` or `last`, if empty, returns the first page"
+          },
+          "address": {
+            "type": "string",
+            "description": "address serving as a \"divider\" between pages"
+          },
+          "term": {
+            "type": "string",
+            "description": "Filter records based on addresses that start with the specified substring."
+          }
+        },
+        "required": ["domain_name"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_templates",
+      "title": "List templates",
+      "description": "List the stored templates of a domain, with paging (limit, page).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain_name}/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name to fetch the templates for."
+          },
+          "page": {
+            "type": "string",
+            "enum": ["first", "last", "next", "previous"],
+            "description": "Name of the page to retrieve. Value can be `first`, `last`, `next`, or `previous`. Defaults to `first`."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Number of templates to retrieve. Default and max limit is 100."
+          },
+          "p": {
+            "type": "string",
+            "description": "Pivot used to retrieve the next page of templates."
+          }
+        },
+        "required": ["domain_name"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_template",
+      "title": "Get a template",
+      "description": "Get one stored template of a domain by name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain_name}/templates/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name the template is stored under."
+          },
+          "template_name": {
+            "type": "string",
+            "description": "Template name to fetch."
+          },
+          "active": {
+            "type": "string",
+            "description": "If this flag is set to yes the active version of the template is included in the response."
+          }
+        },
+        "required": ["domain_name", "template_name"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_template_versions",
+      "title": "List template versions",
+      "description": "List the versions of one stored template.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/{domain_name}/templates/{template_name}/versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name to fetch the templates for."
+          },
+          "template_name": {
+            "type": "string",
+            "description": "template name to fetch the versions for."
+          },
+          "page": {
+            "type": "string",
+            "enum": ["first", "last", "next", "previous"],
+            "description": "Name of the page to retrieve. Value can be `first`, `last`, `next`, or `previous`. Defaults to `first`."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Number of templates to retrieve. Default and max limit is 100."
+          },
+          "p": {
+            "type": "string",
+            "description": "Pivot used to retrieve the next page of templates."
+          }
+        },
+        "required": ["domain_name", "template_name"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_mailing_lists",
+      "title": "List mailing lists",
+      "description": "List the mailing lists of the account, with paging (limit, skip, address).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "string",
+            "description": "Set limit for the list length returned. Defaults to 100."
+          },
+          "skip": {
+            "type": "string",
+            "description": "Skip the first n values in the list. Defaults to 0."
+          },
+          "address": {
+            "type": "string",
+            "description": "Filter mailing lists matching a specific address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_routes",
+      "title": "List routes",
+      "description": "List the inbound routes of the account, with paging.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skip": {
+            "type": "string",
+            "description": "Number of records to skip. Defaults to 0."
+          },
+          "limit": {
+            "type": "string",
+            "description": "Maximum number of records to return. Defaults to 100."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_webhooks",
+      "title": "List webhooks",
+      "description": "List the webhooks configured on a domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/domains/{domain}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Domain name you want webhooks for"
+          }
+        },
+        "required": ["domain"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_ips",
+      "title": "List IPs",
+      "description": "List the dedicated IPs of the account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/ips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dedicated": {
+            "type": "boolean",
+            "description": "Return only dedicated IPs"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Return only enabled IPs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "send_message",
+      "title": "Send an email",
+      "description": "Send an email from one of the account's sending domains (domain_name). Give body.from (an address on that domain, optionally \"Name <address>\"), body.to (a list of recipients), body.subject, and body.text or body.html; cc, bcc, tag and reply_to are optional. In test mode (body.testmode true) Mailgun accepts and logs the message but never delivers it, so a test-mode send reaches no inbox. Example: domain_name=mg.example.com, body={from: \"Desk <desk@mg.example.com>\", to: [\"ann@example.com\"], subject: \"Hello\", text: \"Hi Ann\", testmode: true}.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/{domain_name}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_name": {
+            "type": "string",
+            "description": "Domain name used to send the message"
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "description": "Email address of the `From` header. Can include a friendly name using the format `\"Friendly Name <email@domain.com>\"`. Note: not required if sending with a template that has a pre-set From header, but will override the template's From header if provided."
+              },
+              "to": {
+                "type": "array",
+                "description": "Email address of the recipient(s). Supports friendly name format. Example: `\"Bob <bob@host.com>\"`. Use commas to separate multiple recipients. Duplicate addresses are automatically ignored.",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cc": {
+                "type": "array",
+                "description": "Same as `to` but for carbon copy recipients. Supports friendly name format.",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "bcc": {
+                "type": "array",
+                "description": "Same as `to` but for blind carbon copy recipients. Supports friendly name format.",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "subject": {
+                "type": "string",
+                "description": "Message subject. Note: not required if sending with a template that has a pre-set Subject header, but it will override it if provided."
+              },
+              "text": {
+                "type": "string",
+                "description": "Body of the message (text version)"
+              },
+              "html": {
+                "type": "string",
+                "description": "Body of the message (HTML version)"
+              },
+              "tag": {
+                "type": "array",
+                "description": "Tag string.  See [Tagging](https://documentation.mailgun.com/docs/mailgun/user-manual/tracking-messages/track-tagging) for more information",
+                "items": {
+                  "type": "string"
+                },
+                "x-wireName": "o:tag"
+              },
+              "testmode": {
+                "type": "boolean",
+                "description": "Enables sending in test mode. Messages are processed normally but not actually delivered to recipients. Useful for testing without sending real emails. See [Sending in Test Mode](https://documentation.mailgun.com/docs/mailgun/user-manual/sending-messages/test-mode)",
+                "x-formValues": {
+                  "true": "yes"
+                },
+                "x-wireName": "o:testmode"
+              },
+              "reply_to": {
+                "type": "string",
+                "description": "The Reply-To address of the message, sent as the h:Reply-To header field (the spec's h: prefix adds a header). Example: help@example.com.",
+                "x-wireName": "h:Reply-To"
+              }
+            },
+            "required": ["from", "to", "subject"],
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": ["text"]
+              },
+              {
+                "required": ["html"]
+              }
+            ],
+            "description": "The message. It is sent as a form; a list field goes out once per element."
+          }
+        },
+        "required": ["domain_name", "body"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailgun.net",
+        "x-bodyEncoding": "form"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    }
+  ]
+}

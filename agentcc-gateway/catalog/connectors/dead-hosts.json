@@ -1,0 +1,5071 @@
+{
+  "schema": "connector-dead-hosts/v1",
+  "resolvers": [
+    "8.8.8.8:53",
+    "1.1.1.1:53"
+  ],
+  "probeHttp": true,
+  "hosts": [
+    "admin.cloud-ara.tyk.io",
+    "api.acryldata.io",
+    "api.acumatica.com",
+    "api.ada.cx",
+    "api.agiloft.com",
+    "api.alation.com",
+    "api.anaqua.com",
+    "api.anomalo.com",
+    "api.appdynamics.com",
+    "api.asknicely.com",
+    "api.auditboard.com",
+    "api.bardeen.ai",
+    "api.benchling.com",
+    "api.beyondtrustcloud.com",
+    "api.blackline.com",
+    "api.bluenotary.us",
+    "api.blueprismcloud.com",
+    "api.cakeequity.com",
+    "api.camunda.io",
+    "api.canopyservicing.com",
+    "api.canvasmedical.com",
+    "api.celerdata.com",
+    "api.checkmk.com",
+    "api.chronosphere.io",
+    "api.clarifai.com",
+    "api.cloud.risingwave.com",
+    "api.collibra.com",
+    "api.coupahost.com",
+    "api.cyberark.com",
+    "api.data-1.use1.tembo.io",
+    "api.dataiku.com",
+    "api.decodable.co",
+    "api.delighted.com",
+    "api.diligent.com",
+    "api.docebo.com",
+    "api.dotmatics.com",
+    "api.ehs.com",
+    "api.emotive.io",
+    "api.epicor.com",
+    "api.eqvista.com",
+    "api.flipt.io",
+    "api.fusionauth.io",
+    "api.gainsightcloud.com",
+    "api.getbenepass.com",
+    "api.gladly.com",
+    "api.glassbox.com",
+    "api.glean.com",
+    "api.gooddata.com",
+    "api.gr4vy.app",
+    "api.grasshopper.com",
+    "api.grouparoo.com",
+    "api.highlight.io",
+    "api.humanloop.com",
+    "api.hunters.security",
+    "api.icertis.com",
+    "api.ifs.cloud",
+    "api.immuta.com",
+    "api.instana.io",
+    "api.integrately.com",
+    "api.intelex.com",
+    "api.jedox.com",
+    "api.jirav.com",
+    "api.jitterbit.com",
+    "api.june.so",
+    "api.kastle.com",
+    "api.khoros.com",
+    "api.kubecost.com",
+    "api.kyriba.com",
+    "api.lakefs.cloud",
+    "api.later.com",
+    "api.ledgy.com",
+    "api.lepton.ai",
+    "api.liveagent.com",
+    "api.localyze.com",
+    "api.logicgate.com",
+    "api.loom.com",
+    "api.lottiefiles.com",
+    "api.magento.com",
+    "api.malbek.io",
+    "api.manh.com",
+    "api.marketintelligence.spglobal.com",
+    "api.marketo.com",
+    "api.matillion.com",
+    "api.mirakl.net",
+    "api.nooks.ai",
+    "api.nuix.com",
+    "api.open-metadata.org",
+    "api.origamirisk.com",
+    "api.orum.com",
+    "api.pandium.com",
+    "api.persuit.com",
+    "api.planful.com",
+    "api.play.ht",
+    "api.prophecy.io",
+    "api.qlikcloud.com",
+    "api.rancher.io",
+    "api.relay.app",
+    "api.relevanceai.com",
+    "api.remotion.dev",
+    "api.rows.com",
+    "api.runpanther.io",
+    "api.runway.com",
+    "api.salt.security",
+    "api.saltoks.com",
+    "api.selectstar.com",
+    "api.shareworks.com",
+    "api.showpad.com",
+    "api.signoz.io",
+    "api.sirion.ai",
+    "api.sketch.com",
+    "api.sonatype.com",
+    "api.spacelift.io",
+    "api.sprinto.com",
+    "api.stampli.com",
+    "api.starburst.io",
+    "api.strapi.io",
+    "api.striim.com",
+    "api.surescripts.com",
+    "api.swiftlane.com",
+    "api.swymrelay.com",
+    "api.teamcity.jetbrains.com",
+    "api.tecton.ai",
+    "api.tesorio.com",
+    "api.tigrisdata.cloud",
+    "api.tines.com",
+    "api.tractionguest.com",
+    "api.ujet.co",
+    "api.vanillaforums.com",
+    "api.vault.thoughtmachine.net",
+    "api.vespa-cloud.com",
+    "api.volusion.com",
+    "api.xdr.us.paloaltonetworks.com",
+    "api.yardi.com",
+    "api.zabbix.com",
+    "app.hatchet.run",
+    "app.redash.io",
+    "b1.sap.com",
+    "cc-api.adobe.io",
+    "cloud.dgraph.io",
+    "cloud.questdb.io",
+    "console.min.io",
+    "coreapps.congacloud.com",
+    "developer-api.bringg.com",
+    "erp.operations.dynamics.com",
+    "fa.oraclecloud.com",
+    "gate.spinnaker.io",
+    "live.dynatrace.com",
+    "mcp.abtasty.com",
+    "mcp.acast.com",
+    "mcp.accurate.com",
+    "mcp.airbnb.com",
+    "mcp.airvisual.com",
+    "mcp.aiven.io",
+    "mcp.akeyless.io",
+    "mcp.aleph-alpha.com",
+    "mcp.alignedup.com",
+    "mcp.allbound.com",
+    "mcp.alphafold.ebi.ac.uk",
+    "mcp.altana.ai",
+    "mcp.analyticsapi.zoho.com",
+    "mcp.anaqua.com",
+    "mcp.apexfintechsolutions.com",
+    "mcp.api.eia.gov",
+    "mcp.api.usaspending.gov",
+    "mcp.api.weather.gov",
+    "mcp.app.hopsworks.ai",
+    "mcp.appian.com",
+    "mcp.arxiv.org",
+    "mcp.astra.datastax.com",
+    "mcp.au10tix.com",
+    "mcp.avidxchange.com",
+    "mcp.azure.com",
+    "mcp.balto.ai",
+    "mcp.basistheory.com",
+    "mcp.basware.com",
+    "mcp.beacons.ai",
+    "mcp.beautiful.ai",
+    "mcp.behance.net",
+    "mcp.betterup.com",
+    "mcp.biorender.com",
+    "mcp.biorxiv.org",
+    "mcp.bizagi.com",
+    "mcp.bizzabo.com",
+    "mcp.bugcrowd.com",
+    "mcp.buymeacoffee.com",
+    "mcp.capacities.io",
+    "mcp.captivateiq.com",
+    "mcp.cargoai.co",
+    "mcp.castellum.ai",
+    "mcp.catalog.data.gov",
+    "mcp.catalyst.io",
+    "mcp.causal.app",
+    "mcp.cds.climate.copernicus.eu",
+    "mcp.censys.io",
+    "mcp.chainguard.dev",
+    "mcp.checklyhq.com",
+    "mcp.chronosphere.io",
+    "mcp.churnzero.com",
+    "mcp.clarivate.com",
+    "mcp.cleanlab.ai",
+    "mcp.clearscope.io",
+    "mcp.clover.com",
+    "mcp.cma-cgm.com",
+    "mcp.cobalt.io",
+    "mcp.cockroachlabs.cloud",
+    "mcp.codacy.com",
+    "mcp.codecov.io",
+    "mcp.cognos.ibm.com",
+    "mcp.conductorone.com",
+    "mcp.conekta.com",
+    "mcp.corelogic.com",
+    "mcp.coschedule.com",
+    "mcp.costar.com",
+    "mcp.couchbase.com",
+    "mcp.count.co",
+    "mcp.cresta.com",
+    "mcp.cronitor.io",
+    "mcp.csod.com",
+    "mcp.cybersource.com",
+    "mcp.darktrace.com",
+    "mcp.dash0.com",
+    "mcp.dashlane.com",
+    "mcp.dat.com",
+    "mcp.data.imf.org",
+    "mcp.data.nasdaq.com",
+    "mcp.datarobot.com",
+    "mcp.decagon.ai",
+    "mcp.didww.com",
+    "mcp.docketalarm.com",
+    "mcp.dolby.io",
+    "mcp.domino.ai",
+    "mcp.dooly.ai",
+    "mcp.drivewealth.com",
+    "mcp.dualentry.com",
+    "mcp.dust.tt",
+    "mcp.dynatrace.com",
+    "mcp.earthdata.nasa.gov",
+    "mcp.earthquake.usgs.gov",
+    "mcp.ebi.ac.uk",
+    "mcp.ec.europa.eu",
+    "mcp.ecovadis.com",
+    "mcp.elasticpath.com",
+    "mcp.elicit.com",
+    "mcp.elliptic.co",
+    "mcp.emburse.com",
+    "mcp.enphaseenergy.com",
+    "mcp.eqs.com",
+    "mcp.equals.com",
+    "mcp.equifax.com",
+    "mcp.europepmc.org",
+    "mcp.everstream.ai",
+    "mcp.expeditors.com",
+    "mcp.fabric.inc",
+    "mcp.fadv.com",
+    "mcp.fastly.com",
+    "mcp.feast.dev",
+    "mcp.finicity.com",
+    "mcp.fiscal.ai",
+    "mcp.fitchsolutions.com",
+    "mcp.flowable.com",
+    "mcp.flowroute.com",
+    "mcp.forwardemail.net",
+    "mcp.fr24api.flightradar24.com",
+    "mcp.fragomen.com",
+    "mcp.frends.com",
+    "mcp.funnel.io",
+    "mcp.getmaxim.ai",
+    "mcp.getshogun.com",
+    "mcp.getunleash.io",
+    "mcp.getyourguide.com",
+    "mcp.goteleport.com",
+    "mcp.h2o.ai",
+    "mcp.hackerone.com",
+    "mcp.hapag-lloyd.com",
+    "mcp.harvey.ai",
+    "mcp.hcm.oraclecloud.com",
+    "mcp.hebbia.ai",
+    "mcp.hirevue.com",
+    "mcp.hotelbeds.com",
+    "mcp.hoxhunt.com",
+    "mcp.hpo.jax.org",
+    "mcp.hub.knime.com",
+    "mcp.hyperwallet.com",
+    "mcp.importyeti.com",
+    "mcp.inflection.ai",
+    "mcp.informatica.com",
+    "mcp.inngest.com",
+    "mcp.insperity.com",
+    "mcp.invoca.com",
+    "mcp.ivalua.com",
+    "mcp.iyzico.com",
+    "mcp.jaggaer.com",
+    "mcp.jumio.com",
+    "mcp.junip.co",
+    "mcp.kantata.com",
+    "mcp.kashflow.com",
+    "mcp.keepersecurity.com",
+    "mcp.kegg.jp",
+    "mcp.klaxoon.com",
+    "mcp.klevu.com",
+    "mcp.ko-fi.com",
+    "mcp.kodif.io",
+    "mcp.konghq.com",
+    "mcp.koyfin.com",
+    "mcp.krispcall.com",
+    "mcp.kuehne-nagel.com",
+    "mcp.langdb.ai",
+    "mcp.ledgy.com",
+    "mcp.legaltracker.com",
+    "mcp.lexisnexis.com",
+    "mcp.litify.com",
+    "mcp.loinc.org",
+    "mcp.loomly.com",
+    "mcp.loox.io",
+    "mcp.loris.ai",
+    "mcp.ltl-api.xpo.com",
+    "mcp.magicbell.com",
+    "mcp.magnolia-cms.com",
+    "mcp.mail.zoho.com",
+    "mcp.mangopay.com",
+    "mcp.marketmuse.com",
+    "mcp.medius.com",
+    "mcp.megaphone.fm",
+    "mcp.meliopayments.com",
+    "mcp.mendix.com",
+    "mcp.microstrategy.com",
+    "mcp.mineraltree.com",
+    "mcp.moodysanalytics.com",
+    "mcp.msc.com",
+    "mcp.mural.co",
+    "mcp.netatmo.com",
+    "mcp.nintex.com",
+    "mcp.nosto.com",
+    "mcp.novita.ai",
+    "mcp.npiregistry.cms.hhs.gov",
+    "mcp.nx.app",
+    "mcp.observe.ai",
+    "mcp.octopus.com",
+    "mcp.onfido.com",
+    "mcp.ooma.com",
+    "mcp.opal.dev",
+    "mcp.open-meteo.com",
+    "mcp.openrouteservice.org",
+    "mcp.opensky-network.org",
+    "mcp.openstreetmap.org",
+    "mcp.opn.ooo",
+    "mcp.opslevel.com",
+    "mcp.orbit.bostondynamics.com",
+    "mcp.outsystems.com",
+    "mcp.ox.security",
+    "mcp.panjiva.com",
+    "mcp.paradime.io",
+    "mcp.parasail.io",
+    "mcp.patreon.com",
+    "mcp.paycom.com",
+    "mcp.paymoapp.com",
+    "mcp.paymongo.com",
+    "mcp.payplug.com",
+    "mcp.penpot.app",
+    "mcp.pexels.com",
+    "mcp.phenom.com",
+    "mcp.phind.com",
+    "mcp.planetscale.com",
+    "mcp.planhat.com",
+    "mcp.prelude.so",
+    "mcp.profitwell.com",
+    "mcp.pulumi.com",
+    "mcp.purpleair.com",
+    "mcp.rcsb.org",
+    "mcp.redfin.com",
+    "mcp.reflect.app",
+    "mcp.reka.ai",
+    "mcp.reveal.co",
+    "mcp.rillet.com",
+    "mcp.ringover.com",
+    "mcp.rome2rio.com",
+    "mcp.routable.com",
+    "mcp.run.adp.com",
+    "mcp.rxnav.nlm.nih.gov",
+    "mcp.saia.com",
+    "mcp.sapanalytics.cloud",
+    "mcp.sardine.ai",
+    "mcp.satismeter.com",
+    "mcp.saviyntcloud.com",
+    "mcp.sdmx.oecd.org",
+    "mcp.securityscorecard.io",
+    "mcp.sellfy.com",
+    "mcp.semanticscholar.org",
+    "mcp.sendtrumpet.com",
+    "mcp.shareworks.com",
+    "mcp.shuftipro.com",
+    "mcp.signifyd.com",
+    "mcp.simplelegal.com",
+    "mcp.sipgate.io",
+    "mcp.smokeball.com",
+    "mcp.snomedtools.org",
+    "mcp.solaredge.com",
+    "mcp.sonar.freightwaves.com",
+    "mcp.sonarcloud.io",
+    "mcp.sovos.com",
+    "mcp.spacelift.io",
+    "mcp.spellbook.legal",
+    "mcp.spiff.com",
+    "mcp.spreaker.com",
+    "mcp.stadiamaps.com",
+    "mcp.statsig.com",
+    "mcp.staxpayments.com",
+    "mcp.strongdm.com",
+    "mcp.studio.nebius.ai",
+    "mcp.subscript.com",
+    "mcp.suno.com",
+    "mcp.switch-bot.com",
+    "mcp.synctera.com",
+    "mcp.tailscale.com",
+    "mcp.talend.com",
+    "mcp.tana.inc",
+    "mcp.telesign.com",
+    "mcp.tiingo.com",
+    "mcp.tobikodata.com",
+    "mcp.tremendous.com",
+    "mcp.trinet.com",
+    "mcp.tripo3d.ai",
+    "mcp.trolley.com",
+    "mcp.turso.tech",
+    "mcp.tymeshift.com",
+    "mcp.typesense.org",
+    "mcp.udio.com",
+    "mcp.ultimate.ai",
+    "mcp.uniform.dev",
+    "mcp.unify.ai",
+    "mcp.uniprot.org",
+    "mcp.unqork.com",
+    "mcp.uptodate.com",
+    "mcp.useplunk.com",
+    "mcp.v7labs.com",
+    "mcp.vellum.ai",
+    "mcp.veza.com",
+    "mcp.viator.com",
+    "mcp.walkscore.com",
+    "mcp.webmethods.io",
+    "mcp.westlaw.com",
+    "mcp.withmartian.com",
+    "mcp.wolframalpha.com",
+    "mcp.wootric.com",
+    "mcp.workfusion.com",
+    "mcp.workiva.com",
+    "mcp.xata.io",
+    "mcp.yodlee.com",
+    "mcp.yokoy.io",
+    "mcp.zonos.com",
+    "my.s4hana.cloud.sap",
+    "oneroster-api.classlink.com",
+    "open.shopline.com",
+    "openam.forgerock.com",
+    "portal-api.platform.quix.io",
+    "portal.bynder.com",
+    "search.patentsview.org",
+    "suitetalk.api.netsuite.com",
+    "vault.veevavault.com"
+  ],
+  "endpoints": [
+    "https://mcp.15five.com/v1",
+    "https://mcp.ankorstore.com/mcp",
+    "https://mcp.betterstack.com/mcp",
+    "https://mcp.caspio.com/v1",
+    "https://mcp.checkhq.com/v1",
+    "https://mcp.circleci.com/mcp",
+    "https://mcp.clickfunnels.com/mcp",
+    "https://mcp.clientsuccess.com/mcp",
+    "https://mcp.conductor.com/mcp",
+    "https://mcp.confident-ai.com/v1",
+    "https://mcp.consensus.app/v1",
+    "https://mcp.crazyegg.com/v1",
+    "https://mcp.csdisco.com/mcp",
+    "https://mcp.cycode.com/mcp",
+    "https://mcp.egnyte.com/v1",
+    "https://mcp.eightfold.ai/v1",
+    "https://mcp.electroneek.com/v1",
+    "https://mcp.encord.com/v1",
+    "https://mcp.eodhd.com/mcp",
+    "https://mcp.epidemicsound.com/mcp",
+    "https://mcp.everstage.com/mcp",
+    "https://mcp.fly.io/mcp",
+    "https://mcp.getfeedback.com/mcp",
+    "https://mcp.getport.io/mcp",
+    "https://mcp.hive.com/v1",
+    "https://mcp.impartner.com/mcp",
+    "https://mcp.ion.cesium.com/mcp",
+    "https://mcp.kameleoon.com/v1",
+    "https://mcp.kapwing.com/mcp",
+    "https://mcp.loops.so/mcp",
+    "https://mcp.lseg.com/mcp",
+    "https://mcp.measured.com/v1",
+    "https://mcp.mem.ai/v1",
+    "https://mcp.neo4j.io/mcp",
+    "https://mcp.niftypm.com/v1",
+    "https://mcp.nuvei.com/mcp",
+    "https://mcp.order.co/mcp",
+    "https://mcp.pega.com/v1",
+    "https://mcp.placetel.de/mcp",
+    "https://mcp.podia.com/mcp",
+    "https://mcp.quickbase.com/v1",
+    "https://mcp.roamresearch.com/v1",
+    "https://mcp.samcart.com/mcp",
+    "https://mcp.scoro.com/v1",
+    "https://mcp.sierra.ai/mcp",
+    "https://mcp.steep.app/v1",
+    "https://mcp.superannotate.com/v1",
+    "https://mcp.supermetrics.com/v1",
+    "https://mcp.testrail.io/mcp",
+    "https://mcp.userlist.com/mcp",
+    "https://mcp.vitally.io/mcp",
+    "https://mcp.vlex.com/mcp",
+    "https://mcp.windsor.ai/v1",
+    "https://mcp.wisepops.com/mcp",
+    "https://mcp.workfront.adobe.com/v1"
+  ],
+  "findings": [
+    {
+      "appId": "ab-tasty",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.abtasty.com",
+      "url": "https://mcp.abtasty.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "acast",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.acast.com",
+      "url": "https://mcp.acast.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "accurate-bg-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.accurate.com",
+      "url": "https://mcp.accurate.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "acumatica",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.acumatica.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ada-cx",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.ada.cx",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "adobe-cc",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "cc-api.adobe.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "adobe-commerce",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.magento.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "adobe-workfront",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.workfront.adobe.com",
+      "url": "https://mcp.workfront.adobe.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "adp-run",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.run.adp.com",
+      "url": "https://mcp.run.adp.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "agiloft",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.agiloft.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "airbnb-host-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.airbnb.com",
+      "url": "https://mcp.airbnb.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "aiven-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.aiven.io",
+      "url": "https://mcp.aiven.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "akeyless",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.akeyless.io",
+      "url": "https://mcp.akeyless.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "alation",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.alation.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "aleph-alpha",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.aleph-alpha.com",
+      "url": "https://mcp.aleph-alpha.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "aligned-rooms",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.alignedup.com",
+      "url": "https://mcp.alignedup.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "allbound",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.allbound.com",
+      "url": "https://mcp.allbound.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "alphafold-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.alphafold.ebi.ac.uk",
+      "url": "https://mcp.alphafold.ebi.ac.uk/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "altana-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.altana.ai",
+      "url": "https://mcp.altana.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "anaqua",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.anaqua.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "anaqua-ip-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.anaqua.com",
+      "url": "https://mcp.anaqua.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ankorstore",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ankorstore.com",
+      "url": "https://mcp.ankorstore.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "anomalo",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.anomalo.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "apex-fintech",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.apexfintechsolutions.com",
+      "url": "https://mcp.apexfintechsolutions.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "appdynamics",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.appdynamics.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "appian",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.appian.com",
+      "url": "https://mcp.appian.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "arxiv-papers-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.arxiv.org",
+      "url": "https://mcp.arxiv.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "asknicely",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.asknicely.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "au10tix",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.au10tix.com",
+      "url": "https://mcp.au10tix.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "auditboard",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.auditboard.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "avidxchange",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.avidxchange.com",
+      "url": "https://mcp.avidxchange.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "azure-cloud-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.azure.com",
+      "url": "https://mcp.azure.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "balto",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.balto.ai",
+      "url": "https://mcp.balto.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "bardeen",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.bardeen.ai",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "basistheory",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.basistheory.com",
+      "url": "https://mcp.basistheory.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "basware",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.basware.com",
+      "url": "https://mcp.basware.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "beacons-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.beacons.ai",
+      "url": "https://mcp.beacons.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "beautiful-ai-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.beautiful.ai",
+      "url": "https://mcp.beautiful.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "behance-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.behance.net",
+      "url": "https://mcp.behance.net/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "benchling",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.benchling.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "benepass",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.getbenepass.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "better-stack-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.betterstack.com",
+      "url": "https://mcp.betterstack.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "betterup",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.betterup.com",
+      "url": "https://mcp.betterup.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "beyondtrust",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.beyondtrustcloud.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "biorender-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.biorender.com",
+      "url": "https://mcp.biorender.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "biorxiv-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.biorxiv.org",
+      "url": "https://mcp.biorxiv.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "bizagi",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.bizagi.com",
+      "url": "https://mcp.bizagi.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "bizzabo",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.bizzabo.com",
+      "url": "https://mcp.bizzabo.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "blackline",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.blackline.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "blue-prism",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.blueprismcloud.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "bluenotary",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.bluenotary.us",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "bosdyn-spot-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.orbit.bostondynamics.com",
+      "url": "https://mcp.orbit.bostondynamics.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "breezometer-aq-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.airvisual.com",
+      "url": "https://mcp.airvisual.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "bringg",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "developer-api.bringg.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "bugcrowd",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.bugcrowd.com",
+      "url": "https://mcp.bugcrowd.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "buy-me-a-coffee",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.buymeacoffee.com",
+      "url": "https://mcp.buymeacoffee.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "bynder",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "portal.bynder.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cake-equity",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.cakeequity.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "camunda",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.camunda.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "canopy-servicing",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.canopyservicing.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "canvas-medical",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.canvasmedical.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "capacities",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.capacities.io",
+      "url": "https://mcp.capacities.io/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "captivateiq",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.captivateiq.com",
+      "url": "https://mcp.captivateiq.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cargoai-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cargoai.co",
+      "url": "https://mcp.cargoai.co/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "caspio",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.caspio.com",
+      "url": "https://mcp.caspio.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "castellum-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.castellum.ai",
+      "url": "https://mcp.castellum.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "catalyst-cs",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.catalyst.io",
+      "url": "https://mcp.catalyst.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "causal-app",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.causal.app",
+      "url": "https://mcp.causal.app/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "celerdata",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.celerdata.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "censys",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.censys.io",
+      "url": "https://mcp.censys.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cesium-ion-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ion.cesium.com",
+      "url": "https://mcp.ion.cesium.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "chainguard",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.chainguard.dev",
+      "url": "https://mcp.chainguard.dev/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "check-payroll",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.checkhq.com",
+      "url": "https://mcp.checkhq.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "checkly-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.checklyhq.com",
+      "url": "https://mcp.checklyhq.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "checkmk",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.checkmk.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "chembl-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ebi.ac.uk",
+      "url": "https://mcp.ebi.ac.uk/chembl/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "chronosphere",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.chronosphere.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "chronosphere-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.chronosphere.io",
+      "url": "https://mcp.chronosphere.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "churnzero",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.churnzero.com",
+      "url": "https://mcp.churnzero.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "circleci-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.circleci.com",
+      "url": "https://mcp.circleci.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "clarifai",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.clarifai.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "clarivate-derwent",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.clarivate.com",
+      "url": "https://mcp.clarivate.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "classlink",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "oneroster-api.classlink.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cleanlab-studio",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cleanlab.ai",
+      "url": "https://mcp.cleanlab.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "clearscope",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.clearscope.io",
+      "url": "https://mcp.clearscope.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "clickfunnels",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.clickfunnels.com",
+      "url": "https://mcp.clickfunnels.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "clientsuccess",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.clientsuccess.com",
+      "url": "https://mcp.clientsuccess.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "cma-cgm-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cma-cgm.com",
+      "url": "https://mcp.cma-cgm.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cms-nppes-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.npiregistry.cms.hhs.gov",
+      "url": "https://mcp.npiregistry.cms.hhs.gov/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cobalt-pentest",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cobalt.io",
+      "url": "https://mcp.cobalt.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cockroachdb-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cockroachlabs.cloud",
+      "url": "https://mcp.cockroachlabs.cloud/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "codacy-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.codacy.com",
+      "url": "https://mcp.codacy.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "codecov-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.codecov.io",
+      "url": "https://mcp.codecov.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "collibra",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.collibra.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "conductor-seo",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.conductor.com",
+      "url": "https://mcp.conductor.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "conductorone",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.conductorone.com",
+      "url": "https://mcp.conductorone.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "conekta",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.conekta.com",
+      "url": "https://mcp.conekta.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "confident-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.confident-ai.com",
+      "url": "https://mcp.confident-ai.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "conga-clm",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "coreapps.congacloud.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "consensus-app",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.consensus.app",
+      "url": "https://mcp.consensus.app/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "copernicus-cds-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cds.climate.copernicus.eu",
+      "url": "https://mcp.cds.climate.copernicus.eu/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "corelogic-prop-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.corelogic.com",
+      "url": "https://mcp.corelogic.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cornerstone-ondemand",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.csod.com",
+      "url": "https://mcp.csod.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "coschedule",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.coschedule.com",
+      "url": "https://mcp.coschedule.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "costar-cre-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.costar.com",
+      "url": "https://mcp.costar.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "couchbase-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.couchbase.com",
+      "url": "https://mcp.couchbase.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "count-co",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.count.co",
+      "url": "https://mcp.count.co/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "coupa",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.coupahost.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "crazy-egg",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.crazyegg.com",
+      "url": "https://mcp.crazyegg.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "cresta",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cresta.com",
+      "url": "https://mcp.cresta.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cronitor-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cronitor.io",
+      "url": "https://mcp.cronitor.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cyberark",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.cyberark.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cybersource",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cybersource.com",
+      "url": "https://mcp.cybersource.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "cycode",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cycode.com",
+      "url": "https://mcp.cycode.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "darktrace",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.darktrace.com",
+      "url": "https://mcp.darktrace.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dash0-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.dash0.com",
+      "url": "https://mcp.dash0.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dashlane-business",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.dashlane.com",
+      "url": "https://mcp.dashlane.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dat-freight-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.dat.com",
+      "url": "https://mcp.dat.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "datagov-us-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.catalog.data.gov",
+      "url": "https://mcp.catalog.data.gov/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "datahub-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.acryldata.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dataiku",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.dataiku.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "datarobot",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.datarobot.com",
+      "url": "https://mcp.datarobot.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "datastax-astra-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.astra.datastax.com",
+      "url": "https://mcp.astra.datastax.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "decagon-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.decagon.ai",
+      "url": "https://mcp.decagon.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "decodable",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.decodable.co",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "delighted",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.delighted.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dgraph-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "cloud.dgraph.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "didww",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.didww.com",
+      "url": "https://mcp.didww.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "diligent-entities",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.diligent.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "disco-edisc-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.csdisco.com",
+      "url": "https://mcp.csdisco.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "docebo",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.docebo.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "docket-alarm",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.docketalarm.com",
+      "url": "https://mcp.docketalarm.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "docket-alarm-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.docketalarm.com",
+      "url": "https://mcp.docketalarm.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dolby-io",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.dolby.io",
+      "url": "https://mcp.dolby.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "domino-data-lab",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.domino.ai",
+      "url": "https://mcp.domino.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dooly",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.dooly.ai",
+      "url": "https://mcp.dooly.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dotmatics",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.dotmatics.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "drivewealth",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.drivewealth.com",
+      "url": "https://mcp.drivewealth.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dualentry",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.dualentry.com",
+      "url": "https://mcp.dualentry.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dust-tt",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.dust.tt",
+      "url": "https://mcp.dust.tt/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dynamics-365-fo",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "erp.operations.dynamics.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dynatrace",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "live.dynatrace.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "dynatrace-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.dynatrace.com",
+      "url": "https://mcp.dynatrace.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ecovadis-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ecovadis.com",
+      "url": "https://mcp.ecovadis.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "egnyte",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.egnyte.com",
+      "url": "https://mcp.egnyte.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "eia-energy-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.api.eia.gov",
+      "url": "https://mcp.api.eia.gov/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "eightfold-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.eightfold.ai",
+      "url": "https://mcp.eightfold.ai/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "elastic-path",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.elasticpath.com",
+      "url": "https://mcp.elasticpath.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "electroneek",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.electroneek.com",
+      "url": "https://mcp.electroneek.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "elicit-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.elicit.com",
+      "url": "https://mcp.elicit.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "elliptic",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.elliptic.co",
+      "url": "https://mcp.elliptic.co/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "emburse",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.emburse.com",
+      "url": "https://mcp.emburse.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "emotive",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.emotive.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "encord",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.encord.com",
+      "url": "https://mcp.encord.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "enphase-solar-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.enphaseenergy.com",
+      "url": "https://mcp.enphaseenergy.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "eodhd",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.eodhd.com",
+      "url": "https://mcp.eodhd.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "epicor-kinetic",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.epicor.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "epidemic-sound-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.epidemicsound.com",
+      "url": "https://mcp.epidemicsound.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "eqs-integrity",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.eqs.com",
+      "url": "https://mcp.eqs.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "equals-app",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.equals.com",
+      "url": "https://mcp.equals.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "equifax-commercial",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.equifax.com",
+      "url": "https://mcp.equifax.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "eqvista",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.eqvista.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "europepmc-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.europepmc.org",
+      "url": "https://mcp.europepmc.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "eurostat-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ec.europa.eu",
+      "url": "https://mcp.ec.europa.eu/eurostat/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "everstage",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.everstage.com",
+      "url": "https://mcp.everstage.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "everstream-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.everstream.ai",
+      "url": "https://mcp.everstream.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "expeditors-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.expeditors.com",
+      "url": "https://mcp.expeditors.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "fabric-commerce",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.fabric.inc",
+      "url": "https://mcp.fabric.inc/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "fastly-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.fastly.com",
+      "url": "https://mcp.fastly.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "feast-cloud",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.feast.dev",
+      "url": "https://mcp.feast.dev/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "fifteenfive",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.15five.com",
+      "url": "https://mcp.15five.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "finicity",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.finicity.com",
+      "url": "https://mcp.finicity.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "first-advantage-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.fadv.com",
+      "url": "https://mcp.fadv.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "fiscal-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.fiscal.ai",
+      "url": "https://mcp.fiscal.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "fiserv-clover",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.clover.com",
+      "url": "https://mcp.clover.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "fitch-connect",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.fitchsolutions.com",
+      "url": "https://mcp.fitchsolutions.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "flightradar24-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.fr24api.flightradar24.com",
+      "url": "https://mcp.fr24api.flightradar24.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "flipt",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.flipt.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "flowable",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.flowable.com",
+      "url": "https://mcp.flowable.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "flowroute",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.flowroute.com",
+      "url": "https://mcp.flowroute.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "fly-io-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.fly.io",
+      "url": "https://mcp.fly.io/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "forgerock",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "openam.forgerock.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "forward-email",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.forwardemail.net",
+      "url": "https://mcp.forwardemail.net/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "fragomen-mobility-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.fragomen.com",
+      "url": "https://mcp.fragomen.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "freightwaves-sonar-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sonar.freightwaves.com",
+      "url": "https://mcp.sonar.freightwaves.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "frends-ipaas",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.frends.com",
+      "url": "https://mcp.frends.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "funnel-io",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.funnel.io",
+      "url": "https://mcp.funnel.io/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "fusionauth",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.fusionauth.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "gainsight",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.gainsightcloud.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "getfeedback",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.getfeedback.com",
+      "url": "https://mcp.getfeedback.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "getyourguide-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.getyourguide.com",
+      "url": "https://mcp.getyourguide.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "gladly",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.gladly.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "glassbox",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.glassbox.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "glean",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.glean.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "gooddata",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.gooddata.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "gr4vy",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.gr4vy.app",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "grasshopper",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.grasshopper.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "grouparoo",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.grouparoo.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "h2o-ai-cloud",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.h2o.ai",
+      "url": "https://mcp.h2o.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hackerone",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hackerone.com",
+      "url": "https://mcp.hackerone.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hapag-lloyd-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hapag-lloyd.com",
+      "url": "https://mcp.hapag-lloyd.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "harvey-legal",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.harvey.ai",
+      "url": "https://mcp.harvey.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hatchet-run",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "app.hatchet.run",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hebbia",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hebbia.ai",
+      "url": "https://mcp.hebbia.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "highlight-io",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.highlight.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hirevue",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hirevue.com",
+      "url": "https://mcp.hirevue.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hive-pm",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hive.com",
+      "url": "https://mcp.hive.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "hopsworks",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.app.hopsworks.ai",
+      "url": "https://mcp.app.hopsworks.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hotelbeds-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hotelbeds.com",
+      "url": "https://mcp.hotelbeds.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hoxhunt-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hoxhunt.com",
+      "url": "https://mcp.hoxhunt.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hpo-jax-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hpo.jax.org",
+      "url": "https://mcp.hpo.jax.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "humanloop",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.humanloop.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hunters-soc",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.hunters.security",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "hyperwallet",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hyperwallet.com",
+      "url": "https://mcp.hyperwallet.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ibm-cognos",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.cognos.ibm.com",
+      "url": "https://mcp.cognos.ibm.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "icertis",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.icertis.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ifs-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.ifs.cloud",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "imf-data-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.data.imf.org",
+      "url": "https://mcp.data.imf.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "immuta",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.immuta.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "impartner",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.impartner.com",
+      "url": "https://mcp.impartner.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "importyeti-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.importyeti.com",
+      "url": "https://mcp.importyeti.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "inflection-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.inflection.ai",
+      "url": "https://mcp.inflection.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "informatica-idmc",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.informatica.com",
+      "url": "https://mcp.informatica.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "inngest-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.inngest.com",
+      "url": "https://mcp.inngest.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "insperity",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.insperity.com",
+      "url": "https://mcp.insperity.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "instana",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.instana.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "integrately",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.integrately.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "intelex-ehs",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.intelex.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "invoca",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.invoca.com",
+      "url": "https://mcp.invoca.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ivalua",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ivalua.com",
+      "url": "https://mcp.ivalua.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "iyzico",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.iyzico.com",
+      "url": "https://mcp.iyzico.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "jaggaer",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.jaggaer.com",
+      "url": "https://mcp.jaggaer.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "jedox",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.jedox.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "jirav",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.jirav.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "jitterbit",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.jitterbit.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "jumio",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.jumio.com",
+      "url": "https://mcp.jumio.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "june-so",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.june.so",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "junip-reviews",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.junip.co",
+      "url": "https://mcp.junip.co/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "kameleoon",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.kameleoon.com",
+      "url": "https://mcp.kameleoon.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "kantata",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.kantata.com",
+      "url": "https://mcp.kantata.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "kapwing-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.kapwing.com",
+      "url": "https://mcp.kapwing.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "kashflow",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.kashflow.com",
+      "url": "https://mcp.kashflow.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "kastle-access",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.kastle.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "keeper-security",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.keepersecurity.com",
+      "url": "https://mcp.keepersecurity.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "kegg-pathway-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.kegg.jp",
+      "url": "https://mcp.kegg.jp/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "khoros-care",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.khoros.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "klaxoon",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.klaxoon.com",
+      "url": "https://mcp.klaxoon.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "klevu",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.klevu.com",
+      "url": "https://mcp.klevu.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "knime-hub",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hub.knime.com",
+      "url": "https://mcp.hub.knime.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ko-fi",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ko-fi.com",
+      "url": "https://mcp.ko-fi.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "kodif",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.kodif.io",
+      "url": "https://mcp.kodif.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "kong-konnect-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.konghq.com",
+      "url": "https://mcp.konghq.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "koyfin",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.koyfin.com",
+      "url": "https://mcp.koyfin.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "krispcall",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.krispcall.com",
+      "url": "https://mcp.krispcall.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "kubecost",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.kubecost.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "kuehne-nagel-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.kuehne-nagel.com",
+      "url": "https://mcp.kuehne-nagel.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "kyriba",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.kyriba.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "lakefs-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.lakefs.cloud",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "langdb",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.langdb.ai",
+      "url": "https://mcp.langdb.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "later",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.later.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ledgy",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.ledgy.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ledgy-equity-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ledgy.com",
+      "url": "https://mcp.ledgy.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "legaltracker",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.legaltracker.com",
+      "url": "https://mcp.legaltracker.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "lepton-ai",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.lepton.ai",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "lexisnexis",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.lexisnexis.com",
+      "url": "https://mcp.lexisnexis.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "litify",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.litify.com",
+      "url": "https://mcp.litify.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "liveagent",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.liveagent.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "localyze",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.localyze.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "logicgate",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.logicgate.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "loinc-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.loinc.org",
+      "url": "https://mcp.loinc.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "loom",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.loom.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "loomly",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.loomly.com",
+      "url": "https://mcp.loomly.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "loops-so",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.loops.so",
+      "url": "https://mcp.loops.so/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "loox-reviews",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.loox.io",
+      "url": "https://mcp.loox.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "loris-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.loris.ai",
+      "url": "https://mcp.loris.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "lottiefiles",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.lottiefiles.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "lseg-refinitiv",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.lseg.com",
+      "url": "https://mcp.lseg.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "magicbell",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.magicbell.com",
+      "url": "https://mcp.magicbell.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "magnolia-cms",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.magnolia-cms.com",
+      "url": "https://mcp.magnolia-cms.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "malbek",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.malbek.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "mangopay",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.mangopay.com",
+      "url": "https://mcp.mangopay.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "manhattan-wms",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.manh.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "marketmuse",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.marketmuse.com",
+      "url": "https://mcp.marketmuse.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "marketo",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.marketo.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "martian-router",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.withmartian.com",
+      "url": "https://mcp.withmartian.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "matillion",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.matillion.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "maxim-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.getmaxim.ai",
+      "url": "https://mcp.getmaxim.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "measured-mmm",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.measured.com",
+      "url": "https://mcp.measured.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "medius",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.medius.com",
+      "url": "https://mcp.medius.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "megaphone-fm",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.megaphone.fm",
+      "url": "https://mcp.megaphone.fm/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "melio",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.meliopayments.com",
+      "url": "https://mcp.meliopayments.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "mem-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.mem.ai",
+      "url": "https://mcp.mem.ai/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "mendix",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.mendix.com",
+      "url": "https://mcp.mendix.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "microstrategy",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.microstrategy.com",
+      "url": "https://mcp.microstrategy.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "mineral-tree",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.mineraltree.com",
+      "url": "https://mcp.mineraltree.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "minio-enterprise",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "console.min.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "mirakl",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.mirakl.net",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "moodys-analytics",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.moodysanalytics.com",
+      "url": "https://mcp.moodysanalytics.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "msc-shipping-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.msc.com",
+      "url": "https://mcp.msc.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "mural-co",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.mural.co",
+      "url": "https://mcp.mural.co/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "nasa-earthdata-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.earthdata.nasa.gov",
+      "url": "https://mcp.earthdata.nasa.gov/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "nasdaq-data-link",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.data.nasdaq.com",
+      "url": "https://mcp.data.nasdaq.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "nebius-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.studio.nebius.ai",
+      "url": "https://mcp.studio.nebius.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "neo4j-aura-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.neo4j.io",
+      "url": "https://mcp.neo4j.io/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "netatmo-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.netatmo.com",
+      "url": "https://mcp.netatmo.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "netsuite",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "suitetalk.api.netsuite.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "nifty-pm",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.niftypm.com",
+      "url": "https://mcp.niftypm.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "nintex",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.nintex.com",
+      "url": "https://mcp.nintex.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "noaa-weather-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.api.weather.gov",
+      "url": "https://mcp.api.weather.gov/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "nooks",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.nooks.ai",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "nosto",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.nosto.com",
+      "url": "https://mcp.nosto.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "novita-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.novita.ai",
+      "url": "https://mcp.novita.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "nuix-discover",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.nuix.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "nuvei",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.nuvei.com",
+      "url": "https://mcp.nuvei.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "nx-cloud-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.nx.app",
+      "url": "https://mcp.nx.app/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "observe-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.observe.ai",
+      "url": "https://mcp.observe.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "octopus-deploy-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.octopus.com",
+      "url": "https://mcp.octopus.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "oecd-stats-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sdmx.oecd.org",
+      "url": "https://mcp.sdmx.oecd.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "omise-opn",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.opn.ooo",
+      "url": "https://mcp.opn.ooo/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "onfido-entrust-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.onfido.com",
+      "url": "https://mcp.onfido.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ooma",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ooma.com",
+      "url": "https://mcp.ooma.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "opal-security",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.opal.dev",
+      "url": "https://mcp.opal.dev/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "open-meteo-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.open-meteo.com",
+      "url": "https://mcp.open-meteo.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "openmetadata",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.open-metadata.org",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "openrouteservice-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.openrouteservice.org",
+      "url": "https://mcp.openrouteservice.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "opensky-network-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.opensky-network.org",
+      "url": "https://mcp.opensky-network.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "openstreetmap-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.openstreetmap.org",
+      "url": "https://mcp.openstreetmap.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "opslevel-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.opslevel.com",
+      "url": "https://mcp.opslevel.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "oracle-fusion-erp",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "fa.oraclecloud.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "oracle-fusion-hcm",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.hcm.oraclecloud.com",
+      "url": "https://mcp.hcm.oraclecloud.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "order-co",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.order.co",
+      "url": "https://mcp.order.co/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "origami-risk",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.origamirisk.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "orum",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.orum.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "outsystems",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.outsystems.com",
+      "url": "https://mcp.outsystems.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ox-security",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ox.security",
+      "url": "https://mcp.ox.security/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "palo-alto-cortex",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.xdr.us.paloaltonetworks.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "pandium",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.pandium.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "panjiva-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.panjiva.com",
+      "url": "https://mcp.panjiva.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "panther-siem",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.runpanther.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "paradime",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.paradime.io",
+      "url": "https://mcp.paradime.io/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "parasail-io",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.parasail.io",
+      "url": "https://mcp.parasail.io/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "patreon",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.patreon.com",
+      "url": "https://mcp.patreon.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "paycom",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.paycom.com",
+      "url": "https://mcp.paycom.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "paymo",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.paymoapp.com",
+      "url": "https://mcp.paymoapp.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "paymongo",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.paymongo.com",
+      "url": "https://mcp.paymongo.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "payplug",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.payplug.com",
+      "url": "https://mcp.payplug.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "pega-infinity",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.pega.com",
+      "url": "https://mcp.pega.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "penpot-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.penpot.app",
+      "url": "https://mcp.penpot.app/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "persuit",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.persuit.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "pexels-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.pexels.com",
+      "url": "https://mcp.pexels.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "phenom",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.phenom.com",
+      "url": "https://mcp.phenom.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "phind",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.phind.com",
+      "url": "https://mcp.phind.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "placetel",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.placetel.de",
+      "url": "https://mcp.placetel.de/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "planetscale-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.planetscale.com",
+      "url": "https://mcp.planetscale.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "planful",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.planful.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "planhat",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.planhat.com",
+      "url": "https://mcp.planhat.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "playht",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.play.ht",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "plunk",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.useplunk.com",
+      "url": "https://mcp.useplunk.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "podia",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.podia.com",
+      "url": "https://mcp.podia.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "port-idp-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.getport.io",
+      "url": "https://mcp.getport.io/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "prelude-so",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.prelude.so",
+      "url": "https://mcp.prelude.so/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "profitwell-metrics",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.profitwell.com",
+      "url": "https://mcp.profitwell.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "prophecy-io",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.prophecy.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "pulumi-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.pulumi.com",
+      "url": "https://mcp.pulumi.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "purpleair-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.purpleair.com",
+      "url": "https://mcp.purpleair.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "qlik-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.qlikcloud.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "questdb-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "cloud.questdb.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "quickbase",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.quickbase.com",
+      "url": "https://mcp.quickbase.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "quix-streams",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "portal-api.platform.quix.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "rancher-suse",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.rancher.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "rcsb-pdb-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.rcsb.org",
+      "url": "https://mcp.rcsb.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "redash",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "app.redash.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "redfin-market-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.redfin.com",
+      "url": "https://mcp.redfin.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "reflect-notes",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.reflect.app",
+      "url": "https://mcp.reflect.app/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "reka-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.reka.ai",
+      "url": "https://mcp.reka.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "relay-app",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.relay.app",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "relevance-ai",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.relevanceai.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "remotion-lambda",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.remotion.dev",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "reveal-co",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.reveal.co",
+      "url": "https://mcp.reveal.co/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "rillet",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.rillet.com",
+      "url": "https://mcp.rillet.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ringover",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ringover.com",
+      "url": "https://mcp.ringover.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "risingwave-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.cloud.risingwave.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "roam-research",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.roamresearch.com",
+      "url": "https://mcp.roamresearch.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "rome2rio-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.rome2rio.com",
+      "url": "https://mcp.rome2rio.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "routable",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.routable.com",
+      "url": "https://mcp.routable.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "rows-com",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.rows.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "runway-finance",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.runway.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "rxnorm-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.rxnav.nlm.nih.gov",
+      "url": "https://mcp.rxnav.nlm.nih.gov/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "saia-ltl-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.saia.com",
+      "url": "https://mcp.saia.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "salt-security",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.salt.security",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "salto-ks",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.saltoks.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "samcart",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.samcart.com",
+      "url": "https://mcp.samcart.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "sap-analytics-cloud",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sapanalytics.cloud",
+      "url": "https://mcp.sapanalytics.cloud/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sap-business-one",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "b1.sap.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sap-s4hana",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "my.s4hana.cloud.sap",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sardine-risk-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sardine.ai",
+      "url": "https://mcp.sardine.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "satismeter",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.satismeter.com",
+      "url": "https://mcp.satismeter.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "saviynt",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.saviyntcloud.com",
+      "url": "https://mcp.saviyntcloud.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "scoro",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.scoro.com",
+      "url": "https://mcp.scoro.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "securityscorecard",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.securityscorecard.io",
+      "url": "https://mcp.securityscorecard.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "select-star",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.selectstar.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sellfy",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sellfy.com",
+      "url": "https://mcp.sellfy.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "semantic-scholar",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.semanticscholar.org",
+      "url": "https://mcp.semanticscholar.org/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "shareworks",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.shareworks.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "shareworks-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.shareworks.com",
+      "url": "https://mcp.shareworks.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "shogun-ecom",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.getshogun.com",
+      "url": "https://mcp.getshogun.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "shopline",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "open.shopline.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "showpad",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.showpad.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "shufti-pro",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.shuftipro.com",
+      "url": "https://mcp.shuftipro.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sierra-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sierra.ai",
+      "url": "https://mcp.sierra.ai/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "signifyd",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.signifyd.com",
+      "url": "https://mcp.signifyd.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "signoz-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.signoz.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "simplelegal",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.simplelegal.com",
+      "url": "https://mcp.simplelegal.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "simplelegal-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.simplelegal.com",
+      "url": "https://mcp.simplelegal.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sipgate",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sipgate.io",
+      "url": "https://mcp.sipgate.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sirion",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.sirion.ai",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sketch-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.sketch.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "smokeball",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.smokeball.com",
+      "url": "https://mcp.smokeball.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "snomed-ct-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.snomedtools.org",
+      "url": "https://mcp.snomedtools.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "solaredge-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.solaredge.com",
+      "url": "https://mcp.solaredge.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sonarcloud-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sonarcloud.io",
+      "url": "https://mcp.sonarcloud.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sonatype-nexus",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.sonatype.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sovos",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sovos.com",
+      "url": "https://mcp.sovos.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sp-global-market",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.marketintelligence.spglobal.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "spacelift",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.spacelift.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "spacelift-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.spacelift.io",
+      "url": "https://mcp.spacelift.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "spellbook-legal",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.spellbook.legal",
+      "url": "https://mcp.spellbook.legal/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "spiff",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.spiff.com",
+      "url": "https://mcp.spiff.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "spinnaker",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "gate.spinnaker.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "spreaker",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.spreaker.com",
+      "url": "https://mcp.spreaker.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sprinto",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.sprinto.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "sqlmesh-cloud",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.tobikodata.com",
+      "url": "https://mcp.tobikodata.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "stadia-maps-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.stadiamaps.com",
+      "url": "https://mcp.stadiamaps.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "stampli",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.stampli.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "starburst-galaxy",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.starburst.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "statsig-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.statsig.com",
+      "url": "https://mcp.statsig.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "stax-payments",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.staxpayments.com",
+      "url": "https://mcp.staxpayments.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "steep-app",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.steep.app",
+      "url": "https://mcp.steep.app/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "strapi",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.strapi.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "striim",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.striim.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "strongdm",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.strongdm.com",
+      "url": "https://mcp.strongdm.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "subscript",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.subscript.com",
+      "url": "https://mcp.subscript.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "suno-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.suno.com",
+      "url": "https://mcp.suno.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "superannotate",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.superannotate.com",
+      "url": "https://mcp.superannotate.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "supermetrics",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.supermetrics.com",
+      "url": "https://mcp.supermetrics.com/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "surescripts",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.surescripts.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "swiftlane",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.swiftlane.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "switchbot-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.switch-bot.com",
+      "url": "https://mcp.switch-bot.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "swym-wishlists",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.swymrelay.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "synctera",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.synctera.com",
+      "url": "https://mcp.synctera.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tailscale-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.tailscale.com",
+      "url": "https://mcp.tailscale.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "talend-cloud",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.talend.com",
+      "url": "https://mcp.talend.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tana-inc",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.tana.inc",
+      "url": "https://mcp.tana.inc/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "teamcity",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.teamcity.jetbrains.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tecton",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.tecton.ai",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "teleport-access",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.goteleport.com",
+      "url": "https://mcp.goteleport.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "telesign",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.telesign.com",
+      "url": "https://mcp.telesign.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tembo-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.data-1.use1.tembo.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tesorio",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.tesorio.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "testrail-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.testrail.io",
+      "url": "https://mcp.testrail.io/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "thomson-westlaw",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.westlaw.com",
+      "url": "https://mcp.westlaw.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "thought-machine",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.vault.thoughtmachine.net",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tigris-data",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.tigrisdata.cloud",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tiingo",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.tiingo.com",
+      "url": "https://mcp.tiingo.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tines",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.tines.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "traction-guest",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.tractionguest.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tremendous",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.tremendous.com",
+      "url": "https://mcp.tremendous.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "trinet",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.trinet.com",
+      "url": "https://mcp.trinet.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tripo3d-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.tripo3d.ai",
+      "url": "https://mcp.tripo3d.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "trolley",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.trolley.com",
+      "url": "https://mcp.trolley.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "trumpet-sales",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.sendtrumpet.com",
+      "url": "https://mcp.sendtrumpet.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "turso-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.turso.tech",
+      "url": "https://mcp.turso.tech/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tyk-gateway",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "admin.cloud-ara.tyk.io",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "tymeshift",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.tymeshift.com",
+      "url": "https://mcp.tymeshift.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "typesense-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.typesense.org",
+      "url": "https://mcp.typesense.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "udio-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.udio.com",
+      "url": "https://mcp.udio.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ujet",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.ujet.co",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "ultimate-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ultimate.ai",
+      "url": "https://mcp.ultimate.ai/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "uniform-dev",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.uniform.dev",
+      "url": "https://mcp.uniform.dev/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "unify-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.unify.ai",
+      "url": "https://mcp.unify.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "uniprot-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.uniprot.org",
+      "url": "https://mcp.uniprot.org/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "unleash-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.getunleash.io",
+      "url": "https://mcp.getunleash.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "unqork",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.unqork.com",
+      "url": "https://mcp.unqork.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "uptodate-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.uptodate.com",
+      "url": "https://mcp.uptodate.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "usaspending-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.api.usaspending.gov",
+      "url": "https://mcp.api.usaspending.gov/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "userlist",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.userlist.com",
+      "url": "https://mcp.userlist.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "usgs-hazards-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.earthquake.usgs.gov",
+      "url": "https://mcp.earthquake.usgs.gov/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "uspto-patentsview",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "search.patentsview.org",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "v7-labs",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.v7labs.com",
+      "url": "https://mcp.v7labs.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "vanilla-forums",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.vanillaforums.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "veeva-vault",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "vault.veevavault.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "vellum-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.vellum.ai",
+      "url": "https://mcp.vellum.ai/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "velocity-ehs",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.ehs.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "vespa-cloud",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.vespa-cloud.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "veza",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.veza.com",
+      "url": "https://mcp.veza.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "viator-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.viator.com",
+      "url": "https://mcp.viator.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "vitally",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.vitally.io",
+      "url": "https://mcp.vitally.io/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "vlex-fastcase",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.vlex.com",
+      "url": "https://mcp.vlex.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "volusion",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.volusion.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "walkscore-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.walkscore.com",
+      "url": "https://mcp.walkscore.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "webmethods-io",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.webmethods.io",
+      "url": "https://mcp.webmethods.io/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "windsor-ai",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.windsor.ai",
+      "url": "https://mcp.windsor.ai/v1",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "wisepops",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.wisepops.com",
+      "url": "https://mcp.wisepops.com/mcp",
+      "reason": "ENDPOINT_HTTP_404",
+      "statusCode": 404,
+      "detail": "HTTP 404 Not Found on MCP endpoint"
+    },
+    {
+      "appId": "wolfram-alpha",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.wolframalpha.com",
+      "url": "https://mcp.wolframalpha.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "wootric",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.wootric.com",
+      "url": "https://mcp.wootric.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "workfusion",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.workfusion.com",
+      "url": "https://mcp.workfusion.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "workiva",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.workiva.com",
+      "url": "https://mcp.workiva.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "xata-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.xata.io",
+      "url": "https://mcp.xata.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "xpo-ltl-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.ltl-api.xpo.com",
+      "url": "https://mcp.ltl-api.xpo.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "yardi-voyager",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.yardi.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "yodlee",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.yodlee.com",
+      "url": "https://mcp.yodlee.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "yokoy",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.yokoy.io",
+      "url": "https://mcp.yokoy.io/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "zabbix-api",
+      "providerId": "futureagi-rest",
+      "source": "tools.x-origin",
+      "host": "api.zabbix.com",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "zoho-analytics",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.analyticsapi.zoho.com",
+      "url": "https://mcp.analyticsapi.zoho.com/v1",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "zoho-mail",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.mail.zoho.com",
+      "url": "https://mcp.mail.zoho.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    },
+    {
+      "appId": "zonos-duties-mcp",
+      "providerId": "vendor-mcp",
+      "source": "transport.url",
+      "host": "mcp.zonos.com",
+      "url": "https://mcp.zonos.com/mcp",
+      "reason": "HOST_NXDOMAIN",
+      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
+    }
+  ]
+}

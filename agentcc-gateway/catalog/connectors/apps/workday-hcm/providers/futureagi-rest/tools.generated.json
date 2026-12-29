@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://community.workday.com/api",
+    "sha256": "82f9a06772a638258e7943d34f2946636ff8207afe0e4d861473341a97510e25"
+  },
+  "tools": [
+    {
+      "name": "list_wd_workers",
+      "title": "List Workday HCM wd workers",
+      "description": "Retrieve a paginated list of wd workers from Workday HCM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/common/v1/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wd workers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wd_worker",
+      "title": "Get Workday HCM wd worker",
+      "description": "Fetch full details for one Workday HCM wd worker by wd_worker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/common/v1/workers/{wd_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wd_worker_id": {
+            "type": "string",
+            "description": "Workday HCM wd worker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "wd_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wd_worker",
+      "title": "Create Workday HCM wd worker",
+      "description": "Create a new wd worker record in Workday HCM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/common/v1/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legal_name": {
+            "type": "string",
+            "description": "Worker legal name"
+          },
+          "supervisory_org_id": {
+            "type": "string",
+            "description": "Supervisory org ID"
+          },
+          "hire_date": {
+            "type": "string",
+            "description": "Hire date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "legal_name",
+          "supervisory_org_id",
+          "hire_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wd_worker",
+      "title": "Update Workday HCM wd worker",
+      "description": "Update fields on an existing Workday HCM wd worker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/common/v1/workers/{wd_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wd_worker_id": {
+            "type": "string",
+            "description": "Workday HCM wd worker identifier"
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Worker legal name"
+          },
+          "supervisory_org_id": {
+            "type": "string",
+            "description": "Supervisory org ID"
+          },
+          "hire_date": {
+            "type": "string",
+            "description": "Hire date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "wd_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_supervisory_orgs",
+      "title": "List Workday HCM supervisory orgs",
+      "description": "Retrieve a paginated list of supervisory orgs from Workday HCM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/common/v1/supervisoryOrganizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum supervisory orgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_supervisory_org",
+      "title": "Get Workday HCM supervisory org",
+      "description": "Fetch full details for one Workday HCM supervisory org by supervisory_org_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/common/v1/supervisoryOrganizations/{supervisory_org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supervisory_org_id": {
+            "type": "string",
+            "description": "Workday HCM supervisory org identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "supervisory_org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_supervisory_org",
+      "title": "Create Workday HCM supervisory org",
+      "description": "Create a new supervisory org record in Workday HCM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/common/v1/supervisoryOrganizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Org name"
+          },
+          "superior_org_id": {
+            "type": "string",
+            "description": "Parent org ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_supervisory_org",
+      "title": "Update Workday HCM supervisory org",
+      "description": "Update fields on an existing Workday HCM supervisory org.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/common/v1/supervisoryOrganizations/{supervisory_org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supervisory_org_id": {
+            "type": "string",
+            "description": "Workday HCM supervisory org identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Org name"
+          },
+          "superior_org_id": {
+            "type": "string",
+            "description": "Parent org ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "supervisory_org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_compensation_grades",
+      "title": "List Workday HCM compensation grades",
+      "description": "Retrieve a paginated list of compensation grades from Workday HCM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/common/v1/compensationGrades"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum compensation grades per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_compensation_grade",
+      "title": "Get Workday HCM compensation grade",
+      "description": "Fetch full details for one Workday HCM compensation grade by compensation_grade_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/common/v1/compensationGrades/{compensation_grade_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compensation_grade_id": {
+            "type": "string",
+            "description": "Workday HCM compensation grade identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "compensation_grade_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_compensation_grade",
+      "title": "Create Workday HCM compensation grade",
+      "description": "Create a new compensation grade record in Workday HCM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/common/v1/compensationGrades"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Grade name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "min_pay": {
+            "type": "number",
+            "description": "Minimum base salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "name",
+          "currency",
+          "min_pay"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_compensation_grade",
+      "title": "Update Workday HCM compensation grade",
+      "description": "Update fields on an existing Workday HCM compensation grade.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/common/v1/compensationGrades/{compensation_grade_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compensation_grade_id": {
+            "type": "string",
+            "description": "Workday HCM compensation grade identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Grade name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "min_pay": {
+            "type": "number",
+            "description": "Minimum base salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "compensation_grade_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_compensation_grade",
+      "title": "Delete Workday HCM compensation grade",
+      "description": "Permanently delete a compensation grade from Workday HCM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/common/v1/compensationGrades/{compensation_grade_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compensation_grade_id": {
+            "type": "string",
+            "description": "Workday HCM compensation grade identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "compensation_grade_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_time_off_entries",
+      "title": "List Workday HCM time off entries",
+      "description": "Retrieve a paginated list of time off entries from Workday HCM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/common/v1/timeOffEntries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum time off entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_time_off_entry",
+      "title": "Get Workday HCM time off entry",
+      "description": "Fetch full details for one Workday HCM time off entry by time_off_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/common/v1/timeOffEntries/{time_off_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "time_off_entry_id": {
+            "type": "string",
+            "description": "Workday HCM time off entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "time_off_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_time_off_entry",
+      "title": "Create Workday HCM time off entry",
+      "description": "Create a new time off entry record in Workday HCM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/common/v1/timeOffEntries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Worker ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Requested hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "worker_id",
+          "date",
+          "hours"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_workday_eib",
+      "title": "Launch Workday EIB import",
+      "description": "Trigger an Enterprise Interface Builder bulk staffing or comp load.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/common/v1/integrations/{eib_id}/launch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eib_id": {
+            "type": "string",
+            "description": "EIB integration ID"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Launch parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "eib_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_raas_report",
+      "title": "Execute Workday RaaS report",
+      "description": "Run a custom Report-as-a-Service headcount or payroll extract.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/common/v1/raas/{owner}/{report_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Report owner login"
+          },
+          "report_name": {
+            "type": "string",
+            "description": "Custom report slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "owner",
+          "report_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

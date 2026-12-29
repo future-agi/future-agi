@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pleo"
+version: "1.0.0"
+name: "Pleo"
+description: "European smart company cards, automated expense capture, and real-time accounting export."
+vendor:
+  name: "Pleo"
+  domains:
+    - "pleo.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "spend-mgmt"
+  - "corporate-cards"
+  - "europe"
+tags:
+  - "pleo"
+  - "expenses"
+  - "receipts"
+  - "reimbursements"
+docsUrl: "https://developers.pleo.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.pleo.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

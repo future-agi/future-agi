@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.highspot.com/",
+    "sha256": "93fc4ce440c52711e06851ef7e322c7d8cd7e484504ba84f8e3a148a8d9e9950"
+  },
+  "tools": [
+    {
+      "name": "list_content_spots",
+      "title": "List Highspot content spots",
+      "description": "Retrieve a paginated list of content spots from Highspot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/spots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum content spots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_content_spot",
+      "title": "Get Highspot content spot",
+      "description": "Fetch full details for one Highspot content spot by spot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/spots/{spot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spot_id": {
+            "type": "string",
+            "description": "Highspot content spot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "spot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_content_spot",
+      "title": "Create Highspot content spot",
+      "description": "Create a new content spot record in Highspot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/spots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Sales spot title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Spot purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_content_spot",
+      "title": "Update Highspot content spot",
+      "description": "Update fields on an existing Highspot content spot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/spots/{spot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spot_id": {
+            "type": "string",
+            "description": "Highspot content spot identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Sales spot title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Spot purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "spot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_content_spot",
+      "title": "Delete Highspot content spot",
+      "description": "Permanently delete a content spot from Highspot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/spots/{spot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spot_id": {
+            "type": "string",
+            "description": "Highspot content spot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "spot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_buyer_pitches",
+      "title": "List Highspot buyer pitches",
+      "description": "Retrieve a paginated list of buyer pitches from Highspot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/pitches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum buyer pitches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_buyer_pitch",
+      "title": "Get Highspot buyer pitch",
+      "description": "Fetch full details for one Highspot buyer pitch by pitch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/pitches/{pitch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pitch_id": {
+            "type": "string",
+            "description": "Highspot buyer pitch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "pitch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_buyer_pitch",
+      "title": "Create Highspot buyer pitch",
+      "description": "Create a new buyer pitch record in Highspot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/pitches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Pitch title"
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Buyer email list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "item_ids": {
+            "type": "array",
+            "description": "Collateral IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "title",
+          "recipients"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_buyer_pitch",
+      "title": "Update Highspot buyer pitch",
+      "description": "Update fields on an existing Highspot buyer pitch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/pitches/{pitch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pitch_id": {
+            "type": "string",
+            "description": "Highspot buyer pitch identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Pitch title"
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Buyer email list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "item_ids": {
+            "type": "array",
+            "description": "Collateral IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "pitch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_collateral_items",
+      "title": "List Highspot collateral items",
+      "description": "Retrieve a paginated list of collateral items from Highspot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum collateral items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_collateral_item",
+      "title": "Get Highspot collateral item",
+      "description": "Fetch full details for one Highspot collateral item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Highspot collateral item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_collateral_item",
+      "title": "Create Highspot collateral item",
+      "description": "Create a new collateral item record in Highspot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Asset title"
+          },
+          "spot_id": {
+            "type": "string",
+            "description": "Target spot ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "title",
+          "spot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_collateral_item",
+      "title": "Delete Highspot collateral item",
+      "description": "Permanently delete a collateral item from Highspot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Highspot collateral item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_enablement_courses",
+      "title": "List Highspot enablement courses",
+      "description": "Retrieve a paginated list of enablement courses from Highspot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum enablement courses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_enablement_course",
+      "title": "Get Highspot enablement course",
+      "description": "Fetch full details for one Highspot enablement course by course_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Highspot enablement course identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enablement_course",
+      "title": "Create Highspot enablement course",
+      "description": "Create a new enablement course record in Highspot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Sales training course title"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Completion deadline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_enablement_course",
+      "title": "Update Highspot enablement course",
+      "description": "Update fields on an existing Highspot enablement course.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Highspot enablement course identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Sales training course title"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Completion deadline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_highspot_pitch_views",
+      "title": "Get Highspot pitch engagement",
+      "description": "Inspect buyer opens, page views, and downloads on a sent sales pitch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/pitches/{pitch_id}/engagement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pitch_id": {
+            "type": "string",
+            "description": "Pitch ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "pitch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "promote_highspot_item",
+      "title": "Promote Highspot item to spot",
+      "description": "Feature a sales collateral asset in a target Highspot content spot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/spots/{spot_id}/items/{item_id}/promote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spot_id": {
+            "type": "string",
+            "description": "Spot ID"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Item ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highspot.com",
+        "required": [
+          "spot_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

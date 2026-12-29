@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.extensiv.com/",
+    "sha256": "20f43410fd07fbedd168abbb403354ea09312782848a3f8412b3b3761cc471ca"
+  },
+  "tools": [
+    {
+      "name": "list_wms_customers",
+      "title": "List Extensiv 3PL wms customers",
+      "description": "Retrieve a paginated list of wms customers from Extensiv 3PL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wms customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wms_customer",
+      "title": "Get Extensiv 3PL wms customer",
+      "description": "Fetch full details for one Extensiv 3PL wms customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Extensiv 3PL wms customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wms_customer",
+      "title": "Create Extensiv 3PL wms customer",
+      "description": "Create a new wms customer record in Extensiv 3PL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_name": {
+            "type": "string",
+            "description": "3PL client brand name"
+          },
+          "facility_id": {
+            "type": "integer",
+            "description": "Primary warehouse facility ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "company_name",
+          "facility_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wms_customer",
+      "title": "Update Extensiv 3PL wms customer",
+      "description": "Update fields on an existing Extensiv 3PL wms customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Extensiv 3PL wms customer identifier"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "3PL client brand name"
+          },
+          "facility_id": {
+            "type": "integer",
+            "description": "Primary warehouse facility ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ext_orders",
+      "title": "List Extensiv 3PL ext orders",
+      "description": "Retrieve a paginated list of ext orders from Extensiv 3PL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ext orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ext_order",
+      "title": "Get Extensiv 3PL ext order",
+      "description": "Fetch full details for one Extensiv 3PL ext order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Extensiv 3PL ext order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ext_orders",
+      "title": "Search Extensiv 3PL ext orders",
+      "description": "Search and filter Extensiv 3PL ext orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ext orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ext_order",
+      "title": "Create Extensiv 3PL ext order",
+      "description": "Create a new ext order record in Extensiv 3PL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_num": {
+            "type": "string",
+            "description": "Client order reference"
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "3PL client ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "reference_num",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ext_order",
+      "title": "Update Extensiv 3PL ext order",
+      "description": "Update fields on an existing Extensiv 3PL ext order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Extensiv 3PL ext order identifier"
+          },
+          "reference_num": {
+            "type": "string",
+            "description": "Client order reference"
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "3PL client ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ext_order",
+      "title": "Delete Extensiv 3PL ext order",
+      "description": "Permanently delete a ext order from Extensiv 3PL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Extensiv 3PL ext order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inbound_receivers",
+      "title": "List Extensiv 3PL inbound receivers",
+      "description": "Retrieve a paginated list of inbound receivers from Extensiv 3PL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inventory/receivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inbound receivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inbound_receiver",
+      "title": "Get Extensiv 3PL inbound receiver",
+      "description": "Fetch full details for one Extensiv 3PL inbound receiver by receiver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inventory/receivers/{receiver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receiver_id": {
+            "type": "string",
+            "description": "Extensiv 3PL inbound receiver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "receiver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inbound_receiver",
+      "title": "Create Extensiv 3PL inbound receiver",
+      "description": "Create a new inbound receiver record in Extensiv 3PL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/inventory/receivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "reference_num": {
+            "type": "string",
+            "description": "ASN shipment reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "customer_id",
+          "reference_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inbound_receiver",
+      "title": "Update Extensiv 3PL inbound receiver",
+      "description": "Update fields on an existing Extensiv 3PL inbound receiver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/inventory/receivers/{receiver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receiver_id": {
+            "type": "string",
+            "description": "Extensiv 3PL inbound receiver identifier"
+          },
+          "customer_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "reference_num": {
+            "type": "string",
+            "description": "ASN shipment reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "receiver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stock_summaries",
+      "title": "List Extensiv 3PL stock summaries",
+      "description": "Retrieve a paginated list of stock summaries from Extensiv 3PL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inventory/stocksummaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stock summaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stock_summary",
+      "title": "Get Extensiv 3PL stock summary",
+      "description": "Fetch full details for one Extensiv 3PL stock summary by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inventory/stocksummaries/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Extensiv 3PL stock summary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stock_summaries",
+      "title": "Search Extensiv 3PL stock summaries",
+      "description": "Search and filter Extensiv 3PL stock summaries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inventory/stocksummaries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for stock summaries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_ext_order",
+      "title": "Confirm Extensiv 3PL shipment",
+      "description": "Close an order with carton weights, tracking numbers, and billing charges.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orders/{order_id}/confirmer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Extensiv order ID"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Outbound carrier tracking number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "order_id",
+          "tracking_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "allocate_pick_stock",
+      "title": "Run Extensiv FIFO stock allocation",
+      "description": "Allocate lot-tracked warehouse inventory to open pick tickets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/orders/{order_id}/allocate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Extensiv order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure-wms.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

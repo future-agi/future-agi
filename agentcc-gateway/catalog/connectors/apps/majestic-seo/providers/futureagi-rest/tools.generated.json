@@ -1,0 +1,625 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer-support.majestic.com/api/",
+    "sha256": "e439ec68e7a0e8a8a39fe40d4ec3de1d444832adee314a1f124878e5d2f0feb2"
+  },
+  "tools": [
+    {
+      "name": "list_index_items",
+      "title": "List Majestic index items",
+      "description": "Retrieve a paginated list of index items from Majestic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/index-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum index items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_index_item",
+      "title": "Get Majestic index item",
+      "description": "Fetch full details for one Majestic index item by item_url.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/index-items/{item_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_url": {
+            "type": "string",
+            "description": "Majestic index item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "item_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_index_items",
+      "title": "Search Majestic index items",
+      "description": "Search and filter Majestic index items by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/index-items/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for index items"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_index_item",
+      "title": "Delete Majestic index item",
+      "description": "Permanently delete a index item from Majestic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/json/index-items/{item_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_url": {
+            "type": "string",
+            "description": "Majestic index item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "item_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_backlink_rows",
+      "title": "List Majestic backlink rows",
+      "description": "Retrieve a paginated list of backlink rows from Majestic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/backlinks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum backlink rows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_backlink_row",
+      "title": "Get Majestic backlink row",
+      "description": "Fetch full details for one Majestic backlink row by backlink_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/backlinks/{backlink_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backlink_id": {
+            "type": "string",
+            "description": "Majestic backlink row identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "backlink_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_backlink_rows",
+      "title": "Search Majestic backlink rows",
+      "description": "Search and filter Majestic backlink rows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/backlinks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for backlink rows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_backlink_row",
+      "title": "Delete Majestic backlink row",
+      "description": "Permanently delete a backlink row from Majestic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/json/backlinks/{backlink_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backlink_id": {
+            "type": "string",
+            "description": "Majestic backlink row identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "backlink_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ref_domains",
+      "title": "List Majestic ref domains",
+      "description": "Retrieve a paginated list of ref domains from Majestic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/ref-domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ref domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ref_domain",
+      "title": "Get Majestic ref domain",
+      "description": "Fetch full details for one Majestic ref domain by ref_domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/ref-domains/{ref_domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref_domain_id": {
+            "type": "string",
+            "description": "Majestic ref domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "ref_domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ref_domains",
+      "title": "Search Majestic ref domains",
+      "description": "Search and filter Majestic ref domains by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/ref-domains/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ref domains"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ref_domain",
+      "title": "Update Majestic ref domain",
+      "description": "Update fields on an existing Majestic ref domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/json/ref-domains/{ref_domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref_domain_id": {
+            "type": "string",
+            "description": "Majestic ref domain identifier"
+          },
+          "item": {
+            "type": "string",
+            "description": "Target domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "ref_domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_topical_buckets",
+      "title": "List Majestic topical buckets",
+      "description": "Retrieve a paginated list of topical buckets from Majestic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum topical buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_topical_bucket",
+      "title": "Get Majestic topical bucket",
+      "description": "Fetch full details for one Majestic topical bucket by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Majestic topical bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_topical_buckets",
+      "title": "Search Majestic topical buckets",
+      "description": "Search and filter Majestic topical buckets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/topics/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for topical buckets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_topical_bucket",
+      "title": "Update Majestic topical bucket",
+      "description": "Update fields on an existing Majestic topical bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/json/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Majestic topical bucket identifier"
+          },
+          "item": {
+            "type": "string",
+            "description": "Target domain"
+          },
+          "datasource": {
+            "type": "string",
+            "description": "fresh or historic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_majestic_flow_metrics",
+      "title": "Get Majestic Trust & Citation Flow",
+      "description": "Retrieve Trust Flow, Citation Flow, and Topical Trust Flow for URLs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/GetIndexItemInfo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "integer",
+            "description": "Number of targets"
+          },
+          "item0": {
+            "type": "string",
+            "description": "Primary domain"
+          },
+          "datasource": {
+            "type": "string",
+            "description": "fresh or historic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "items",
+          "item0"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_majestic_clique_hunter",
+      "title": "Run Majestic Clique Hunter",
+      "description": "Find authoritative referring domains linking to multiple competitor sites.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/GetRefDomains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item0": {
+            "type": "string",
+            "description": "Competitor 1 domain"
+          },
+          "item1": {
+            "type": "string",
+            "description": "Competitor 2 domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.majestic.com",
+        "required": [
+          "item0",
+          "item1"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

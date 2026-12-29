@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.dealhub.io/",
+    "sha256": "c9a07207b34b1c986bc7373a421858f9808678bcd23cb3edf39b0451384acdd4"
+  },
+  "tools": [
+    {
+      "name": "list_cpq_quotes",
+      "title": "List DealHub cpq quotes",
+      "description": "Retrieve a paginated list of cpq quotes from DealHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cpq quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cpq_quote",
+      "title": "Get DealHub cpq quote",
+      "description": "Fetch full details for one DealHub cpq quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "DealHub cpq quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cpq_quote",
+      "title": "Create DealHub cpq quote",
+      "description": "Create a new cpq quote record in DealHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "CRM opportunity ID"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Quoted SKU items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "opportunity_id",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cpq_quote",
+      "title": "Update DealHub cpq quote",
+      "description": "Update fields on an existing DealHub cpq quote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "DealHub cpq quote identifier"
+          },
+          "opportunity_id": {
+            "type": "string",
+            "description": "CRM opportunity ID"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Quoted SKU items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cpq_quote",
+      "title": "Delete DealHub cpq quote",
+      "description": "Permanently delete a cpq quote from DealHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "DealHub cpq quote identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cpq_playbooks",
+      "title": "List DealHub cpq playbooks",
+      "description": "Retrieve a paginated list of cpq playbooks from DealHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cpq playbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cpq_playbook",
+      "title": "Get DealHub cpq playbook",
+      "description": "Fetch full details for one DealHub cpq playbook by playbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks/{playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "DealHub cpq playbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cpq_playbook",
+      "title": "Create DealHub cpq playbook",
+      "description": "Create a new cpq playbook record in DealHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Guided selling playbook name"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Active toggle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cpq_playbook",
+      "title": "Update DealHub cpq playbook",
+      "description": "Update fields on an existing DealHub cpq playbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/playbooks/{playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "DealHub cpq playbook identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Guided selling playbook name"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Active toggle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_approval_chains",
+      "title": "List DealHub approval chains",
+      "description": "Retrieve a paginated list of approval chains from DealHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/approvals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum approval chains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_approval_chain",
+      "title": "Get DealHub approval chain",
+      "description": "Fetch full details for one DealHub approval chain by approval_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/approvals/{approval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "description": "DealHub approval chain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "approval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_approval_chain",
+      "title": "Create DealHub approval chain",
+      "description": "Create a new approval chain record in DealHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/approvals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Quote ID"
+          },
+          "discount_pct": {
+            "type": "number",
+            "description": "Requested discount percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_approval_chain",
+      "title": "Update DealHub approval chain",
+      "description": "Update fields on an existing DealHub approval chain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/approvals/{approval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "description": "DealHub approval chain identifier"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Quote ID"
+          },
+          "discount_pct": {
+            "type": "number",
+            "description": "Requested discount percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "approval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_buyer_dealrooms",
+      "title": "List DealHub buyer dealrooms",
+      "description": "Retrieve a paginated list of buyer dealrooms from DealHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dealrooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum buyer dealrooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_buyer_dealroom",
+      "title": "Get DealHub buyer dealroom",
+      "description": "Fetch full details for one DealHub buyer dealroom by dealroom_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dealrooms/{dealroom_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dealroom_id": {
+            "type": "string",
+            "description": "DealHub buyer dealroom identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "dealroom_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_buyer_dealroom",
+      "title": "Create DealHub buyer dealroom",
+      "description": "Create a new buyer dealroom record in DealHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dealrooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Digital dealroom title"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Attached quote ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "title",
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_buyer_dealroom",
+      "title": "Delete DealHub buyer dealroom",
+      "description": "Permanently delete a buyer dealroom from DealHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/dealrooms/{dealroom_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dealroom_id": {
+            "type": "string",
+            "description": "DealHub buyer dealroom identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "dealroom_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_dealhub_approval",
+      "title": "Submit DealHub quote for approval",
+      "description": "Route a discounted DealHub CPQ quote through configured finance approvers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/quotes/{quote_id}/submit-approval"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Quote ID"
+          },
+          "justification": {
+            "type": "string",
+            "description": "Discount rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_dealhub_dealroom",
+      "title": "Publish DealHub buyer DealRoom",
+      "description": "Generate a shareable buyer DealRoom URL with live pricing and redlines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dealrooms/{dealroom_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dealroom_id": {
+            "type": "string",
+            "description": "DealRoom ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dealhub.io",
+        "required": [
+          "dealroom_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

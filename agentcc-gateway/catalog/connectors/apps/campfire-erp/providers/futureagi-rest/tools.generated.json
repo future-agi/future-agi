@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.meetcampfire.com/api",
+    "sha256": "58cdf231f84cb2ba60ad3d282df806f94aa8229a8e5ec20291e114f7cd0b8768"
+  },
+  "tools": [
+    {
+      "name": "list_cf_erp_journals",
+      "title": "List Campfire ERP cf erp journals",
+      "description": "Retrieve a paginated list of cf erp journals from Campfire ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/posted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf erp journals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_erp_journal",
+      "title": "Get Campfire ERP cf erp journal",
+      "description": "Fetch full details for one Campfire ERP cf erp journal by cf_erp_journal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/journals/{cf_erp_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/posted"
+          },
+          "cf_erp_journal_id": {
+            "type": "string",
+            "description": "Campfire ERP cf erp journal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "cf_erp_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_erp_journal",
+      "title": "Create Campfire ERP cf erp journal",
+      "description": "Create a new cf erp journal record in Campfire ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/posted"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Legal entity UUID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Posting date"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Balanced GL lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "entity_id",
+          "date",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_erp_journal",
+      "title": "Delete Campfire ERP cf erp journal",
+      "description": "Permanently delete a cf erp journal from Campfire ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/journals/{cf_erp_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/posted"
+          },
+          "cf_erp_journal_id": {
+            "type": "string",
+            "description": "Campfire ERP cf erp journal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "cf_erp_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_erp_contracts",
+      "title": "List Campfire ERP cf erp contracts",
+      "description": "Retrieve a paginated list of cf erp contracts from Campfire ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/revenue-contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf erp contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_erp_contract",
+      "title": "Get Campfire ERP cf erp contract",
+      "description": "Fetch full details for one Campfire ERP cf erp contract by cf_erp_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/revenue-contracts/{cf_erp_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/completed"
+          },
+          "cf_erp_contract_id": {
+            "type": "string",
+            "description": "Campfire ERP cf erp contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "cf_erp_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_erp_contract",
+      "title": "Create Campfire ERP cf erp contract",
+      "description": "Create a new cf erp contract record in Campfire ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/revenue-contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/completed"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Recognition start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Recognition end"
+          },
+          "amount": {
+            "type": "number",
+            "description": "TCV contract amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "customer_id",
+          "start_date",
+          "end_date",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cf_erp_contract",
+      "title": "Update Campfire ERP cf erp contract",
+      "description": "Update fields on an existing Campfire ERP cf erp contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/revenue-contracts/{cf_erp_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/completed"
+          },
+          "cf_erp_contract_id": {
+            "type": "string",
+            "description": "Campfire ERP cf erp contract identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Recognition start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Recognition end"
+          },
+          "amount": {
+            "type": "number",
+            "description": "TCV contract amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "cf_erp_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_erp_invoices",
+      "title": "List Campfire ERP cf erp invoices",
+      "description": "Retrieve a paginated list of cf erp invoices from Campfire ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf erp invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_erp_invoice",
+      "title": "Get Campfire ERP cf erp invoice",
+      "description": "Fetch full details for one Campfire ERP cf erp invoice by cf_erp_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{cf_erp_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/paid"
+          },
+          "cf_erp_invoice_id": {
+            "type": "string",
+            "description": "Campfire ERP cf erp invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "cf_erp_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cf_erp_invoice",
+      "title": "Create Campfire ERP cf erp invoice",
+      "description": "Create a new cf erp invoice record in Campfire ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/paid"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Invoice rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "customer_id",
+          "due_date",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cf_erp_invoice",
+      "title": "Delete Campfire ERP cf erp invoice",
+      "description": "Permanently delete a cf erp invoice from Campfire ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/invoices/{cf_erp_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/paid"
+          },
+          "cf_erp_invoice_id": {
+            "type": "string",
+            "description": "Campfire ERP cf erp invoice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "cf_erp_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cf_erp_entities",
+      "title": "List Campfire ERP cf erp entities",
+      "description": "Retrieve a paginated list of cf erp entities from Campfire ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent consolidation entity"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cf erp entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cf_erp_entity",
+      "title": "Get Campfire ERP cf erp entity",
+      "description": "Fetch full details for one Campfire ERP cf erp entity by cf_erp_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities/{cf_erp_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent consolidation entity"
+          },
+          "cf_erp_entity_id": {
+            "type": "string",
+            "description": "Campfire ERP cf erp entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "cf_erp_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cf_erp_entities",
+      "title": "Search Campfire ERP cf erp entities",
+      "description": "Search and filter Campfire ERP cf erp entities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent consolidation entity"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cf erp entities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_cf_erp_revrec",
+      "title": "Run Campfire Revenue Schedule",
+      "description": "Generate ASC 606 deferred and recognized revenue entries for a period.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/revrec/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "Accounting month YYYY-MM"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "period",
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cf_erp_consolidated",
+      "title": "Fetch Campfire Consolidated P&L",
+      "description": "Retrieve multi-entity eliminated income statement with FX translation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/consolidated-income-statement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Period start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Period end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meetcampfire.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

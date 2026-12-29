@@ -1,0 +1,12 @@
+{
+  "name": "future-agi-openapi-v3",
+  "private": true,
+  "dependencies": {
+    "@apidevtools/swagger-parser": "12.1.0",
+    "swagger2openapi": "7.0.8"
+  },
+  "devDependencies": {
+    "js-yaml": "4.3.3",
+    "ajv": "8.20.0"
+  }
+}

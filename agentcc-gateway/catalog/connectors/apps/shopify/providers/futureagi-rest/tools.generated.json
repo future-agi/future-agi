@@ -1,0 +1,99 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://shopify.dev/docs/api/admin-graphql",
+    "sha256": "06b937a6a32893e729547fe7fcdfe4351bf65f47be14489bb959cf9400f173aa"
+  },
+  "tools": [
+    {
+      "name": "shopify_graphql_query",
+      "title": "Run a GraphQL query",
+      "description": "Run a read-only GraphQL query against the shop's Admin API (version 2026-10) and return its data. A document with a mutation or a subscription is refused. Put the document in body.query and its variables in body.variables. Example: body.query = \"{ products(first: 3) { edges { node { id title } } } }\".",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/api/2026-10/graphql.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "The GraphQL document."
+              },
+              "variables": {
+                "type": "object",
+                "description": "Values for the variables the document declares, by name.",
+                "additionalProperties": true
+              }
+            },
+            "required": ["query"],
+            "additionalProperties": false,
+            "description": "The GraphQL query and its variables."
+          }
+        },
+        "required": ["body"],
+        "additionalProperties": false,
+        "x-origin": "https://your-store.myshopify.com",
+        "x-graphqlOperation": "query"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "shopify_graphql_mutation",
+      "title": "Run a GraphQL mutation",
+      "description": "Run a GraphQL mutation against the shop's Admin API (version 2026-10); it changes the store and some mutations delete data. A document with a query or a subscription next to it is refused. Put the document in body.query and its variables in body.variables. Example: body.query = \"mutation { productCreate(product: {title: \\\"Hat\\\"}) { product { id } userErrors { message } } }\".",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/api/2026-10/graphql.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "The GraphQL document."
+              },
+              "variables": {
+                "type": "object",
+                "description": "Values for the variables the document declares, by name.",
+                "additionalProperties": true
+              }
+            },
+            "required": ["query"],
+            "additionalProperties": false,
+            "description": "The GraphQL mutation and its variables."
+          }
+        },
+        "required": ["body"],
+        "additionalProperties": false,
+        "x-origin": "https://your-store.myshopify.com",
+        "x-graphqlOperation": "mutation"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    }
+  ]
+}

@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.hetzner.cloud",
+    "sha256": "c6dbb226536233e781a7422f5165b962ae8cc11289368b0c59a190f03bf1a619"
+  },
+  "tools": [
+    {
+      "name": "list_hcloud_servers",
+      "title": "List Hetzner Cloud hcloud servers",
+      "description": "Retrieve a paginated list of hcloud servers from Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hcloud servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hcloud_server",
+      "title": "Get Hetzner Cloud hcloud server",
+      "description": "Fetch full details for one Hetzner Cloud hcloud server by server_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "Hetzner Cloud hcloud server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hcloud_server",
+      "title": "Create Hetzner Cloud hcloud server",
+      "description": "Create a new hcloud server record in Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Hostname"
+          },
+          "server_type": {
+            "type": "string",
+            "description": "Server plan (e.g. cx22)"
+          },
+          "image": {
+            "type": "string",
+            "description": "OS image slug"
+          },
+          "location": {
+            "type": "string",
+            "description": "Datacenter code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "name",
+          "server_type",
+          "image"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hcloud_server",
+      "title": "Update Hetzner Cloud hcloud server",
+      "description": "Update fields on an existing Hetzner Cloud hcloud server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "Hetzner Cloud hcloud server identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Hostname"
+          },
+          "server_type": {
+            "type": "string",
+            "description": "Server plan (e.g. cx22)"
+          },
+          "image": {
+            "type": "string",
+            "description": "OS image slug"
+          },
+          "location": {
+            "type": "string",
+            "description": "Datacenter code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hcloud_server",
+      "title": "Delete Hetzner Cloud hcloud server",
+      "description": "Permanently delete a hcloud server from Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "Hetzner Cloud hcloud server identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hcloud_volumes",
+      "title": "List Hetzner Cloud hcloud volumes",
+      "description": "Retrieve a paginated list of hcloud volumes from Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hcloud volumes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hcloud_volume",
+      "title": "Get Hetzner Cloud hcloud volume",
+      "description": "Fetch full details for one Hetzner Cloud hcloud volume by volume_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_id": {
+            "type": "string",
+            "description": "Hetzner Cloud hcloud volume identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hcloud_volume",
+      "title": "Create Hetzner Cloud hcloud volume",
+      "description": "Create a new hcloud volume record in Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Volume name"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Size in GB"
+          },
+          "location": {
+            "type": "string",
+            "description": "Datacenter code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "name",
+          "size",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hcloud_volume",
+      "title": "Delete Hetzner Cloud hcloud volume",
+      "description": "Permanently delete a hcloud volume from Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_id": {
+            "type": "string",
+            "description": "Hetzner Cloud hcloud volume identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_floating_ips",
+      "title": "List Hetzner Cloud floating ips",
+      "description": "Retrieve a paginated list of floating ips from Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/floating_ips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum floating ips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_floating_ip",
+      "title": "Get Hetzner Cloud floating ip",
+      "description": "Fetch full details for one Hetzner Cloud floating ip by floating_ip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/floating_ips/{floating_ip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "floating_ip_id": {
+            "type": "string",
+            "description": "Hetzner Cloud floating ip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "floating_ip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_floating_ip",
+      "title": "Create Hetzner Cloud floating ip",
+      "description": "Create a new floating ip record in Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/floating_ips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "IP family ipv4 or ipv6"
+          },
+          "home_location": {
+            "type": "string",
+            "description": "Home datacenter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "type",
+          "home_location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_floating_ip",
+      "title": "Delete Hetzner Cloud floating ip",
+      "description": "Permanently delete a floating ip from Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/floating_ips/{floating_ip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "floating_ip_id": {
+            "type": "string",
+            "description": "Hetzner Cloud floating ip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "floating_ip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_placement_groups",
+      "title": "List Hetzner Cloud placement groups",
+      "description": "Retrieve a paginated list of placement groups from Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/placement_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum placement groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_placement_group",
+      "title": "Get Hetzner Cloud placement group",
+      "description": "Fetch full details for one Hetzner Cloud placement group by placement_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/placement_groups/{placement_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "placement_group_id": {
+            "type": "string",
+            "description": "Hetzner Cloud placement group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "placement_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_placement_group",
+      "title": "Create Hetzner Cloud placement group",
+      "description": "Create a new placement group record in Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/placement_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Placement group name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Spread strategy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_placement_group",
+      "title": "Delete Hetzner Cloud placement group",
+      "description": "Permanently delete a placement group from Hetzner Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/placement_groups/{placement_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "placement_group_id": {
+            "type": "string",
+            "description": "Hetzner Cloud placement group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "placement_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_hcloud_server",
+      "title": "Reboot Hetzner server",
+      "description": "Trigger a graceful ACPI reboot on a Hetzner Cloud server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/servers/{server_id}/actions/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "Hetzner server ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "attach_hcloud_volume",
+      "title": "Attach Hetzner volume",
+      "description": "Attach a Hetzner block volume to a target cloud server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/volumes/{volume_id}/actions/attach"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_id": {
+            "type": "string",
+            "description": "Hetzner volume ID"
+          },
+          "server": {
+            "type": "integer",
+            "description": "Target server ID"
+          },
+          "automount": {
+            "type": "boolean",
+            "description": "Automount on boot"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hetzner.cloud",
+        "required": [
+          "volume_id",
+          "server"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
