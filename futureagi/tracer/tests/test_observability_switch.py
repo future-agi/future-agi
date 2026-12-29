@@ -1045,7 +1045,12 @@ def test_retell_move_resets_watermark_and_starts_grace(organization, workspace):
         poll_state={"retell": {"bootstrapped": True}},
     )
 
-    with patch.object(timezone, "now", return_value=now):
+    with (
+        patch.object(timezone, "now", return_value=now),
+        patch(
+            "simulate.services.harness_agent_versions._probe_values", return_value=[]
+        ),
+    ):
         move_version(
             agent,
             provider="retell",

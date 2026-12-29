@@ -376,6 +376,8 @@ def _livekit_base_url(url: str) -> str:
     base = livekit_https_origin(url)
     try:
         assert_url_host_public(base)
+    except HostNotResolved as exc:
+        raise requests.ConnectionError(str(exc)) from None
     except ValueError:
         raise SsrfBlocked(LIVEKIT_URL_REFUSED_MESSAGE) from None
     return base
@@ -1524,10 +1526,6 @@ def probe_livekit_agent(
         return result(False, "Install the voice extra to check LiveKit.")
 
     room = f"_preflight_agent_{uuid.uuid4().hex[:8]}"
-    try:
-        base = _livekit_base_url(values["LIVEKIT_URL"])
-    except ValueError:
-        return result(False, LIVEKIT_URL_REFUSED_MESSAGE)
     token = (
         _livekit_token(livekit_api, values)
         .with_grants(
@@ -1546,6 +1544,7 @@ def probe_livekit_agent(
         return _livekit_call(base, headers, service, method, body, deadline or budget)
 
     try:
+        base = _livekit_base_url(values["LIVEKIT_URL"])
         call(
             "RoomService",
             "CreateRoom",
@@ -1816,10 +1815,6 @@ def probe_livekit_phone_routing(
         logger.warning("livekit_routing_probe_unavailable", exc_info=True)
         return result(False, "Install the voice extra to check LiveKit.")
 
-    try:
-        base = _livekit_base_url(values["LIVEKIT_URL"])
-    except ValueError:
-        return result(False, LIVEKIT_URL_REFUSED_MESSAGE)
     token = (
         _livekit_token(livekit_api, values)
         .with_sip_grants(livekit_api.SIPGrants(admin=True))
@@ -1832,6 +1827,7 @@ def probe_livekit_phone_routing(
         return _livekit_call(base, headers, service, method, {}, budget)
 
     try:
+        base = _livekit_base_url(values["LIVEKIT_URL"])
         trunks = json_format.ParseDict(
             listing("SIP", "ListSIPInboundTrunk"),
             livekit_api.ListSIPInboundTrunkResponse(),
@@ -1957,6 +1953,7 @@ def probe_provider_target(
             aliases,
             False,
             f"{label} ID could not be validated (HTTP {response.status_code})",
+            retryable=_is_transient_status(response.status_code),
             reason_code="provider_error",
         )
     try:

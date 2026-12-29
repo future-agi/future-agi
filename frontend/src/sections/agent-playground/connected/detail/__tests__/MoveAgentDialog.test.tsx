@@ -141,6 +141,38 @@ describe("MoveAgentDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it.each([
+    ["another platform", "move-platform-retell", "Retell AI"],
+    ["a new ID", "move-platform-vapi", "its new ID"],
+  ])(
+    "says the key is being checked while a move to %s waits",
+    async (_case, platformChip, destination) => {
+      (axios.post as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: {
+          created: true,
+          version: { version_name_display: "v3", status: "draft" },
+        },
+      });
+      const { onClose } = renderDialog();
+
+      fireEvent.click(screen.getByTestId(platformChip));
+      fireEvent.change(screen.getByTestId("move-target-id-input"), {
+        target: { value: "agent_42" },
+      });
+      fireEvent.change(screen.getByTestId("move-api-key-input"), {
+        target: { value: "fresh-key" },
+      });
+      fireEvent.click(screen.getByTestId("move-agent-submit"));
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        `The new key is being checked. Customer Support Line moves to ${destination} once the key passes.`,
+        { variant: "info" },
+      );
+    },
+  );
+
   it("requires LiveKit URL, API key, and API secret when moving to LiveKit", async () => {
     (axios.post as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { created: true, version: { version_name_display: "v3" } },
