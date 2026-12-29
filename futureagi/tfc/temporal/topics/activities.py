@@ -186,6 +186,16 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
         sessions_per_month=None if own_dates else found["population"],
         judged=not basic,
     )
+    if not basic and found.get("sampled") and spend.cost_usd > 0:
+        from ee.agenthub.topics import billing
+
+        billing.charge_units(
+            project.organization,
+            project,
+            int(found["sampled"]),
+            spend,
+            f"setup-preview:{input.preview_id}",
+        )
     logger.info(
         "topics_setup_previewed",
         preview_id=input.preview_id,
