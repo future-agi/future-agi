@@ -8992,6 +8992,17 @@ export interface VendorConnectResponseApi {
   connect_url: string;
 }
 
+export interface EffectiveOrgBudgetApi {
+  /** @minLength 1 */
+  level: string;
+  limit: number;
+  /** @minLength 1 */
+  period: string;
+  /** @minLength 1 */
+  action: string;
+  throttle_rpm?: number;
+}
+
 /**
  * The last time the version was put back into use, null when it never was.
  */
@@ -9054,6 +9065,7 @@ export interface OrgConfigVersionApi {
   cache?: OrgConfigVersionApiCache;
   rate_limiting?: OrgConfigVersionApiRateLimiting;
   budgets?: OrgConfigVersionApiBudgets;
+  effective_org_budget?: EffectiveOrgBudgetApi;
   cost_tracking?: OrgConfigVersionApiCostTracking;
   ip_acl?: OrgConfigVersionApiIpAcl;
   alerting?: OrgConfigVersionApiAlerting;
@@ -9129,6 +9141,7 @@ export interface AgentccOrgConfigApi {
   cache?: AgentccOrgConfigApiCache;
   rate_limiting?: AgentccOrgConfigApiRateLimiting;
   budgets?: AgentccOrgConfigApiBudgets;
+  effective_org_budget?: EffectiveOrgBudgetApi;
   cost_tracking?: AgentccOrgConfigApiCostTracking;
   ip_acl?: AgentccOrgConfigApiIpAcl;
   alerting?: AgentccOrgConfigApiAlerting;
@@ -72799,6 +72812,8 @@ export interface DashboardTimeRangeApi {
   preset?: DashboardTimeRangeApiPreset;
   custom_start?: string;
   custom_end?: string;
+  /** @minLength 1 */
+  timezone?: string;
 }
 
 export type DashboardMetricApiType =
@@ -81307,6 +81322,8 @@ export interface SpanObserveListQueryApi {
   cursor_mode?: boolean;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean;
+  /** JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute. */
+  attribute_keys?: string;
 }
 
 export type RootSpansResponseApiResult = { [key: string]: string };
@@ -108776,6 +108793,10 @@ export type TracerObservationSpanListSpansObserveParams = {
    * Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
    */
   allow_sampled?: boolean;
+  /**
+   * JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.
+   */
+  attribute_keys?: string;
 };
 
 export type TracerObservationSpanRetrieveLoadingParams = {

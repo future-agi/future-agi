@@ -142133,6 +142133,13 @@
                         "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                         "required": false,
                         "type": "boolean"
+                    },
+                    {
+                        "name": "attribute_keys",
+                        "in": "query",
+                        "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -200346,6 +200353,41 @@
                 }
             }
         },
+        "EffectiveOrgBudget": {
+            "required": [
+                "level",
+                "limit",
+                "period",
+                "action"
+            ],
+            "type": "object",
+            "properties": {
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "number"
+                },
+                "period": {
+                    "title": "Period",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "throttle_rpm": {
+                    "title": "Throttle rpm",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "OrgConfigActivation": {
             "description": "The last time the version was put back into use, null when it never was.",
             "required": [
@@ -200438,6 +200480,9 @@
                 "budgets": {
                     "title": "Budgets",
                     "type": "object"
+                },
+                "effective_org_budget": {
+                    "$ref": "#/definitions/EffectiveOrgBudget"
                 },
                 "cost_tracking": {
                     "title": "Cost tracking",
@@ -200598,6 +200643,9 @@
                 "budgets": {
                     "title": "Budgets",
                     "type": "object"
+                },
+                "effective_org_budget": {
+                    "$ref": "#/definitions/EffectiveOrgBudget"
                 },
                 "cost_tracking": {
                     "title": "Cost tracking",
@@ -366142,6 +366190,11 @@
                     "title": "Custom end",
                     "type": "string",
                     "format": "date-time"
+                },
+                "timezone": {
+                    "title": "Timezone",
+                    "type": "string",
+                    "minLength": 1
                 }
             },
             "additionalProperties": false
@@ -385486,6 +385539,11 @@
                     "title": "Allow sampled",
                     "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                     "type": "boolean"
+                },
+                "attribute_keys": {
+                    "title": "Attribute keys",
+                    "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+                    "type": "string"
                 }
             }
         },

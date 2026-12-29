@@ -1,4 +1,4 @@
-"""Explore ``silent`` (E19, F166, F167): struggles with no error logged."""
+"""Explore ``silent`` (E19, F166, F167): struggles with few errors logged."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import pytest
 
 from tracer.services.topics.explore.silent import (
     BASIC_NOTE,
+    TITLE,
     compute,
     default_signal,
     is_silent,
@@ -31,15 +32,28 @@ def _row(n, err=0, **signals):
     return row
 
 
-# Project averages: 11% re-asked, 4% errors over 1,000 facts.
+# The window's facts: 4% errors over 1,000.
 AVG = _row(1000, err=40, reasked=110, corrected=50, left_mid=30, asked_human=60)
+# Each grouping's baseline, as the Topics list reads it: 11% re-asked.
+BASE = {"reasked": 0.11, "corrected": 0.05, "left_mid": 0.03, "asked_human": 0.06}
+BASES = {"want": BASE, "short": BASE}
 
 
-def _shape(stats, topics, *, lens="want", signal=None, previous=None, averages=AVG):
+def _shape(
+    stats,
+    topics,
+    *,
+    lens="want",
+    signal=None,
+    previous=None,
+    averages=AVG,
+    bases=BASES,
+):
     return shape_silent(
         stats=stats,
         previous=previous or {"want": {}, "short": {}},
         averages=averages,
+        bases=bases,
         topics=topics,
         requested_lens=lens,
         signal=signal,
@@ -48,19 +62,79 @@ def _shape(stats, topics, *, lens="want", signal=None, previous=None, averages=A
 
 
 def test_the_silent_rule():
-    # 35% re-asked against an 11% average, no errors, 100 sessions.
-    assert is_silent(_row(100, reasked=35), "reasked", AVG)
-    # Too few sessions.
-    assert not is_silent(_row(20, reasked=10), "reasked", AVG)
-    # Errors at 0.5% or more.
-    assert not is_silent(_row(200, err=1, reasked=70), "reasked", AVG)
-    # 1.5x the average (16.5%) is needed and 5 points over (16%): 16% fails.
-    assert not is_silent(_row(100, reasked=16), "reasked", AVG)
-    assert is_silent(_row(100, reasked=17), "reasked", AVG)
-    # A low average needs +5 points, not just 1.5x: 4% average → about 9%.
-    low = _row(1000, reasked=40)
-    assert not is_silent(_row(100, reasked=8), "reasked", low)
-    assert is_silent(_row(100, reasked=10), "reasked", low)
+    # 35% re-asked against an 11% baseline, no errors, 100 sessions.
+    assert is_silent(_row(100, reasked=35), "reasked", BASE)
+    # Errors on at most 2% of the sessions: 2 of 100 pass, 3 do not.
+    assert is_silent(_row(100, err=2, reasked=35), "reasked", BASE)
+    assert not is_silent(_row(100, err=3, reasked=35), "reasked", BASE)
+    # 30 sessions or more.
+    assert not is_silent(_row(29, reasked=15), "reasked", BASE)
+    assert is_silent(_row(30, reasked=15), "reasked", BASE)
+    # Twice the baseline (22%) and 10 points over it (21%): 21% fails.
+    assert is_silent(_row(100, reasked=23), "reasked", BASE)
+    assert not is_silent(_row(100, reasked=21), "reasked", BASE)
+    # A low baseline needs +10 points, not just 2x: 4% → 14%.
+    low = {**BASE, "reasked": 0.04}
+    assert is_silent(_row(100, reasked=15), "reasked", low)
+    assert not is_silent(_row(100, reasked=13), "reasked", low)
+    # Exactly on an edge counts: 15% on 5% (+10 points), 22% on 11% (2x).
+    assert is_silent(_row(100, reasked=15), "reasked", {**BASE, "reasked": 0.05})
+    assert is_silent(_row(100, reasked=22), "reasked", BASE)
+
+
+def test_the_view_title_is_the_registrys():
+    from tracer.services.topics import explore
+
+    assert explore.VIEW_TITLES["silent"] == TITLE == "Struggles with few errors"
+
+
+def test_explore_and_the_list_agree_on_silent():
+    """On a 10% re-asked baseline, A (1 error, 40% re-asked) is quiet and B
+    (no error, 18% re-asked) is not, in Explore and on the Topics list."""
+    from tracer.services.topics import analytics
+
+    base = {"reasked": 0.10, "corrected": 0.0, "left_mid": 0.0, "asked_human": 0.0}
+    a, b = _row(100, err=1, reasked=40), _row(100, reasked=18)
+    out = _shape(
+        {"want": {"a": a, "b": b}, "short": {}},
+        {"want": {"a": {"name": "A"}, "b": {"name": "B"}}, "short": {}},
+        signal="reasked",
+        bases={"want": base, "short": base},
+    )
+    by_id = {i["topic_id"]: i for i in out["items"]}
+    assert by_id["a"]["silent"] is True
+    assert by_id["a"]["no_errors"] is False
+    assert by_id["a"]["error_rate"] == pytest.approx(0.01)
+    assert by_id["b"]["silent"] is False
+    assert by_id["b"]["no_errors"] is True
+    # The answer gives the lead's own error count, the one its row carries.
+    assert by_id["a"]["errors"] == 1
+    assert out["answer"]["text"] == "A · 40% re-asked · 1 error"
+
+    def listed(row):
+        group = {"n": row["n"], "errored": row["err"], "s_reasked": row["reasked"]}
+        return analytics.silent_signal(group, base)
+
+    assert listed(a) == "reasked"
+    assert listed(b) is None
+    for key, row in (("a", a), ("b", b)):
+        assert by_id[key]["silent"] is bool(listed(row))
+
+
+def test_a_hand_off_is_no_quiet_failure_in_explore_or_on_the_list():
+    from tracer.services.topics import analytics
+
+    human = _row(100, asked_human=40)
+    out = _shape(
+        {"want": {"h": human}, "short": {}},
+        {"want": {"h": {"name": "Talk to a human", "expected_handoff": True}}},
+        signal="asked_human",
+    )
+    assert out["items"][0]["expected"] is True
+    assert out["items"][0]["silent"] is False
+    group = {"n": 100, "errored": 0, "s_asked_human": 40}
+    assert analytics.silent_signal(group, BASE) == "asked_human"
+    assert analytics.silent_signal(group, BASE, expected_handoff=True) is None
 
 
 def test_silent_rows_first_expected_hand_off_last_and_the_answer():
@@ -69,7 +143,7 @@ def test_silent_rows_first_expected_hand_off_last_and_the_answer():
             "promo": _row(200, reasked=76),
             "refund": _row(300, err=30, reasked=60),
             "human": _row(100, asked_human=80),
-            "track": _row(150, reasked=30),
+            "track": _row(150, reasked=34),
         },
         "short": {},
     }
@@ -102,7 +176,7 @@ def test_silent_rows_first_expected_hand_off_last_and_the_answer():
         "Asked for a human",
     ]
     # Every topic stays listed; the quiet ones lead (Promo code, then Track
-    # order at 20%) and the rest come under a divider.
+    # order at 23%) and the rest come under a divider.
     assert out["extra"]["silent_count"] == 2
     assert out["extra"]["others_label"] == "Other topics"
     assert [i["silent"] for i in out["items"]] == [True, True, False, False]
@@ -141,7 +215,7 @@ def test_an_expected_hand_off_never_counts_as_quiet():
         "want": {"human": {"name": "Talk to a human", "expected_handoff": True}},
         "short": {"s": {"name": "Said tests pass"}},
     }
-    assert default_signal(stats, topics, AVG) == "corrected"
+    assert default_signal(stats, topics, BASES) == "corrected"
     out = _shape(stats, topics, signal="asked_human")
     assert out["extra"]["borrowed_from_lens"] is None
     assert out["items"][0]["expected"] is True
@@ -156,12 +230,12 @@ def test_default_signal_is_the_one_with_silent_rows_else_reasked():
         "short": {"b": _row(100, left_mid=40)},
     }
     topics = {"want": {"a": {"name": "A"}}, "short": {"b": {"name": "B"}}}
-    assert default_signal(stats, topics, AVG) == "left_mid"
+    assert default_signal(stats, topics, BASES) == "left_mid"
     out = _shape(stats, topics)
     assert out["extra"]["signal"] == "left_mid"
     quiet = {"want": {"a": _row(100, reasked=5)}, "short": {}}
     assert (
-        default_signal(quiet, {"want": {"a": {"name": "A"}}, "short": {}}, AVG)
+        default_signal(quiet, {"want": {"a": {"name": "A"}}, "short": {}}, BASES)
         == "reasked"
     )
 
@@ -208,6 +282,7 @@ def test_signals_take_the_project_words_and_no_divider_without_quiet_rows():
         stats=stats,
         previous={"want": {}, "short": {}},
         averages=AVG,
+        bases=BASES,
         topics={"want": {"a": {"name": "Booking"}}, "short": {}},
         requested_lens="want",
         signal="left_mid",
@@ -239,6 +314,7 @@ def test_the_answer_names_the_signal_as_the_menu_does():
         stats=stats,
         previous={"want": {}, "short": {}},
         averages=AVG,
+        bases=BASES,
         topics=topics,
         requested_lens="want",
         signal="left_mid",
@@ -427,9 +503,10 @@ def test_too_few_to_judge_is_said_in_the_projects_own_unit(observe_project):
                 _fact(project, now, unit="traces", signals=signals),
                 found,
             )
-    # The calls of no topic, which set the average.
+    # The calls sorted into no topic (Other), which the baseline counts as
+    # the Topics list does: 28 re-asked of 200.
     for _ in range(150):
-        _fact(project, now, unit="traces")
+        _assign(project, "want", _fact(project, now, unit="traces"), None)
 
     out = compute(
         project,
@@ -495,3 +572,144 @@ def test_switching_the_signal_reads_the_counts_once(observe_project):
     assert first["items"][0]["signal_rate"] == pytest.approx(0.5)
     assert second["extra"]["signal"] == "corrected"
     assert second["items"][0]["signal_rate"] == pytest.approx(0.1)
+
+
+def _live(project, lens):
+    return compute(
+        project,
+        lens=lens,
+        window=WINDOW,
+        compare="none",
+        measure_id="resolution_rate" if lens == "want" else "ended_badly",
+        unit_ids=None,
+        topic_id=None,
+        params={"signal": "reasked"},
+        source="live",
+    )
+
+
+def _seed(project, n, topic, *, lens="want", reasked=0, errors=0, signals=None):
+    """``n`` facts in the window, the first ``reasked`` re-asked and the
+    first ``errors`` with an error logged, each sorted into ``topic`` on
+    ``lens`` (no lens: sorted into none)."""
+    now = END - timedelta(days=2)
+    for i in range(n):
+        fact = _fact(
+            project,
+            now,
+            metrics={"error_count": 1 if i < errors else 0},
+            signals=signals(i) if signals else {"reasked": 1 if i < reasked else 0},
+        )
+        if lens:
+            _assign(project, lens, fact, topic)
+
+
+@pytest.mark.django_db
+def test_explore_reads_the_lists_baseline(observe_project):
+    """What users want is read against its own assignments, Other included;
+    Where AI falls short against every unit of the window: the Topics list's
+    baselines, so both say the same of every topic."""
+    from tracer.models.topics import Topic, TopicConfig
+    from tracer.services.topics import analytics
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    a = Topic.objects.create(project=project, lens="want", name="A")
+    b = Topic.objects.create(project=project, lens="want", name="B")
+    q = Topic.objects.create(project=project, lens="short", name="Q")
+
+    def a_signals(i):
+        # 40 re-asked, the last of them stored as the string "1".
+        if i == 39:
+            return {"reasked": "1"}
+        return {"reasked": 1 if i < 39 else 0}
+
+    _seed(project, 100, a, errors=1, signals=a_signals)
+    _seed(project, 100, b, reasked=18)
+    _seed(project, 400, None, reasked=2)
+    _seed(project, 100, None, lens=None)
+    _seed(project, 50, q, lens="short", reasked=25)
+
+    # Want: 60 re-asked of its 600 assignments.
+    want = _live(project, "want")
+    by_name = {i["name"]: i for i in want["items"]}
+    assert by_name["A"]["silent"] is True
+    assert by_name["A"]["signal_rate"] == pytest.approx(0.40)
+    assert by_name["B"]["silent"] is False
+    assert want["extra"]["avg_signal_rate"] == pytest.approx(0.10)
+    rows = {
+        row["id"]: row
+        for row in analytics.topic_rows(
+            project,
+            "want",
+            window=WINDOW,
+            compare="none",
+            measure_id="resolution_rate",
+            unit_ids=None,
+        )
+    }
+    assert want["extra"]["avg_signal_rate"] == pytest.approx(
+        rows[str(a.id)]["silent"]["project_rate"]
+    )
+    assert rows[str(b.id)]["silent"] is None
+
+    # Falls short: 85 re-asked of the window's 750 units.
+    short = _live(project, "short")
+    assert short["items"][0]["name"] == "Q"
+    assert short["items"][0]["silent"] is True
+    assert short["extra"]["avg_signal_rate"] == pytest.approx(85 / 750)
+    listed = analytics.overview(
+        project,
+        "short",
+        window=WINDOW,
+        compare="none",
+        measure_id="ended_badly",
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+    )
+    q_row = next(row for row in listed["topics"] if row["id"] == str(q.id))
+    assert short["extra"]["avg_signal_rate"] == pytest.approx(
+        q_row["silent"]["project_rate"]
+    )
+
+
+@pytest.mark.django_db
+def test_explore_counts_other_as_the_list_does(observe_project):
+    """The lens's own Other topic holds its unsorted units and those of a
+    hidden topic, on Explore as on the Topics list; the hidden one is not
+    listed."""
+    from tracer.models.topics import Topic, TopicConfig
+    from tracer.services.topics import analytics
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    other = Topic.objects.create(project=project, lens="want", name="Other")
+    hidden = Topic.objects.create(
+        project=project, lens="want", name="H", status="hidden"
+    )
+    a = Topic.objects.create(project=project, lens="want", name="A")
+    _seed(project, 10, other)
+    _seed(project, 30, hidden, reasked=15)
+    _seed(project, 100, a, reasked=40)
+    _seed(project, 60, None)
+
+    out = _live(project, "want")
+    items = {i["topic_id"]: i for i in out["items"]}
+    rows = {
+        row["id"]: row
+        for row in analytics.topic_rows(
+            project,
+            "want",
+            window=WINDOW,
+            compare="none",
+            measure_id="resolution_rate",
+            unit_ids=None,
+        )
+    }
+    assert items[str(other.id)]["sessions"] == 100
+    assert items[str(other.id)]["sessions"] == rows[str(other.id)]["sessions"]
+    assert str(hidden.id) not in items
+    assert items[str(a.id)]["sessions"] == rows[str(a.id)]["sessions"] == 100
+    # 55 re-asked of the lens's 200 units, Other's 100 among them.
+    assert out["extra"]["avg_signal_rate"] == pytest.approx(55 / 200)

@@ -1,7 +1,7 @@
 """The Topics landing's Explore views worked out ahead by the topic sweep,
 beside Who is hit hardest's copies (``hurt_snapshot``).
 
-A first open of What moved, What to fix first, Struggles with no error,
+A first open of What moved, What to fix first, Struggles with few errors,
 Evals vs users, Where the money goes or Who is hit hardest's pair grid
 reads the rows for seconds, and so does the first read of a grouping's
 topic rows and change cards in a new hour. The landing's window ends on the

@@ -14725,6 +14725,15 @@ export const AgentccOrgConfigsListResponse = zod.object({
       cache: zod.looseObject({}).optional(),
       rate_limiting: zod.looseObject({}).optional(),
       budgets: zod.looseObject({}).optional(),
+      effective_org_budget: zod
+        .object({
+          level: zod.string().min(1),
+          limit: zod.number(),
+          period: zod.string().min(1),
+          action: zod.string().min(1),
+          throttle_rpm: zod.number().optional(),
+        })
+        .optional(),
       cost_tracking: zod.looseObject({}).optional(),
       ip_acl: zod.looseObject({}).optional(),
       alerting: zod.looseObject({}).optional(),
@@ -14813,12 +14822,22 @@ export const AgentccOrgConfigsListResponse = zod.object({
 /**
  * Create a new config version. Auto-increments version and activates it.
  */
+
 export const AgentccOrgConfigsCreateBody = zod.object({
   guardrails: zod.looseObject({}).optional(),
   routing: zod.looseObject({}).optional(),
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -14863,6 +14882,15 @@ export const AgentccOrgConfigsActiveResponse = zod.object({
       cache: zod.looseObject({}).optional(),
       rate_limiting: zod.looseObject({}).optional(),
       budgets: zod.looseObject({}).optional(),
+      effective_org_budget: zod
+        .object({
+          level: zod.string().min(1),
+          limit: zod.number(),
+          period: zod.string().min(1),
+          action: zod.string().min(1),
+          throttle_rpm: zod.number().optional(),
+        })
+        .optional(),
       cost_tracking: zod.looseObject({}).optional(),
       ip_acl: zod.looseObject({}).optional(),
       alerting: zod.looseObject({}).optional(),
@@ -14970,6 +14998,15 @@ export const AgentccOrgConfigsReadResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15003,6 +15040,15 @@ export const AgentccOrgConfigsUpdateBody = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15028,6 +15074,15 @@ export const AgentccOrgConfigsUpdateResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15061,6 +15116,15 @@ export const AgentccOrgConfigsPartialUpdateBody = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15086,6 +15150,15 @@ export const AgentccOrgConfigsPartialUpdateResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15126,6 +15199,15 @@ export const AgentccOrgConfigsActivateBody = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15158,6 +15240,15 @@ export const AgentccOrgConfigsDiffResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -162044,6 +162135,7 @@ export const TracerDashboardQueryBody = zod.object({
       .optional(),
     custom_start: zod.iso.datetime({ offset: true }).optional(),
     custom_end: zod.iso.datetime({ offset: true }).optional(),
+    timezone: zod.string().min(1).optional(),
   }),
   granularity: zod
     .enum(["minute", "hour", "day", "week", "month"])
@@ -163209,6 +163301,7 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
         .optional(),
       custom_start: zod.iso.datetime({ offset: true }).optional(),
       custom_end: zod.iso.datetime({ offset: true }).optional(),
+      timezone: zod.string().min(1).optional(),
     }),
     granularity: zod
       .enum(["minute", "hour", "day", "week", "month"])
@@ -189785,6 +189878,12 @@ export const TracerObservationSpanListSpansObserveQueryParams = zod.object({
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
     ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+    ),
 });
 
 export const tracerObservationSpanListSpansObserveResponseResultMetadataTotalRowsMin = 0;
@@ -189963,6 +190062,12 @@ export const TracerObservationSpanListSpansObserveCreateBody = zod.object({
     .optional()
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+    ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
     ),
 });
 

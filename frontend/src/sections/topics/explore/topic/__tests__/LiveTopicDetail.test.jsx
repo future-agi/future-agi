@@ -30,6 +30,7 @@ import LiveTopicDetail from "../LiveTopicDetail";
 import {
   captionRelease,
   chartPeriod,
+  didTip,
   leadAlert,
   silentChipTip,
   silentTip,
@@ -2804,7 +2805,7 @@ describe("live topic breakdown", () => {
     expect(pathname()).toBe("/dashboard/insights/p1/topics/short/s1");
   });
 
-  it("names the No errors chip from what users did", () => {
+  it("names the Few errors chip from what users did", () => {
     h.detail.mockReturnValue({
       data: detail({
         topic: { chips: ["silent_failure"], silent_failure: true },
@@ -2814,19 +2815,22 @@ describe("live topic breakdown", () => {
     });
     mount();
     expect(silentTip(signals, "sessions")).toBe(
-      "No errors in Error Feed, but 16% of users asked again",
+      "Few or no errors in Error Feed, but 16% of users asked again",
     );
-    expect(screen.getByText("No errors")).toBeVisible();
+    expect(screen.getByText("Few errors")).toBeVisible();
+    expect(didTip("sessions", true)).toBe(
+      "Read from behaviour in every session. Nobody was asked. Red = 5 points or more above the project average. Silent failure: few or no errors were logged, so mostly behaviour shows this problem.",
+    );
   });
 
-  // A Topics row's No errors chip says the same, from the list's read.
-  it("names a row's No errors chip from the signal the list names", () => {
+  // A Topics row's Few errors chip says the same, from the list's read.
+  it("names a row's Few errors chip from the signal the list names", () => {
     const silent = { signal: "reasked", rate: 0.38, project_rate: 0.1 };
     expect(silentChipTip(silent, "sessions")).toBe(
-      "No errors in Error Feed, but 38% of users asked again",
+      "Few or no errors in Error Feed, but 38% of users asked again",
     );
     expect(silentChipTip({ ...silent, signal: "left_mid" }, "calls")).toBe(
-      "No errors in Error Feed, but 38% of calls left mid-conversation",
+      "Few or no errors in Error Feed, but 38% of calls left mid-conversation",
     );
     expect(silentChipTip(null)).toBeUndefined();
   });

@@ -24,6 +24,8 @@
 
 import { useSyncExternalStore } from "react";
 
+import { checkSignInExpired } from "../shared/signInProbe";
+
 const DEFAULT_OMEGA_API_BASE = "/omega/api";
 // The rule of shared/omegaClient.js resolveOmegaApiBase. Not imported from
 // there: that module builds its default client when it loads.
@@ -46,6 +48,8 @@ export const GATEWAY_STATE = Object.freeze({
   DOWN: "down",
   // No answer yet; asked again by itself.
   SILENT: "silent",
+  // A sign-in proxy in front of this origin redirected or challenged the probe.
+  SIGN_IN_EXPIRED: "sign-in-expired",
 });
 
 let state = GATEWAY_STATE.IDLE;
@@ -73,28 +77,45 @@ export function gatewayProbeUrl(base = import.meta.env?.VITE_OMEGA_API_BASE) {
   return `${root}/healthz`;
 }
 
+const NON_JSON_OK = Symbol("non_json_ok");
+const MAYBE_PROXY_SILENT = Symbol("maybe_proxy_silent");
+
 async function readAnswer(response) {
+  if (response?.status === 401 || response?.status === 403) {
+    return GATEWAY_STATE.SIGN_IN_EXPIRED;
+  }
+  const type = (response?.headers?.get?.("content-type") || "").toLowerCase();
+  if (response?.status === 503 && !type.includes("json")) {
+    const text =
+      typeof response.text === "function"
+        ? await response.text().catch(() => "")
+        : "";
+    if (text.trim() === "Offline") return MAYBE_PROXY_SILENT;
+    return GATEWAY_STATE.SILENT;
+  }
   if (response?.status === 429 || response?.status >= 500) {
     return GATEWAY_STATE.SILENT;
   }
   if (!response?.ok) return GATEWAY_STATE.DOWN;
-  const type = response.headers?.get?.("content-type") || "";
-  if (!type.toLowerCase().includes("json")) return GATEWAY_STATE.DOWN;
+  if (!type.includes("json")) return NON_JSON_OK;
   const body = await response.json();
   return body?.live === true ? GATEWAY_STATE.UP : GATEWAY_STATE.DOWN;
 }
 
 /**
  * Ask once. Resolves UP only for a 2xx JSON answer whose `live` is true,
+ * SIGN_IN_EXPIRED when a sign-in proxy redirects or refuses `/healthz`,
  * SILENT when there was no answer (network error, 429, 5xx, timeout), DOWN for
  * any other answer. Never rejects.
  */
 export function askGateway({
-  fetchImpl = (...args) => globalThis.fetch(...args),
+  fetchImpl,
   timeoutMs = GATEWAY_PROBE_TIMEOUT_MS,
   url = gatewayProbeUrl(),
 } = {}) {
+  const runFetch = fetchImpl ?? ((...args) => globalThis.fetch(...args));
   return new Promise((resolve) => {
+    const startedAt = Date.now();
     let timer = null;
     let done = false;
     const finish = (answer) => {
@@ -102,6 +123,18 @@ export function askGateway({
       done = true;
       clearTimeout(timer);
       resolve(answer);
+    };
+    const checkProxy = (fallback) => {
+      if (done) return;
+      const remaining = Math.max(1, timeoutMs - (Date.now() - startedAt));
+      checkSignInExpired({
+        ...(fetchImpl ? { fetchImpl } : {}),
+        url,
+        timeoutMs: remaining,
+      }).then(
+        (expired) => finish(expired ? GATEWAY_STATE.SIGN_IN_EXPIRED : fallback),
+        () => finish(fallback),
+      );
     };
     const controller =
       typeof AbortController === "function" ? new AbortController() : null;
@@ -112,21 +145,39 @@ export function askGateway({
     }, timeoutMs);
     try {
       Promise.resolve(
-        fetchImpl(url, {
+        runFetch(url, {
           method: "GET",
-          credentials: "omit",
+          credentials: "same-origin",
           cache: "no-store",
           signal: controller?.signal,
         }),
       )
         .then(readAnswer)
-        // A body that is not JSON is an answer; a lost connection is none.
-        .then(finish, (error) =>
-          finish(
-            error instanceof SyntaxError
-              ? GATEWAY_STATE.DOWN
-              : GATEWAY_STATE.SILENT,
-          ),
+        .then(
+          (answer) => {
+            if (answer === NON_JSON_OK) {
+              checkProxy(GATEWAY_STATE.DOWN);
+              return;
+            }
+            if (answer === MAYBE_PROXY_SILENT) {
+              checkProxy(GATEWAY_STATE.SILENT);
+              return;
+            }
+            finish(answer);
+          },
+          // A body that is not JSON is an answer; a lost connection may be a
+          // cross-origin redirect from a sign-in proxy, checked with manual.
+          (error) => {
+            if (error instanceof SyntaxError) {
+              finish(GATEWAY_STATE.DOWN);
+              return;
+            }
+            if (done || controller?.signal?.aborted) {
+              finish(GATEWAY_STATE.SILENT);
+              return;
+            }
+            checkProxy(GATEWAY_STATE.SILENT);
+          },
         );
     } catch {
       // This browser cannot ask at all.
@@ -164,7 +215,11 @@ function ask(options, turn) {
     if (asked !== generation) return state;
     asking = null;
     setState(answer);
-    if (answer === GATEWAY_STATE.SILENT) askLater(turn);
+    if (
+      answer === GATEWAY_STATE.SILENT ||
+      answer === GATEWAY_STATE.SIGN_IN_EXPIRED
+    )
+      askLater(turn);
     return state;
   });
   return asking;
@@ -192,9 +247,10 @@ export function settleGatewayProbe(options) {
   return settling;
 }
 
-/** The person's own "Try again" while the state is SILENT: ask now. */
+/** The person's own "Try again" while the state is SILENT or SIGN_IN_EXPIRED: ask now. */
 export function askGatewayNow() {
-  if (state !== GATEWAY_STATE.SILENT) return Promise.resolve(state);
+  if (state !== GATEWAY_STATE.SILENT && state !== GATEWAY_STATE.SIGN_IN_EXPIRED)
+    return Promise.resolve(state);
   return asking ?? ask({ timeoutMs: GATEWAY_PROBE_LATER_TIMEOUT_MS }, 0);
 }
 

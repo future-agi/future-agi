@@ -5865,6 +5865,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     ...(extraFilters || []),
                     ...(metricFilters || []),
                   ])}
+                  // The topic the Trace grid narrows its list to.
+                  selectAllTopic={listTopic}
                   onSuccess={() => {
                     if (projectSource === PROJECT_SOURCE.SIMULATOR) {
                       primaryCallLogsGridRef.current?.deselectAll?.();
@@ -6178,9 +6180,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onRemoveColumns={handleRemoveCustomColumns}
               onAttributeSearchChange={setCustomAttributeSearch}
               inventoryControlProps={inventoryControlProps}
-              attributeKeyBudget={
-                selectedTab === "trace" ? ATTRIBUTE_KEY_BUDGET : null
-              }
+              attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
               skillColumns={skillColumnChoices}
               skillColumnsTitle={OBSERVE_SKILL_COPY.group}
             />
@@ -6350,6 +6350,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     filters={primarySpanValidatedFilters}
                     extraFilters={extraFilters}
                     ref={primarySpanGridRef}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     hasEvalFilter={hasEvalFilter}
                     cellHeight={cellHeight}
                     metricFilters={metricFilters}
@@ -6391,6 +6392,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     filters={compareSpansValidatedFilters}
                     extraFilters={compareExtraFilters}
                     ref={compareSpanGridRef}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     setFilters={setCompareSpansFilters}
                     setExtraFilters={setCompareExtraFilters}
                     setFilterOpen={setIsPrimaryFilterOpen}
