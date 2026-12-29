@@ -123,7 +123,6 @@ class FeedStats:
     acknowledged: int
     for_review: int
     resolved: int
-    affected_users: int
     reopened: int = 0
 
 

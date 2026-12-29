@@ -220,7 +220,6 @@ class FeedStatsSerializer(serializers.Serializer):
     reopened = serializers.IntegerField()
     acknowledged = serializers.IntegerField()
     resolved = serializers.IntegerField()
-    affected_users = serializers.IntegerField()
 
 
 class FeedStatsApiResponseSerializer(serializers.Serializer):

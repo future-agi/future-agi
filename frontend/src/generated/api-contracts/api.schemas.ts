@@ -77327,7 +77327,6 @@ export interface FeedStatsApi {
   reopened: number;
   acknowledged: number;
   resolved: number;
-  affected_users: number;
 }
 
 export interface FeedStatsApiResponseApi {
