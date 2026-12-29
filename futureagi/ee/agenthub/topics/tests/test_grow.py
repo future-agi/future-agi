@@ -411,6 +411,23 @@ def test_nothing_grows(project, refunds, monkeypatch, why):
     assert Topic.objects.filter(project=project).count() == 1
 
 
+def test_growth_stops_when_the_credit_check_is_unavailable(
+    project, refunds, monkeypatch
+):
+    from ee.agenthub.topics import billing
+
+    add(project, 60, "invoice", E2)
+    monkeypatch.setattr(choose, "chat_json", pytest.fail)
+
+    def unavailable(*args, **kwargs):
+        raise billing.CreditCheckUnavailable("billing is unavailable")
+
+    monkeypatch.setattr(billing, "cap_reached", unavailable)
+
+    assert grow.grow(project.pk, "want") == 0
+    assert Topic.objects.filter(project=project).count() == 1
+
+
 def test_a_model_that_is_down_leaves_the_lens_as_it_is(project, refunds, monkeypatch):
     def down(*args, **kwargs):
         raise InsightModelError("Down", unavailable=True)
