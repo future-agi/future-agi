@@ -1751,6 +1751,7 @@ HELPER_USES = {
     "credential_set_readable",
     # Reads the row's assistant id and agent name only.
     "version_provider_keys",
+    "store_endpoint_key",
     # The row a version is made from; a recorded parent lends it nothing.
     "create_agent_version",
     # The record's own check, before any marker exists.

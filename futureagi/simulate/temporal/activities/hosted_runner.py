@@ -1594,7 +1594,7 @@ def _resolve_provider_credential(
 
     With ``organization_id`` set (the target path), the row must belong to
     that organization before any secret is decrypted. With ``endpoint_url`` set
-    (the chat target's URL), the row's agent must still have that endpoint.
+    (the chat target's URL), the row must still belong to that endpoint.
     """
     from simulate.models.agent_definition import ProviderCredentials
 
@@ -1709,20 +1709,21 @@ def _require_current_endpoint(credentials: Any, endpoint_url: str) -> None:
 
     The job names the URL its target was built for. If the agent's endpoint
     moved since (another scheme, host or port), the stored key now belongs to
-    the new endpoint and must not reach the old one. Checked before the key is
-    read; the error names neither the key nor a URL.
+    the new endpoint and must not reach the old one. A key on a version pinned to
+    its own endpoint belongs to that one. Checked before the key is read; the
+    error names neither the key nor a URL.
     """
-    from simulate.services.agent_definition import same_endpoint
+    from simulate.services.agent_definition import pinned_endpoint, same_endpoint
 
-    definitions: list[Any] = []
-    if credentials.agent_version is not None:
-        definitions.append(credentials.agent_version.agent_definition)
+    endpoints: list[str | None] = []
+    version = credentials.agent_version
+    if version is not None:
+        endpoints.append(
+            pinned_endpoint(version) or version.agent_definition.websocket_url
+        )
     if credentials.agent_definition is not None:
-        definitions.append(credentials.agent_definition)
-    if not definitions or not all(
-        same_endpoint(endpoint_url, definition.websocket_url)
-        for definition in definitions
-    ):
+        endpoints.append(credentials.agent_definition.websocket_url)
+    if not endpoints or not all(same_endpoint(endpoint_url, one) for one in endpoints):
         raise ApplicationError(
             "the chat target's endpoint changed after this run was built; "
             "start the run again",

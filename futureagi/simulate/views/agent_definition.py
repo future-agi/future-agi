@@ -80,7 +80,7 @@ from simulate.services.agent_versions import (
     connect_kind,
     connected_payload,
     document_prompt,
-    endpoint_version,
+    edit_endpoint,
     manual_version,
     store_provider_document,
 )
@@ -115,7 +115,7 @@ from simulate.services.provider_profile import (
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
-from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.services.voice_binding_writer import lock_request_agent
 from simulate.throttles import ChatEndpointCheckThrottle
 from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
@@ -260,10 +260,6 @@ def _refuse_environment_owned(agent, selection) -> None:
 
 def _text(value) -> str:
     return str(value or "").strip()
-
-
-def _endpoint_of(agent) -> tuple[str, str, str]:
-    return _text(agent.websocket_url), _text(agent.model), _text(agent.api_key)
 
 
 def _connected_kind(validated) -> str | None:
@@ -1423,13 +1419,13 @@ class EditAgentDefinitionView(APIView):
                         agent.websocket_headers,
                     )
                 )
-                endpoint = _endpoint_of(agent)
-                with edit_binding(
+                with edit_endpoint(
                     agent,
                     validated,
                     request.data,
                     workspace=workspace,
                     selection=validated.get("source_version_id", CURRENT),
+                    user=request.user,
                 ):
                     columns = {
                         "agent_name",
@@ -1462,8 +1458,6 @@ class EditAgentDefinitionView(APIView):
                         agent.save(update_fields=[*changed_fields, "updated_at"])
                     elif constraints_updated:
                         agent.save(update_fields=["updated_at"])
-                if _endpoint_of(agent) != endpoint:
-                    endpoint_version(agent, user=request.user)
                 if validated.get("observability_enabled") is False:
                     set_agent_observability(
                         agent_definition=agent,

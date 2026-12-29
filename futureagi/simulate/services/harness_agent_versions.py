@@ -16,7 +16,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from enum import Enum
@@ -1991,6 +1991,51 @@ def _store_provider_credentials(
     row.save()
 
 
+def _url_edited_in_place(
+    parent: AgentVersion | None, base: Mapping[str, Any], payload: Mapping[str, Any]
+) -> str:
+    """The endpoint URL ``parent`` is reached at when an older edit wrote it on its
+    snapshot alone, beside the key on its row: a version that leaves the endpoint as
+    it is keeps both, so the key never reaches the URL in ``config``."""
+    from simulate.services.agent_definition import config_endpoint
+    from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
+
+    url = str(
+        (getattr(parent, "configuration_snapshot", None) or {}).get("websocket_url")
+        or ""
+    ).strip()
+    stored = config_endpoint(base)
+    if payload.get("connector") not in HTTP_CHAT_CONNECTORS or url == stored:
+        return ""
+    return url if stored and config_endpoint(payload) == stored else ""
+
+
+def store_endpoint_key(version: AgentVersion, name: str, key: str) -> None:
+    row = _own_provider_row(version.id) or ProviderCredentials(
+        agent_version=version,
+        provider_type=ProviderType.VAPI,
+        max_concurrency=settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY,
+    )
+    row.api_key = key
+    row.save()
+    runtime = _side_row(version.id, blob=True)
+    secret_set = credential_set(runtime)
+    if key:
+        secret_set.env[name] = key
+    fingerprints = _fingerprints(version.organization_id, secret_set, {})
+    runtime.credential_blob = _encode(secret_set)
+    runtime.credential_fingerprints = fingerprints
+    runtime.credential_set_hash = hashing.credential_set_hash(fingerprints)
+    runtime.save(
+        update_fields=[
+            "credential_blob",
+            "credential_fingerprints",
+            "credential_set_hash",
+            "updated_at",
+        ]
+    )
+
+
 # --- create -------------------------------------------------------------------------
 
 
@@ -2041,13 +2086,56 @@ def _facts(
     }
 
 
-def _summary(diff: Mapping[str, Any] | None) -> str:
+def _changed_settings(
+    previous_payload: Mapping[str, Any] | None,
+    current_payload: Mapping[str, Any] | None,
+    *,
+    diff: Mapping[str, Any] | None = None,
+) -> tuple[str, ...]:
+    """Non-secret HTTP chat endpoint settings that changed between parent and child payloads."""
+    from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
+
+    previous = previous_payload or {}
+    current = current_payload or {}
+    connector = str(current.get("connector") or previous.get("connector") or "")
+    if connector not in HTTP_CHAT_CONNECTORS:
+        return ()
+    prev_cfg = previous.get("config")
+    curr_cfg = current.get("config")
+    prev_cfg = prev_cfg if isinstance(prev_cfg, Mapping) else {}
+    curr_cfg = curr_cfg if isinstance(curr_cfg, Mapping) else {}
+    source_changed = bool((diff or {}).get("source"))
+    labels: list[str] = []
+    if prev_cfg.get("url") != curr_cfg.get("url"):
+        labels.append("endpoint URL")
+    if prev_cfg.get("model") != curr_cfg.get("model"):
+        labels.append("model")
+    if not source_changed:
+        ignored = {"url", "model", "target_system_prompt"}
+        other_keys = (set(prev_cfg) | set(curr_cfg)) - ignored
+        other_changed = any(
+            prev_cfg.get(key) != curr_cfg.get(key) for key in other_keys
+        ) or any(
+            previous.get(key) != current.get(key)
+            for key in ("call_direction", "target_speaks_first", "mode", "connector")
+        )
+        if other_changed:
+            labels.append("settings")
+    return tuple(labels)
+
+
+def _summary(
+    diff: Mapping[str, Any] | None,
+    *,
+    settings_changed: Sequence[str] = (),
+) -> str:
     if not diff:
         return "First version"
     variables = diff.get("variables") or {}
     parts = [
         "source changed" if diff.get("source") else None,
         "prompt changed" if diff.get("prompt") else None,
+        *(f"{label} changed" for label in settings_changed),
         *(
             diffs._count("variable", "variables", verb, variables.get(verb))
             for verb in ("added", "removed", "changed")
@@ -2726,7 +2814,12 @@ def create_agent_version(
                 if parent_runtime is not None
                 else None
             )
-            summary = _summary(diff)
+            settings_changed = (
+                _changed_settings(base, payload, diff=diff)
+                if parent_runtime is not None
+                else ()
+            )
+            summary = _summary(diff, settings_changed=settings_changed)
             commit_message = (
                 commit_message_override[:1024]
                 if commit_message_override
@@ -2768,6 +2861,8 @@ def create_agent_version(
                 source_facts,
                 payload.get("config"),
             )
+            if url := _url_edited_in_place(parent, base, payload):
+                version.configuration_snapshot["websocket_url"] = url
             version.save(update_fields=["configuration_snapshot", "updated_at"])
             runtime.agent_version = version
             runtime.summary = summary
@@ -6255,6 +6350,18 @@ def _own_snapshot_facts(
         and agent_name
     ):
         snapshot["livekit_agent_name"] = agent_name
+    from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
+
+    if (
+        source_kind == HarnessAgentVersionRuntime.SourceKind.PROVIDER
+        and (source or {}).get("provider") in HTTP_CHAT_CONNECTORS
+    ):
+        endpoint_url = (config or {}).get("url")
+        if endpoint_url:
+            snapshot["websocket_url"] = endpoint_url
+        model_name = (config or {}).get("model")
+        if model_name:
+            snapshot["model"] = model_name
     speaks_first = (config or {}).get("target_speaks_first")
     if isinstance(speaks_first, bool):
         snapshot["target_speaks_first"] = speaks_first
