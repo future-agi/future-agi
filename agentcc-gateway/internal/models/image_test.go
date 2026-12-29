@@ -196,3 +196,56 @@ func TestImageDataOmitEmpty(t *testing.T) {
 		t.Error("url should be present")
 	}
 }
+
+func TestImageUsageSplitOutputTokensDetails(t *testing.T) {
+	t.Run("valid output_tokens_details", func(t *testing.T) {
+		u := &ImageUsage{
+			InputTokens:  50,
+			OutputTokens: 1056,
+			InputTokensDetails: &ImageInputDetails{
+				TextTokens:  30,
+				ImageTokens: 20,
+			},
+			Extra: map[string]json.RawMessage{
+				"output_tokens_details": json.RawMessage(`{"text_tokens":56,"image_tokens":1000}`),
+			},
+		}
+		ti, ii, to, io, ok := u.Split()
+		if !ok || ti != 30 || ii != 20 || to != 56 || io != 1000 {
+			t.Fatalf("Split() = (%d, %d, %d, %d, %t), want (30, 20, 56, 1000, true)", ti, ii, to, io, ok)
+		}
+	})
+
+	t.Run("absent or null output_tokens_details", func(t *testing.T) {
+		for name, extra := range map[string]map[string]json.RawMessage{
+			"absent": nil,
+			"null":   {"output_tokens_details": json.RawMessage(`null`)},
+		} {
+			u := &ImageUsage{InputTokens: 10, OutputTokens: 200, Extra: extra}
+			ti, ii, to, io, ok := u.Split()
+			if !ok || ti != 10 || ii != 0 || to != 0 || io != 200 {
+				t.Fatalf("%s: Split() = (%d, %d, %d, %d, %t), want (10, 0, 0, 200, true)", name, ti, ii, to, io, ok)
+			}
+		}
+	})
+
+	t.Run("malformed output_tokens_details falls back without partial leak", func(t *testing.T) {
+		for name, raw := range map[string]string{
+			"invalid json":  `{not-json`,
+			"string value":  `"none"`,
+			"partial error": `{"text_tokens":50,"image_tokens":"bad"}`,
+			"array":         `[1,2]`,
+		} {
+			u := &ImageUsage{
+				InputTokens:  10,
+				OutputTokens: 200,
+				Extra: map[string]json.RawMessage{
+					"output_tokens_details": json.RawMessage(raw),
+				},
+			}
+			if ti, ii, to, io, ok := u.Split(); !ok || ti != 10 || ii != 0 || to != 0 || io != 200 {
+				t.Fatalf("%s: Split() = (%d, %d, %d, %d, %t), want (10, 0, 0, 200, true)", name, ti, ii, to, io, ok)
+			}
+		}
+	})
+}

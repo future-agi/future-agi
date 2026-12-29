@@ -30,7 +30,6 @@ from rest_framework.response import Response
 from accounts import key_cache
 from accounts.authentication import (
     _CACHE_UNAVAILABLE_ERRORS,
-    _AccessTokenCache,
     _cache_transport_category,
     _cache_unavailable_metadata,
     decrypt_message,
@@ -1078,12 +1077,19 @@ def user_logout(request):
             close_sockets_for_tokens(auth_token_obj.user_id, retired_access_ids)
 
         # The tokens are retired in the database, and a cached sign-in is always
-        # checked there. A cache that is away does not undo the sign-out.
-        token_cache = _AccessTokenCache()
-        for rid in retired_access_ids:
-            token_cache.call("delete", f"access_token_{rid}")
-        for rid in retired_refresh_ids:
-            token_cache.call("delete", f"refresh_token_{rid}")
+        # checked there. A cache failure (including read-only replicas) does not
+        # undo the sign-out.
+        cache_after_commit(
+            "logout",
+            *(
+                partial(cache.delete, f"access_token_{rid}")
+                for rid in retired_access_ids
+            ),
+            *(
+                partial(cache.delete, f"refresh_token_{rid}")
+                for rid in retired_refresh_ids
+            ),
+        )
 
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:

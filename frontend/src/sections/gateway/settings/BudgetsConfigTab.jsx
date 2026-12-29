@@ -95,8 +95,8 @@ const SectionHeading = ({ children, id }) => (
 // ---------------------------------------------------------------------------
 // The org budget saved from Budgets > Set budget (read here, edited there)
 // ---------------------------------------------------------------------------
-const DialogOrgBudgets = ({ budgets }) => {
-  const rows = budgetRows(budgets).filter((r) =>
+const DialogOrgBudgets = ({ budgets, effectiveOrgBudget = undefined }) => {
+  const rows = budgetRows(budgets, { effectiveOrgBudget }).filter((r) =>
     ORG_DIALOG_KEYS.includes(r.level),
   );
   return (
@@ -152,6 +152,10 @@ const BudgetsConfigTab = ({
   admissionActive: loadedAdmissionActive = false,
   apiKeys: apiKeysProp,
   gatewayId,
+  budgetKeyMatches = undefined,
+  budgetKeyMatchesLoading = false,
+  budgetKeyMatchesError = false,
+  effectiveOrgBudget = undefined,
   // The config read's waiting_tag_budgets.
   waitingTags = undefined,
   // What is typed and not added yet (typedEntries.js), kept by the editor.
@@ -160,8 +164,14 @@ const BudgetsConfigTab = ({
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
-  const { data: fetchedApiKeys = [] } = useApiKeys(gatewayId);
+  const {
+    data: fetchedApiKeys = [],
+    isLoading: fetchedApiKeysLoading = false,
+    isError: fetchedApiKeysError = false,
+  } = useApiKeys(gatewayId);
   const apiKeys = apiKeysProp ?? fetchedApiKeys;
+  const apiKeysLoading = apiKeysProp === undefined && fetchedApiKeysLoading;
+  const apiKeysError = apiKeysProp === undefined && fetchedApiKeysError;
   const budgetConfig = budgets || {};
   // Active admission caps keep budgets on. Org Config also says whether the
   // config loaded now has them, for a draft taken before it arrived.
@@ -320,7 +330,12 @@ const BudgetsConfigTab = ({
                 Open Budgets page
               </Button>
             </Stack>
-            {dialogOrgBudget && <DialogOrgBudgets budgets={budgetConfig} />}
+            {dialogOrgBudget && (
+              <DialogOrgBudgets
+                budgets={budgetConfig}
+                effectiveOrgBudget={effectiveOrgBudget}
+              />
+            )}
             <Stack
               direction="row"
               spacing={2}
@@ -430,6 +445,19 @@ const BudgetsConfigTab = ({
                 entries={budgetConfig[scope.levelKey]}
                 onUpdate={(v) => updateBudget(scope.levelKey, v)}
                 apiKeys={scope.levelKey === "keys" ? apiKeys : undefined}
+                apiKeysLoading={
+                  scope.levelKey === "keys" ? apiKeysLoading : false
+                }
+                apiKeysError={scope.levelKey === "keys" ? apiKeysError : false}
+                budgetKeyMatches={
+                  scope.levelKey === "keys" ? budgetKeyMatches : undefined
+                }
+                budgetKeyMatchesLoading={
+                  scope.levelKey === "keys" ? budgetKeyMatchesLoading : false
+                }
+                budgetKeyMatchesError={
+                  scope.levelKey === "keys" ? budgetKeyMatchesError : false
+                }
                 waiting={scope.levelKey === "tags" ? waitingTags : undefined}
                 typed={typed}
                 onType={type}

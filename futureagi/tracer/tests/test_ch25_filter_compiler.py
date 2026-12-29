@@ -333,6 +333,29 @@ class TestEndUserDimensionSource:
         assert "FROM end_user_id_remap AS remap_match FINAL" in sql
         assert "tracer_enduser" not in sql
 
+    def test_v2_user_id_hash_column_targets_end_users(self):
+        sql, params = ClickHouseFilterBuilderV2(table="spans").translate(
+            self._filter("user_id_hash", "equals", "hash-abc")
+        )
+        assert "trace_id IN (" in sql
+        assert "FROM end_users AS eu FINAL" in sql
+        assert "FROM end_user_id_remap AS remap_match FINAL" in sql
+        assert "user_id_hash =" in sql
+        assert "hash-abc" in params.values()
+        assert "user_id_hash" not in params.values()
+        assert "tracer_enduser" not in sql
+
+    def test_v2_user_id_hash_not_in_negates_end_users_membership(self):
+        sql, _ = ClickHouseFilterBuilderV2(table="spans").translate(
+            self._filter("user_id_hash", "not_in", ["hash-abc"])
+        )
+        assert "trace_id NOT IN (" in sql
+        assert "FROM end_users AS eu FINAL" in sql
+        assert "FROM end_user_id_remap AS remap_match FINAL" in sql
+        assert "user_id_hash IN" in sql
+        assert "user_id_hash NOT IN" not in sql
+        assert "tracer_enduser" not in sql
+
     def test_v2_negation_emits_not_in_against_end_users(self):
         # not_in inverts the outer membership; the dim source is still end_users.
         sql, _ = ClickHouseFilterBuilderV2(table="spans").translate(
@@ -360,6 +383,23 @@ class TestEndUserDimensionSource:
         assert "tracer_enduser" not in sql
         assert "is_deleted = 0" in sql
         assert "_peerdb_is_deleted" not in sql
+
+    @pytest.mark.parametrize(
+        "filter_op,negated", [("is_not_null", False), ("is_null", True)]
+    )
+    def test_v2_user_id_hash_null_ops_test_the_hash_on_end_users(
+        self, filter_op, negated
+    ):
+        sql, _ = ClickHouseFilterBuilderV2(
+            table="spans", project_id="11111111-1111-4111-8111-111111111111"
+        ).translate(self._filter("user_id_hash", filter_op))
+        assert ("trace_id NOT IN (" in sql) is negated
+        assert ("trace_id IN (" in sql) is not negated
+        assert "FROM end_users AS eu FINAL" in sql
+        assert "eu.project_id = %(project_id)s" in sql
+        assert "notEmpty(ifNull(user_id_hash, ''))" in sql
+        assert "00000000-0000-0000-0000-000000000000" not in sql
+        assert "tracer_enduser" not in sql
 
 
 class TestNumericIsNullNoEmptyStringCast:

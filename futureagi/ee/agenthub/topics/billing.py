@@ -18,6 +18,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 
 import structlog
 from django.db import transaction
@@ -55,8 +56,9 @@ BATCH = 50
 # the first of these is sent by the sweep, at most so many a pass; one older
 # than the second is not looked for any more.
 UNSENT_AFTER = timedelta(minutes=15)
-UNSENT_FOR = timedelta(days=2)
+UNSENT_FOR = timedelta(days=35)
 UNSENT_AT_ONCE = 50
+UNSENT_MAX_SECONDS = 30.0
 _EVENT_NS = uuid.UUID("b8f1c4a2-3d6e-4f0b-9a57-6c2e1d8f4a93")
 _COUNTED_STATUSES = ("live", "paused_credits", "backfilling")
 PAUSED = "paused_credits"
@@ -240,22 +242,32 @@ def _settle(entry_id, organization_id, **charge) -> float:
     it as sent. Returns the credits charged."""
     from tracer.models.topics import TopicCreditEntry
 
+    # Release the row lock before Redis I/O. A failed acknowledgement leaves
+    # the durable ledger row pending for the replay worker.
     with transaction.atomic():
         owed = TopicCreditEntry.objects.select_for_update().get(pk=entry_id)
         if owed.emitted:
             return float(owed.credits)
-        amount = insights_billing.charge(
-            organization_id,
-            source=SOURCE,
-            event_id=str(entry_id),
-            properties={"project_id": str(owed.project_id), "units": owed.units},
-            **charge,
+        project_id = str(owed.project_id)
+        units = owed.units
+
+    amount = insights_billing.charge(
+        organization_id,
+        source=SOURCE,
+        event_id=str(entry_id),
+        properties={"project_id": project_id, "units": units},
+        acknowledged=True,
+        **charge,
+    )
+    if amount <= 0:
+        return 0.0
+    with transaction.atomic():
+        updated = TopicCreditEntry.objects.filter(pk=entry_id, emitted=False).update(
+            credits=amount, emitted=True
         )
-        if amount > 0:
-            owed.credits = amount
-            owed.emitted = True
-            owed.save(update_fields=["credits", "emitted"])
-        return amount
+        if not updated:
+            return float(TopicCreditEntry.objects.get(pk=entry_id).credits)
+    return amount
 
 
 def send_unsent() -> int:
@@ -281,7 +293,10 @@ def send_unsent() -> int:
         .values_list("pk", "project__organization_id", "credits", "occurred_at")
     )
     sent = 0
+    started = monotonic()
     for entry_id, organization_id, credits, occurred_at in unsent[:UNSENT_AT_ONCE]:
+        if monotonic() - started >= UNSENT_MAX_SECONDS:
+            break
         amount = _settle(
             entry_id,
             organization_id,
@@ -290,6 +305,10 @@ def send_unsent() -> int:
             recorded=(float(credits), occurred_at),
         )
         sent += amount > 0
+        if amount <= 0:
+            # Redis acknowledgement failed. Retrying the remaining rows in
+            # this pass only burns the worker timeout while Redis is silent.
+            break
     if sent:
         logger.warning("topics_unsent_charges_sent", sent=sent)
     return sent

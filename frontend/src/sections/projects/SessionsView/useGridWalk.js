@@ -10,8 +10,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // session, leave it in the list it was opened from. That list is then read on
 // by itself.
 
-// So near the last row that is read the next page is asked for.
-const ROWS_AHEAD = 3;
+// With fewer rows than this below the open one the next page is asked for. A
+// page takes longer than the words of a session: it has to be here before
+// somebody who goes on quickly reaches the last row.
+const ROWS_AHEAD = 5;
 // What an open session needs of a row. The texts of the cells stay in the
 // grid, which keeps only a few pages of them.
 const KEPT = [

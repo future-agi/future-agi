@@ -2695,8 +2695,8 @@ describe("The verdict's action", () => {
   it("keeps recording a release in the ⋯ menu when changes landed together", () => {
     state.query = loaded(overlapExplanation());
     renderPage();
-    // As in the design, never the primary button: the replay is.
-    expect(action()).toHaveTextContent("Test each change");
+    // Never the primary button, also while the replay is not offered.
+    expect(action()).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Add release marker" }),
     ).toBeNull();
@@ -2758,53 +2758,33 @@ describe("The verdict's action", () => {
     ).toHaveLength(markable ? 1 : 0);
   });
 
-  // Changed with the replay request: as in the design, changes that landed
-  // together get "Test each change", which asks the server for the replay.
-  it("asks for the replay when changes landed together, and says why it cannot run yet", async () => {
-    const post = vi.spyOn(axios, "post").mockRejectedValue({
-      statusCode: 409,
-      status: false,
-      code: "replay_unavailable",
-      result: {
-        message: "Replays need Simulate to play back recorded tool replies.",
-        estimate: { minutes: 3, credits: 40 },
+  // The server refuses every replay until Simulate can play back recorded
+  // tool replies (REPLAY_BUILT): a button would only ever fail.
+  it.each([
+    ["a fall", () => ({})],
+    [
+      "a rise",
+      () => {
+        const base = explanation().result.change;
+        return {
+          family: "measurement",
+          change: { ...base, onset: { ...base.onset, delta: 31 } },
+        };
       },
-    });
-    state.query = loaded(overlapExplanation());
-    renderPage();
-    expect(action()).toHaveTextContent("Test each change");
-    expect(action()).toHaveAttribute("data-action", "replay");
-    fireEvent.click(action());
-    await waitFor(() =>
-      expect(screen.getByTestId("why-replay-refused")).toBeInTheDocument(),
-    );
-    expect(post).toHaveBeenCalledWith(
-      expect.stringContaining("/tracer/why/replay/"),
-      { explanation_id: "e1", sample: 200 },
-    );
-    expect(action()).toBeDisabled();
-    expect(enqueueAppSnackbar).toHaveBeenCalledWith(
-      "Replays need Simulate to play back recorded tool replies. · 200 conversations · about 3 min · 40 credits",
-      { variant: "info" },
-    );
-    expect(trackEvent).toHaveBeenCalledWith(
-      Events.whyActionClicked,
-      expect.objectContaining({ action: "replay" }),
-    );
-    post.mockRestore();
-  });
-
-  it("offers the replay when changes landed together, also on a rise", () => {
-    const base = explanation().result.change;
-    state.query = loaded(
-      overlapExplanation({
-        family: "measurement",
-        change: { ...base, onset: { ...base.onset, delta: 31 } },
-      }),
-    );
-    renderPage();
-    expect(action()).toHaveTextContent("Test each change");
-  });
+    ],
+  ])(
+    "offers no replay while none can run, when changes landed together (%s)",
+    (_name, result) => {
+      state.query = loaded(overlapExplanation(result()));
+      renderPage();
+      expect(action()).toBeNull();
+      expect(screen.queryByText("Test each change")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      expect(screen.getByRole("menu")).not.toHaveTextContent(
+        "Test each change",
+      );
+    },
+  );
 
   it("restores the release before an agent release that made it worse", () => {
     // The project's newest releases, which the button reads for a recorded

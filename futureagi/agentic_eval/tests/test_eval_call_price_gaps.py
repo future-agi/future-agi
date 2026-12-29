@@ -4,8 +4,10 @@ The usage objects are built by LiteLLM's own provider code, so each test sees
 the fields a real response carries.
 """
 
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 
 import litellm
@@ -250,7 +252,7 @@ def test_bedrock_and_azure_cached_usage(usage):
 @pytest.mark.parametrize(
     ("model", "uncached", "cached"),
     [
-        ("gemini/gemini-2.5-pro", 0.225, 0.135),
+        ("gemini/gemini-2.5-pro", 0.225, 0.117),
         ("gemini/gemini-2.5-flash", 0.055, 0.0334),
         ("gemini/gemini-2.5-flash-lite", 0.014, 0.0068),
         ("gemini/gemini-2.0-flash", 0.014, 0.008),
@@ -260,6 +262,60 @@ def test_bedrock_and_azure_cached_usage(usage):
 def test_the_five_gemini_rows_are_priced_by_tokens(model, uncached, cached):
     assert _cost(_counts(), model) == pytest.approx(uncached)
     assert _cost(_counts(cached_input_tokens=CACHED), model) == pytest.approx(cached)
+
+
+def test_gemini_2_5_pro_has_the_gemini_api_rates_and_vertex_keeps_its_own():
+    for name in (
+        "gemini/gemini-2.5-pro",
+        "gemini-2.5-pro",
+        "google/gemini-2.5-pro",
+        "openrouter/google/gemini-2.5-pro",
+    ):
+        assert model_pricing.get_model_pricing(name) == {
+            "input_per_1M_tokens": 1.5,
+            "cached_input_per_1M_tokens": 0.15,
+            "output_per_1M_tokens": 7.5,
+        }, name
+    assert model_pricing.get_model_pricing("vertex_ai/gemini-2.5-pro") == {
+        "input_per_1M_tokens": 1.25,
+        "cached_input_per_1M_tokens": 0.125,
+        "output_per_1M_tokens": 10.0,
+    }
+
+
+@pytest.mark.parametrize(
+    "price_file",
+    [
+        "agentcc-gateway/internal/modeldb/litellm.json",
+        "fi-collector/pkg/pricing/model_prices.json",
+    ],
+    ids=["gateway", "collector"],
+)
+def test_gemini_2_5_pro_token_rates_in_the_price_files(price_file):
+    path = Path(__file__).resolve().parents[3] / price_file
+    row = json.loads(path.read_text())["gemini/gemini-2.5-pro"]
+
+    token_rates = {k: v for k, v in row.items() if "_per_token" in k or "_read_" in k}
+
+    # Every tier, and no dearer rate for a long prompt.
+    assert token_rates == pytest.approx(
+        {
+            "input_cost_per_token": 1.5e-06,
+            "output_cost_per_token": 7.5e-06,
+            "cache_read_input_token_cost": 1.5e-07,
+            "input_cost_per_token_batches": 7.5e-07,
+            "output_cost_per_token_batches": 3.75e-06,
+            "cache_read_input_token_cost_batches": 7.5e-08,
+            "input_cost_per_token_flex": 7.5e-07,
+            "output_cost_per_token_flex": 3.75e-06,
+            "cache_read_input_token_cost_flex": 7.5e-08,
+            "input_cost_per_token_priority": 2.7e-06,
+            "output_cost_per_token_priority": 1.35e-05,
+            "cache_read_input_token_cost_priority": 2.7e-07,
+        },
+        rel=1e-9,
+        abs=0,
+    )
 
 
 @pytest.mark.parametrize(
