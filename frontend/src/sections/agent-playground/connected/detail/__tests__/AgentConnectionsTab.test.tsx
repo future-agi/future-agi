@@ -732,7 +732,11 @@ describe("AgentConnectionsTab", () => {
     await waitFor(() => expect(axios.put).toHaveBeenCalled());
 
     view.unmount();
-    fail({ statusCode: 400, result: "Endpoint refused." });
+    fail({
+      statusCode: 400,
+      message: "Endpoint refused.",
+      result: "Endpoint refused.",
+    });
 
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith("Endpoint refused.", {
