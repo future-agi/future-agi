@@ -1,5 +1,5 @@
 import { endpoints, readQuery } from "src/utils/axios";
-import { requestListWithLegacyAttributeKeysFallback } from "src/sections/projects/LLMTracing/listCursorPagination";
+import { requestListWithLegacyAttributeKeysFallback } from "src/utils/listCursorPagination";
 
 // What Instant eval and Insights run over: the rows a Traces, Spans, Sessions
 // or Users view is showing. Each unit is read through the same list endpoint

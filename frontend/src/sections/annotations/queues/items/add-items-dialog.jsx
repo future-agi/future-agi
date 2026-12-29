@@ -140,7 +140,7 @@ import {
   traceSelectorRowsFromResponse,
 } from "./telemetry-selector-contract";
 import { spanSourceIdsFromPhysicalRowIds } from "src/sections/projects/LLMTracing/spanPhysicalIdentity";
-import { requestListWithLegacyAttributeKeysFallback } from "src/sections/projects/LLMTracing/listCursorPagination";
+import { requestListWithLegacyAttributeKeysFallback } from "src/utils/listCursorPagination";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import ContentSkeleton from "src/components/content-skeleton";
 
