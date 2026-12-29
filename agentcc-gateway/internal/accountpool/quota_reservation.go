@@ -10,6 +10,10 @@ import (
 // request that crashes or is abandoned never holds quota forever.
 const DefaultQuotaReservationTTL = 10 * time.Minute
 
+// maxReservedTokens is the most tokens one reservation holds. An estimate can be as large as the
+// output limit its caller asks for, and a counter it is added to must not overflow.
+const maxReservedTokens = int64(1) << 40
+
 // QuotaReserver is implemented by shared stores (Redis) that can reserve cap headroom atomically
 // across replicas. ReserveQuota returns handled=false when the store could not be reached, in which
 // case the tracker falls back to its in-process (mutex-based) reservation.
@@ -76,6 +80,7 @@ func (q *QuotaTracker) Reserve(acct *Account, estTokens int64, estUSD float64) (
 	if estTokens < 0 {
 		estTokens = 0
 	}
+	estTokens = min(estTokens, maxReservedTokens)
 	if estUSD < 0 {
 		estUSD = 0
 	}
@@ -185,6 +190,21 @@ func (q *QuotaTracker) Settle(reservationID string, actualTokens int64, actualUS
 	}
 	q.RecordUsage(accountID, actualTokens, actualUSD)
 	q.Release(reservationID)
+}
+
+// ReservationEstimate returns the tokens and USD a live reservation holds, which Settle records for
+// a served request whose usage is not known. ok is false when the reservation is unknown.
+func (q *QuotaTracker) ReservationEstimate(reservationID string) (tokens int64, usd float64, ok bool) {
+	if q == nil || reservationID == "" {
+		return 0, 0, false
+	}
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	r, ok := q.reservations[reservationID]
+	if !ok {
+		return 0, 0, false
+	}
+	return r.tokens, r.usd, true
 }
 
 // ReservationAccount returns the account a live reservation belongs to ("" when unknown).
