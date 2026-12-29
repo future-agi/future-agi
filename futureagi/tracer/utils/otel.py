@@ -1307,12 +1307,15 @@ def upload_content_to_s3(content: Any, content_type: str, org_id=None) -> str:
             f"Invalid content_type: {content_type}. Must be 'audio', 'image' or 'video'"
         )
 
+    # Span ingestion counts the whole request body, inline media included.
     if content_type == "image":
-        return upload_image_to_s3(content, org_id=org_id)
+        return upload_image_to_s3(content, org_id=org_id, inline_counted=True)
     elif content_type == "audio":
-        return upload_audio_to_s3(content, org_id=org_id)
+        return upload_audio_to_s3(content, org_id=org_id, inline_counted=True)
     elif content_type == "video":
-        return upload_video_to_s3(content, thumbnail=True, org_id=org_id)
+        return upload_video_to_s3(
+            content, thumbnail=True, org_id=org_id, inline_counted=True
+        )
 
 
 def process_attributes(attributes: dict[str, Any], org_id=None) -> dict[str, Any]:

@@ -23,6 +23,7 @@ from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ee.usage.serializers.contracts import UsageRetentionV2ResponseSerializer
 from ee.usage.services.retention_policy import (
     RetentionPolicyError,
     apply_retention_change,
@@ -116,6 +117,7 @@ class RetentionPolicyView(APIView):
             return [IsAuthenticated(), IsOrgBillingAdmin()]
         return [IsAuthenticated()]
 
+    @swagger_auto_schema(responses={200: UsageRetentionV2ResponseSerializer})
     def get(self, request, *args, **kwargs):
         if _cloud_retention_active():
             return _dispatch_to_cloud_view("RetentionV2View", request, *args, **kwargs)

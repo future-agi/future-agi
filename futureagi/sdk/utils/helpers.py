@@ -379,6 +379,45 @@ def _ordinary_api_call_type(model: str | None) -> str:
         return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
 
 
+# The evaluators that run a Protect model when their inputs carry a Protect
+# ``call_type``. To any other evaluator that key is an ordinary input.
+_PROTECT_EVALUATOR_TYPES: frozenset[str] = frozenset(
+    {"AgentEvaluator", "DeterministicEvaluator"}
+)
+
+
+def _configured_api_call_type(
+    template: Any, call_type: Any, *, model: str | None, runtime_config: Any = None
+) -> str | None:
+    """The label of a run where the caller's ``model`` does not tell whether a
+    Protect model runs; None where ``model`` gives the label as before.
+
+    ``call_type`` is the one the engine is handed. It covers a Protect model
+    named by a metric alias, by a run setting or by the template. The other way
+    round, a run setting can replace a caller's Protect model with a judge.
+    """
+    protect_models = (ModelChoices.PROTECT.value, ModelChoices.PROTECT_FLASH.value)
+    config = getattr(template, "config", None) or {}
+    if config.get("eval_type_id") not in _PROTECT_EVALUATOR_TYPES or (
+        call_type not in protect_models and model not in protect_models
+    ):
+        return None
+    from evaluations.decision_models import is_decision_model
+    from model_hub.utils.jev_templates import binding_model
+
+    # A run setting that is not an object names no model. The engine refuses it as
+    # a bad request, so it must not fail here first.
+    if isinstance(runtime_config, Mapping) and not isinstance(
+        runtime_config.get("run_config"), Mapping
+    ):
+        runtime_config = {**runtime_config, "run_config": None}
+    ran = binding_model(template, model=model, runtime_config=runtime_config)
+    # A decision model runs its own evaluator, whatever the inputs say.
+    if call_type in protect_models and not is_decision_model(ran):
+        return _ordinary_api_call_type(call_type)
+    return str(_get_api_call_type(ran))
+
+
 def _without_unconfigured_jev_label(api_call_type, model, template, runtime_config):
     """``api_call_type``, unless it is the Jev label and the model the run is
     configured with (the template and the run's settings counted) is not
@@ -455,6 +494,38 @@ _DETERMINISTIC_CODE_EVAL_IDS: frozenset[str] = frozenset(
 )
 
 
+def template_runs_code(eval_template) -> bool:
+    """Whether what ``eval_template`` runs is code that asks no model.
+
+    One rule for every place that bills a run. The evaluator that the template names
+    decides, then its type, never its own name: anyone may call a judge
+    ``exact_match``. ``function_eval`` is also set on a copy of a judge, and the type
+    can be left from an earlier version, so a known judge goes before both.
+    """
+    from agentic_eval.core_evals.fi_evals.eval_type import (
+        is_function_eval,
+        is_future_agi_eval,
+        is_llm_eval,
+    )
+
+    config = getattr(eval_template, "config", None)
+    if not isinstance(config, Mapping):
+        config = {}
+    evaluator = str(config.get("eval_type_id") or "").strip()
+    if (
+        evaluator == "AgentEvaluator"
+        or is_llm_eval(evaluator)
+        or is_future_agi_eval(evaluator)
+    ):
+        return False
+    return (
+        getattr(eval_template, "eval_type", None) == "code"
+        or evaluator.lower() in _DETERMINISTIC_CODE_EVAL_IDS
+        or is_function_eval(evaluator)
+        or bool(config.get("function_eval"))
+    )
+
+
 def _is_deterministic_code_eval(
     eval_template=None,
     evaluator=None,
@@ -462,20 +533,9 @@ def _is_deterministic_code_eval(
     model_used: str | None = None,
 ) -> bool:
     """Return True when the completed check is a deterministic/code evaluator
-    rather than an LLM judge (OME-1814)."""
-    if eval_template is not None:
-        if getattr(eval_template, "eval_type", None) == "code":
-            return True
-        cfg = getattr(eval_template, "config", None)
-        if isinstance(cfg, dict):
-            if cfg.get("function_eval"):
-                return True
-            eval_type_id = str(cfg.get("eval_type_id") or "").strip().lower()
-            if eval_type_id in _DETERMINISTIC_CODE_EVAL_IDS:
-                return True
-        tmpl_name = str(getattr(eval_template, "name", "") or "").strip().lower()
-        if tmpl_name in _DETERMINISTIC_CODE_EVAL_IDS:
-            return True
+    rather than an LLM judge."""
+    if eval_template is not None and template_runs_code(eval_template):
+        return True
     if evaluator is not None:
         cls_name = type(evaluator).__name__.lower()
         if cls_name in _DETERMINISTIC_CODE_EVAL_IDS:

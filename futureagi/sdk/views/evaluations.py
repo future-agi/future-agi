@@ -376,11 +376,24 @@ class StandaloneEvalView(APIView):
 
             from tfc.ee_gates import turing_oss_gate_response
 
-            gate_response = turing_oss_gate_response(
-                "protect_flash" if protect_flash else "protect"
-            )
+            protect_kind = "protect_flash" if protect_flash else "protect"
+            gate_response = turing_oss_gate_response(protect_kind)
             if gate_response is not None:
                 return gate_response
+
+            # Refuse a rule Protect has no model for before any other rule of the
+            # request has run and been billed. A single rule is refused by its
+            # own run.
+            if len(requested_evals) > 1:
+                for template in EvalTemplate.no_workspace_objects.filter(
+                    eval_id__in=requested_ids
+                ):
+                    _validate_protect_standalone_template(
+                        template,
+                        protect_kind,
+                        inputs={"call_type": protect_kind},
+                        organization=request.organization,
+                    )
 
             output_entries = [{"evaluations": []}]
             # Any eval that raises fails the whole request (500, no partial
@@ -403,6 +416,8 @@ class StandaloneEvalView(APIView):
                     request.user,
                     sdk_uuid,
                     workspace=request.workspace,
+                    # The same on every attempt of one gateway check.
+                    guardrail_check_id=request.headers.get("X-Guardrail-Check-Id"),
                 )
                 output_entries[0]["evaluations"].append(response)
                 properties = get_mixpanel_properties(
