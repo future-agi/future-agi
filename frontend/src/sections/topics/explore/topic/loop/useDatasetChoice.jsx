@@ -1,11 +1,17 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { Box, Button, Tooltip, Typography } from "@mui/material";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import { createTopicDataset, deleteDataset, useRefreshLoop } from "./loopApi";
+import {
+  createTopicDataset,
+  deleteDataset,
+  fetchDatasetColumns,
+  useRefreshLoop,
+} from "./loopApi";
 import {
   CASES,
   VIEW_MS,
@@ -14,6 +20,7 @@ import {
   counted,
   datasetColumns,
   datasetError,
+  datasetKept,
   datasetName,
   hollow,
   makerWords,
@@ -28,6 +35,18 @@ import { SplitBar } from "./LoopVisuals";
 
 const datasetPath = (id) => `/dashboard/develop/${id}?tab=data`;
 const BUILT_MESSAGE = "topic-dataset-built";
+const ROWS = Object.freeze({ one: "row", many: "rows" });
+
+// Each dataset as the app first read it. The page reads it again all the time,
+// so what it shows now can't say whether somebody changed it meanwhile; nor
+// may a second press of Undo take a change for how it always was.
+const firstReads = new WeakMap();
+function firstRead(client, dataset) {
+  if (!firstReads.has(client)) firstReads.set(client, new Map());
+  const reads = firstReads.get(client);
+  if (!reads.has(dataset.id)) reads.set(dataset.id, dataset);
+  return reads.get(dataset.id);
+}
 
 function Columns({ columns }) {
   const names = columns.map((column) => column.col_name).join(", ");
@@ -117,13 +136,39 @@ export function useDatasetChoice({
     closeSnackbar(BUILT_MESSAGE);
   }, []);
 
+  const client = useQueryClient();
+  useEffect(() => {
+    if (made) firstRead(client, made);
+  }, [client, made]);
+
   const undo = useUndo({
     where: "Datasets",
-    text: `${makerWords(made?.made_by, user)}This removes it from Datasets, with anything added to it since.`,
+    text: `${makerWords(made?.made_by, user)}This removes it from Datasets with the ${counted(made?.rows ?? 0, ROWS)} it has, also any that somebody added. If it changes before that, it stays.`,
     onDone: onClose,
     onUndo:
       made &&
       (async () => {
+        // It goes whole, so first it is looked at again: what others added to
+        // it is not this step's to delete. What can't be read is not deleted.
+        const read = await loop.refetch();
+        if (read.isError) throw read.error;
+        const seen = firstRead(client, made);
+        const now = read.data?.dataset ?? null;
+        const kept =
+          datasetKept({ seen, now, unit }) ??
+          datasetKept({
+            seen,
+            now,
+            unit,
+            columns: await fetchDatasetColumns(now.id),
+          });
+        if (kept) {
+          enqueueSnackbar(kept, {
+            variant: "warning",
+            autoHideDuration: VIEW_MS,
+          });
+          return;
+        }
         await deleteDataset(made.id);
         await refresh();
         enqueueSnackbar(`Undone. “${made.name}” was removed from Datasets.`, {

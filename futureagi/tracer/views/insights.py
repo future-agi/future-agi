@@ -1001,11 +1001,16 @@ def _credit_verdict(
     what: str,
     unit: str | None = None,
     sizing: dict | None = None,
+    cap: float | None = None,
+    used: float = 0.0,
 ):
     """The organization's credit cap against a step costing about
     ``cost_usd``: None when it may run, else why not, what is left and, for a
     report, the largest sample that fits."""
-    refused = billing.check(org, cost_usd)
+    if cap is None:
+        refused = billing.check(org, cost_usd)
+    else:
+        refused = billing.check(org, cost_usd, cap=cap, used=used)
     if refused is None:
         return None
     needed = billing.credits(cost_usd)
@@ -1134,7 +1139,9 @@ def _step_cost(
     if step == "run":
         return billing.run_cost(sample_size or DEFAULT_SAMPLE, **sizing)
     if step == "preview":
-        return billing.preview_cost(sizing.get("models"))
+        return billing.preview_cost(
+            sizing.get("models"), units=sample_size if sample_size else None
+        )
     if step == "ask":
         return billing.ask_cost(
             agent=bool(sizing.get("contract")), models=sizing.get("models")
@@ -1214,6 +1221,8 @@ def _credits_refused(
     project=None,
     engine=None,
     saved_categories=False,
+    project_cap: float | None = None,
+    project_used: float = 0.0,
 ):
     """A 402/403 when billing refuses a step: why, what it needs, what is
     left and, for a report, the largest sample that fits on ``engine`` (into
@@ -1232,6 +1241,8 @@ def _credits_refused(
             what=_STEPS[step],
             unit=unit,
             sizing=sizing,
+            cap=project_cap,
+            used=project_used,
         )
     except billing.CreditCheckUnavailable:
         # Fail closed: reports run on Future AGI's model keys, so an outage
@@ -1244,7 +1255,7 @@ def _credits_refused(
         return None
     refused = verdict["refused"]
     return gm.custom_error_response(
-        402 if refused.error_code == "PAYMENT_REQUIRED" else 403,
+        402 if refused.error_code in ("PAYMENT_REQUIRED", "PROJECT_CAP") else 403,
         {
             "message": verdict["message"],
             "error_code": refused.error_code or "INSIGHTS_CREDITS",
@@ -1603,7 +1614,13 @@ def preview_report(
     if not _spend("draft", org.id, DRAFTS_PER_HOUR):
         return _rate_limited(gm, "Too many previews this hour. Try again later.")
     refused = _credits_refused(
-        gm, org, "preview", unit=unit, project=project, engine=engine
+        gm,
+        org,
+        "preview",
+        sample_size=len(unit_ids),
+        unit=unit,
+        project=project,
+        engine=engine,
     )
     if refused:
         return refused
