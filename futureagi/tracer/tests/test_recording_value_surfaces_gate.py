@@ -2615,11 +2615,12 @@ def test_dashboard_url_breakdown_two_metrics_keep_urls_after_whole_window_timeou
         assert result_info.get("query_error_code") is None
     whole, *walked = _source_params(store)
     assert whole["sv_to"] - whole["sv_from"] > DAY_MICROS
-    assert store.source_timeouts[0] <= 2_500
+    # The whole read gets half of what is left, however many lookups follow.
+    assert 4_900 <= store.source_timeouts[0] <= 5_000
     # One day for the first metric, three for the second.
     assert len(walked) == 4
     assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in walked)
-    assert deadline.remaining_ms() >= 5_000
+    assert deadline.remaining_ms() >= 4_500
 
 
 @pytest.mark.unit
@@ -2774,6 +2775,73 @@ def test_dashboard_url_breakdown_12m_medium_project_whole_read_keeps_old_url(
     [lookup] = _source_params(store)
     assert lookup["sv_from"] == _micros(year_start)
     assert store.source_timeouts[0] >= 4_000
+
+
+@pytest.mark.unit
+def test_dashboard_url_breakdown_three_metric_whole_reads_keep_old_urls(
+    monkeypatch,
+):
+    # Three URL metrics in the worker on a 10 s wall: each whole 12M lookup
+    # takes 2 s and answers when given at least 2 s. Each gets half of what
+    # is left (5 s, 4 s, 3 s), not a share split by the lookup count, so all
+    # three answer in one statement and URLs whose only keeping trace is 200
+    # days old stay served with every metric complete, as before the window
+    # could be walked.
+    _stub_recording_visibility(monkeypatch)
+    now = [1_000.0]
+    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def two_second_whole_read(
+        _number: int, params: dict[str, Any]
+    ) -> BaseException | None:
+        low, high = params.get("sv_from"), params.get("sv_to")
+        if low is not None and high is not None and high - low > DAY_MICROS:
+            if store.source_timeouts[-1] < 2_000:
+                now[0] += store.source_timeouts[-1] / 1000
+                return ServerException("Timeout exceeded", code=159)
+            now[0] += 2.0
+            return None
+        now[0] += 0.1
+        return None
+
+    year_start = SLICE_END - timedelta(days=365)
+    urls = [f"https://api.example.test/old-{index}" for index in range(3)]
+    spec: _SliceSpec = {
+        url: {f"keep-{index}": (True, [_in_slice(200)])}
+        for index, url in enumerate(urls)
+    }
+    builder, metric_info = _url_breakdown_12m_builder(year_start)
+    bucket = datetime(2026, 4, 7, tzinfo=UTC)
+    metric_results = [
+        (
+            {**metric_info, "id": f"m_{index}"},
+            [
+                {"time_bucket": bucket, "breakdown_value": url, "value": 1},
+                {"time_bucket": bucket, "breakdown_value": "plain", "value": 2},
+            ],
+        )
+        for index, url in enumerate(urls)
+    ]
+    store = _sliced_store(spec, fail_source=two_second_whole_read)
+
+    results = builder.gate_breakdown_results(
+        metric_results,
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=ReadDeadline.start(10_000),
+        trace_execute=store,
+        degrade_on_lookup_error=True,
+    )
+
+    assert len(results) == 3
+    for url, (info, gated) in zip(urls, results, strict=True):
+        assert {row["breakdown_value"] for row in gated} == {url, "plain"}
+        assert info["query_complete"] is True
+        assert info["query_status"] == "complete"
+        assert info.get("query_error_code") is None
+    lookups = _source_params(store)
+    assert len(lookups) == 3
+    assert all(p["sv_from"] == _micros(year_start) for p in lookups)
+    assert store.source_timeouts[0] >= 4_900
 
 
 @pytest.mark.unit

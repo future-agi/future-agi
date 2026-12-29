@@ -3818,7 +3818,19 @@ class DashboardQueryBuilder:
                 parsed_rows.append((row, True, parts if row_checkable else None))
             plans.append((needed, parsed_rows, widen_on_miss))
 
-        lookup_count = sum(len(plan[0]) for plan in plans if plan is not None)
+        from tracer.services.clickhouse.filter_value_reads import (
+            system_metric_url_source_spec,
+        )
+
+        # Only the slots that run a lookup share the walk budget.
+        lookup_count = sum(
+            1
+            for plan in plans
+            if plan is not None
+            for _slot_idx, slot_kind, slot_key in plan[0]
+            if slot_kind != "system_metric"
+            or system_metric_url_source_spec(slot_key) is not None
+        )
         lookup_index = 0
         for (metric_info, rows), plan in zip(metric_results, plans, strict=True):
             if plan is None:
@@ -3838,10 +3850,6 @@ class DashboardQueryBuilder:
                     value_sql = "toString(tags)"
                     held_sql = "tags != '' AND tags != '[]'"
                 else:
-                    from tracer.services.clickhouse.filter_value_reads import (
-                        system_metric_url_source_spec,
-                    )
-
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
                         continue
