@@ -1708,6 +1708,13 @@ class QueueExportToDatasetResultSerializer(serializers.Serializer):
     dataset_name = serializers.CharField()
     rows_created = serializers.IntegerField()
     columns = serializers.ListField(child=serializers.CharField())
+    rows_refused = serializers.IntegerField(
+        help_text=(
+            "Items not written because their full input or output is "
+            "unavailable (only a preview is stored)."
+        )
+    )
+    refused_item_ids = serializers.ListField(child=serializers.UUIDField())
 
 
 class QueueExportToDatasetResponseSerializer(serializers.Serializer):

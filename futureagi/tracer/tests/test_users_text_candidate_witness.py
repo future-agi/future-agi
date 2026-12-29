@@ -238,7 +238,7 @@ def execute(
     ), end_users AS (
         SELECT *, toUUID({literals["org"]}) AS organization_id,
             toString(end_user_id) AS user_id, 'custom' AS user_id_type,
-            toUInt64(0) AS user_id_hash, toUInt8(0) AS is_deleted,
+            '' AS user_id_hash, toUInt8(0) AS is_deleted,
             toDateTime64({literals["start"]}, 6, 'UTC') AS first_seen, first_seen AS version
         FROM values('end_user_id UUID, project_id UUID', {literals["users"][1:-1]})
     ), end_user_id_remap AS (

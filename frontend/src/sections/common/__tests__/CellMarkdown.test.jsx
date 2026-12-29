@@ -81,3 +81,55 @@ describe("CellMarkdown images, links and inline styles", () => {
     expect(screen.getByText("this")).toBeInTheDocument();
   });
 });
+
+const CODE_REPLY =
+  "```python\ndef add(a, b):\n    # sum two numbers\n    return a + b\n```";
+
+describe("CellMarkdown preserveText", () => {
+  it("keeps a fenced code block with its indentation and comments", () => {
+    const { container } = render(
+      <CellMarkdown preserveText text={CODE_REPLY} />,
+    );
+
+    const code = container.querySelector("pre code");
+    expect(code).not.toBeNull();
+    expect(code.textContent).toContain("    # sum two numbers");
+    expect(code.textContent).toContain("    return a + b");
+    expect(container.querySelector("h1")).toBeNull();
+  });
+
+  it("does not turn ' - ' in prose into a list", () => {
+    const { container } = render(
+      <CellMarkdown preserveText text="Is 10 - 3 = 7?" />,
+    );
+
+    expect(container.querySelector("li")).toBeNull();
+    expect(container.querySelector("p")).toHaveTextContent("Is 10 - 3 = 7?");
+  });
+
+  it("keeps a comparison as written", () => {
+    const { container } = render(
+      <CellMarkdown preserveText text="x < 5 and y > 2" />,
+    );
+
+    expect(container.querySelector("p")).toHaveTextContent("x < 5 and y > 2");
+  });
+
+  it("still sanitises raw HTML", () => {
+    const { container } = render(
+      <CellMarkdown
+        preserveText
+        text='<img src="https://evil.example/x.png" alt="x">'
+      />,
+    );
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("link", { name: "x" })).toBeInTheDocument();
+  });
+
+  it("leaves the default rewrite in place for other callers", () => {
+    const { container } = render(<CellMarkdown text="a - b - c" />);
+
+    expect(container.querySelectorAll("li").length).toBeGreaterThan(0);
+  });
+});

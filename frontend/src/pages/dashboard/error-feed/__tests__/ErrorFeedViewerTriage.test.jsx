@@ -143,6 +143,7 @@ const sampleIssue = {
   users_affected: 2,
   fix_layer: "tools",
   trends: [],
+  events_7d: 0,
   first_seen: "2026-10-21T12:00:00Z",
   last_seen: "2026-10-22T12:00:00Z",
 };

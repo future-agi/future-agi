@@ -21,15 +21,16 @@ export const sanitizeUserSortModel = (sortModel) => {
     .map(({ colId, sort }) => ({ colId, sort }));
 };
 
-export const sanitizeUserColumnState = (columnState) => {
+// Clears the sort of saved AG Grid column state on columns the list cannot
+// sort by, so a stale saved sort is never sent to the API.
+export const sanitizeColumnStateSort = (columnState, isSortSupported) => {
   if (!Array.isArray(columnState)) return [];
 
   return columnState.map((column) => {
     if (!column || typeof column !== "object") return column;
 
     const hasValidSort =
-      isUserGlobalSortSupported(column.colId) &&
-      USER_SORT_DIRECTIONS.has(column.sort);
+      isSortSupported(column.colId) && USER_SORT_DIRECTIONS.has(column.sort);
     if (hasValidSort || (column.sort == null && column.sortIndex == null)) {
       return column;
     }
@@ -37,3 +38,6 @@ export const sanitizeUserColumnState = (columnState) => {
     return { ...column, sort: null, sortIndex: null };
   });
 };
+
+export const sanitizeUserColumnState = (columnState) =>
+  sanitizeColumnStateSort(columnState, isUserGlobalSortSupported);

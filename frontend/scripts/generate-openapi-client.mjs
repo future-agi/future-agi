@@ -411,6 +411,8 @@ const NULLABLE_FIELDS_ONLY = {
   OrgConfigGuardrailChange: ["by"],
   // A run with no optimiser analysis yet returns { response: null, status: "completed" }.
   OptimiserAnalysisResultPayload: ["response"],
+  // A task with no run condition or webhook rule returns null for it.
+  EvalTaskDetailsResult: ["run_condition", "webhook_condition"],
 };
 const NULLABLE_REFS = {
   // Status always includes the device timestamp and recovery count, even when null.

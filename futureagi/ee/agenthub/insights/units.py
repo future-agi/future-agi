@@ -1305,13 +1305,16 @@ def _unreadable(call_id: str, reason: str) -> UnitText:
     return UnitText(unit_id=call_id, metrics={UNREADABLE: reason})
 
 
-def load_calls(test_execution_id: str, call_ids: list[str]) -> dict[str, UnitText]:
+def load_calls(
+    test_execution_id: str, call_ids: list[str], shared: dict | None = None
+) -> dict[str, UnitText]:
     """The calls of one simulation run as report units, read through the call
     evidence reader (secrets masked). A call is selected by id and that run;
     its organisation and workspace are the run's own. A call with no
     transcript is left out. A call that could not be read (not of this run,
     deleted, the run gone, its store failing) comes back marked ``unreadable``
-    so the run never counts it as one with no transcript."""
+    so the run never counts it as one with no transcript. ``shared`` is the
+    evidence memo, for a caller reading one run's calls in several batches."""
     import uuid
 
     from simulate.models.test_execution import CallExecution, TestExecution
@@ -1346,7 +1349,7 @@ def load_calls(test_execution_id: str, call_ids: list[str]) -> dict[str, UnitTex
             ).select_related("test_execution__run_test")
         }
     units: dict[str, UnitText] = {}
-    shared: dict = {}
+    shared = {} if shared is None else shared
     for canonical, original in asked.items():
         call = found.get(canonical)
         if call is None:
@@ -1394,17 +1397,18 @@ def load_units(
     read_steps: bool = True,
     version_cutoff: int | None = None,
     test_execution_id: str | None = None,
+    shared: dict | None = None,
 ) -> dict[str, UnitText]:
     """Each unit's text and metrics. ``keep_empty`` keeps units whose roots
     hold no input or output (users always are); ``read_steps=False`` leaves
     out their steps (a v2 run reads them itself). ``calls`` are the calls of
-    the simulation run ``test_execution_id``; any other unit not named here
-    is an error, never read as traces. A unit's cost and tokens are of all its
-    spans (``read_usage``)."""
+    the simulation run ``test_execution_id``, with ``shared`` as their
+    evidence memo; any other unit not named here is an error, never read as
+    traces. A unit's cost and tokens are of all its spans (``read_usage``)."""
     if unit == "calls":
         if not test_execution_id:
             raise ValueError("calls are read through their simulation run")
-        return load_calls(test_execution_id, unit_ids)
+        return load_calls(test_execution_id, unit_ids, shared=shared)
     if unit == "sessions":
         return load_sessions(
             project_id,

@@ -387,7 +387,7 @@ def _fact(project, at, outcome, evals):
     )
 
 
-def _assign(project, fact, topic):
+def _assign(project, fact, topic, sub_topic=None):
     from tracer.models.topics import TopicAssignment
 
     TopicAssignment.objects.create(
@@ -397,6 +397,7 @@ def _assign(project, fact, topic):
         unit_id=fact.unit_id,
         started_at=fact.started_at,
         topic=topic,
+        sub_topic=sub_topic,
         assigned_by="centroid",
         taxonomy_version=1,
     )
@@ -552,3 +553,114 @@ def test_topic_pages_of_one_window_read_the_project_figures_once(
     assert third["extra"]["project"]["outcome_rate"] == pytest.approx(56 / 100)
     assert third["extra"]["project"]["eval_rate"] == pytest.approx(72 / 100)
     assert len(reads) == 3
+
+
+@pytest.mark.django_db
+def test_a_sub_topic_page_reads_its_own_rows(observe_project, monkeypatch):
+    """A sub-topic's page answers for the sub-topic, with its own sessions,
+    rates and days, never its parent's; the chip is still judged against
+    the whole project."""
+    from django.core.cache import cache
+
+    from tracer.models.topics import Topic, TopicConfig
+    from tracer.services.topics.explore import moved
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    pf = str(uuid.uuid4())
+    options = [{"id": pf, "label": "Task completion", "output": "pass_fail"}]
+    monkeypatch.setattr(view, "eval_options", lambda project_: options)
+    monkeypatch.setattr(view, "eval_changed_for", lambda *a, **k: None)
+    parent = Topic.objects.create(project=project, lens="want", name="Billing")
+    sub = Topic.objects.create(
+        project=project, lens="want", name="Refund status", parent=parent
+    )
+    at = END - timedelta(days=2)
+    for i in range(40):
+        fact = _fact(
+            project,
+            at,
+            "resolved" if i < 4 else "unresolved",
+            {pf: {"passed": i < 36}},
+        )
+        _assign(project, fact, parent, sub)
+    for i in range(200):
+        fact = _fact(
+            project,
+            at,
+            "resolved" if i < 160 else "unresolved",
+            {pf: {"passed": i < 160}},
+        )
+        _assign(project, fact, parent)
+    cache.clear()
+
+    def chart(topic_id):
+        return view.compute(
+            project,
+            lens="want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            topic_id=topic_id,
+            params={"eval_id": pf},
+            source="live",
+        )
+
+    page = chart(str(sub.id))
+    assert [i["topic_id"] for i in page["items"]] == [str(sub.id)]
+    item = page["items"][0]
+    assert item["name"] == "Refund status"
+    assert item["sessions"] == 40
+    assert item["outcome_rate"] == pytest.approx(0.10)
+    assert item["eval_rate"] == pytest.approx(0.90)
+    assert item["chip"] == "eval_missed"
+    assert page["answer"]["text"] == "Resolved 10% · eval 90%"
+    day = next(p for p in item["series"] if p["outcome"] is not None)
+    assert day["eval"] == pytest.approx(0.9)
+    assert page["extra"]["project"]["outcome_rate"] == pytest.approx(164 / 240)
+    assert page["extra"]["total"] == 240
+
+    whole = chart(str(parent.id))
+    assert [i["topic_id"] for i in whole["items"]] == [str(parent.id)]
+    assert whole["items"][0]["sessions"] == 240
+    assert whole["items"][0]["outcome_rate"] == pytest.approx(164 / 240)
+    assert whole["items"][0]["chip"] is None
+
+    # The parent page's sub-topic breakdown counts the sub-topic the same.
+    config = moved.load_config(project)
+    rows = moved.gather_rows(
+        project,
+        config,
+        "want",
+        WINDOW,
+        None,
+        "resolution_rate",
+        topic_id=str(parent.id),
+    )
+    [own] = [r for r in rows if r["topic_id"] == str(sub.id)]
+    assert own["n"] == item["sessions"]
+
+    # A sub-topic merged into it counts under it, and its page reads as it.
+    merged = Topic.objects.create(
+        project=project,
+        lens="want",
+        name="Refund delay",
+        parent=parent,
+        status="merged",
+        merged_into=sub,
+    )
+    for _ in range(10):
+        fact = _fact(project, at, "unresolved", {pf: {"passed": True}})
+        _assign(project, fact, parent, merged)
+    assert chart(str(sub.id))["items"][0]["sessions"] == 50
+    as_target = chart(str(merged.id))
+    assert [i["topic_id"] for i in as_target["items"]] == [str(sub.id)]
+    assert as_target["items"][0]["sessions"] == 50
+
+    # A hidden sub-topic's page lists nothing, never its parent's row.
+    sub.status = "hidden"
+    sub.save(update_fields=["status"])
+    hidden = chart(str(sub.id))
+    assert hidden["items"] == []
+    assert hidden["state"] == "weak"
