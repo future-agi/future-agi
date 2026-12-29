@@ -738,6 +738,9 @@ type Tool struct {
 	Raw json.RawMessage `json:"-"`
 	// CacheMark is the mark of a Messages client on this tool (cache_marks.go).
 	CacheMark *CacheMark `json:"-"`
+	// DeclaredName is the name that the client gave a function whose Function.Name was
+	// shortened for the provider, "" for any other. A policy goes by it; nobody is sent it.
+	DeclaredName string `json:"-"`
 }
 
 // UnmarshalJSON keeps the original bytes of a non-function tool.  New server
