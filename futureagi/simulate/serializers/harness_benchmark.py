@@ -124,6 +124,9 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
     error_unit = serializers.CharField(
         max_length=64, required=False, allow_blank=True, allow_null=True
     )
+    prediction = serializers.CharField(
+        max_length=4096, required=False, allow_blank=True, allow_null=True
+    )
 
     def to_internal_value(self, data):
         import math
@@ -136,6 +139,14 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
                         key: ["Unexpected or forbidden corpus episode field."]
                         for key in unknown
                     }
+                )
+            if (
+                "prediction" in data
+                and data["prediction"] is not None
+                and not isinstance(data["prediction"], str)
+            ):
+                raise serializers.ValidationError(
+                    {"prediction": ["Must be a string."]}
                 )
         result = super().to_internal_value(data)
         if result.get("media_pages") is None:

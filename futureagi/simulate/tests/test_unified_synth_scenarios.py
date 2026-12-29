@@ -3076,5 +3076,62 @@ def test_scenario_pdf_artifact_indexing_and_reindexing_without_refetch(
         )
 
 
+def test_corpus_episode_serializer_accepts_bounded_prediction_and_rejects_invalid_or_unknown() -> None:
+    """P0-1: HarnessCorpusEpisodeArtifactSerializer accepts bounded string prediction while rejecting invalid/unknown fields."""
+    from simulate.serializers.harness_benchmark import (
+        HarnessBenchmarkTrialArtifactsSerializer,
+    )
+    from simulate.services.browser_surface import sanitize_corpus_episode_evidence
+
+    for valid_pred in ('{"answer": "B"}', "", None, "x" * 4096):
+        ser = HarnessBenchmarkTrialArtifactsSerializer(
+            data={
+                "corpus_episode": {
+                    "split": "test",
+                    "verifier_id": "mcq_vqa.v1",
+                    "score": 1.0,
+                    "passed": True,
+                    "prediction": valid_pred,
+                }
+            }
+        )
+        assert ser.is_valid(), ser.errors
+        assert ser.validated_data["corpus_episode"]["prediction"] == valid_pred
+        sanitized = sanitize_corpus_episode_evidence(
+            ser.validated_data["corpus_episode"]
+        )
+        assert sanitized is not None
+        assert sanitized["prediction"] == valid_pred
+
+    # > 4096 chars rejected
+    too_long = HarnessBenchmarkTrialArtifactsSerializer(
+        data={"corpus_episode": {"split": "test", "prediction": "x" * 4097}}
+    )
+    assert not too_long.is_valid()
+    assert "prediction" in too_long.errors.get("corpus_episode", {})
+
+    # Non-string values (dict, list, int, bool) rejected
+    for bad_pred in ({"answer": "B"}, ["B"], 42, True):
+        bad_type = HarnessBenchmarkTrialArtifactsSerializer(
+            data={"corpus_episode": {"split": "test", "prediction": bad_pred}}
+        )
+        assert not bad_type.is_valid()
+        assert "prediction" in bad_type.errors.get("corpus_episode", {})
+
+    # Truly unknown / ground-truth keys are still rejected
+    unknown_key = HarnessBenchmarkTrialArtifactsSerializer(
+        data={
+            "corpus_episode": {
+                "split": "test",
+                "prediction": '{"answer": "B"}',
+                "reference": "SECRET",
+            }
+        }
+    )
+    assert not unknown_key.is_valid()
+    assert "reference" in unknown_key.errors.get("corpus_episode", {})
+
+
+
 
 
