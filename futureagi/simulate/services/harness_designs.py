@@ -23,7 +23,7 @@ import shlex
 import tarfile
 import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -717,6 +717,10 @@ def continued_payload(
         ]
     if design.get("container_image"):
         payload["metadata"]["design"]["container_image"] = design["container_image"]
+    if isinstance(design.get("materialization_config"), Mapping):
+        payload["metadata"]["design"]["materialization_config"] = dict(
+            design["materialization_config"]
+        )
     if _was_approved(job):
         # Its checkpoint holds the approved design, so it builds rather than drafts.
         payload["metadata"]["design"]["approved"] = True
@@ -804,9 +808,19 @@ TTS_EGRESS_HOST_BY_BACKEND: dict[str, str] = {
     "gemini": "generativelanguage.googleapis.com",
     "cartesia": "api.cartesia.ai",
 }
+CARTESIA_PREFERRED_LANGUAGES: frozenset[str] = frozenset(
+    {"hi", "hi-in", "en-in", "hinglish"}
+)
+TTS_PREFER_ENV_VAR = "ALK_SYNTH_TTS_PREFER"
+_VERTEX_TTS_AUTH_ENV_VARS: tuple[str, ...] = (
+    "VERTEX_TTS_ACCESS_TOKEN",
+    "GOOGLE_CLOUD_TTS_ACCESS_TOKEN",
+    "GOOGLE_CLOUD_TTS_API_KEY",
+)
 _VERTEX_TTS_OAUTH_SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/cloud-platform",
 )
+_TTS_META_MAX_LEN = 128
 
 
 def is_excluded_tts_backend(backend: str | None) -> bool:
@@ -907,19 +921,141 @@ def _gemini_tts_env() -> dict[str, str]:
     return env
 
 
+def _has_vertex_tts_auth(env: Mapping[str, str]) -> bool:
+    return any(bool(str(env.get(k) or "").strip()) for k in _VERTEX_TTS_AUTH_ENV_VARS)
+
+
 def _cartesia_tts_env() -> dict[str, str]:
-    key = _env_or_setting("CARTESIA_API_KEY", "CARTESIA_API_KEY")
+    """Resolve Cartesia API key from ``CARTESIA_API_KEY`` or ``SIMULATOR_CARTESIA_API_KEY``.
+
+    Matches Platform's simulated voice caller key plumbing and exports
+    ``CARTESIA_API_KEY`` into the child sandbox env.
+    """
+    key = (
+        _env_or_setting("CARTESIA_API_KEY")
+        or _env_or_setting("SIMULATOR_CARTESIA_API_KEY")
+        or _env_or_setting("CARTESIA_API_KEY", "CARTESIA_API_KEY")
+        or _env_or_setting("SIMULATOR_CARTESIA_API_KEY", "SIMULATOR_CARTESIA_API_KEY")
+    )
     return {"CARTESIA_API_KEY": key} if key else {}
+
+
+def _normalize_language_tag(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip().lower().replace("_", "-")
+
+
+def prefers_cartesia_for_languages(languages: Iterable[str] | None) -> bool:
+    """Return True when design languages intersect Indic/Hinglish locales."""
+    if not languages:
+        return False
+    return any(
+        _normalize_language_tag(lang) in CARTESIA_PREFERRED_LANGUAGES
+        for lang in languages
+    )
+
+
+def _clean_tts_backend(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    return cleaned or None
+
+
+def _design_materialization_config(job: HostedHarnessJob) -> Mapping[str, Any] | None:
+    metadata = (job.payload or {}).get("metadata") or {}
+    design = design_of(job) or {}
+    for candidate in (
+        design.get("materialization_config"),
+        metadata.get("materialization_config"),
+    ):
+        if isinstance(candidate, Mapping):
+            return candidate
+    return None
+
+
+def _design_languages(
+    job: HostedHarnessJob,
+    *,
+    suite_materialization_config: Mapping[str, Any] | None = None,
+) -> list[str]:
+    design = design_of(job) or {}
+    synth_cfg = design.get("synthesis")
+    mat_cfg = _design_materialization_config(job)
+    found: list[str] = []
+    seen: set[str] = set()
+    for cfg in (suite_materialization_config, mat_cfg, synth_cfg):
+        if not isinstance(cfg, Mapping):
+            continue
+        raw_langs = cfg.get("languages")
+        candidates: list[Any] = []
+        if isinstance(raw_langs, (list, tuple)):
+            candidates.extend(raw_langs)
+        elif isinstance(raw_langs, str):
+            candidates.append(raw_langs)
+        if cfg.get("language") is not None:
+            candidates.append(cfg.get("language"))
+        for item in candidates:
+            norm = _normalize_language_tag(item)
+            if norm and norm not in seen:
+                seen.add(norm)
+                found.append(norm)
+    return found
+
+
+def _requested_design_tts_backend(
+    job: HostedHarnessJob,
+    *,
+    suite_materialization_config: Mapping[str, Any] | None = None,
+) -> str:
+    """Resolve requested ``tts_backend`` from ``materialization_config`` and ``design.synthesis``.
+
+    An explicit non-``"auto"`` value always wins over ``"auto"`` or omitted values.
+    """
+    design = design_of(job) or {}
+    synth_cfg = design.get("synthesis")
+    mat_cfg = _design_materialization_config(job)
+
+    candidates = [
+        _clean_tts_backend(
+            suite_materialization_config.get("tts_backend")
+            if isinstance(suite_materialization_config, Mapping)
+            else None
+        ),
+        _clean_tts_backend(
+            mat_cfg.get("tts_backend") if isinstance(mat_cfg, Mapping) else None
+        ),
+        _clean_tts_backend(
+            synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None
+        ),
+    ]
+    for candidate in candidates:
+        if candidate and candidate != "auto":
+            return candidate
+    for candidate in candidates:
+        if candidate:
+            return candidate
+    return "auto"
 
 
 def platform_tts_env_and_egress(
     tts_backend: str = "auto",
+    *,
+    languages: Iterable[str] | None = None,
 ) -> tuple[dict[str, str], list[str]]:
-    """Resolve Future AGI's existing platform TTS env vars and ONLY the chosen TTS egress host.
+    """Resolve Future AGI's existing platform TTS env vars and egress hosts.
 
-    Priority for ``"auto"`` matches ALK's ``resolve_tts_backend``:
-    Vertex -> Gemini -> Cartesia. Never includes ElevenLabs or OpenAI keys/hosts,
-    and never forwards host filesystem paths (like ``GOOGLE_APPLICATION_CREDENTIALS``).
+    - Under ``"auto"``: forwards ALL configured TTS provider envs and egress hosts
+      (Cartesia, Vertex when usable auth exists, and Gemini) with Cartesia-first
+      ordering and ``ALK_SYNTH_TTS_PREFER="cartesia"`` whenever Cartesia is configured
+      (so speech designs—especially Indic/Hinglish locales—match simulated callers'
+      natural Sonic voices, while still letting ALK select or fall back to Vertex/Gemini).
+    - Under an explicit non-``"auto"`` backend (``"cartesia"``, ``"vertex"``, ``"gemini"``):
+      forwards only that provider and fails closed with
+      ``HostedHarnessError("tts_backend_unavailable", ...)`` if credentials are absent.
+    - Never includes ElevenLabs or OpenAI keys/hosts, and never forwards host filesystem
+      paths (like ``GOOGLE_APPLICATION_CREDENTIALS``).
     """
     cleaned = str(tts_backend or "auto").strip().lower()
     if is_excluded_tts_backend(cleaned):
@@ -933,32 +1069,70 @@ def platform_tts_env_and_egress(
             status_code=400,
         )
 
-    if cleaned == "vertex":
-        return _vertex_tts_env(), [TTS_EGRESS_HOST_BY_BACKEND["vertex"]]
-    if cleaned == "gemini":
-        return _gemini_tts_env(), [TTS_EGRESS_HOST_BY_BACKEND["gemini"]]
     if cleaned == "cartesia":
-        return _cartesia_tts_env(), [TTS_EGRESS_HOST_BY_BACKEND["cartesia"]]
-
-    # Auto priority: Vertex (only with usable token/key) -> Gemini -> Cartesia.
-    vertex_env = _vertex_tts_env()
-    has_vertex_auth = any(
-        k in vertex_env
-        for k in (
-            "VERTEX_TTS_ACCESS_TOKEN",
-            "GOOGLE_CLOUD_TTS_ACCESS_TOKEN",
-            "GOOGLE_CLOUD_TTS_API_KEY",
+        cartesia_env = _cartesia_tts_env()
+        if not cartesia_env:
+            raise HostedHarnessError(
+                "tts_backend_unavailable",
+                "Requested tts_backend 'cartesia' is unavailable: configure CARTESIA_API_KEY or SIMULATOR_CARTESIA_API_KEY.",
+                status_code=400,
+            )
+        return (
+            {**cartesia_env, TTS_PREFER_ENV_VAR: "cartesia"},
+            [TTS_EGRESS_HOST_BY_BACKEND["cartesia"]],
         )
-    )
-    if has_vertex_auth:
-        return vertex_env, [TTS_EGRESS_HOST_BY_BACKEND["vertex"]]
-    gemini_env = _gemini_tts_env()
-    if gemini_env:
-        return gemini_env, [TTS_EGRESS_HOST_BY_BACKEND["gemini"]]
+    if cleaned == "vertex":
+        vertex_env = _vertex_tts_env()
+        if not _has_vertex_tts_auth(vertex_env):
+            raise HostedHarnessError(
+                "tts_backend_unavailable",
+                "Requested tts_backend 'vertex' is unavailable: configure Vertex TTS credentials.",
+                status_code=400,
+            )
+        return (
+            {**vertex_env, TTS_PREFER_ENV_VAR: "vertex"},
+            [TTS_EGRESS_HOST_BY_BACKEND["vertex"]],
+        )
+    if cleaned == "gemini":
+        gemini_env = _gemini_tts_env()
+        if not gemini_env:
+            raise HostedHarnessError(
+                "tts_backend_unavailable",
+                "Requested tts_backend 'gemini' is unavailable: configure GEMINI_API_KEY or GOOGLE_API_KEY.",
+                status_code=400,
+            )
+        return (
+            {**gemini_env, TTS_PREFER_ENV_VAR: "gemini"},
+            [TTS_EGRESS_HOST_BY_BACKEND["gemini"]],
+        )
+
+    # Auto mode: forward ALL configured providers + egress hosts, prioritizing Cartesia first.
     cartesia_env = _cartesia_tts_env()
+    vertex_env = _vertex_tts_env()
+    has_vertex_auth = _has_vertex_tts_auth(vertex_env)
+    gemini_env = _gemini_tts_env()
+
+    env: dict[str, str] = {}
+    hosts: list[str] = []
+
     if cartesia_env:
-        return cartesia_env, [TTS_EGRESS_HOST_BY_BACKEND["cartesia"]]
-    return {}, []
+        env.update(cartesia_env)
+        hosts.append(TTS_EGRESS_HOST_BY_BACKEND["cartesia"])
+    if has_vertex_auth:
+        env.update(vertex_env)
+        hosts.append(TTS_EGRESS_HOST_BY_BACKEND["vertex"])
+    if gemini_env:
+        env.update(gemini_env)
+        hosts.append(TTS_EGRESS_HOST_BY_BACKEND["gemini"])
+
+    if cartesia_env:
+        # Prefer Cartesia Sonic whenever configured (critical for Indic/Hinglish locales
+        # and consistent with Platform's simulated voice callers across all speech designs).
+        env[TTS_PREFER_ENV_VAR] = "cartesia"
+    elif prefers_cartesia_for_languages(languages) and has_vertex_auth:
+        env[TTS_PREFER_ENV_VAR] = "vertex"
+
+    return env, hosts
 
 
 def design_tts_env_and_egress(
@@ -972,13 +1146,15 @@ def design_tts_env_and_egress(
     design = design_of(job)
     if design is None:
         return {}, []
-    if str(design.get("modality") or "").strip() != SYNTHETIC_MODALITY_SPEECH_ASR:
+    modality = str(design.get("modality") or "").strip()
+    mat_cfg = _design_materialization_config(job)
+    if not modality and isinstance(mat_cfg, Mapping):
+        modality = str(mat_cfg.get("modality") or "").strip()
+    if modality != SYNTHETIC_MODALITY_SPEECH_ASR:
         return {}, []
-    synth_cfg = design.get("synthesis")
-    raw_tts_backend = (
-        synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None
-    )
-    return platform_tts_env_and_egress(str(raw_tts_backend or "auto"))
+    raw_tts_backend = _requested_design_tts_backend(job)
+    languages = _design_languages(job)
+    return platform_tts_env_and_egress(raw_tts_backend, languages=languages)
 
 
 def design_output_dir_for(job: HostedHarnessJob) -> str:
@@ -1195,6 +1371,248 @@ def _design_failure(code: str, message: str) -> dict[str, Any]:
     }
 
 
+def _safe_tts_label(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > _TTS_META_MAX_LEN:
+        return None
+    if "\n" in cleaned or "\r" in cleaned or "\x00" in cleaned:
+        return None
+    return cleaned
+
+
+def _append_unique(
+    target: list[str], seen: set[str], value: Any, *, lower: bool = False
+) -> None:
+    cleaned = _safe_tts_label(value)
+    if not cleaned:
+        return
+    if lower:
+        cleaned = cleaned.lower()
+    if cleaned not in seen:
+        seen.add(cleaned)
+        target.append(cleaned)
+
+
+def _read_suite_json_if_safe(suite_dir: Path, path: Path) -> Mapping[str, Any] | None:
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        resolved_root = suite_dir.resolve()
+        resolved_path = path.resolve()
+        if not resolved_path.is_relative_to(resolved_root):
+            return None
+        loaded = json.loads(resolved_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return loaded if isinstance(loaded, Mapping) else None
+
+
+def _collect_tts_fields(
+    source: Mapping[str, Any],
+    *,
+    backends: list[str],
+    backends_seen: set[str],
+    voices: list[str],
+    voices_seen: set[str],
+    models: list[str],
+    models_seen: set[str],
+    languages: list[str],
+    languages_seen: set[str],
+) -> None:
+    for key in ("tts_backend_resolved", "tts_backend"):
+        _append_unique(backends, backends_seen, source.get(key), lower=True)
+    raw_backends = source.get("tts_backends_resolved")
+    if isinstance(raw_backends, (list, tuple)):
+        for item in raw_backends:
+            _append_unique(backends, backends_seen, item, lower=True)
+
+    for key in ("tts_voice", "voice", "voice_id"):
+        _append_unique(voices, voices_seen, source.get(key))
+    for key in ("tts_voices", "voices", "speaker_voices"):
+        raw_voices = source.get(key)
+        if isinstance(raw_voices, (list, tuple)):
+            for item in raw_voices:
+                _append_unique(voices, voices_seen, item)
+        elif isinstance(raw_voices, Mapping):
+            for _speaker, item in sorted(raw_voices.items(), key=lambda kv: str(kv[0])):
+                _append_unique(voices, voices_seen, item)
+
+    for key in ("tts_model_id", "model_id"):
+        _append_unique(models, models_seen, source.get(key))
+    raw_models = source.get("tts_models")
+    if isinstance(raw_models, (list, tuple)):
+        for item in raw_models:
+            _append_unique(models, models_seen, item)
+
+    for key in ("tts_language", "language"):
+        val = _normalize_language_tag(source.get(key))
+        if val:
+            _append_unique(languages, languages_seen, val)
+    raw_langs = source.get("tts_languages")
+    if isinstance(raw_langs, (list, tuple)):
+        for item in raw_langs:
+            val = _normalize_language_tag(item)
+            if val:
+                _append_unique(languages, languages_seen, val)
+
+
+def _extract_and_validate_design_tts_metadata(
+    job: HostedHarnessJob,
+    output: Path,
+    result: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Extract allowlisted public TTS metadata from design outputs and enforce explicit backend pinning.
+
+    Inspects ``result.json`` and sealed ``suite/materialization_config.json`` +
+    ``suite/scenarios/*/scenario.json``. Raises ``HostedHarnessError("tts_fallback")``
+    when an explicitly requested non-``"auto"`` backend was not honored (or could not
+    be verified), and ``HostedHarnessError("excluded_tts_backend")`` if ElevenLabs is
+    present. Never copies arbitrary keys or secrets.
+    """
+    design = design_of(job) or {}
+    effective_modality = str(
+        result.get("modality") or design.get("modality") or ""
+    ).strip()
+    suite_dir = output / "suite"
+    suite_mat_cfg = (
+        _read_suite_json_if_safe(suite_dir, suite_dir / "materialization_config.json")
+        if suite_dir.is_dir() and not suite_dir.is_symlink()
+        else None
+    )
+    if not effective_modality and isinstance(suite_mat_cfg, Mapping):
+        effective_modality = str(suite_mat_cfg.get("modality") or "").strip()
+
+    has_result_tts_hint = any(
+        result.get(k) is not None
+        for k in ("tts_backend_resolved", "tts_backend", "tts_metadata")
+    )
+    if effective_modality != SYNTHETIC_MODALITY_SPEECH_ASR and not has_result_tts_hint:
+        return {}
+
+    backends: list[str] = []
+    backends_seen: set[str] = set()
+    voices: list[str] = []
+    voices_seen: set[str] = set()
+    models: list[str] = []
+    models_seen: set[str] = set()
+    languages: list[str] = []
+    languages_seen: set[str] = set()
+
+    _collect_tts_fields(
+        result,
+        backends=backends,
+        backends_seen=backends_seen,
+        voices=voices,
+        voices_seen=voices_seen,
+        models=models,
+        models_seen=models_seen,
+        languages=languages,
+        languages_seen=languages_seen,
+    )
+    nested_tts = result.get("tts_metadata")
+    if isinstance(nested_tts, Mapping):
+        _collect_tts_fields(
+            nested_tts,
+            backends=backends,
+            backends_seen=backends_seen,
+            voices=voices,
+            voices_seen=voices_seen,
+            models=models,
+            models_seen=models_seen,
+            languages=languages,
+            languages_seen=languages_seen,
+        )
+
+    scenarios_dir = suite_dir / "scenarios"
+    if scenarios_dir.is_dir() and not scenarios_dir.is_symlink():
+        for scenario_dir in sorted(scenarios_dir.iterdir(), key=lambda p: p.name):
+            if scenario_dir.is_symlink() or not scenario_dir.is_dir():
+                continue
+            scenario_doc = _read_suite_json_if_safe(
+                suite_dir, scenario_dir / "scenario.json"
+            )
+            if not isinstance(scenario_doc, Mapping):
+                continue
+            meta = scenario_doc.get("metadata")
+            if isinstance(meta, Mapping):
+                _collect_tts_fields(
+                    meta,
+                    backends=backends,
+                    backends_seen=backends_seen,
+                    voices=voices,
+                    voices_seen=voices_seen,
+                    models=models,
+                    models_seen=models_seen,
+                    languages=languages,
+                    languages_seen=languages_seen,
+                )
+
+    synth_cfg = design.get("synthesis")
+    mat_cfg = _design_materialization_config(job)
+    raw_requests = [
+        _clean_tts_backend(
+            synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None
+        ),
+        _clean_tts_backend(
+            mat_cfg.get("tts_backend") if isinstance(mat_cfg, Mapping) else None
+        ),
+        _clean_tts_backend(
+            suite_mat_cfg.get("tts_backend")
+            if isinstance(suite_mat_cfg, Mapping)
+            else None
+        ),
+    ]
+    for candidate in (*raw_requests, *backends):
+        if is_excluded_tts_backend(candidate):
+            raise HostedHarnessError(
+                "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+            )
+
+    explicit_requests: list[str] = []
+    for candidate in raw_requests:
+        if candidate and candidate != "auto" and candidate not in explicit_requests:
+            explicit_requests.append(candidate)
+
+    if explicit_requests:
+        if len(explicit_requests) > 1:
+            raise HostedHarnessError(
+                "tts_fallback",
+                (
+                    "Conflicting explicit tts_backend values across design and "
+                    f"materialization_config: {', '.join(explicit_requests)}."
+                ),
+                status_code=422,
+            )
+        expected = explicit_requests[0]
+        if not backends:
+            raise HostedHarnessError(
+                "tts_fallback",
+                f"Requested tts_backend {expected!r} could not be verified from design outputs.",
+                status_code=422,
+            )
+        if any(resolved != expected for resolved in backends):
+            raise HostedHarnessError(
+                "tts_fallback",
+                f"Requested tts_backend {expected!r}, but design resolved {', '.join(backends)!r}.",
+                status_code=422,
+            )
+
+    out: dict[str, Any] = {}
+    if backends:
+        out["tts_backend_resolved"] = backends[0]
+        out["tts_backends_resolved"] = backends
+    if voices:
+        out["tts_voice"] = voices[0]
+        out["tts_voices"] = voices
+    if models:
+        out["tts_models"] = models
+    if languages:
+        out["tts_languages"] = languages
+    return out
+
+
 def _register(
     job: HostedHarnessJob, output: Path, attempt_id
 ) -> tuple[dict[str, Any], dict | None]:
@@ -1218,6 +1636,7 @@ def _register(
         return {}, _design_failure(
             "design_result_invalid", "result.json has no final status"
         )
+    tts_metadata = _extract_and_validate_design_tts_metadata(job, output, result)
     # Both digests are recomputed and every file checked before anything is stored; the
     # release is the organization's, never a system release.
     environment, suite = register_release(
@@ -1227,7 +1646,7 @@ def _register(
         workspace=job.workspace,
         expected_design=_expected_design(job, result),
     )
-    return {
+    design_result: dict[str, Any] = {
         "environment": {
             "id": str(environment.id),
             "digest": environment.digest,
@@ -1244,7 +1663,10 @@ def _register(
         if result.get("modality")
         in (AGENT_TYPE_CHAT, AGENT_TYPE_VOICE, *SYNTHETIC_MODALITIES)
         else None,
-    }, None
+    }
+    if tts_metadata:
+        design_result.update(tts_metadata)
+    return design_result, None
 
 
 def _expected_design(job, result):

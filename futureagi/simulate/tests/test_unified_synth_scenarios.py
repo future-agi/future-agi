@@ -118,6 +118,7 @@ def test_design_launch_dispatches_all_synthetic_modalities_through_unified_alk_b
     monkeypatch.delenv("GOOGLE_CLOUD_TTS_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("SIMULATOR_CARTESIA_API_KEY", raising=False)
     monkeypatch.setenv("CARTESIA_API_KEY", "test-cartesia-key")
 
     org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
@@ -137,7 +138,10 @@ def test_design_launch_dispatches_all_synthetic_modalities_through_unified_alk_b
     )
 
     if modality == SYNTHETIC_MODALITY_SPEECH_ASR:
-        assert dict(launch.env) == {"CARTESIA_API_KEY": "test-cartesia-key"}
+        assert dict(launch.env) == {
+            "ALK_SYNTH_TTS_PREFER": "cartesia",
+            "CARTESIA_API_KEY": "test-cartesia-key",
+        }
         assert launch.egress_hosts == ("api.cartesia.ai",)
     else:
         assert launch.env == ()
@@ -170,6 +174,7 @@ def test_platform_tts_env_and_egress_priority_and_elevenlabs_rejection(
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "CARTESIA_API_KEY",
+        "SIMULATOR_CARTESIA_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(harness_designs, "_mint_vertex_tts_access_token", lambda: None)
@@ -186,16 +191,23 @@ def test_platform_tts_env_and_egress_priority_and_elevenlabs_rejection(
         harness_designs.platform_tts_env_and_egress("openai")
     assert exc_info.value.code == "invalid_tts_backend"
 
-    # Priority: Vertex -> Gemini -> Cartesia
+    # Auto mode forwards ALL configured providers with Cartesia-first priority
     monkeypatch.setenv("CARTESIA_API_KEY", "cart-1")
     env, hosts = harness_designs.platform_tts_env_and_egress("auto")
-    assert env == {"CARTESIA_API_KEY": "cart-1"}
+    assert env == {
+        "CARTESIA_API_KEY": "cart-1",
+        "ALK_SYNTH_TTS_PREFER": "cartesia",
+    }
     assert hosts == ["api.cartesia.ai"]
 
     monkeypatch.setenv("GEMINI_API_KEY", "gem-1")
     env, hosts = harness_designs.platform_tts_env_and_egress("auto")
-    assert env == {"GEMINI_API_KEY": "gem-1"}
-    assert hosts == ["generativelanguage.googleapis.com"]
+    assert env == {
+        "CARTESIA_API_KEY": "cart-1",
+        "GEMINI_API_KEY": "gem-1",
+        "ALK_SYNTH_TTS_PREFER": "cartesia",
+    }
+    assert hosts == ["api.cartesia.ai", "generativelanguage.googleapis.com"]
 
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "gcp-proj")
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/host/secret/sa.json")
@@ -203,10 +215,17 @@ def test_platform_tts_env_and_egress_priority_and_elevenlabs_rejection(
         harness_designs, "_mint_vertex_tts_access_token", lambda: "ya29.short-lived"
     )
     env, hosts = harness_designs.platform_tts_env_and_egress("auto")
+    assert env["CARTESIA_API_KEY"] == "cart-1"
     assert env["VERTEX_TTS_ACCESS_TOKEN"] == "ya29.short-lived"
     assert env["GOOGLE_CLOUD_PROJECT"] == "gcp-proj"
+    assert env["GEMINI_API_KEY"] == "gem-1"
+    assert env["ALK_SYNTH_TTS_PREFER"] == "cartesia"
     assert "GOOGLE_APPLICATION_CREDENTIALS" not in env
-    assert hosts == ["texttospeech.googleapis.com"]
+    assert hosts == [
+        "api.cartesia.ai",
+        "texttospeech.googleapis.com",
+        "generativelanguage.googleapis.com",
+    ]
 
 
 def test_design_request_serializer_accepts_unified_modalities_without_synthesis_form() -> None:
@@ -1341,6 +1360,7 @@ def test_design_tts_env_and_egress_skips_archives_and_checkpoints(monkeypatch) -
         "GOOGLE_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("SIMULATOR_CARTESIA_API_KEY", raising=False)
     monkeypatch.setattr(harness_designs, "_mint_vertex_tts_access_token", lambda: None)
     monkeypatch.setenv("CARTESIA_API_KEY", "cartesia-lightweight-key")
 
@@ -1362,7 +1382,10 @@ def test_design_tts_env_and_egress_skips_archives_and_checkpoints(monkeypatch) -
         MagicMock(side_effect=AssertionError("must not download template archives")),
     )
     env, hosts = harness_designs.design_tts_env_and_egress(speech_job)
-    assert env == {"CARTESIA_API_KEY": "cartesia-lightweight-key"}
+    assert env == {
+        "CARTESIA_API_KEY": "cartesia-lightweight-key",
+        "ALK_SYNTH_TTS_PREFER": "cartesia",
+    }
     assert hosts == ["api.cartesia.ai"]
 
     # Non-speech design returns empty env/hosts.
