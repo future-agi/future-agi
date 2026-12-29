@@ -85565,6 +85565,9 @@ export interface SharedLinkResolvedTraceApi {
 
 export interface SharedLinkResolvedSummaryApi {
   total_spans?: number;
+  total_duration_ms?: number;
+  total_tokens?: number;
+  total_cost?: number;
 }
 
 export type SharedLinkResolvedDataApiObservationSpansItem = {

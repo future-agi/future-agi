@@ -198998,6 +198998,9 @@ export const TracerSharedReadResponse = zod.object({
     summary: zod
       .object({
         total_spans: zod.number().optional(),
+        total_duration_ms: zod.number().optional(),
+        total_tokens: zod.number().optional(),
+        total_cost: zod.number().optional(),
       })
       .optional(),
     id: zod.string().min(1).optional(),

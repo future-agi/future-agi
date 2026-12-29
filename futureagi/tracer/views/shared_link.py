@@ -863,6 +863,13 @@ def _resolve_resource(link):
             with get_reader() as reader:
                 ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
+            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+                trace_summary_from_span_dicts,
+            )
+
+            # The same rollup the in-app trace detail serves; None (a repeated
+            # span id) leaves the totals unknown.
+            rollup = trace_summary_from_span_dicts(spans_data) or {}
             # The mark and run fields of each span's resource attributes, in
             # the order of ``spans_data``: gate input only, never served.
             span_resources = [
@@ -941,6 +948,9 @@ def _resolve_resource(link):
                     "observation_spans": roots,
                     "summary": {
                         "total_spans": len(spans_data),
+                        "total_duration_ms": rollup.get("total_duration_ms"),
+                        "total_tokens": rollup.get("total_tokens"),
+                        "total_cost": rollup.get("total_cost"),
                     },
                 },
                 project_id,

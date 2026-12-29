@@ -1437,7 +1437,128 @@ def test_collector_trace_shares_from_clickhouse_without_a_postgres_row(
     assert data["trace"]["project_id"] == str(project.id)
     assert data["trace"]["name"] == "collector root"
     assert data["summary"]["total_spans"] == 1
+    assert data["summary"]["total_duration_ms"] == 5000
+    assert "total_tokens" in data["summary"]
+    assert "total_cost" in data["summary"]
     assert data["observation_spans"][0]["observation_span"]["id"] == root_id
+
+
+def _seed_trace_with_llm_child(
+    project: Project,
+    trace_id: str,
+    span_attributes: dict | None = None,
+    self_parent: bool = False,
+) -> None:
+    """A root span and an LLM child carrying latency, tokens and cost.
+
+    With ``self_parent`` the LLM span is its own parent (a parent-link loop).
+    """
+    from types import SimpleNamespace
+
+    from tracer.tests._ch_seed import seed_ch_spans
+
+    root_id = f"span_{uuid.uuid4().hex[:16]}"
+    llm_id = f"span_{uuid.uuid4().hex[:16]}"
+    started = timezone.now() - timedelta(seconds=5)
+    common = {
+        "trace_id": trace_id,
+        "project_id": project.id,
+        "project": project,
+        "status": "OK",
+        "start_time": started,
+        "end_time": started + timedelta(seconds=2),
+        "created_at": started,
+        "updated_at": started,
+    }
+    seed_ch_spans(
+        [
+            SimpleNamespace(
+                id=root_id,
+                parent_span_id=None,
+                name="agent root",
+                observation_type="agent",
+                latency_ms=2000,
+                **common,
+            ),
+            SimpleNamespace(
+                id=llm_id,
+                parent_span_id=llm_id if self_parent else root_id,
+                name="llm call",
+                observation_type="llm",
+                latency_ms=1500,
+                prompt_tokens=100,
+                completion_tokens=50,
+                total_tokens=150,
+                cost=0.0025,
+                span_attributes=span_attributes or {},
+                **common,
+            ),
+        ]
+    )
+
+
+def _detail_and_shared_summaries(
+    api_client, auth_client, trace_id: str
+) -> tuple[dict, dict]:
+    detail = auth_client.get(f"/tracer/trace/{trace_id}/")
+    assert detail.status_code == status.HTTP_200_OK, detail.content
+    link = _share_trace(auth_client, trace_id)
+    assert link.status_code == status.HTTP_201_CREATED, link.content
+    shared = api_client.get(f"/tracer/shared/{link.json()['result']['token']}/")
+    assert shared.status_code == status.HTTP_200_OK, shared.content
+    return detail.json()["result"]["summary"], shared.json()["data"]["summary"]
+
+
+@pytest.mark.django_db
+def test_shared_trace_summary_totals_match_trace_detail(
+    api_client, auth_client, project, trace
+):
+    _seed_trace_with_llm_child(project, str(trace.id))
+
+    in_app, shared = _detail_and_shared_summaries(
+        api_client, auth_client, str(trace.id)
+    )
+
+    assert shared["total_spans"] == 2
+    assert shared["total_duration_ms"] == 2000
+    assert shared["total_tokens"] == 150
+    assert shared["total_cost"] == pytest.approx(0.0025)
+    for key in ("total_duration_ms", "total_tokens", "total_cost"):
+        assert shared[key] == in_app[key], key
+
+
+@pytest.mark.django_db
+def test_shared_trace_summary_unknown_cost_is_null_as_in_trace_detail(
+    api_client, auth_client, project, trace
+):
+    _seed_trace_with_llm_child(
+        project, str(trace.id), span_attributes={"fi.cost.kind": "unknown"}
+    )
+
+    in_app, shared = _detail_and_shared_summaries(
+        api_client, auth_client, str(trace.id)
+    )
+
+    assert shared["total_cost"] is None
+    assert in_app["total_cost"] is None
+    assert shared["total_tokens"] == in_app["total_tokens"] == 150
+
+
+@pytest.mark.django_db
+def test_shared_trace_summary_counts_a_parent_link_loop_as_trace_detail_does(
+    api_client, auth_client, project, trace
+):
+    _seed_trace_with_llm_child(project, str(trace.id), self_parent=True)
+
+    in_app, shared = _detail_and_shared_summaries(
+        api_client, auth_client, str(trace.id)
+    )
+
+    assert shared["total_spans"] == 2
+    assert shared["total_tokens"] == 150
+    assert shared["total_cost"] == pytest.approx(0.0025)
+    for key in ("total_duration_ms", "total_tokens", "total_cost"):
+        assert shared[key] == in_app[key], key
 
 
 @pytest.mark.django_db
