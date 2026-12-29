@@ -482,7 +482,7 @@ func (p *CopilotUpstreamProvider) StreamChatCompletion(ctx context.Context, req 
 		defer resp.Body.Close()
 
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		scanner.Buffer(make([]byte, 0, common.StreamBuffer), 4*1024*1024)
 		for scanner.Scan() {
 			if ctx.Err() != nil {
 				select {

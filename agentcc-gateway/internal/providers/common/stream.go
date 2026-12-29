@@ -10,6 +10,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+// StreamBuffer is how much of a stream an adapter reads at first. It is small, so that a relay
+// that waits for its turn often still reads often, and the provider does not see a client that
+// has stopped.
+const StreamBuffer = 16 << 10
+
 // DoStream sends req as client.Do does, for an answer that is streamed.
 // client.Timeout then bounds the wait for the answer to begin, from there that for
 // its first event, and each wait for more of it, where client.Do ends the whole

@@ -261,7 +261,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		scanner.Buffer(make([]byte, 0, common.StreamBuffer), 1024*1024)
 
 		state := newStreamState(p.apiKey)
 		var currentEvent string

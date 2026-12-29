@@ -702,7 +702,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), maxStreamData+len("data: \r\n"))
+		scanner.Buffer(make([]byte, 0, common.StreamBuffer), maxStreamData+len("data: \r\n"))
 
 		state := newStreamState(model)
 		sent := false

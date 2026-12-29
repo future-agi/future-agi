@@ -309,7 +309,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 0, common.StreamBuffer), 1024*1024)
 	var sawFinishReason, sawOutput bool
 
 	for scanner.Scan() {
