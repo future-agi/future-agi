@@ -698,7 +698,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// Omit thought summaries on Messages calls to Gemini 3 text models so a
 	// thinking part does not commit the SSE stream early and disable retries.
 	includeThoughts := !(req.TranslatedFrom == "anthropic" && anthropictrans.IsGemini3TextModel(req.Model))
-	if tc := buildThinkingConfig(req.Extra, includeThoughts, model); tc != nil {
+	if tc := buildThinkingConfig(req.Extra, includeThoughts); tc != nil {
+		fitLevel(tc, model, false)
 		gc.ThinkingConfig = tc
 	}
 
@@ -766,7 +767,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 // canonical `thinking` object ({type, budget_tokens}) is honored when neither
 // direct field is set. A zero budget always forces includeThoughts=false because
 // Gemini rejects budget=0 combined with includeThoughts=true.
-func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool, model ...string) *geminiThinkingConfig {
+func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool) *geminiThinkingConfig {
 	if extra == nil {
 		return nil
 	}
@@ -842,12 +843,6 @@ func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool,
 	}
 	if exclude {
 		tc.IncludeThoughts = false
-	}
-	if len(model) > 0 && model[0] != "" {
-		fitLevel(tc, resolveModelName(model[0]), false)
-		if exclude {
-			tc.IncludeThoughts = false
-		}
 	}
 	return tc
 }

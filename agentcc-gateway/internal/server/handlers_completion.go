@@ -192,9 +192,21 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Native passthrough: OpenAI-compat providers get the legacy /v1/completions
-	// request forwarded verbatim. Streaming legacy models are translated by the
-	// provider's StreamChatCompletion adapter, which uses StreamTextCompletion.
+	// request forwarded verbatim so legacy-only models (gpt-3.5-turbo-instruct,
+	// davinci-002, babbage-002) work. Other providers fall back to
+	// chat-translation. Streaming isn't implemented for the native path yet;
+	// rather than silently chat-translating a legacy model and hitting the
+	// upstream's "not a chat model" error, we reject upfront.
 	if req.Stream {
+		if isLegacyCompletionModel(req.Model) {
+			models.WriteError(w, &models.APIError{
+				Status:  http.StatusNotImplemented,
+				Type:    models.ErrTypeServer,
+				Code:    "streaming_not_supported",
+				Message: fmt.Sprintf("Model %q only supports non-streaming /v1/completions. Set stream=false or use /v1/chat/completions with a chat-capable model.", req.Model),
+			})
+			return
+		}
 		h.handleCompletionStream(ctx, w, rc, provider)
 	} else if native, ok := supportsNativeTextCompletion(provider); ok {
 		rc.GuardrailInspectionOnly = true
@@ -228,6 +240,17 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 type nativeTextCompletionProvider interface {
 	providers.Provider
 	TextCompletion(ctx context.Context, req *models.CompletionRequest) (*models.CompletionResponse, error)
+}
+
+// isLegacyCompletionModel returns true for models that only expose the
+// legacy /v1/completions surface and reject /v1/chat/completions.
+func isLegacyCompletionModel(model string) bool {
+	switch model {
+	case "gpt-3.5-turbo-instruct", "gpt-3.5-turbo-instruct-0914",
+		"davinci-002", "babbage-002":
+		return true
+	}
+	return false
 }
 
 func supportsNativeTextCompletion(p providers.Provider) (nativeTextCompletionProvider, bool) {

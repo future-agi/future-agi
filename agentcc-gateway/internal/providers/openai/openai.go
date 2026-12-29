@@ -229,8 +229,8 @@ func (p *Provider) acceptsMessagePrefix() bool {
 // with this provider id is stripped exactly once.
 func (p *Provider) UpstreamModelName(model string) string {
 	model = resolveModelName(model)
-	if p.id != "" {
-		if rest, ok := strings.CutPrefix(model, p.id+"/"); ok && rest != "" {
+	if p.openAIAPI && p.id != "" {
+		if rest, ok := strings.CutPrefix(model, p.id+"/"); ok && rest != "" && !strings.Contains(rest, "/") {
 			return rest
 		}
 	}
@@ -701,20 +701,13 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 
 	for i := range result.Choices {
 		msg := &result.Choices[i].Message
-		if msg.ReasoningContent == "" && msg.Reasoning != "" {
+		if p.isGroq() && msg.ReasoningContent == "" && msg.Reasoning != "" {
 			msg.ReasoningContent = msg.Reasoning
 		}
 		if p.isMistral() && len(msg.Content) > 0 && bytes.HasPrefix(bytes.TrimSpace(msg.Content), []byte("[")) {
 			ex := models.ExtractContentParts(msg.Content)
-			if ex.Reasoning != "" {
-				if msg.ReasoningContent == "" {
-					msg.ReasoningContent = ex.Reasoning
-				}
-				if len(ex.NonTextParts) == 0 {
-					if plain, marshalErr := json.Marshal(ex.Text); marshalErr == nil {
-						msg.Content = plain
-					}
-				}
+			if ex.Reasoning != "" && msg.ReasoningContent == "" {
+				msg.ReasoningContent = ex.Reasoning
 			}
 		}
 	}
@@ -915,7 +908,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 			for i := range chunk.Choices {
 				c := &chunk.Choices[i]
-				if c.Delta.ReasoningContent == nil && c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
+				if p.isGroq() && c.Delta.ReasoningContent == nil && c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
 					v := *c.Delta.Reasoning
 					c.Delta.ReasoningContent = &v
 				}
