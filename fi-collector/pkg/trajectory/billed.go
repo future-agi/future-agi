@@ -14,7 +14,12 @@ import (
 // a later request. The collector therefore claims each single-trace event_id
 // in Redis in the same MULTI/EXEC as its XADD, one key per event:
 //
-//	traj:billed:v2:{org_id}:{event_id}   STRING "1", SET NX EX BilledClaimTTL
+//	traj:billed:v2:{org_id}:{event_id}   STRING, SET NX EX BilledClaimTTL
+//
+// The value is the monthly byte counter that the event's bytes belong to, or
+// "1" from a collector that does not name it; the next event written for the
+// claim replaces the "1", with the same expiry. The claim does not tell that the
+// bytes are counted: MULTI/EXEC keeps it when the XADD fails.
 //
 // The claim is first when the SET wrote the key. A request whose claim is
 // not first records its items as unbilled (ItemCommit.Unbilled: nothing is
