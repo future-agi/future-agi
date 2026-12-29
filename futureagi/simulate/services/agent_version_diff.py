@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 if TYPE_CHECKING:
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
     from simulate.models import AgentDefinition, AgentVersion
 
 logger = structlog.get_logger(__name__)
@@ -132,8 +134,15 @@ def compute_performance_delta(
     version_a: AgentVersion,
     version_b: AgentVersion,
     include_template_evals: bool = True,
+    *,
+    workspace: Workspace | None = None,
+    user: User | None = None,
 ) -> dict[str, Any]:
-    """Calculate the difference in performance metrics between base and target versions."""
+    """Calculate the difference in performance metrics between base and target versions.
+
+    The per-template metrics cover the eval templates ``user`` may read from
+    ``workspace``; with neither, only the built-in ones.
+    """
     score_a = float(version_a.score) if version_a.score is not None else None
     score_b = float(version_b.score) if version_b.score is not None else None
     score_delta = (
@@ -162,8 +171,12 @@ def compute_performance_delta(
 
     if include_template_evals:
         try:
-            summary_a = _get_version_eval_summary(version_a)
-            summary_b = _get_version_eval_summary(version_b)
+            summary_a = _get_version_eval_summary(
+                version_a, workspace=workspace, user=user
+            )
+            summary_b = _get_version_eval_summary(
+                version_b, workspace=workspace, user=user
+            )
 
             map_a = {
                 item.get("template_id"): item
@@ -235,17 +248,24 @@ def compute_performance_delta(
     }
 
 
-def _get_version_eval_summary(version: AgentVersion) -> list[dict[str, Any]]:
-    """Helper to retrieve template eval summaries for a version."""
+def _get_version_eval_summary(
+    version: AgentVersion,
+    *,
+    workspace: Workspace | None = None,
+    user: User | None = None,
+) -> list[dict[str, Any]]:
+    """Eval summaries of a version for the templates ``user`` may read."""
     try:
         from simulate.utils.eval_summary import (
             _build_template_statistics,
             _calculate_final_template_summaries,
             _get_completed_call_executions_for_agent_version,
-            _get_eval_config_for_agent_version,
+            _get_readable_eval_configs_for_agent_version,
         )
 
-        eval_configs = _get_eval_config_for_agent_version(version)
+        eval_configs = _get_readable_eval_configs_for_agent_version(
+            version, workspace=workspace, user=user
+        )
         if not eval_configs:
             return []
         call_executions = _get_completed_call_executions_for_agent_version(version)
@@ -313,8 +333,15 @@ def compare_agent_versions(
     version_a: AgentVersion,
     version_b: AgentVersion,
     include_template_evals: bool = True,
+    *,
+    workspace: Workspace | None = None,
+    user: User | None = None,
 ) -> dict[str, Any]:
-    """Perform a full comparison between base (version_a) and target (version_b)."""
+    """Perform a full comparison between base (version_a) and target (version_b).
+
+    ``workspace`` and ``user`` are the caller's, and set which eval templates the
+    performance delta covers.
+    """
     snap_a = version_a.configuration_snapshot or {}
     snap_b = version_b.configuration_snapshot or {}
 
@@ -329,7 +356,11 @@ def compare_agent_versions(
     )
     parameter_diffs = compute_parameter_diff(snap_a, snap_b)
     perf_delta = compute_performance_delta(
-        version_a, version_b, include_template_evals=include_template_evals
+        version_a,
+        version_b,
+        include_template_evals=include_template_evals,
+        workspace=workspace,
+        user=user,
     )
     summary = generate_change_summary(prompt_diff, parameter_diffs, perf_delta)
 
