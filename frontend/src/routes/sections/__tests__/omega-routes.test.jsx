@@ -258,7 +258,7 @@ describe("Omega routes", () => {
     }
   });
 
-  it("registers the Omega paths with the not-enabled page when VITE_OMEGA_CONSOLE is unset and no gateway answered", () => {
+  it("registers the Omega paths with the not-enabled page when VITE_OMEGA_CONSOLE is unset and no gateway was asked", () => {
     vi.stubEnv("VITE_OMEGA_CONSOLE", "");
     // The same paths as with the switch on, each the not-enabled page, so a
     // deep link says why instead of a 404 (router-omega-probe-pending.test.jsx
@@ -272,7 +272,8 @@ describe("Omega routes", () => {
       expect(childPaths).toContain(path);
     }
     // "home" is where sign-in lands with the switch on (DEMO-FIX-2 item 8);
-    // off, it stays Future AGI's, never the not-enabled page.
+    // off, it stays Future AGI's, never the not-enabled page. (Once a gateway
+    // was asked it stays registered: router-omega-probe-pending.test.jsx.)
     expect(childPaths).not.toContain("home");
     expect(omegaDashboardRoutes().map((route) => route.path)).not.toContain(
       "home",

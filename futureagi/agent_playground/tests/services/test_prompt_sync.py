@@ -5,7 +5,11 @@ from unittest.mock import patch
 import pytest
 from django.db import transaction
 
-from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.models.run_prompt import (
+    PromptTemplate,
+    PromptVersion,
+    UserResponseSchema,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -163,6 +167,119 @@ class TestSyncNodesForPromptVersion:
         # Verify output port schema updated
         output_port.refresh_from_db()
         assert output_port.data_schema["type"] == "object"
+
+    @pytest.mark.parametrize("saved_as", ["object", "reference", "id"])
+    def test_sync_sets_custom_schema_on_named_output_port(
+        self,
+        graph_version,
+        llm_node_template,
+        prompt_template,
+        prompt_version,
+        organization,
+        workspace,
+        saved_as,
+    ):
+        """A custom schema, stored in full or by id, reaches the output port."""
+        from agent_playground.models.node import Node
+        from agent_playground.models.port import Port, PortDirection
+        from agent_playground.models.prompt_template_node import PromptTemplateNode
+        from agent_playground.services.prompt_sync import sync_nodes_for_prompt_version
+
+        node = Node.no_workspace_objects.create(
+            name="LLM Node",
+            graph_version=graph_version,
+            node_template=llm_node_template,
+        )
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node,
+            prompt_template=prompt_template,
+            prompt_version=prompt_version,
+        )
+        output_port = Port.no_workspace_objects.create(
+            node=node,
+            key="response",
+            display_name="response_1",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+        )
+        schema = {"type": "object", "properties": {"city": {"type": "string"}}}
+        saved = UserResponseSchema.no_workspace_objects.create(
+            name="City", schema=schema, organization=organization, workspace=workspace
+        )
+        response_format = str(saved.id)
+        if saved_as == "object":
+            response_format = {"id": str(saved.id), "name": "City", "schema": schema}
+        elif saved_as == "reference":
+            response_format = {"id": str(saved.id), "name": "City"}
+
+        prompt_version.prompt_config_snapshot = {
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "Hello"}]}
+            ],
+            "configuration": {"response_format": response_format},
+        }
+        prompt_version.save()
+        sync_nodes_for_prompt_version(prompt_version)
+
+        output_port.refresh_from_db()
+        assert output_port.data_schema == schema
+        assert output_port.display_name == "response_1"
+
+    @pytest.mark.parametrize("saved_as", ["reference", "id"])
+    def test_sync_reads_saved_schema_from_the_agent_organization(
+        self,
+        graph_version,
+        llm_node_template,
+        prompt_template,
+        prompt_version,
+        other_org_active_graph_version,
+        saved_as,
+    ):
+        """An id that the agent's organization does not have gives a string port."""
+        from agent_playground.models.node import Node
+        from agent_playground.models.port import Port, PortDirection
+        from agent_playground.models.prompt_template_node import PromptTemplateNode
+        from agent_playground.services.prompt_sync import sync_nodes_for_prompt_version
+
+        node = Node.no_workspace_objects.create(
+            name="LLM Node",
+            graph_version=graph_version,
+            node_template=llm_node_template,
+        )
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node,
+            prompt_template=prompt_template,
+            prompt_version=prompt_version,
+        )
+        output_port = Port.no_workspace_objects.create(
+            node=node,
+            key="response",
+            display_name="response_1",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "object"},
+        )
+        other_graph = other_org_active_graph_version.graph
+        saved = UserResponseSchema.no_workspace_objects.create(
+            name="City",
+            schema={"type": "object", "properties": {"city": {"type": "string"}}},
+            organization=other_graph.organization,
+            workspace=other_graph.workspace,
+        )
+        response_format = str(saved.id)
+        if saved_as == "reference":
+            response_format = {"id": str(saved.id), "name": "City"}
+
+        prompt_version.prompt_config_snapshot = {
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "Hello"}]}
+            ],
+            "configuration": {"response_format": response_format},
+        }
+        prompt_version.save()
+        sync_nodes_for_prompt_version(prompt_version)
+
+        output_port.refresh_from_db()
+        assert output_port.data_schema == {"type": "string"}
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.parametrize("rollback", [False, True], ids=["commit", "rollback"])

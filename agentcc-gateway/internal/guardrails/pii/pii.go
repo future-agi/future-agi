@@ -151,6 +151,9 @@ func (g *PIIGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *PIIGuardrail) ChecksRequestOnly() {}
 
+// ChecksMessageTexts marks that Check also reads each message of an answer by itself.
+func (g *PIIGuardrail) ChecksMessageTexts() {}
+
 // MutatesInput tells the dynamic scheduler to run remediation before parallel
 // readers and publish only a completed check's private copy.
 func (g *PIIGuardrail) MutatesInput() bool { return g.remediation != RemediationBlock }

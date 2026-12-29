@@ -1413,7 +1413,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 				ch <- result{err: fmt.Errorf("guardrail panicked: %v", r)}
 			}
 		}()
-		cr := g.Check(checkCtx, own)
+		cr := runCheck(checkCtx, g, own)
 		ch <- result{cr: cr}
 	}()
 

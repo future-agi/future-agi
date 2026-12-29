@@ -248,14 +248,96 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(screen.queryByText(/Add API Key/i)).toBeNull();
   });
 
-  it("lets an admin change the balancing strategy, the BYOK fallback and Codex sharing, hides Refresh Models, and toggles scope", async () => {
+  it("saves the balancing strategy and the BYOK fallback for an admin", async () => {
+    setupPanel();
+    await screen.findByText("Claude Max #1");
+
+    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
+    expect(fallbackToggle).toBeChecked();
+    expect(fallbackToggle).not.toBeDisabled();
+    expect(screen.getByTestId("pool-strategy-select")).not.toBeDisabled();
+
+    await userEvent.click(
+      screen.getByRole("combobox", { name: /Balancing strategy/i }),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Least loaded" }),
+    );
+    expect(api.put).toHaveBeenLastCalledWith(
+      "/agentcc/account-pools/policy",
+      { strategy: "least_utilized" },
+      expect.anything(),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Balancing set to Least loaded",
+        { variant: "success" },
+      ),
+    );
+
+    // The policy controls share one busy state while a change is saved.
+    await waitFor(() => expect(fallbackToggle).not.toBeDisabled());
+    await userEvent.click(fallbackToggle);
+    expect(api.put).toHaveBeenLastCalledWith(
+      "/agentcc/account-pools/policy",
+      { fallback_to_byok: false },
+      expect.anything(),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "BYOK & Credits fallback disabled",
+        { variant: "success" },
+      ),
+    );
+    expect(api.put).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the saved policy and shows an error when a change is refused", async () => {
+    setupPanel();
+    await screen.findByText("Claude Max #1");
+    api.put.mockRejectedValue({
+      error: { code: "forbidden", message: "Admin access is required" },
+    });
+
+    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
+    await userEvent.click(fallbackToggle);
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(expect.any(String), {
+        variant: "error",
+      }),
+    );
+    await waitFor(() => expect(fallbackToggle).not.toBeDisabled());
+    expect(fallbackToggle).toBeChecked();
+  });
+
+  it("saves Codex sharing, hides Refresh Models, and toggles scope", async () => {
     setupPanel();
     await screen.findByText("Claude Max #1");
 
     // Refresh Models stays hidden while /agentcc/account-pools/models* routes are not on dev
     expect(screen.queryByTestId("refresh-pool-models-btn")).toBeNull();
 
-    // The balancing strategy and the BYOK/Credits fallback are saved for an admin
+    // Codex workspace sharing persists via PUT
+    const codexSharingToggle = screen.getByTestId("codex-sharing-toggle");
+    expect(codexSharingToggle).not.toBeDisabled();
+    await userEvent.click(codexSharingToggle);
+    expect(api.put).toHaveBeenCalledWith("/agentcc/account-pools/policy/", {
+      allow_shared_codex_subscriptions: true,
+    });
+
+    // Toggle scope via PATCH
+    await userEvent.click(screen.getByTestId("pool-scope-toggle-a3"));
+    expect(api.patch).toHaveBeenCalledWith(
+      "/agentcc/account-pools/a3",
+      { scope: "workspace_pool" },
+      expect.anything(),
+    );
+  });
+
+  it("supports the prefix-sticky strategy and fallback policy for an admin", async () => {
+    setupPanel();
+    await screen.findByText("Claude Max #1");
+
     const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
     expect(fallbackToggle).toBeChecked();
     expect(fallbackToggle).toBeEnabled();
@@ -284,22 +366,6 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
         { strategy: "prefix_sticky" },
         expect.anything(),
       ),
-    );
-
-    // Codex workspace sharing remains enabled and persists via PUT
-    const codexSharingToggle = screen.getByTestId("codex-sharing-toggle");
-    expect(codexSharingToggle).not.toBeDisabled();
-    await userEvent.click(codexSharingToggle);
-    expect(api.put).toHaveBeenCalledWith("/agentcc/account-pools/policy/", {
-      allow_shared_codex_subscriptions: true,
-    });
-
-    // Toggle scope via PATCH
-    await userEvent.click(screen.getByTestId("pool-scope-toggle-a3"));
-    expect(api.patch).toHaveBeenCalledWith(
-      "/agentcc/account-pools/a3",
-      { scope: "workspace_pool" },
-      expect.anything(),
     );
   });
 

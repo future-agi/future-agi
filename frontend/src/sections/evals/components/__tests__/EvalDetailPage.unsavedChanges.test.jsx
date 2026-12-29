@@ -2,6 +2,7 @@ import React, { forwardRef, useEffect, useImperativeHandle } from "react";
 import PropTypes from "prop-types";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -177,6 +178,12 @@ vi.mock("../TestPlayground", () => {
         >
           Trigger saved version result
         </button>
+        <button
+          type="button"
+          onClick={() => onTestResult?.(false, "Usage is paused")}
+        >
+          Trigger refused result
+        </button>
       </>
     );
   });
@@ -318,6 +325,25 @@ describe("EvalDetailPage unsaved changes and working copy", () => {
     expect(
       screen.queryByText("Test completed (working copy)"),
     ).not.toBeInTheDocument();
+  });
+
+  it("never calls a refused test completed, also not once its message is gone", () => {
+    vi.useFakeTimers();
+    try {
+      render(<EvalDetailPage />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Trigger refused result" }),
+      );
+      expect(screen.getByText("Usage is paused")).toBeInTheDocument();
+      expect(screen.queryByText("Test completed")).not.toBeInTheDocument();
+
+      act(() => vi.advanceTimersByTime(7000));
+
+      expect(screen.queryByText("Usage is paused")).not.toBeInTheDocument();
+      expect(screen.queryByText("Test completed")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("disables Test Evaluation with a hint on a non-default historical ?v=N view", async () => {

@@ -244,7 +244,7 @@ describe("Who is told about a deployment", () => {
       subscriptions: async () => [],
     });
     expect(await card.findByTestId("notification-nobody")).toHaveTextContent(
-      "Nobody can be told yet. You have no webhook subscription that is active and has a signing secret. Slack lists no channel: its app has to be connected, and invited to a channel. Email is not available: the server sends no mail, or knows no email address of a member. The app has no page yet to connect Slack for these messages or to add a webhook subscription.",
+      "Nobody can be told yet. You have no webhook subscription that is active and has a signing secret. Slack lists no channel: its app has to be connected, and invited to a channel. Email is not available: the server sends no mail, or knows no email address of a member. The app has no page yet to add a webhook subscription.",
     );
     expect(card.queryByRole("combobox")).toBeNull();
     expect(card.queryByTestId("notification-create-btn")).toBeNull();
@@ -485,7 +485,7 @@ describe("Who is told about a deployment", () => {
       "only the channels did not come",
       "slack",
       "channels_not_listed",
-      /^There is nobody to choose for a new rule\..* Slack did not send its list of channels\. Reload the page to try again\..* The app has no page yet to add a webhook subscription\.$/,
+      /^There is nobody to choose for a new rule\..* Slack did not send its list of channels\. Look again in a moment\..* The app has no page yet to add a webhook subscription\.$/,
       /no Slack workspace|Nobody can be told|connect Slack/,
     ],
     [

@@ -832,8 +832,8 @@ export default function AccountPoolsPanel({
               }
               label={
                 <Typography variant="s3" color="text.secondary">
-                  Fall back to Providers (BYOK) / Credits when OAuth
-                  accounts hit rate limits
+                  Fall back to Providers (BYOK) / Credits when OAuth accounts
+                  hit rate limits
                 </Typography>
               }
             />

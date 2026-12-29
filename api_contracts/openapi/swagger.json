@@ -130476,7 +130476,34 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkExportListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -130488,7 +130515,8 @@
                 "tags": [
                     "tracer"
                 ],
-                "x-runtime-request-validation": true
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "tracer_bulk-exports_create",
@@ -168517,7 +168545,7 @@
         "/usage/ledger/v1/invoices/": {
             "get": {
                 "operationId": "usage_ledger_v1_invoices_list",
-                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported. ",
+                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. Unknown query parameters are rejected. Invoices are read at the payment provider. When it does not answer, or the billing page's list shows something that is not here, not_included names the address of that list. Card payments for credits are such a case: they have no invoice. Purchases for the credit balance are also read at /usage/ledger/v1/entries/?kind=topup. JSON only; format=csv is not supported. ",
                 "parameters": [
                     {
                         "name": "cursor",
@@ -168539,7 +168567,7 @@
                     {
                         "name": "kind",
                         "in": "query",
-                        "description": "Invoice kinds, comma-separated.",
+                        "description": "Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the fee for the next period is on the same invoice, or one with nothing to bill. plan: a purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy are not given at present.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -364403,62 +364431,6 @@
                 }
             }
         },
-        "BulkExportCreate": {
-            "required": [
-                "project_id",
-                "row_type"
-            ],
-            "type": "object",
-            "properties": {
-                "fields": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 512,
-                        "minLength": 1
-                    },
-                    "default": [],
-                    "maxItems": 1000
-                },
-                "compression": {
-                    "title": "Compression",
-                    "type": "string",
-                    "enum": [
-                        "none",
-                        "gzip"
-                    ],
-                    "default": "none"
-                },
-                "project_id": {
-                    "title": "Project id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "row_type": {
-                    "title": "Row type",
-                    "type": "string",
-                    "enum": [
-                        "traces",
-                        "spans",
-                        "sessions"
-                    ]
-                },
-                "filters": {
-                    "title": "Filters",
-                    "type": "object",
-                    "default": {}
-                },
-                "format": {
-                    "title": "Format",
-                    "type": "string",
-                    "enum": [
-                        "csv",
-                        "parquet"
-                    ],
-                    "default": "csv"
-                }
-            }
-        },
         "BulkExportStatus": {
             "type": "object",
             "properties": {
@@ -364560,6 +364532,98 @@
                     "readOnly": true,
                     "minLength": 1,
                     "x-nullable": true
+                }
+            }
+        },
+        "BulkExportColumn": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "BulkExportListResponse": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkExportStatus"
+                    }
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkExportColumn"
+                    }
+                }
+            }
+        },
+        "BulkExportCreate": {
+            "required": [
+                "project_id",
+                "row_type"
+            ],
+            "type": "object",
+            "properties": {
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 1000
+                },
+                "compression": {
+                    "title": "Compression",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "gzip"
+                    ],
+                    "default": "none"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_type": {
+                    "title": "Row type",
+                    "type": "string",
+                    "enum": [
+                        "traces",
+                        "spans",
+                        "sessions"
+                    ]
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "object",
+                    "default": {}
+                },
+                "format": {
+                    "title": "Format",
+                    "type": "string",
+                    "enum": [
+                        "csv",
+                        "parquet"
+                    ],
+                    "default": "csv"
                 }
             }
         },

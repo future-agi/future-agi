@@ -24,6 +24,13 @@ export const PRODUCT_LABEL = Object.freeze({
   [OMEGA_PRODUCT.HUB]: "Hub",
 });
 
+// The word a product carries beside its name: a label, not a rollout stage, and
+// it admits nobody. The launch matrix records it with each product's audience
+// (futureagi/omega_rollout/tests/fixtures/launch_matrix.json).
+export const PRODUCT_BADGE = Object.freeze({
+  [OMEGA_PRODUCT.HUB]: "Preview",
+});
+
 // Products the public website lists with an Open button, each with the
 // website's request-access form preset to that product's topic. Their
 // existence is public, so on hosted ProductGate shows an org that is not

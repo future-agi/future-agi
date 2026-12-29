@@ -27,7 +27,8 @@ edits.
 
 The same module answers the two tenancy questions a tag endpoint asks when no
 Postgres row exists: does this span (trace) exist in ClickHouse, and in which of
-the caller's projects.
+the caller's projects. An id that several of those projects hold has no single
+answer, so the lookup raises ``TagProjectError`` and the caller must name one.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import structlog
 from clickhouse_connect.driver.exceptions import DatabaseError
@@ -112,6 +114,11 @@ class SavedTagsError(RuntimeError):
 
 class InvalidTagsError(ValueError):
     """A tag list the tag endpoints refuse; the message says why."""
+
+
+class TagProjectError(ValueError):
+    """A tag edit that does not say which project it is for; the message says
+    why. Producer ids are not unique across projects."""
 
 
 def _has_hidden_char(name: str) -> bool:
@@ -404,19 +411,37 @@ def _insert_rows(rows: list[list[Any]], **context: Any) -> None:
         raise SavedTagsError("saved tags could not be written") from exc
 
 
-def _first_project(sql: str, params: dict[str, Any]) -> str | None:
+def parse_tag_project_id(value: Any) -> UUID | None:
+    """The project a tag edit names in ``project_id``; ``None`` when it names
+    none. Raises ``TagProjectError`` for a value that is not a UUID."""
+    if value is None:
+        return None
+    try:
+        return UUID(str(value))
+    except ValueError as exc:
+        raise TagProjectError("Must be a valid UUID.") from exc
+
+
+def _only_project(sql: str, params: dict[str, Any]) -> str | None:
+    """The one project ``sql`` returns; ``None`` for no row. ``sql`` returns each
+    project once, so a second row is an id that several projects hold."""
     try:
         rows = _get_client().query(sql, parameters=params).result_rows
     except Exception as exc:
         _reset_client()
         log.warning("saved_tags_lookup_failed", err=str(exc))
         raise SavedTagsError("span or trace lookup failed") from exc
+    if len(rows) > 1:
+        raise TagProjectError(
+            "This id exists in more than one project. Send project_id to choose one."
+        )
     return str(rows[0][0]) if rows else None
 
 
 def span_project_in_scope(span_id: str, project_ids: Iterable[Any]) -> str | None:
-    """The project, among ``project_ids``, that holds the newest live copy of the
-    span in ClickHouse; ``None`` when none does (or ``project_ids`` is empty).
+    """The project, among ``project_ids``, that holds a live copy of the span in
+    ClickHouse; ``None`` when none does (or ``project_ids`` is empty). Raises
+    ``TagProjectError`` when more than one does.
 
     Reads the key columns only, grouped per physical row, with the latest
     tombstone state per row (the rule ``CHSpanReader.newest_span_projects``
@@ -424,16 +449,15 @@ def span_project_in_scope(span_id: str, project_ids: Iterable[Any]) -> str | Non
     pids = tuple(dict.fromkeys(str(pid) for pid in project_ids))
     if not pids:
         return None
-    return _first_project(
-        "SELECT toString(project_id) FROM ("
+    return _only_project(
+        "SELECT DISTINCT toString(project_id) FROM ("
         " SELECT project_id, trace_id, id, start_time,"
-        " argMax(is_deleted, _version) AS latest_is_deleted,"
-        " max(_version) AS latest_version"
+        " argMax(is_deleted, _version) AS latest_is_deleted"
         " FROM spans"
         " PREWHERE project_id IN %(pids)s AND id = %(span_id)s"
         " GROUP BY project_id, trace_id, id, start_time"
         ") WHERE latest_is_deleted = 0"
-        " ORDER BY latest_version DESC, toString(project_id) DESC LIMIT 1",
+        " LIMIT 2",
         {"pids": pids, "span_id": str(span_id)},
     )
 
@@ -441,19 +465,19 @@ def span_project_in_scope(span_id: str, project_ids: Iterable[Any]) -> str | Non
 def trace_project_in_scope(trace_id: str, project_ids: Iterable[Any]) -> str | None:
     """The project, among ``project_ids``, that holds the live trace row in
     ClickHouse ``traces``; ``None`` when none does (or ``project_ids`` is
-    empty). ``trace_id`` must be a UUID string."""
+    empty). Raises ``TagProjectError`` when more than one does. ``trace_id``
+    must be a UUID string."""
     pids = tuple(dict.fromkeys(str(pid) for pid in project_ids))
     if not pids:
         return None
-    return _first_project(
-        "SELECT toString(project_id) FROM ("
+    return _only_project(
+        "SELECT DISTINCT toString(project_id) FROM ("
         " SELECT project_id, id,"
-        " argMax(is_deleted, _version) AS latest_is_deleted,"
-        " max(_version) AS latest_version"
+        " argMax(is_deleted, _version) AS latest_is_deleted"
         " FROM traces"
         " PREWHERE project_id IN %(pids)s AND id = %(trace_id)s"
         " GROUP BY project_id, id"
         ") WHERE latest_is_deleted = 0"
-        " ORDER BY latest_version DESC, toString(project_id) DESC LIMIT 1",
+        " LIMIT 2",
         {"pids": pids, "trace_id": str(trace_id)},
     )

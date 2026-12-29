@@ -87,6 +87,7 @@ const NPM_PACKAGES = {
 const OUTSIDE_HUB = {
   "code/DeployFromTerminal.jsx": 6,
   "code/sdkSnippets.js": 1,
+  "deployments/lib/githubSource.js": 1,
   "sandboxes/SandboxesListPage.jsx": 4,
   "sandboxes/components/SandboxSdkModal.jsx": 10,
   "sandboxes/components/SessionGate.jsx": 8,

@@ -784,13 +784,13 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         for item in self.global_filters + (per_metric_filters or []):
             if not isinstance(item, dict):
                 continue
-            if item.get("source", "traces") not in ("traces", ""):
+            if item.get("source", "traces") not in ("traces", "", "all", "both"):
                 continue
             f_type = item.get("metric_type") or item.get("type", "")
             f_name = (
                 item.get("metric_name") or item.get("name") or item.get("id", "")
             ).lower()
-            if f_type == "system_metric" and f_name == "tag":
+            if f_type == "system_metric" and f_name in {"tag", "tags"}:
                 return True
         return False
 

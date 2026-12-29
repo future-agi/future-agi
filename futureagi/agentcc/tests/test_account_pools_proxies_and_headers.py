@@ -15,7 +15,10 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.models.account_pool import AgentccAccountPoolRecord
-from agentcc.services.account_pool_persistence import _encrypt_payload
+from agentcc.services.account_pool_persistence import (
+    _encrypt_payload,
+    persist_pool_policy,
+)
 from agentcc.views.account_pools import (
     OAUTH_COOKIE_NAME,
     OAUTH_COOKIE_SALT,
@@ -442,6 +445,116 @@ def test_proxied_route_org_scoped_access_and_cross_org_refusal(
     assert sent_headers["X-Account-Pool-User-Id"] == str(actor.id)
     assert sent_headers["X-Account-Pool-Role"] == expected_role
     assert "X-Account-Pool-User-Role" not in sent_headers
+
+
+def _read_policy(organization, workspace, *, saved, gateway_policy, **levels):
+    """Read the policy as a new user with ``levels``: the response and the
+    gateway calls it made."""
+    if saved:
+        persist_pool_policy(organization.id, saved)
+    actor = _make_org_user(organization, workspace, **levels)
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, gateway_policy)
+    with patch(
+        "agentcc.views.account_pools.gateway_client.get_gateway_client",
+        return_value=gw,
+    ):
+        resp = sign_in(actor, workspace=workspace).get("/agentcc/account-pools/policy")
+    return resp, gw.account_pools_request.call_args_list
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [
+        pytest.param({}, id="member"),
+        pytest.param(
+            {
+                "org_level": Level.VIEWER,
+                "org_role": OrganizationRoles.MEMBER_VIEW_ONLY,
+                "ws_level": Level.WORKSPACE_VIEWER,
+                "ws_role": OrganizationRoles.WORKSPACE_VIEWER,
+            },
+            id="viewer",
+        ),
+        pytest.param(
+            {
+                "ws_level": Level.WORKSPACE_ADMIN,
+                "ws_role": OrganizationRoles.WORKSPACE_ADMIN,
+            },
+            id="workspace-admin",
+        ),
+    ],
+)
+def test_policy_get_by_other_roles_shows_saved_values_without_replay(
+    organization, workspace, levels
+):
+    resp, calls = _read_policy(
+        organization,
+        workspace,
+        saved={"fallback_to_byok": False, "allow_shared_codex_subscriptions": True},
+        gateway_policy={"strategy": "round_robin", "fallback_to_byok": True},
+        **levels,
+    )
+
+    assert resp.status_code == 200, resp.content
+    assert resp.json() == {
+        "strategy": "round_robin",
+        "fallback_to_byok": False,
+        "allow_shared_codex_subscriptions": True,
+    }
+    assert [call.args for call in calls] == [("GET", "/-/account-pools/policy")]
+    assert calls[0].kwargs["headers"]["X-Account-Pool-Role"] == "member"
+
+
+@pytest.mark.parametrize(
+    "org_level, org_role, sent_role",
+    [
+        pytest.param(Level.ADMIN, OrganizationRoles.ADMIN, "admin", id="admin"),
+        pytest.param(Level.OWNER, OrganizationRoles.OWNER, "owner", id="owner"),
+    ],
+)
+def test_policy_get_by_admin_or_owner_replays_saved_values(
+    organization, workspace, org_level, org_role, sent_role
+):
+    resp, calls = _read_policy(
+        organization,
+        workspace,
+        saved={"fallback_to_byok": False, "allow_shared_codex_subscriptions": True},
+        gateway_policy={"strategy": "round_robin", "fallback_to_byok": True},
+        org_level=org_level,
+        org_role=org_role,
+    )
+
+    assert resp.status_code == 200, resp.content
+    assert resp.json() == {
+        "strategy": "round_robin",
+        "fallback_to_byok": False,
+        "allow_shared_codex_subscriptions": True,
+    }
+    read, replay = calls
+    assert read.args == ("GET", "/-/account-pools/policy")
+    assert replay.args[1] == "/-/account-pools/policy"
+    assert replay.kwargs["json_body"] == {"fallback_to_byok": False}
+    assert replay.kwargs["headers"]["X-Account-Pool-Role"] == sent_role
+
+
+def test_policy_get_by_member_without_a_saved_policy_shows_the_gateway_policy(
+    organization, workspace
+):
+    resp, calls = _read_policy(
+        organization,
+        workspace,
+        saved=None,
+        gateway_policy={"strategy": "priority", "fallback_to_byok": True},
+    )
+
+    assert resp.status_code == 200, resp.content
+    assert resp.json() == {
+        "strategy": "priority",
+        "fallback_to_byok": True,
+        "allow_shared_codex_subscriptions": False,
+    }
+    assert len(calls) == 1
 
 
 def test_models_and_test_endpoints_handle_null_and_semantic_errors(
