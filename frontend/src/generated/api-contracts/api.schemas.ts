@@ -72812,6 +72812,8 @@ export interface DashboardTimeRangeApi {
   preset?: DashboardTimeRangeApiPreset;
   custom_start?: string;
   custom_end?: string;
+  /** @minLength 1 */
+  timezone?: string;
 }
 
 export type DashboardMetricApiType =
