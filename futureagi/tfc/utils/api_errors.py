@@ -46,6 +46,7 @@ class ApiErrorCode(StrEnum):
     SCORE_PROJECT_MISMATCH = "score_project_mismatch"
     DATASET_LIMIT_CHECK_FAILED = "dataset_limit_check_failed"
     FILTER_VALUE_INVENTORY_TOO_BROAD = "filter_value_inventory_too_broad"
+    ATTRIBUTE_KEYS_OVER_BUDGET = "attribute_keys_over_budget"
     VIEWER_READ_ONLY = "viewer_read_only"
     # An API key setting the gateway does not enforce yet; refused rather than
     # stored, so a key never looks limited when it is not.

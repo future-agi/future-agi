@@ -10,10 +10,11 @@ pause of a paused schedule, or a resume of a running one, changes nothing and,
 unlike the app's ``PATCH``, writes no audit row.
 
 Resume re-checks the stored settings as the app's ``PATCH {"enabled": true}``
-does (the export query, the export fields and the warehouse format rule), on a
-running schedule too, and answers 400 with the app's message without enabling
-it. Pause checks nothing, so a schedule whose settings went stale can still be
-stopped; the app's ``PATCH`` refuses to pause such a schedule.
+does (the export query and the warehouse format rule), on a running schedule
+too, and answers 400 with the app's message without enabling it. Untouched
+stored export fields are not re-checked, because a column deleted since the
+schedule was saved exports as empty. Pause checks nothing, so a schedule whose
+settings went stale can still be stopped.
 
 Pause and resume spend their own budget
 (``TRACER_PUBLIC_EXPORT_SCHEDULE_WRITE_*_THROTTLE_RATE``), apart from the reads.
@@ -178,9 +179,9 @@ class _ScheduleSwitchView(_ScheduleView):
 
     A no-op switch answers 200 and writes no audit row, unlike the app's
     ``PATCH``, which writes one for every change it accepts. Resume runs the
-    app's validation of the stored settings, on a running schedule too; pause
-    runs none, so a broken schedule can always be stopped (the app's ``PATCH``
-    refuses to pause it).
+    app's validation of the stored settings (query and warehouse format,
+    without re-checking untouched stored export fields), on a running schedule
+    too; pause runs none, so a broken schedule can always be stopped.
     """
 
     permission_classes = [IsAuthenticated, PublicApiWriteScope]

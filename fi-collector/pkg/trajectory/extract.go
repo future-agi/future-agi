@@ -53,7 +53,8 @@ func ExtractSpan(
 	if scopeID == "" {
 		scopeID = strings.TrimSpace(traceID)
 	}
-	if projectID == "" || scopeID == "" {
+	projectID, ok := canonicalProjectUUID(strings.TrimSpace(projectID))
+	if !ok || scopeID == "" {
 		return ExtractionResult{}
 	}
 	if previewMaxBytes <= 0 {

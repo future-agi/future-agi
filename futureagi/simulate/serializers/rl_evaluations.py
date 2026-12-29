@@ -39,6 +39,7 @@ class RlEvaluationRequestSerializer(serializers.Serializer):
         required=False, allow_blank=True, max_length=8000
     )
     harness = RlHarnessSerializer(required=False, allow_null=True)
+    training_run = serializers.CharField(required=False, min_length=1, max_length=128)
 
 
 class RlEvaluationPerHarnessSerializer(serializers.Serializer):

@@ -95,6 +95,46 @@ describe("SetBudgetDialog budget setup preview", () => {
     });
   });
 
+  it("says that 0 leaves the organization without a limit for the budget in force, too, when another one is stored", () => {
+    render(
+      <SetBudgetDialog
+        open
+        onClose={vi.fn()}
+        gatewayId="gw"
+        budget={{ level: "hard_limit", limit: 0, on_exceed: "block" }}
+        storedBudgets={{
+          org_limit: { limit: 100, on_exceed: "block" },
+          hard_limit: { limit: 50, on_exceed: "block", in_force: true },
+        }}
+      />,
+    );
+    expect(screen.getByLabelText("Budget preview")).toHaveTextContent(
+      /your organization has no limit/i,
+    );
+    expect(screen.queryByText(/replaces the/i)).not.toBeInTheDocument();
+  });
+
+  it("says that 0 leaves the organization without a limit when it replaces another budget, and in which period the limit counts", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <SetBudgetDialog
+        open
+        onClose={vi.fn()}
+        gatewayId="gw"
+        budget={{ level: "hard_limit", limit: 0, on_exceed: "block" }}
+        storedBudgets={{
+          org_limit: { limit: 100, on_exceed: "block", period: "daily" },
+        }}
+      />,
+    );
+    const preview = () => screen.getByLabelText("Budget preview");
+    expect(preview()).toHaveTextContent(/your organization has no limit/i);
+    expect(preview()).not.toHaveTextContent(/other budgets/i);
+    await user.clear(screen.getByLabelText(/Limit \(\$\)/));
+    await user.type(screen.getByLabelText(/Limit \(\$\)/), "25");
+    expect(preview()).toHaveTextContent(/past \$25\.00 per day/i);
+  });
+
   it("previews replacement of a blocking organization budget by a non-blocking Hard limit", async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     render(

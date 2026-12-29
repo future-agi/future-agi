@@ -28,6 +28,7 @@ of each span (``spans FINAL``), never every physical version a merge has not
 replaced yet. Every statement ends with ``_LIVE_SPANS_SETTINGS``.
 """
 
+import calendar
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -85,6 +86,15 @@ _LATEST_SPAN_COLUMNS = (
 
 # The exact event-time window, applied to the newest version of each span.
 _EXACT_WINDOW = "start_time >= %(start_time)s AND start_time < %(end_time)s"
+
+# Metrics whose historical stats are taken over buckets of the range.
+_BUCKETED_HISTORICAL_METRICS: tuple[str, ...] = (
+    MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+    MonitorMetricTypeChoices.TOKEN_USAGE,
+    MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.DAILY_COST,
+)
 
 # Settings every monitor statement states for its ``spans FINAL`` read, in the
 # statement's own trailing SETTINGS clause (the v2 boundary merges its own
@@ -513,6 +523,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         start_time: datetime,
         end_time: datetime,
         interval_kind: str | None = None,
+        bucket_seconds: int | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Build a query that returns mean and stddev for historical analysis.
 
@@ -521,6 +532,14 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         minute/hour/day/month, sample stddev — parity with the old
         ``Trunc`` + ``statistics.stdev`` path).
 
+        ``bucket_seconds`` is the length of one evaluation window (the caller
+        decides which metrics use it, see ``get_baseline_bucket_seconds``).
+        When set, the bucketed metrics use whole windows that end at
+        ``end_time`` instead of calendar buckets, so the mean is per window
+        like the value it is compared with. The range is cut to whole windows (at least one):
+        a range shorter than one window is widened back to one window, which
+        reads data from before ``start_time``.
+
         Returns:
             A ``(query_string, params_dict)`` tuple with ``mean`` and ``stddev`` columns.
         """
@@ -528,6 +547,23 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         params.update(self._filter_params)
         params["start_time"] = _parse_dt(start_time)
         params["end_time"] = _parse_dt(end_time)
+        window_buckets = (
+            bool(bucket_seconds)
+            and params["start_time"] is not None
+            and params["end_time"] is not None
+            and metric_type in _BUCKETED_HISTORICAL_METRICS
+        )
+        if window_buckets:
+            # Before the scan bounds below are derived, so they follow the
+            # clamped range. Naive UTC in, naive UTC out.
+            seconds = int(bucket_seconds or 0)
+            end = params["end_time"].replace(microsecond=0)
+            span = int((end - params["start_time"]).total_seconds())
+            windows = max(1, span // seconds)
+            params["end_time"] = end
+            params["start_time"] = end - timedelta(seconds=windows * seconds)
+            params["bucket_end_epoch"] = calendar.timegm(end.timetuple())
+            params["bucket_seconds"] = seconds
         # Bound for the filter builder's date-scoped subqueries (span/score
         # membership) — see _translate_filters.
         params["start_date"] = params["start_time"]
@@ -623,20 +659,24 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         elif metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS:
             query, params = self._build_eval_stats_query(params)
 
-        elif metric_type in (
-            MonitorMetricTypeChoices.COUNT_OF_ERRORS,
-            MonitorMetricTypeChoices.TOKEN_USAGE,
-            MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
-            MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
-            MonitorMetricTypeChoices.DAILY_COST,
-        ):
+        elif metric_type in _BUCKETED_HISTORICAL_METRICS:
             # Stats over calendar-aligned buckets. Empty result collapses to
             # (0, 0), a single bucket to (value, 0), and no-token / no-cost
             # buckets are skipped (v2 total_tokens and cost are non-Nullable) —
             # matching the old Python path. Buckets are on start_time (event
             # time), the same axis as the window — no out-of-window trailing
             # bucket.
-            bucket_fn = self.time_bucket_expr(interval_kind or "hour")
+            if window_buckets:
+                # Window index counted back from the end of the range: bucket
+                # 0 is [end - window, end), the same shape as the evaluated
+                # window [now - alert_frequency, now).
+                bucket_sql = (
+                    "intDiv(%(bucket_end_epoch)s - 1 - toUnixTimestamp(start_time),"
+                    " %(bucket_seconds)s)"
+                )
+            else:
+                bucket_fn = self.time_bucket_expr(interval_kind or "hour")
+                bucket_sql = f"{bucket_fn}(start_time)"
             if metric_type == MonitorMetricTypeChoices.COUNT_OF_ERRORS:
                 agg = "countIf(status = 'ERROR')"
                 spans = live(("status",))
@@ -655,7 +695,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                     coalesce(ifNotFinite(stddevSamp(bucket_value), 0), 0) AS stddev
                 FROM (
                     SELECT
-                        {bucket_fn}(start_time) AS bucket_ts,
+                        {bucket_sql} AS bucket_ts,
                         {agg} AS bucket_value
                     FROM {spans}
                     GROUP BY bucket_ts

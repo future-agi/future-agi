@@ -255,7 +255,10 @@ export default function ScenarioBatchContainer({
         bgcolor: "background.paper",
       }}
     >
+      {/* The whole row takes the mouse; from the keyboard its Hide or Show
+          button does the same. */}
       <Stack
+        role="presentation"
         direction="row"
         alignItems="center"
         onClick={handleToggle}

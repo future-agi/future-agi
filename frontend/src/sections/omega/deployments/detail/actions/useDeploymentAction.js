@@ -9,6 +9,18 @@ import {
   useDeploymentMutation,
 } from "../../api/queries";
 
+/** Reads again whatever the page shows of a deployment: the detail, the list or both. */
+export function useRefreshDeployments() {
+  const queryClient = useQueryClient();
+  const { currentWorkspaceId } = useWorkspace();
+  const scope = currentWorkspaceId ?? "none";
+  return useCallback(
+    () =>
+      queryClient.invalidateQueries({ queryKey: deploymentKeys.all(scope) }),
+    [queryClient, scope],
+  );
+}
+
 /**
  * One deployment verb (pause, start, resume, restart, redeploy). start() is a new
  * click with a new Idempotency-Key; retry() re-sends the same key and input. A
@@ -16,20 +28,11 @@ import {
  * Nothing is optimistic and nothing is retried automatically.
  */
 export function useDeploymentAction(deployment, kind, { onSuccess } = {}) {
-  const queryClient = useQueryClient();
-  const { currentWorkspaceId } = useWorkspace();
-  const scope = currentWorkspaceId ?? "none";
+  const refresh = useRefreshDeployments();
   const key = useRef(null);
   const lastInput = useRef(undefined);
   const sending = useRef(false);
   const id = deployment.id;
-
-  // Whatever the page shows of it: the detail, the list or both.
-  const refresh = useCallback(
-    () =>
-      queryClient.invalidateQueries({ queryKey: deploymentKeys.all(scope) }),
-    [queryClient, scope],
-  );
 
   const mutation = useDeploymentMutation(
     (api, input) => api[kind](id, input, { idempotencyKey: key.current }),

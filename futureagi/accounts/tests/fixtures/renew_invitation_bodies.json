@@ -1,0 +1,24 @@
+{
+  "unchanged": {
+    "invite_id": "00000000-0000-4000-8000-000000000001",
+    "org_level": 1,
+    "send_email": false
+  },
+  "another workspace role": {
+    "invite_id": "00000000-0000-4000-8000-000000000001",
+    "org_level": 1,
+    "workspace_access": [
+      { "workspace_id": "00000000-0000-4000-8000-00000000000a", "level": 8 },
+      { "workspace_id": "00000000-0000-4000-8000-00000000000b", "level": 3 }
+    ],
+    "send_email": false
+  },
+  "one workspace less": {
+    "invite_id": "00000000-0000-4000-8000-000000000001",
+    "org_level": 1,
+    "workspace_access": [
+      { "workspace_id": "00000000-0000-4000-8000-00000000000b", "level": 1 }
+    ],
+    "send_email": false
+  }
+}

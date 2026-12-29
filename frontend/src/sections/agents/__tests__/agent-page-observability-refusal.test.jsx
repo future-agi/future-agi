@@ -58,7 +58,8 @@ vi.mock(
 );
 
 const { default: axios, endpoints } = await import("src/utils/axios");
-const { useAgentDetailsStore } = await import("../store/agentDetailsStore");
+const { agentKeys } = await import("src/api/agents/agentKeys");
+const { useAgentVersionDetail } = await import("src/api/agents/agentDetail");
 const { default: AgentVoiceForm } = await import(
   "../CreateNewAgent/AgentConfigurationStep/AgentVoiceForm"
 );
@@ -76,10 +77,25 @@ const testTheme = createTheme({
   spacing: (factor) => `${0.25 * factor}rem`,
 });
 
-function Providers({ children }) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+let client;
+beforeEach(() => {
+  client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: Infinity },
+      mutations: { retry: false },
+    },
   });
+});
+
+const showVersion = (details) =>
+  client.setQueryData(agentKeys.version("agent-1", "v1"), details);
+
+function AgentPage() {
+  const { data } = useAgentVersionDetail("agent-1", "v1");
+  return <AgentConfigurationView agentDetails={data} />;
+}
+
+function Providers({ children }) {
   return (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={testTheme}>{children}</ThemeProvider>
@@ -127,7 +143,7 @@ const MOUNTS = [
     mount: () =>
       render(
         <Providers>
-          <AgentConfigurationView />
+          <AgentPage />
         </Providers>,
       ),
     save: async () =>
@@ -138,7 +154,12 @@ const MOUNTS = [
     mount: () =>
       render(
         <Providers>
-          <AddNewVersionDrawer open onClose={vi.fn()} latestVersion={1} />
+          <AddNewVersionDrawer
+            open
+            onClose={vi.fn()}
+            latestVersion={1}
+            versionId="v1"
+          />
         </Providers>,
       ),
     save: async () => {
@@ -172,14 +193,12 @@ const fieldOf = (label) =>
 
 // What the version endpoint answers when the switch is refused (08 error
 // envelope: a banner string plus details keyed by field).
+// The app's axios rejects with that body spread onto the error.
 const refusal = (details) => ({
-  response: {
-    data: {
-      error: "Observability prerequisites are not met",
-      code: "observability_prerequisite_missing",
-      details,
-    },
-  },
+  error: "Observability prerequisites are not met",
+  code: "observability_prerequisite_missing",
+  details,
+  statusCode: 400,
 });
 
 function rejectCreateWith(error) {
@@ -201,10 +220,7 @@ beforeEach(() => {
 
 describe.each(MOUNTS)("observability refusal on $name", ({ mount, save }) => {
   it("shows details[field] beside each field", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: HOSTED_VAPI,
-      selectedVersion: "v1",
-    });
+    showVersion(HOSTED_VAPI);
     rejectCreateWith(
       refusal({
         api_key: ["The provider refused this API key"],
@@ -240,10 +256,7 @@ describe.each(MOUNTS)("observability refusal on $name", ({ mount, save }) => {
   });
 
   it("shows only the first message of a field's list", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: HOSTED_VAPI,
-      selectedVersion: "v1",
-    });
+    showVersion(HOSTED_VAPI);
     rejectCreateWith(
       refusal({
         api_key: [
@@ -268,10 +281,7 @@ describe.each(MOUNTS)("observability refusal on $name", ({ mount, save }) => {
   });
 
   it("shows the banner only for a detail key that names no field", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: HOSTED_VAPI,
-      selectedVersion: "v1",
-    });
+    showVersion(HOSTED_VAPI);
     rejectCreateWith(refusal({ provider: ["Choose another provider"] }));
     mount();
     await screen.findByText("Enable Observability");
@@ -288,10 +298,7 @@ describe.each(MOUNTS)("observability refusal on $name", ({ mount, save }) => {
   });
 
   it("shows the instrumentation refusal under the switch of a code agent and leaves it off", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: SOURCE_CHAT,
-      selectedVersion: "v1",
-    });
+    showVersion(SOURCE_CHAT);
     rejectCreateWith(
       refusal({ instrumentation: ["The agent's code carries no telemetry"] }),
     );
@@ -314,17 +321,11 @@ describe.each(MOUNTS)("observability refusal on $name", ({ mount, save }) => {
   });
 
   it("leaves the switch alone on an ordinary 400 that also carries details", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: SOURCE_CHAT,
-      selectedVersion: "v1",
-    });
+    showVersion(SOURCE_CHAT);
     rejectCreateWith({
-      response: {
-        data: {
-          error: "Something else was wrong",
-          details: { instrumentation: ["Not an observability refusal"] },
-        },
-      },
+      error: "Something else was wrong",
+      details: { instrumentation: ["Not an observability refusal"] },
+      statusCode: 400,
     });
     mount();
     await screen.findByText("Enable Observability");
@@ -345,15 +346,12 @@ describe("provider credential fields", () => {
   it.each(["vapi", "retell", "elevenlabs", "bland"])(
     "masks the %s key on the existing agent page",
     async (provider) => {
-      useAgentDetailsStore.setState({
-        agentDetails: {
-          ...HOSTED_VAPI,
-          configuration_snapshot: {
-            ...HOSTED_VAPI.configuration_snapshot,
-            provider,
-          },
+      showVersion({
+        ...HOSTED_VAPI,
+        configuration_snapshot: {
+          ...HOSTED_VAPI.configuration_snapshot,
+          provider,
         },
-        selectedVersion: "v1",
       });
       MOUNTS[0].mount();
       const key = await screen.findByLabelText(/Provider API Key/);
@@ -368,10 +366,7 @@ describe("provider credential fields", () => {
   );
 
   it("masks the key in the new-version drawer", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: HOSTED_VAPI,
-      selectedVersion: "v1",
-    });
+    showVersion(HOSTED_VAPI);
     MOUNTS[1].mount();
     expect(await screen.findByLabelText(/Provider API Key/)).toHaveAttribute(
       "type",
@@ -419,16 +414,15 @@ describe.each(["livekit", "livekit_bridge"])(
   "%s provider key inputs",
   (provider) => {
     it.each(MOUNTS)("masks the key in $name", async ({ mount }) => {
-      useAgentDetailsStore.setState({
-        agentDetails: versionDetail({
+      showVersion(
+        versionDetail({
           kind: "hosted",
           agent_type: "voice",
           provider,
           livekit_api_key: "synthetic-livekit-key",
           livekit_api_secret: "synthetic-livekit-secret",
         }),
-        selectedVersion: "v1",
-      });
+      );
       mount();
       expect(await screen.findByLabelText(/LiveKit API Key/)).toHaveAttribute(
         "type",

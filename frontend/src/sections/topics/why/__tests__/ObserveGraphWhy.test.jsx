@@ -33,7 +33,8 @@ vi.mock("src/api/project/project-detail", () => ({
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => state.canRun,
 }));
-vi.mock("../whyApi", () => ({
+vi.mock("../whyApi", async (importOriginal) => ({
+  ...(await importOriginal()),
   useWhyMarkers: () => ({
     data: [
       { id: "m1", name: "Routed model traffic", at: "2026-07-03T12:00:00Z" },
@@ -202,6 +203,9 @@ describe("Observe and Error Feed change analysis", () => {
       filters: [windowFilter],
       metric: { ...evaluation.metric, outputType: "CHOICES" },
     },
+    // A graph of one topic: the analysis would be of the whole project.
+    { ...evaluation, filters: [windowFilter], topic: "want:t1" },
+    { ...span, filters: [windowFilter], topic: "want:t1;outcome=unresolved" },
   ])("refuses unsupported scope or measure %#", (props) => {
     expect(observeGraphScope(props)).toBeNull();
   });

@@ -56,7 +56,7 @@ func TestCorrectnessPromotedPrecedenceAndOverwrites(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for key, want := range map[string]string{"model": tc.model, "provider": tc.provider, "gen_ai_system": tc.system, "gen_ai_operation": tc.operation} {
+			for key, want := range map[string]string{"model": tc.model, "provider": tc.provider, "gen_ai_system": tc.system, "gen_ai_operation": tc.operation, "operation_name": tc.operation} {
 				if got := rows[0][key]; got != want {
 					t.Fatalf("converter %s mismatch", key)
 				}
@@ -77,7 +77,7 @@ func TestCorrectnessPromotedPrecedenceAndOverwrites(t *testing.T) {
 			scan, _ := scanOTLPJSON(body)
 			base, _ := scanOTLPJSON(plain)
 			expected := int64(0)
-			for _, key := range []string{"model", "provider", "gen_ai_system", "gen_ai_operation"} {
+			for _, key := range []string{"model", "provider", "gen_ai_system", "gen_ai_operation", "operation_name"} {
 				value := rows[0][key].(string)
 				if value != "" {
 					n, _ := jsonEscapedLen([]byte(value))
@@ -323,7 +323,7 @@ func TestCorrectnessPromotedRetainedAndEncodingHeap(t *testing.T) {
 				r.Body.Close()
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), ContentLength: 0, Request: r}, err
 			})
-			writer := newSpanTestWriter(t, "http://offline.invalid", t.TempDir()+"/dl")
+			writer := newSpanTestWriter(t, "https://offline.invalid", t.TempDir()+"/dl")
 			defer writer.Close()
 			s := New(Config{}, writer, nil, nil, nil)
 			s.enqueue(rows, ids)

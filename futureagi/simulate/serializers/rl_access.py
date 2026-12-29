@@ -68,6 +68,19 @@ class RlAccessResponseSerializer(serializers.Serializer):
         help_text="Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this."
     )
     reason = serializers.CharField(allow_null=True)
+    unavailable_reason = serializers.ChoiceField(
+        choices=(
+            "voice",
+            "live_site",
+            "cua_uncertified",
+            "not_locked",
+            "not_built",
+            "compose_unsupported",
+            "other",
+        ),
+        allow_null=True,
+        help_text="The code of ``reason``; null when rl_available is true. ``other`` is a refusal with no code of its own: show ``reason``.",
+    )
     sessions = RlAccessSessionSerializer(many=True)
 
 

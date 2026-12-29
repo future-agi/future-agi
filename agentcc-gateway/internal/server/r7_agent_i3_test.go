@@ -107,8 +107,9 @@ func TestR7AgentI3NonStream(t *testing.T) {
 // drawn backoff ends past the deadline (most draws), the answer is the
 // attempt's own 502 with x-agentcc-deadline-exceeded and the retry is never
 // sent; when it ends before the deadline, the retry runs in time and its
-// own 502 answers. Without I3 the backoff runs past the deadline (answers
-// after 0.35-0.6 s) and only then is the retry refused.
+// own 502 answers, or a 504 when the deadline ends the retry. Without I3
+// the backoff runs past the deadline (answers after 0.35-0.6 s) and only
+// then is the retry refused.
 func TestR7AgentI3RetryBackoff(t *testing.T) {
 	var calls atomic.Int32
 	var lastCallAt atomic.Int64 // UnixNano of the latest upstream call
@@ -151,11 +152,13 @@ func TestR7AgentI3RetryBackoff(t *testing.T) {
 	if elapsed >= 300*time.Millisecond {
 		t.Errorf("answered after %s: the retry backoff outlived the 150 ms deadline", elapsed)
 	}
-	if w.Code != http.StatusBadGateway {
-		t.Errorf("HTTP %d %s, want an attempt's own 502", w.Code, w.Body.String())
+	endedARetry := w.Code == http.StatusGatewayTimeout && w.Header().Get("x-agentcc-deadline-exceeded") == "true"
+	if w.Code != http.StatusBadGateway && !endedARetry {
+		t.Errorf("HTTP %d %s, want an attempt's own 502, or a 504 when the deadline ended the retry", w.Code, w.Body.String())
 	}
-	if last := time.Unix(0, lastCallAt.Load()).Sub(start); last >= 150*time.Millisecond {
-		t.Errorf("an upstream call was sent %s after the start: past the 150 ms deadline", last)
+	// A retry that is sent just before the deadline can arrive after it.
+	if last := time.Unix(0, lastCallAt.Load()).Sub(start); last >= 200*time.Millisecond {
+		t.Errorf("an upstream call arrived %s after the start: past the 150 ms deadline", last)
 	}
 	switch n := calls.Load(); n {
 	case 1: // the backoff ended past the deadline: the retry was refused

@@ -4792,6 +4792,16 @@ class EvalTemplateUpdateView(APIView):
                 if req.code is not None:
                     if template.config is None:
                         template.config = {}
+                    # Only an unpublished draft may be saved without code while
+                    # it is written: an eval in use never loses its stored code.
+                    if (
+                        not req.code.strip()
+                        and str(template.config.get("code") or "").strip()
+                        and (template.visible_ui or not req.is_draft)
+                    ):
+                        return self._gm.bad_request(
+                            "Code is required for code-type evaluations."
+                        )
                     template.config["code"] = req.code
                     template.config["eval_type_id"] = "CustomCodeEval"
                     template.eval_type = "code"
@@ -9042,7 +9052,7 @@ def _clean_ch_id(value) -> str | None:
 
 
 def _playground_row_trace_and_session(
-    span_context, span_id, trace_id, org, *, need_session=True
+    span_context, span_id, trace_id, org, *, project_id=None, need_session=True
 ):
     """``(trace_id, session_id, project_id)`` of the evaluated span or trace.
 
@@ -9068,6 +9078,8 @@ def _playground_row_trace_and_session(
             span_context.get("span_id") or span_context.get("id") or lookup_span_id
         )
         project_hint = span_context.get("project_id") or span_context.get("project")
+    if not project_hint and project_id:
+        project_hint = project_id
     if not lookup_span_id and not trace_id:
         return unresolved
     org_project_ids = [
@@ -9075,6 +9087,8 @@ def _playground_row_trace_and_session(
         for p in Project.objects.filter(organization=org).values_list("id", flat=True)
     ]
     if not org_project_ids:
+        return unresolved
+    if project_id and str(project_id) not in org_project_ids:
         return unresolved
     with get_reader() as reader:
         if lookup_span_id:
@@ -9096,16 +9110,20 @@ def _playground_row_trace_and_session(
                 return (span_trace_id, span_session_id, str(span.project_id))
         if not trace_id:
             return unresolved
-        project_id = reader.newest_trace_project(str(trace_id), org_project_ids)
-        if not project_id:
+        resolved_project_id = (
+            str(project_id)
+            if project_id
+            else reader.newest_trace_project(str(trace_id), org_project_ids)
+        )
+        if not resolved_project_id:
             return unresolved
         sessions = reader.trace_session_ids_by_trace_ids(
-            [str(trace_id)], project_ids=[str(project_id)]
+            [str(trace_id)], project_ids=[str(resolved_project_id)]
         )
     return (
         str(trace_id),
         _clean_ch_id(sessions.get(str(trace_id))),
-        str(project_id),
+        str(resolved_project_id),
     )
 
 
@@ -9380,6 +9398,16 @@ class EvalPlayGroundAPIView(APIView):
             _session_id = validated_data.get("session_id")
             _call_id = validated_data.get("call_id")
             _run_test_id = validated_data.get("run_test_id")
+            _project_id = validated_data.get("project_id")
+            _pinned_project_id: str | None = None
+            if _project_id is not None:
+                from tracer.models.project import Project
+
+                if not Project.objects.filter(
+                    id=_project_id, organization=org
+                ).exists():
+                    return self._gm.bad_request("The selected project is unavailable.")
+                _pinned_project_id = str(_project_id)
             # A span_context or trace_context the client built from a detail
             # whose content was not all read carries the marker. As for a
             # composite, only the sides the mapped values were read from
@@ -9495,7 +9523,11 @@ class EvalPlayGroundAPIView(APIView):
                         _path_reads_a_side(path) for path in _paths.values()
                     )
                     trace_context = _playground_trace_context(
-                        _trace_id, org, mapped_paths=_paths, check_mapped=_reads_content
+                        _trace_id,
+                        org,
+                        project_id=_pinned_project_id,
+                        mapped_paths=_paths,
+                        check_mapped=_reads_content,
                     )
                 except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
                     # A mapped value is never evaluated against a preview, nor
@@ -9516,7 +9548,10 @@ class EvalPlayGroundAPIView(APIView):
                     # CH-resolved, org-checked, recording-withholding applied;
                     # see _playground_session_context.
                     session_context = _playground_session_context(
-                        _session_id, org, resolved_out=_resolved_out
+                        _session_id,
+                        org,
+                        project_id=_pinned_project_id,
+                        resolved_out=_resolved_out,
                     )
                 except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
                     # The evaluator asked for the session context: it never
@@ -9617,12 +9652,16 @@ class EvalPlayGroundAPIView(APIView):
                     _map_fields = _resolved_session_fields
                     _map_project_id = _resolved_session_project_id
                 else:
-                    _map_org_project_ids = [
-                        str(p)
-                        for p in Project.objects.filter(organization=org).values_list(
-                            "id", flat=True
-                        )
-                    ]
+                    _map_org_project_ids = (
+                        [_pinned_project_id]
+                        if _pinned_project_id
+                        else [
+                            str(p)
+                            for p in Project.objects.filter(
+                                organization=org
+                            ).values_list("id", flat=True)
+                        ]
+                    )
                     if not _map_org_project_ids:
                         return self._gm.bad_request(f"Session {_session_id} not found")
                     _map_fields = resolve_session_fields(
@@ -9822,8 +9861,8 @@ class EvalPlayGroundAPIView(APIView):
                                 organization=org
                             ).values_list("id", flat=True)
                         ]
-                        loop_project_id = ""
-                        if active_project_ids:
+                        loop_project_id = _pinned_project_id or ""
+                        if not loop_project_id and active_project_ids:
                             pg_pid = (
                                 Trace.objects.filter(
                                     id=_trace_id,
@@ -9918,6 +9957,7 @@ class EvalPlayGroundAPIView(APIView):
                             _span_id,
                             _trace_id,
                             org,
+                            project_id=_pinned_project_id,
                             need_session=_need_session,
                         )
                     )

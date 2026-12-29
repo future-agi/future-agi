@@ -577,6 +577,126 @@ class TestRuns:
         receipt.refresh_from_db()
         assert receipt.status == body["status"] and receipt.body == body
 
+    def test_extend_asks_its_builder_for_more_scenarios(
+        self,
+        auth_client,
+        composition,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        """A composition has no authoring snapshot; its chat adds the scenarios."""
+        from unittest.mock import patch
+
+        from simulate.models import HostedHarnessConversationMessage
+        from simulate.services.harness_versioning.drafts import drafts_apply
+
+        settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+        held = composition.payload["metadata"]["release_composition"]
+        archives[held["environment"][-1]["object_key"]] = _targz({})
+        composition.state = HostedHarnessJob.State.COMPLETED
+        composition.save(update_fields=["state"])
+        assert not composition.payload["metadata"].get("authoring_object_key")
+        assert not drafts_apply(composition)
+        with (
+            patch(
+                "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime"
+            ) as schedule,
+            patch(
+                "simulate.services.harness_usage.require_harness_authoring",
+                return_value=None,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = auth_client.post(
+                f"{JOBS}{composition.id}/extend/",
+                {"count": 3, "guidance": "refunds"},
+                format="json",
+            )
+
+        assert response.status_code == 200, response.content
+        message = HostedHarnessConversationMessage.no_workspace_objects.get(
+            conversation__job=composition, role="user"
+        )
+        assert message.content == "Add 3 scenarios: refunds"
+        assert message.payload["_origin"] == "extend"
+        schedule.assert_called_once()
+
+    def test_extend_with_an_authoring_snapshot_still_reruns(
+        self, auth_client, composition
+    ):
+        """A connected environment built from scratch holds both keys; it replays its
+        snapshot as before."""
+        from unittest.mock import patch
+
+        from simulate.models import HostedHarnessConversationMessage
+
+        composition.payload["metadata"]["authoring_object_key"] = "authoring/a"
+        composition.state = HostedHarnessJob.State.COMPLETED
+        composition.save(update_fields=["state", "payload"])
+        with (
+            patch(
+                "simulate.services.harness_usage.require_harness_authoring",
+                return_value=None,
+            ),
+            patch(
+                "simulate.services.harness_provider.HostedHarnessProvider.rerun_saved",
+                return_value={},
+            ) as rerun,
+            patch(
+                "simulate.services.harness_provider.HostedHarnessProvider._extend_in_chat"
+            ) as chat,
+        ):
+            response = auth_client.post(
+                f"{JOBS}{composition.id}/extend/", {"count": 3}, format="json"
+            )
+
+        assert response.status_code == 200, response.content
+        rerun.assert_called_once()
+        chat.assert_not_called()
+        composition.refresh_from_db()
+        assert composition.payload["metadata"]["scenario_extend"]["target_count"] == (
+            composition.scenario_count
+        )
+        assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job=composition
+        ).exists()
+
+    @pytest.mark.parametrize("kind", ["benchmark", "rerun"])
+    def test_extend_on_a_benchmark_or_a_rerun_is_still_refused(
+        self, auth_client, composition, kind
+    ):
+        """A benchmark is locked and a rerun is not the composition itself; neither
+        reaches the builder."""
+        from unittest.mock import patch
+
+        from simulate.models import HostedHarnessConversationMessage
+
+        if kind == "benchmark":
+            job = composition
+            job.payload["metadata"]["benchmark_release"] = {"benchmark_id": "bench"}
+        else:
+            job = _run(composition, "kept")
+            job.payload["metadata"]["release_composition"] = composition.payload[
+                "metadata"
+            ]["release_composition"]
+        assert not job.payload["metadata"].get("authoring_object_key")
+        job.state = HostedHarnessJob.State.COMPLETED
+        job.save(update_fields=["state", "payload"])
+        with patch(
+            "simulate.services.harness_usage.require_harness_authoring",
+            return_value=None,
+        ):
+            response = auth_client.post(
+                f"{JOBS}{job.id}/extend/", {"count": 3}, format="json"
+            )
+
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "extend_authoring_snapshot_missing"
+        assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job=job
+        ).exists()
+
     def test_its_scenarios_are_edited_in_its_chat(self, auth_client, composition):
         response = auth_client.post(
             f"{JOBS}{composition.id}/scenarios/amend/",

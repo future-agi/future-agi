@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
@@ -88,7 +89,9 @@ func (r *mcpSearchEmbeddingRoute) embed(ctx context.Context, p mcp.Principal, pa
 	writer := &searchEmbeddingWriter{header: make(http.Header)}
 	// Generates a distinct request ID for each index batch and query; reusing
 	// the MCP request ID would collide with ledger reservation idempotency.
-	middleware.RequestID(http.HandlerFunc(h.CreateEmbedding)).ServeHTTP(writer, request)
+	own, done := answer.WithOwnMemory(ctx, ctx) // the MCP request can last for long
+	defer done()
+	middleware.RequestID(http.HandlerFunc(h.CreateEmbedding)).ServeHTTP(writer, request.WithContext(own))
 	if writer.status != http.StatusOK || writer.overflow || ctx.Err() != nil {
 		return nil, "", unavailable
 	}

@@ -10,8 +10,10 @@ import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from django.urls import Resolver404
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
@@ -20,9 +22,9 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from conftest import WorkspaceAwareAPIClient
-from ee.usage.models.managed_credits import ManagedCreditEntry
+from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
+from ee.usage.services import ledger_reads, stripe_records
 from ee.usage.services import managed_credits as mc
-from ee.usage.services import stripe_records
 from ee.usage.tests.ledger_support import (
     CONTRACTS_DIR,
     FakeGateway,
@@ -356,6 +358,76 @@ class TestUsage:
             auth_client.get(f"{BASE}/workspaces/{other_ws.pk}/usage/").status_code
             == 404
         )
+
+
+@pytest.fixture
+def cloud_addresses(monkeypatch):
+    """The billing service's own addresses, which this suite runs without."""
+    monkeypatch.setattr(ledger_reads, "resolve", lambda path: None)
+
+
+class TestWhatIsNotIncluded:
+    """An empty list and a total of 0 must not read as "nothing was used"."""
+
+    PLATFORM = [{"what": "platform_usage", "read": "/usage/v2/usage-overview/"}]
+
+    def test_usage_names_the_platform_usage(self, auth_client, cloud_addresses):
+        body = auth_client.get(f"{BASE}/usage/").json()
+        _validate("Usage", body)
+        assert (body["rows"], body["totals"]["amount_micros"]) == ([], 0)
+        assert body["not_included"] == self.PLATFORM
+
+    def test_a_workspace_reads_the_same(self, auth_client, workspace, cloud_addresses):
+        body = auth_client.get(f"{BASE}/workspaces/{workspace.pk}/usage/").json()
+        _validate("Usage", body)
+        assert body["not_included"] == self.PLATFORM
+
+    def test_a_csv_document_says_it_in_a_header(self, auth_client, history):
+        response = auth_client.get(f"{BASE}/usage/", {"format": "csv"})
+        assert response["X-Not-Included"] == "platform_usage"
+        entries = auth_client.get(f"{BASE}/entries/", {"format": "csv"})
+        assert "X-Not-Included" not in entries
+
+    @pytest.mark.parametrize(
+        ("path", "cutover", "missing"),
+        [
+            ("ledger", datetime(2026, 11, 1, tzinfo=UTC), False),
+            ("ledger", datetime(2026, 11, 2, tzinfo=UTC), True),
+            ("ledger", None, True),
+            ("legacy", datetime(2026, 11, 1, tzinfo=UTC), True),
+        ],
+        ids=["since the first", "since the second", "no day", "not cut over"],
+    )
+    def test_nothing_is_missing_from_the_cutover_on(
+        self, auth_client, history, path, cutover, missing
+    ):
+        ManagedCreditAccount.objects.filter(organization=history).update(
+            billing_path=path, cutover_at=cutover
+        )
+        params = {"period": "2026-11"}
+        body = auth_client.get(f"{BASE}/usage/", params).json()
+        _validate("Usage", body)
+        assert bool(body["not_included"]) is missing
+        csv = auth_client.get(f"{BASE}/usage/", {**params, "format": "csv"})
+        assert ("X-Not-Included" in csv) is missing
+
+    def test_invoices_name_where_they_are(self, auth_client, cloud_addresses):
+        body = auth_client.get(f"{BASE}/invoices/").json()
+        _validate("InvoicesPage", body)
+        assert body["invoices"] == []
+        assert body["not_included"] == [
+            {"what": "invoices", "read": "/usage/v2/invoices/"}
+        ]
+
+    def test_no_address_is_named_that_this_server_does_not_have(
+        self, auth_client, monkeypatch
+    ):
+        monkeypatch.setattr(
+            ledger_reads, "resolve", Mock(side_effect=Resolver404({"path": ""}))
+        )
+        body = auth_client.get(f"{BASE}/invoices/").json()
+        _validate("InvoicesPage", body)
+        assert body["not_included"] == [{"what": "invoices", "read": None}]
 
 
 class TestInvoices:

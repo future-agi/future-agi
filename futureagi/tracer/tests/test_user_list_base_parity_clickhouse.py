@@ -218,6 +218,34 @@ def test_half_open_window_after_replacement_collapse(user_facts, start, end):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_first_active_filter_compares_the_zoned_instant(user_facts):
+    # Every fixture user's first_seen (activated_at) is START, 12:00 UTC.
+    writer, _ = user_facts
+
+    def users_first_active_after(value):
+        first_active = {
+            "column_id": "activated_at",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "datetime",
+                "filter_op": "greater_than",
+                "filter_value": value,
+            },
+        }
+        _old, new = builders(
+            writer, limit=25, filters=[*filters(START, END), first_active]
+        )
+        with user_fixture_pin(writer, authority) as read:
+            new.bind_current_facts(read)
+            rows = query(writer.store.client, new.build_candidate_page_query())
+        return {row["end_user_id"] for row in rows}
+
+    # 17:20 +05:30 is 11:50 UTC, before START; naive 17:20 is UTC, after it.
+    assert USERS[2] in users_first_active_after("2026-10-01T17:20:00+05:30")
+    assert users_first_active_after("2026-10-01T17:20:00") == set()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_user_key_moves_retractions_remap_only_and_compaction(user_facts):
     writer, first = user_facts
     source_row(
@@ -390,6 +418,92 @@ def test_real_manager_numbered_and_cursor_parity_with_exact_session_counts(
         cursor_b.bind_current_facts(read)
         result = cursor_b.list_cursor_payload(page_size=2, page_wall=False)
         assert cursor_a == result
+
+
+@pytest.mark.django_db(transaction=True)
+def test_user_id_hash_filter_matches_on_sorted_and_cursor_paths(
+    user_facts, monkeypatch
+):
+    from tracer.services import users_list_manager as module
+
+    writer, _ = user_facts
+    client = writer.store.client
+    # Every fixture user stores the empty hash; give one surviving user a hash.
+    hashed = USERS[2]
+    client.execute(
+        "INSERT INTO end_users (project_id, organization_id, end_user_id, user_id, user_id_hash, first_seen, version, is_deleted) VALUES",
+        [
+            (
+                writer.lease.project_id,
+                writer.org_id,
+                hashed,
+                "synthetic-user-2",
+                "hash-2",
+                START,
+                START + timedelta(seconds=1),
+                0,
+            )
+        ],
+    )
+    api = ApplicationQueries(client)
+    monkeypatch.setattr(module, "V2AnalyticsQueryService", lambda: api)
+    kwargs = {
+        "organization_id": str(writer.org_id),
+        "project_id": str(writer.lease.project_id),
+        "allowed_project_ids": [str(writer.lease.project_id)],
+        "requested_columns": ["num_sessions"],
+    }
+
+    def hash_filter(op, value=None):
+        config = {"filter_type": "text", "filter_op": op, "col_type": "SYSTEM_METRIC"}
+        if value is not None:
+            config["filter_value"] = value
+        return filters(START, END) + [
+            {"column_id": "user_id_hash", "filter_config": config}
+        ]
+
+    def numbered(user_filters, sort_column="total_cost", direction="desc"):
+        payload = module.UsersListManager(
+            **kwargs,
+            filters=user_filters,
+            sort_params=[{"column_id": sort_column, "direction": direction}],
+        ).list_payload(page_size=25, current_page=0)
+        return payload, {row["end_user_id"] for row in payload["table"]}
+
+    def cursor(user_filters):
+        read = module.UsersListManager(
+            **kwargs, filters=user_filters
+        ).list_cursor_payload(page_size=25, page_wall=False)
+        assert not read.has_more
+        return {row["end_user_id"] for row in read.payload["table"]}
+
+    _, everyone = numbered(filters(START, END))
+    assert str(hashed) in everyone
+    no_hash = everyone - {str(hashed)}
+    assert no_hash
+    # Users with no hash sort last in both directions, like other NULL columns.
+    for direction in ("asc", "desc"):
+        payload, _ = numbered(filters(START, END), "user_id_hash", direction)
+        assert payload["table"][0]["end_user_id"] == str(hashed), direction
+
+    payload, ids = numbered(hash_filter("is_null"))
+    assert ids == no_hash
+    assert payload["total_count"] == len(no_hash)
+    assert all(row["user_id_hash"] is None for row in payload["table"])
+    assert numbered(hash_filter("is_not_null"))[1] == {str(hashed)}
+    assert numbered(hash_filter("not_equals", "hash-2"))[1] == set()
+    assert numbered(hash_filter("not_in", ["hash-2"]))[1] == set()
+    assert numbered(hash_filter("equals", ""))[1] == set()
+
+    for op, value in (
+        ("is_null", None),
+        ("is_not_null", None),
+        ("not_equals", "hash-2"),
+        ("not_in", ["hash-2"]),
+        ("equals", ""),
+    ):
+        user_filters = hash_filter(op, value)
+        assert numbered(user_filters)[1] == cursor(user_filters), op
 
 
 @pytest.mark.django_db(transaction=True)
@@ -623,8 +737,8 @@ def check_eval_trace_key(native_user_facts, settings, table, key_type, record_pr
     manager._apply_evals(page, actual)
     assert page[2] == {
         "end_user_id": str(unmatched),
-        "bool_eval_pass_rate": 0,
-        "avg_output_float": 0,
+        "bool_eval_pass_rate": None,
+        "avg_output_float": None,
     }
     # Nonempty page and valid scoped configs: execute the same join on an empty logger.
     client.execute(f"TRUNCATE TABLE {table}")

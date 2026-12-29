@@ -10,6 +10,8 @@ export {
   STILL_LOADING,
   diagnoseMissingHello,
   diagnosisCopy,
+  localNetworkState,
+  probeServer,
 } from "./diagnosis";
 export {
   HANDOFF_TTL_MS,

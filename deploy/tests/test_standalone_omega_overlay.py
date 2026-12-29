@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import unittest.mock
 import uuid
@@ -449,6 +450,49 @@ class InitKeysTests(unittest.TestCase):
                 self.assertEqual(printed, {made_as} - {"selfhost-1"})
                 self.assertEqual("keep their name" in result.stderr, asked is not None)
 
+    def test_only_names_are_shown(self) -> None:
+        self.assertEqual(self.run_script().returncode, 0)
+        file = self.folder / "host-events-secrets.json"
+        made = json.loads(file.read_text())["keys"][0]["secret"]
+        typed = "Correct.horse_battery-staple.2026"
+        name, uuid4 = "selfhost-1", str(uuid.uuid4())
+        for key_id, secret, said in (
+            # The two in each other's place.
+            (made, name, "in each other's place"),
+            (made, uuid4, "as long as a secret"),
+            (typed, uuid4, "as long as a secret"),
+            ("a-short-one", name, "in each other's place"),
+        ):
+            for indent, turned in ((None, False), (2, False), (2, True)):
+                with self.subTest(said=said, indent=indent, turned=turned):
+                    pair = [("keyId", key_id), ("secret", secret)]
+                    entry = dict(pair[::-1] if turned else pair)
+                    file.write_text(json.dumps({"keys": [entry]}, indent=indent))
+                    result = self.run_script()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(said, result.stderr)
+                    for value in (key_id, secret):
+                        if value != name:
+                            self.assertNotIn(value, result.stdout + result.stderr)
+        # A long name next to a secret that is one.
+        for args in ((), (str(self.folder), uuid4)):
+            file.write_text(json.dumps({"keys": [{"keyId": uuid4, "secret": made}]}))
+            result = self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"OMEGA_GATEWAY_HOST_EVENTS_KEY_ID={uuid4}\n", result.stdout)
+            self.assertNotIn(made, result.stdout + result.stderr)
+        file.write_text(json.dumps({"keys": [{"keyId": made}]}))
+        self.assertIn("as long as a secret", self.run_script().stderr)
+        # Right ones with signs of their own in the secret, and a second key.
+        for secret in (made, 'a "quoted" \\ secret, 32 signs or more', "with } in it " + made):
+            with self.subTest(length=len(secret)):
+                keys = [{"secret": secret, "keyId": "prod-1"}, {"keyId": "b", "secret": made}]
+                file.write_text(json.dumps({"keys": keys}, indent=2))
+                result = self.run_script()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID=prod-1\n", result.stdout)
+                self.assertNotIn(secret, result.stdout + result.stderr)
+
     def test_a_second_run_changes_nothing(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
         before = {file.name: file.read_bytes() for file in self.folder.iterdir()}
@@ -503,6 +547,90 @@ class InitKeysTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"remove {lock}", result.stderr)
         self.assertTrue(lock.is_file())
+
+    def test_the_lock_of_a_killed_run_is_taken_over(self) -> None:
+        self.assertEqual(self.run_script().returncode, 0)
+        lock = self.folder / ".lock"
+        gone = subprocess.run(
+            ["bash", "-c", "echo $$ $HOSTNAME"], capture_output=True, text=True
+        )
+        pid, host = gone.stdout.split()
+        lock.write_text(gone.stdout)
+        for name in ("issuer.pem", "issuer.jwks.json"):
+            (self.folder / name).unlink()
+        started = time.monotonic()
+        runs = [
+            subprocess.Popen(
+                ["bash", str(INIT_KEYS), str(self.folder)], stdout=subprocess.DEVNULL
+            )
+            for _ in range(4)
+        ]
+        self.assertEqual([run.wait(timeout=120) for run in runs], [0] * 4)
+        self.assertLess(time.monotonic() - started, 55)
+        self.assertEqual(
+            {file.name for file in self.folder.iterdir()},
+            {"host-events-secrets.json", "issuer.pem", "issuer.jwks.json"},
+        )
+        shims = self.folder.parent / "shims"
+        shims.mkdir()
+        (shims / "sleep").write_text("#!/bin/sh\n")
+        (shims / "sleep").chmod(0o700)
+        path = f"{shims}{os.pathsep}{os.environ['PATH']}"
+        # A run that goes on, and one on another machine that shares the folder.
+        for holder in (f"{os.getpid()} {host}\n", f"{pid} not-{host}\n"):
+            with self.subTest(holder=holder.split()[1] == host):
+                lock.write_text(holder)
+                with unittest.mock.patch.dict(os.environ, PATH=path):
+                    result = self.run_script()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(lock.read_text(), holder)
+
+    def test_a_run_whose_shell_alone_was_killed_spoils_nothing(self) -> None:
+        shims = self.folder.parent / "shims"
+        shims.mkdir()
+        # As openssl does it: the file is opened first and written at the end,
+        # here once the next run is through.
+        slow = shims / "openssl"
+        real = shutil.which("openssl")
+        slow.write_text(
+            f'#!/bin/sh\n[ "$1" = genpkey ] || exec {real} "$@"\n'
+            'for out; do :; done; exec 3> "$out"; : > "$0.started"\n'
+            'until [ -e "$0.go" ]; do sleep 0.1; done\n'
+            f'{real} genpkey -algorithm RSA >&3 2>/dev/null; : > "$0.done"\n'
+        )
+        slow.chmod(0o700)
+        path = f"{shims}{os.pathsep}{os.environ['PATH']}"
+        first = subprocess.Popen(
+            ["bash", str(INIT_KEYS), str(self.folder)],
+            env={**os.environ, "PATH": path},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(Path(f"{slow}.go").touch)
+        started = Path(f"{slow}.started")
+        deadline = time.monotonic() + 60
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(started.exists())
+        first.kill()
+        first.wait()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        names = ("issuer.pem", "issuer.jwks.json")
+        made = [(self.folder / name).read_bytes() for name in names]
+        Path(f"{slow}.go").touch()
+        while not Path(f"{slow}.done").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(Path(f"{slow}.done").exists())
+        self.assertEqual([(self.folder / name).read_bytes() for name in names], made)
+        self.assertEqual(
+            {file.name for file in self.folder.iterdir()},
+            {"host-events-secrets.json", *names},
+        )
+        # The public file, made again from the private key, is the same.
+        (self.folder / "issuer.jwks.json").unlink()
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual((self.folder / "issuer.jwks.json").read_bytes(), made[1])
 
     def test_a_file_an_interrupted_run_left_empty_is_made_again(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)

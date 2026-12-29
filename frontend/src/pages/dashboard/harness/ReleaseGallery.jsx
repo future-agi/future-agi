@@ -28,6 +28,7 @@ import {
   createHarnessHostedAgent,
   useHarnessReleases,
 } from "src/api/harness/releases";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { paths } from "src/routes/paths";
 
 import { DesignDialog } from "./DesignForm";
@@ -181,7 +182,7 @@ export function UseReleaseDialog({ release, open, onClose }) {
         name: name.trim(),
         idempotency_key: idempotencyKey,
       });
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
       navigate(paths.dashboard.simulate.environments.detail(job.job.job_id));
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
@@ -301,7 +302,7 @@ export function HostedAgentDialog({ release, open, onClose }) {
         model: model.trim(),
         idempotency_key: idempotencyKey,
       });
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
       navigate(paths.dashboard.simulate.environments.detail(created.id));
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")

@@ -261,7 +261,13 @@ const ResultCompareTab = ({
   const filledInputs = inputs.filter(
     ([, v]) => v != null && !(Array.isArray(v) && !v.length) && v !== "",
   );
-  const preview = usePreviewField(datasetId, row, rowIds, inputNames);
+  const preview = usePreviewField(
+    datasetId,
+    row,
+    rowIds,
+    inputNames,
+    datasetColumns,
+  );
   const visibleInputs = showAllInputs
     ? inputs
     : preview.field

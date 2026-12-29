@@ -238,6 +238,33 @@ def publish_user_key_revocations(
     return publish_key_revocations(pairs)
 
 
+def revoke_keys_on_commit(queryset: Any, *, disable: bool) -> int:
+    """Lock the keys in ``queryset`` and evict them from collector caches once
+    the current transaction commits; a rollback evicts nothing. With
+    ``disable``, turn off the ones read as enabled under those locks, by
+    primary key, and evict exactly those. Returns the number of keys disabled."""
+    locked = list(
+        queryset.select_for_update()
+        .order_by("pk")
+        .values_list("pk", "enabled", "api_key", "secret_key")
+    )
+    selected = [
+        (pk, api_key, secret_key)
+        for pk, enabled, api_key, secret_key in locked
+        if enabled or not disable
+    ]
+    if not selected:
+        return 0
+    updated: int = 0
+    if disable:
+        enabled_pks = [pk for pk, _, _ in selected]
+        enabled_keys = queryset.model._base_manager.filter(pk__in=enabled_pks)
+        updated = enabled_keys.update(enabled=False)
+    pairs = [(api_key, secret_key) for _, api_key, secret_key in selected]
+    transaction.on_commit(partial(publish_key_revocations, pairs), robust=True)
+    return updated
+
+
 def schedule_deleted_user_key_revocations(
     user_id: Any, *, using: str = "default"
 ) -> None:

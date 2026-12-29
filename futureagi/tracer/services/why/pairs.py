@@ -56,6 +56,7 @@ from tracer.services.analysis_retention import (
     deleted_source_ids,
     source_time,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
@@ -124,6 +125,18 @@ def eval_outcome(config_id, pass_fail: bool) -> dict:
     """The outcome of an eval the caller has checked belongs to the project:
     its config id and whether it is a pass/fail eval."""
     return {"config_id": str(config_id), "pass_fail": pass_fail}
+
+
+def flips_on_pass(metric: dict) -> bool:
+    """Whether a saved eval metric has a failing side its pass reads: a
+    pass/fail eval whose verdict is not reversed."""
+    return metric.get("output") == PASS_FAIL and not metric.get("reverse_output")
+
+
+def outcome_for_metric(metric: dict) -> dict:
+    """The behaviour outcome of a saved eval metric the caller has checked
+    belongs to the project."""
+    return eval_outcome(metric["id"], flips_on_pass(metric))
 
 
 def _flip(row) -> str:
@@ -319,10 +332,22 @@ def shown(found: dict) -> dict:
     """A behaviour read as the behaviour API answers it: its example without
     when the runs arrived, which only a saved explanation keeps."""
     example = found.get("example_pair")
-    if not isinstance(example, dict) or ARRIVED not in example:
+    if not isinstance(example, dict):
         return found
-    kept = {key: value for key, value in example.items() if key != ARRIVED}
-    return {**found, "example_pair": kept}
+    kept = {
+        key: (
+            {
+                name: value
+                for name, value in side.items()
+                if name not in {"session_id", "session_ids"}
+            }
+            if isinstance(side, dict)
+            else side
+        )
+        for key, side in example.items()
+        if key != ARRIVED
+    }
+    return {**found, "example_pair": kept} if kept != example else found
 
 
 def _items_query() -> ItemsQuery:
@@ -448,7 +473,19 @@ def _example(project_id, start, end, pair, labels, words, run) -> dict | None:
     for turn in (*before, *after):
         turn["text"] = _cut(turn["text"], at if turn["differs"] else 0)
     example: dict = {
-        side: {"label": f"{label} · {word}", "trace_id": trace, "turns": turns}
+        side: {
+            "label": f"{label} · {word}",
+            "trace_id": trace,
+            "session_ids": list(
+                dict.fromkeys(
+                    str(span["trace_session_id"])
+                    for span in spans
+                    if str(span.get("trace_id")) == trace
+                    and span.get("trace_session_id")
+                )
+            ),
+            "turns": turns,
+        }
         for side, label, word, trace, turns in (
             ("before", labels[0], words[0], traces[0], before),
             ("after", labels[1], words[1], traces[1], after),

@@ -104,6 +104,20 @@ describe("sandboxes client (unit)", () => {
     expect(() => sandboxRoutes.one("")).toThrow(TypeError);
   });
 
+  it("writes a file only over the one that was read, or only when there was none", async () => {
+    const { api, omegaJson } = setup({ file: { path: "a.txt" } });
+    const headers = async (over) => {
+      await api.writeFile("sbx_1", "a.txt", "hello", over);
+      return omegaJson.mock.lastCall[1].headers;
+    };
+    expect(await headers({ content: "hi", version: "0a1b" })).toEqual({
+      "If-Match": '"0a1b"',
+    });
+    expect(await headers(null)).toEqual({ "If-None-Match": "*" });
+    // An older server, or a file that was read only in part, names no version.
+    expect(await headers({ content: "hi" })).toBeUndefined();
+  });
+
   it("streams exec as a non-resumable POST so a reconnect never re-runs the command", () => {
     const { api, openOmegaStream } = setup();
     const onEvent = vi.fn();

@@ -26,6 +26,7 @@ import {
   projectMissing,
   useInsightsConfigs,
 } from "./insightsApi";
+import { useOneColumn } from "./insightsHooks";
 import { ErrorState } from "./parts";
 import InsightsEmpty from "./InsightsEmpty";
 import NewReport from "./NewReport";
@@ -118,7 +119,12 @@ export default function InsightsView() {
   const [savedCollapsed, setCollapsed] = useState(() =>
     readRailCollapsed(railKey),
   );
-  const collapsed = savedCollapsed ?? !railFits;
+  // A phone shows the list or the report, never both: the list opens over the
+  // report's place and closes with a choice from it, whatever was saved.
+  const oneColumn = useOneColumn();
+  const [listOpen, setListOpen] = useState(false);
+  const collapsed = oneColumn ? !listOpen : savedCollapsed ?? !railFits;
+  const listOnly = oneColumn && listOpen && !(reportId && categoryId);
 
   // Each move replaces the report's params but keeps the Observe page's
   // `tab=insights`; without it the tab bar falls back to Traces.
@@ -141,6 +147,10 @@ export default function InsightsView() {
   }, [isNew, reportId, firstId, go]);
 
   const toggleRail = () => {
+    if (oneColumn) {
+      setListOpen(!listOpen);
+      return;
+    }
     const next = !collapsed;
     try {
       globalThis.localStorage?.setItem(railKey, next ? "1" : "0");
@@ -337,8 +347,14 @@ export default function InsightsView() {
               if (collapsed) toggleRail();
             } else toggleRail();
           }}
-          onNew={newReport}
-          onOpen={openReport}
+          onNew={(nextLens) => {
+            setListOpen(false);
+            newReport(nextLens);
+          }}
+          onOpen={(id) => {
+            setListOpen(false);
+            openReport(id);
+          }}
           onRerun={setRerunConfig}
           onDeleted={(id) => {
             if (id === reportId) replaceAfterAction({});
@@ -353,6 +369,8 @@ export default function InsightsView() {
             overflowY: "auto",
             position: "relative",
             bgcolor: "background.paper",
+            // Kept mounted, so a question being answered goes on.
+            display: listOnly ? "none" : undefined,
           }}
         >
           {content}
@@ -364,6 +382,7 @@ export default function InsightsView() {
           onClose={() => setRerunConfig(null)}
           onStarted={(configId, nextRunId) => {
             setRerunConfig(null);
+            setListOpen(false);
             showRun(configId, nextRunId);
           }}
         />

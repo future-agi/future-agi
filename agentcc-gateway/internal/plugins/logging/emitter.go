@@ -162,6 +162,9 @@ func emitToLog(rec TraceRecord) {
 	if rec.NativeFinishReason != "" {
 		attrs = append(attrs, slog.String("native_finish_reason", rec.NativeFinishReason))
 	}
+	if rec.OutputLimit > 0 {
+		attrs = append(attrs, slog.Int("output_limit", rec.OutputLimit))
+	}
 
 	// Pipeline flags (only log when true).
 	if rec.CacheHit {
@@ -184,6 +187,12 @@ func emitToLog(rec TraceRecord) {
 	if rec.Timeout {
 		attrs = append(attrs, slog.Bool("timeout", true))
 	}
+	if rec.SettlesRequest {
+		attrs = append(attrs, slog.Bool("settles_request", true))
+	}
+	if rec.CostPending {
+		attrs = append(attrs, slog.Bool("cost_pending", true))
+	}
 
 	// Error context.
 	if rec.ErrorMessage != "" {
@@ -196,5 +205,25 @@ func emitToLog(rec TraceRecord) {
 		attrs = append(attrs, slog.String("error_category", rec.ErrorCategory))
 	}
 
-	slog.LogAttrs(nil, slog.LevelInfo, "request.trace", attrs...)
+	slog.LogAttrs(nil, levelFor(rec), "request.trace", attrs...)
+}
+
+// levelFor is the level of a request's request.trace line, so a team that
+// alerts on log level sees failed requests without parsing status_code:
+//
+//   - ERROR for a 5xx or a timeout. A timeout before the provider call is
+//     recorded as 408, so the timeout flag is checked as well. A provider the
+//     gateway could not reach is a 502 (models.ErrUpstreamProvider).
+//   - WARN for any other 4xx, including 499 (the client ended the request)
+//     and the gateway's own refusals (auth, guardrail, budget, rate limit).
+//   - INFO for everything else, including a record with no status (0).
+func levelFor(rec TraceRecord) slog.Level {
+	switch {
+	case rec.StatusCode >= 500 || rec.Timeout:
+		return slog.LevelError
+	case rec.StatusCode >= 400:
+		return slog.LevelWarn
+	default:
+		return slog.LevelInfo
+	}
 }

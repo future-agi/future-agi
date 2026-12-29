@@ -2,10 +2,13 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { fDateTime } from "src/utils/format-time";
 import OrgScope from "../OrgScope";
 import {
   ORG_FIELDS_FAILED,
+  ORG_FIELDS_READING,
   orgFieldsError,
+  orgFieldsStale,
   orgFilterProperties,
 } from "../orgFilterApi";
 
@@ -174,6 +177,13 @@ describe("the All projects Filter", () => {
     );
     state.panels.at(-1).onCatalogRetry();
     await waitFor(() => expect(state.get.mock.calls.length).toBe(calls + 1));
+    // The server keeps a failure for a minute: Retry asks it to read again,
+    // where the panel's own reads take what it kept.
+    expect(state.get.mock.calls[0][1].params).toEqual(RANGE);
+    expect(state.get.mock.calls.at(-1)[1].params).toEqual({
+      ...RANGE,
+      retry: true,
+    });
     // While Retry reads, the panel is told it is loading.
     await waitFor(() => expect(state.panels.at(-1).catalogLoading).toBe(true));
     expect(state.panels.at(-1).catalogErrorText).toBeNull();
@@ -233,6 +243,104 @@ describe("orgFieldsError", () => {
   });
 });
 
+// The server answers the last fields it read when a read fails. They looked
+// like current ones: nothing said the counts were an earlier window's.
+describe("fields from an earlier read", () => {
+  const as_of = "2026-12-21T19:00:00+00:00";
+  const readAt = fDateTime(as_of, "MMM d, h:mm a");
+
+  it("are listed, with a line that says so and Retry", async () => {
+    state.get.mockReset().mockResolvedValue({
+      data: { status: true, result: { fields: FIELDS, stale: true, as_of } },
+    });
+    render(<Harness onApply={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await screen.findByRole("dialog", { name: "Filter all projects" });
+    await waitFor(() => expect(state.panels.at(-1).catalogError).toBe(true));
+    expect(state.panels.at(-1).catalogErrorText).toBe(
+      `The latest values could not load. These were read on ${readAt}.`,
+    );
+    expect(state.panels.at(-1).properties.map((p) => p.id)).toEqual([
+      "model",
+      "latency",
+      "tag",
+    ]);
+    // Retry reads the current ones, and the line goes.
+    state.get.mockResolvedValue({
+      data: { status: true, result: { fields: FIELDS } },
+    });
+    state.panels.at(-1).onCatalogRetry();
+    await waitFor(() => expect(state.panels.at(-1).catalogError).toBe(false));
+    expect(state.panels.at(-1).catalogErrorText).toBeNull();
+  });
+
+  // The read a Retry starts takes seconds, and the line and the button stayed
+  // as they were meanwhile: pressed again, it only began anew.
+  it.each([
+    ["still an earlier read's", { stale: true, as_of }, readAt],
+    ["not read at all", null, null],
+  ])(
+    "say they are being read again after Retry, which is gone until then: %s",
+    async (_, again, from) => {
+      state.get.mockReset().mockResolvedValue({
+        data: { status: true, result: { fields: FIELDS, stale: true, as_of } },
+      });
+      render(<Harness onApply={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+      await screen.findByRole("dialog", { name: "Filter all projects" });
+      await waitFor(() => expect(state.panels.at(-1).catalogError).toBe(true));
+      const calls = state.get.mock.calls.length;
+      for (const press of [1, 2]) {
+        let settle;
+        state.get.mockImplementation(
+          () =>
+            new Promise((resolve, reject) => {
+              settle = again
+                ? () =>
+                    resolve({
+                      data: {
+                        status: true,
+                        result: { fields: FIELDS, ...again },
+                      },
+                    })
+                : () => reject({ response: { status: 503 } });
+            }),
+        );
+        state.panels.at(-1).onCatalogRetry();
+        await waitFor(() =>
+          expect(state.panels.at(-1).catalogErrorText).toBe(ORG_FIELDS_READING),
+        );
+        const reading = state.panels.at(-1);
+        expect(reading.catalogError).toBe(true);
+        expect(reading.onCatalogRetry).toBeUndefined();
+        expect(reading.properties).toHaveLength(FIELDS.length);
+        expect(state.get).toHaveBeenCalledTimes(calls + press);
+        settle();
+        // Not read this time either: the line says so again, with Retry.
+        await waitFor(() =>
+          expect(state.panels.at(-1).catalogErrorText).toBe(
+            from
+              ? `The latest values could not load. These were read on ${from}.`
+              : ORG_FIELDS_FAILED,
+          ),
+        );
+        expect(state.panels.at(-1).onCatalogRetry).toEqual(
+          expect.any(Function),
+        );
+      }
+    },
+  );
+
+  it("read as current ones only when the server says nothing", () => {
+    expect(orgFieldsStale(undefined)).toBeNull();
+    expect(orgFieldsStale({ fields: FIELDS })).toBeNull();
+    expect(orgFieldsStale({ fields: FIELDS, stale: false })).toBeNull();
+    expect(orgFieldsStale({ fields: FIELDS, stale: true })).toBe(
+      "The latest values could not load. These are from an earlier read.",
+    );
+  });
+});
+
 describe("orgFilterProperties", () => {
   it("offers listed values as choices, each with its count across projects", () => {
     const [model, latency, tag] = orgFilterProperties(FIELDS);
@@ -254,6 +362,22 @@ describe("orgFilterProperties", () => {
       type: "number",
     });
     expect(tag.choices).toBeUndefined();
+  });
+
+  it("marks the count of a value read over a sample as an estimate", () => {
+    const [model] = orgFilterProperties([
+      {
+        ...FIELDS[0],
+        values: [
+          { v: "gpt-5.1", count: 1200, approximate: true },
+          { v: "claude-haiku", count: 83 },
+        ],
+      },
+    ]);
+    expect(model.choices).toEqual([
+      { value: "gpt-5.1", label: "gpt-5.1", count: 1200, countApprox: true },
+      { value: "claude-haiku", label: "claude-haiku", count: 83 },
+    ]);
   });
 
   it("reads nothing as no fields", () => {

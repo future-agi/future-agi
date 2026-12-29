@@ -13,6 +13,9 @@ export const pillSx = {
   "&:hover": { bgcolor: "background.neutral", borderColor: "text.disabled" },
 };
 
+// The pill with an icon alone: its name is in the tooltip and aria-label.
+export const pillIconSx = { ...pillSx, minWidth: 26, width: 26, px: 0 };
+
 export const pillFilledSx = {
   ...pillSx,
   color: "primary.contrastText",

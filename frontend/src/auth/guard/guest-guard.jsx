@@ -44,6 +44,7 @@ function Container({ children }) {
       const isExemptPath =
         pathname.startsWith("/auth/jwt/invitation/") ||
         pathname.startsWith("/auth/jwt/verify/") ||
+        pathname.replace(/\/+$/, "") === "/auth/jwt/unlock-account" ||
         pathname === "/auth/jwt/setup-org" ||
         pathname === "/auth/jwt/waitlist" ||
         pathname === "/auth/jwt/org-removed";

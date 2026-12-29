@@ -1,5 +1,7 @@
 import React, {
   useEffect,
+  useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -7,9 +9,13 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Tooltip, Typography, useTheme } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import { capNewHalos, displayGroup } from "./live/mapDisplay";
 import { seriesColor } from "src/theme/data-colors";
-import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import {
+  formatCount,
+  formatPercent,
+} from "src/sections/projects/Insights/insightsFormat";
 import { OUTCOMES } from "./mapEvidence";
 import {
   HOME,
@@ -22,12 +28,15 @@ import {
   zoomAround,
   zoomCamera,
 } from "./conversationLayout";
-import { placeLabels } from "./live/mapLabels";
+import { carryLabels, placeLabels, textMeasure } from "./live/mapLabels";
 import { GroupCard, MapDots, MapLabel, PointCard } from "./live/MapMarks";
 import {
   clickGate,
+  failedWords,
+  flightTarget,
   floorFade,
   groupCount,
+  groupName,
   labelCandidates,
   lobeRings,
   lowMatchIds,
@@ -36,11 +45,18 @@ import {
   wholeLobe,
 } from "./live/mapLayers";
 import { mapColors, pointValue, storyKeys } from "./live/mapScale";
-import { pointsInLasso } from "./live/mapPanelModel";
+import { pointsInLasso, shareOfAll } from "./live/mapPanelModel";
 
 const position = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
 const reducedMotion = () =>
   window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+// The labels are placed again this long after the map last moved.
+const SETTLE_MS = 150;
+// A label of this priority (mapLayers' labelCandidates) is placed at once.
+const NOW_PRIORITY = 75;
+// A dot this near the pointer answers through a label that lies over it.
+const UNDER_LABEL = 5;
 
 // Keep animation local to the plot, with one clock for the entire sample.
 // IDs present before and after regrouping fly to their new place; new ones
@@ -138,24 +154,11 @@ function pointPaths(group, color, colors, mode, pointColors) {
   ));
 }
 
-const localPoint = (event) => {
-  const box = event.currentTarget.getBoundingClientRect();
-  return { x: event.clientX - box.left, y: event.clientY - box.top };
-};
-
-// The dot under the pointer, else the halo it is in. Other has no halo, so
-// only its dots answer.
-function pick(groups, pointer) {
+// The dot under the pointer, within a few pixels.
+function dotAt(groups, pointer, within) {
   let best = null;
-  let nearest = 8;
-  let halo = null;
+  let nearest = within;
   groups.forEach((group) => {
-    if (
-      group.topic.kind !== "other" &&
-      Math.hypot(group.x - pointer.x, group.y - pointer.y) <= group.radius + 5
-    ) {
-      halo = { group };
-    }
     group.points.forEach((point) => {
       const d = Math.hypot(point.x - pointer.x, point.y - pointer.y);
       if (d < nearest) {
@@ -164,7 +167,35 @@ function pick(groups, pointer) {
       }
     });
   });
-  return best ?? halo;
+  return best;
+}
+
+// The dot under the pointer, else the halo it is in. Other has no halo, so
+// only its dots answer.
+function pick(groups, pointer) {
+  const dot = dotAt(groups, pointer, 8);
+  if (dot) return dot;
+  let halo = null;
+  groups.forEach((group) => {
+    if (
+      group.topic.kind !== "other" &&
+      Math.hypot(group.x - pointer.x, group.y - pointer.y) <= group.radius + 5
+    ) {
+      halo = { group };
+    }
+  });
+  return halo;
+}
+
+// Whether the map stands still: false from a move of the camera until it has
+// stood for a moment.
+function useStill(camera) {
+  const [stood, setStood] = useState(camera);
+  useEffect(() => {
+    const timer = setTimeout(() => setStood(camera), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [camera]);
+  return stood === camera;
 }
 
 function useViewport(ref) {
@@ -224,7 +255,14 @@ function labelLocations(groups, width, height, selected) {
 }
 
 // The smaller maps' canvas heights: an Explore card and a topic page.
-const SMALL = { card: 348, topic: 288 };
+const SMALL = { card: 348, topic: 440 };
+
+/** Whether a label is faded: another group is open, it is a neighbour on a
+ * topic page, or a filter leaves out most of its group. */
+const isDim = (label, { selected, focusTopic, lowMatch }) =>
+  (Boolean(selected) && label.owner !== selected) ||
+  (Boolean(focusTopic) && label.kind === "group") ||
+  lowMatch.has(label.owner);
 
 // The groups in size order, for Tab and Shift-Tab.
 const sizeOf = (group) => group.topic.size ?? group.points.length;
@@ -240,6 +278,7 @@ export default function ConversationPlot({
   is3d,
   selected,
   pinned,
+  read = null,
   onPick,
   camera,
   setCamera,
@@ -266,11 +305,22 @@ export default function ConversationPlot({
   extras = null,
   fade = null,
   compare = false,
+  surfaceRef = null,
+  onEnterGroup = null,
   children = null,
 }) {
   const theme = useTheme();
   const surface = useRef(null);
+  useImperativeHandle(surfaceRef, () => surface.current, []);
+  const drawing = useRef(null);
+  // In the map's own pixels, for an event on the drawing or on a label.
+  const localPoint = (event) => {
+    const box = surface.current.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  };
   const gesture = useRef(null);
+  // Whether the last press on a label became a drag of the map.
+  const dragged = useRef(false);
   const frame = useRef(null);
   // A click held for a possible double-click, and what it landed on.
   const clicks = useRef(null);
@@ -282,6 +332,11 @@ export default function ConversationPlot({
   const [hover, setHover] = useState(null);
   const [box, setBox] = useState(null);
   const [lasso, setLasso] = useState(null);
+  // The group that was open last, and what is said aloud of the one that the
+  // keyboard is on.
+  const lastOpen = useRef(null);
+  const [said, setSaid] = useState("");
+  const hintId = useId();
   const { width, height: availableHeight } = useViewport(surface);
   const spatial = Boolean(groups[0]?.spatial);
   const compact = spatial && width < 700;
@@ -293,8 +348,8 @@ export default function ConversationPlot({
   const flight = useRef(fly);
   flight.current = fly;
   const world = useMemo(
-    () => layoutClusters(groups, width, height),
-    [groups, width, height],
+    () => layoutClusters(groups, width, height, focusTopic),
+    [groups, width, height, focusTopic],
   );
   // The live map's 2D is its own camera seen from above, so the switch can
   // fly between the two; the report map keeps its flat projection.
@@ -309,6 +364,8 @@ export default function ConversationPlot({
       const shown = displayGroup(
         projectGroup({ ...group, points }, project),
         spread,
+        camera.zoom,
+        group.topic.id === focusTopic ? Infinity : undefined,
       );
       if (!spatial) return [shown];
       // Dots drawn besides: faded (left out by a filter) or last week's.
@@ -323,7 +380,16 @@ export default function ConversationPlot({
     // A topic sorted in since the nightly layout: a halo its size, not its
     // scattered dots' spread.
     return spatial ? capNewHalos(drawn) : drawn;
-  }, [world, visible, project, spread, spatial, extras]);
+  }, [
+    world,
+    visible,
+    project,
+    spread,
+    spatial,
+    extras,
+    camera.zoom,
+    focusTopic,
+  ]);
   // A group with no dot in view still draws its faded or last week's dots.
   const loose = useMemo(() => {
     if (!spatial || !extras?.size) return [];
@@ -334,7 +400,8 @@ export default function ConversationPlot({
     });
   }, [spatial, extras, world, visible, project]);
   const { drawn: projected, motion } = useRegrouping(target, grouping);
-  view.current = { camera, width, height, projected };
+  // Where the dots belong, not where a change of grouping has them on the way.
+  view.current = { camera, width, height, projected: target };
   // A group merged into another while the merge is pending: drawn in its
   // target's colour, its own labels left to the "Moving into" ring.
   const mergedAway = useMemo(() => {
@@ -378,13 +445,27 @@ export default function ConversationPlot({
     }
     return out;
   }, [projected, moves]);
+  const measure = useMemo(() => textMeasure(theme.typography), [theme]);
+  // A group that matches a filter far less than the map as a whole keeps a
+  // dim label (map.js:929): a filter that matches a part of every group
+  // dims none.
+  const lowMatch = useMemo(() => lowMatchIds(labelled), [labelled]);
+  const still = useStill(camera);
+  // The labels as they were last placed, and which had asked for a place.
+  const stood = useRef({ asked: new Set(), placed: [] });
   const labels = useMemo(() => {
     if (compact) return projected.slice(0, 24).map((group) => ({ group }));
     if (!spatial) return labelLocations(projected, width, height, selected);
     const obstacles = [];
     for (const g of labelled) {
       if (g.topic.kind !== "other")
-        obstacles.push({ id: g.topic.id, x: g.x, y: g.y, r: g.radius });
+        obstacles.push({
+          id: g.topic.id,
+          x: g.x,
+          y: g.y,
+          r: g.radius,
+          open: g.topic.id === selected,
+        });
       for (const ring of g.rings ?? []) {
         obstacles.push({
           id: `lobe:${ring.lobe.id}`,
@@ -412,9 +493,14 @@ export default function ConversationPlot({
       width,
       height,
       compare,
+      measure,
     })
       .filter((c) => !mergedAway.has(c.group?.topic?.id))
-      .map((c) => ({ ...c, remember: plain && c.remember }));
+      .map((c) => ({
+        ...c,
+        remember: plain && c.remember,
+        faded: isDim(c, { selected, focusTopic, lowMatch }),
+      }));
     for (const ring of moving) {
       // A topic just named from these dots: sorting, until a read draws it.
       const name = ring.into.added
@@ -435,6 +521,12 @@ export default function ConversationPlot({
         priority: 85,
       });
     }
+    // Moving, they go along as they are, unless one comes that can't wait: a
+    // suggestion put back, the open group's failing part.
+    const { asked, placed } = stood.current;
+    const waits = (c) => asked.has(c.key) || c.priority < NOW_PRIORITY;
+    if (!still && placed.length && candidates.every(waits))
+      return carryLabels(candidates, placed);
     // Every drawn dot, by its group: a label never sits over another
     // group's (Other's too). The dots a filter fades count as before, so
     // a filter landing never moves a label onto a spot they keep.
@@ -445,9 +537,16 @@ export default function ConversationPlot({
     const dots = labelled.flatMap((g) =>
       dotsOf(g).map((p) => ({ x: p.x, y: p.y, owner: g.topic.id })),
     );
-    return placeLabels(candidates, obstacles, width, height, sides, dots);
+    stood.current = {
+      asked: new Set(candidates.map((c) => c.key)),
+      placed: placeLabels(candidates, obstacles, width, height, sides, dots),
+    };
+    return stood.current.placed;
   }, [
     sides,
+    still,
+    measure,
+    lowMatch,
     compact,
     spatial,
     projected,
@@ -469,10 +568,13 @@ export default function ConversationPlot({
     mergedAway,
     compare,
   ]);
-  // The pinned dot: the one a panel row points at, in any group.
-  const crosshair = pinned
-    ? projected.flatMap((g) => g.points).find((p) => p.id === pinned)
-    : null;
+  // The marked dot: the one a panel row points at or that is read, in any
+  // group.
+  let marked = null;
+  for (const group of pinned ? projected : []) {
+    const point = group.points.find((p) => p.id === pinned);
+    if (point) marked = { group, point };
+  }
   useEffect(
     () => () => {
       cancelAnimationFrame(frame.current);
@@ -482,11 +584,15 @@ export default function ConversationPlot({
   );
 
   // Wheel and pinch zoom toward the pointer (a native listener: React's
-  // wheel handler cannot stop the page from scrolling).
+  // wheel handler cannot stop the page from scrolling). A small map lies in a
+  // page one scrolls: there the wheel scrolls it, and zooms with Ctrl or Cmd
+  // (a pinch says Ctrl too).
+  const inPage = Boolean(SMALL[size]);
   useEffect(() => {
     const node = surface.current;
     if (!node || !spatial) return undefined;
     const wheel = (event) => {
+      if (inPage && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       const rect = node.getBoundingClientRect();
       const at = {
@@ -498,21 +604,18 @@ export default function ConversationPlot({
     };
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
-  }, [spatial, setCamera]);
+  }, [spatial, inPage, setCamera]);
 
-  // "Show me", the group list and Tab fly to a group (or its failing part).
+  // "Show me", the group list and Tab fly to a group (or its failing part),
+  // again once the panel that opens beside the map has narrowed it.
   useEffect(() => {
     const now = view.current;
     if (!focus?.id || !now) return;
     const group = now.projected.find((g) => g.topic.id === focus.id);
-    if (!group) return;
-    const found = group.rings?.find((r) => r.lobe.id === focus.lobeId);
-    // A part spread through its group is seen with the whole group.
-    const ring = found?.scattered ? null : found;
-    const spot = ring ? { x: ring.x, y: ring.y, radius: ring.r } : group;
-    const share = ring ? 0.3 : 0.42;
-    flight.current(focusCamera(now.camera, spot, now.width, now.height, share));
-  }, [focus]);
+    if (!group?.points.length) return;
+    const to = flightTarget(group, focus.lobeId, now.camera.zoom);
+    flight.current(focusCamera(now.camera, to, width, height, to.share));
+  }, [focus, width, height]);
 
   const move = (event) => {
     const start = gesture.current;
@@ -534,6 +637,12 @@ export default function ConversationPlot({
     const dx = at.x - start.x;
     const dy = at.y - start.y;
     if (!start.dragging && Math.hypot(dx, dy) < 4) return;
+    if (!start.dragging && start.onLabel) {
+      // From here on the drawing has the pointer, as in a drag begun on it.
+      dragged.current = true;
+      setHover(null);
+      drawing.current?.setPointerCapture?.(event.pointerId);
+    }
     start.dragging = true;
     cancelAnimationFrame(frame.current);
     // The live map's lasso: a freehand outline, a point every few pixels.
@@ -560,20 +669,80 @@ export default function ConversationPlot({
     );
   };
 
+  // A press on the drawing, or on a label over it: whether it begins a drag.
+  const press = (event, onLabel = false) => {
+    // Drag rotates in 3D and pans in 2D; right-drag or Ctrl/Cmd-drag always
+    // pans.
+    const pan = event.button === 2 || event.ctrlKey || event.metaKey;
+    if ((event.button !== 0 && !pan) || !event.isPrimary) return false;
+    cancelAnimationFrame(frame.current);
+    const at = localPoint(event);
+    // On the live map the Select tool or Shift-drag lassoes dots and
+    // Alt-Shift-drag draws a box; Shift adds to the selection.
+    let select = null;
+    if (spatial && !pan && (selecting || event.shiftKey))
+      select = event.shiftKey && event.altKey ? "box" : "lasso";
+    dragged.current = false;
+    gesture.current = {
+      ...at,
+      camera,
+      orbit: is3d && !event.shiftKey && !pan,
+      pan: event.button === 2,
+      select,
+      add: event.shiftKey,
+      path: [at],
+      onLabel,
+    };
+    return true;
+  };
+
   const fit = () => (onFit ? onFit() : setCamera(HOME));
   // Opening a group flies to it, except on a topic page's map, which keeps
   // its view (Fit still frames everything).
   const flies = size !== "topic";
+  const openGroup = (group) => {
+    if (onOpenGroup) {
+      onOpenGroup(group.topic.id, null);
+      return;
+    }
+    onPick(group.topic.id);
+    const to = flightTarget(group, null, camera.zoom);
+    if (flies) fly(focusCamera(camera, to, width, height));
+  };
   // Tab and Shift-Tab step through the groups by size and open each one;
-  // past the last (or the first) the focus moves on out of the map.
+  // past the last (or the first) the focus moves on out of the map. The group
+  // one is on is said aloud, and Enter goes into its panel; one whose panel was
+  // closed is still the one Tab goes on from and Enter opens.
+  if (selected) lastOpen.current = selected;
+  const landedOn = projected.find((g) => g.topic.id === lastOpen.current)?.topic
+    .id;
+  const wordsOf = (group, place) => {
+    const { topic } = group;
+    const sessions = groupCount(group, exact);
+    const { one = "session", many = "sessions" } = meta.unit_label ?? {};
+    // Both are of this week, so not beside the number of another window.
+    const share = exact
+      ? shareOfAll(topic, { lens: grouping, meta, sessions })
+      : null;
+    const failed = exact ? failedWords(topic, meta.outcome_labels) : "";
+    const name = groupName(topic);
+    return [
+      topic.kind === "emerging" ? `${name}, suggested` : name,
+      `${formatCount(sessions)} ${sessions === 1 ? one : many}`,
+      share == null ? "" : `${formatPercent(share)} of all`,
+      failed,
+      place,
+    ]
+      .filter(Boolean)
+      .join(", ");
+  };
   const stepGroup = (back) => {
     const order = bySize(projected);
-    const at = order.findIndex((g) => g.topic.id === selected);
+    const at = order.findIndex((g) => g.topic.id === landedOn);
     const next = back ? (at < 0 ? order.length - 1 : at - 1) : at + 1;
     if (next < 0 || next >= order.length) return false;
-    onPick(order[next].topic.id);
-    const group = order[next];
-    if (flies) fly(focusCamera(camera, group, width, height));
+    openGroup(order[next]);
+    setSaid(wordsOf(order[next], `group ${next + 1} of ${order.length}`));
     return true;
   };
 
@@ -598,6 +767,8 @@ export default function ConversationPlot({
     else if (key === "+" || key === "=") setCamera(zoomCamera(camera, 1.25));
     else if (key === "-") setCamera(zoomCamera(camera, 0.8));
     else if (key.toLowerCase() === "f") fit();
+    else if (key === "Enter" && spatial && onEnterGroup && landedOn)
+      onEnterGroup(landedOn);
     else if (key !== "Tab" || !spatial || !stepGroup(event.shiftKey)) return;
     event.preventDefault();
   };
@@ -615,15 +786,13 @@ export default function ConversationPlot({
       return;
     }
     // A double-click opens the group and flies in to it, as its label does.
-    if (onOpenGroup) {
-      onOpenGroup(hit.group.topic.id, null);
-      return;
-    }
-    onPick(hit.group.topic.id);
-    if (flies) fly(focusCamera(camera, hit.group, width, height));
+    openGroup(hit.group);
   };
 
-  const hoverLabel = (label) => {
+  // `dot`: the dot under the label that the pointer is on ({group, point,
+  // at}), which has its own card.
+  const hoverLabel = (label, dot = null) => {
+    if (gesture.current) return;
     if (!label) {
       setHover(null);
       return;
@@ -632,7 +801,9 @@ export default function ConversationPlot({
     setHover((now) => ({
       group: label.group,
       lobe: label.lobe,
+      label: label.key,
       at: { x: left, y: top + h },
+      ...dot,
       avoid: [left - 4, top - 4, left + w + 4, top + h + 4],
       visible,
       // On a label the labels stay where they are: placed again for the
@@ -642,8 +813,34 @@ export default function ConversationPlot({
       placedFor: now?.fromLabel ? now.placedFor : now?.group?.topic.id,
     }));
   };
+  // A label lies over the drawing: the map is dragged from it all the same,
+  // and a dot under it answers the pointer first.
+  const overLabel = (label, event) => {
+    if (gesture.current) {
+      move(event);
+      return;
+    }
+    const at = localPoint(event);
+    const dot = dotAt(projected, at, UNDER_LABEL);
+    if (dot) hoverLabel(label, { ...dot, at, lobe: null });
+    else if (hover?.point || hover?.label !== label.key) hoverLabel(label);
+  };
+  const openDot = ({ group, point }) => {
+    onPick(group.topic.id, point.id);
+    onOpenPoint?.(point, group);
+  };
   // A label opens its group (or failing part) and flies there.
-  const pickLabel = (label) => {
+  const pickLabel = (label, event) => {
+    // Pressed with a key (detail 0) it has no place, and was not dragged.
+    const pointed = event.detail > 0;
+    if (pointed && dragged.current) return;
+    const dot = pointed
+      ? dotAt(projected, localPoint(event), UNDER_LABEL)
+      : null;
+    if (dot) {
+      clicks.current.click(() => openDot(dot));
+      return;
+    }
     if (label.kind === "sub" || label.kind === "move") return;
     if (onOpenGroup) onOpenGroup(label.owner, label.lobe?.id ?? null);
     else onPick(label.owner);
@@ -662,21 +859,15 @@ export default function ConversationPlot({
     // A topic page fades the nearby topics around its own.
     if (focusTopic && p.source?.id !== focusTopic) return 0.3;
     if (p.entering && motion) return 0.85 * motion.progress;
-    return 0.85;
+    // While a session is read the others step back a little.
+    return read && p.id !== read ? 0.5 : 0.85;
   };
   const dotColor = (p, group, color) => {
     const target = movedTo.get(p.id);
     if (target && scale?.id === "topic") return groupColor(target);
     return scale?.colorOf(p, group) ?? color;
   };
-  // A group that matches a filter far less than the map as a whole keeps a
-  // dim label (map.js:929): a filter that matches a part of every group
-  // dims none.
-  const lowMatch = lowMatchIds(labelled);
-  const dimmed = (label) =>
-    (Boolean(selected) && label.owner !== selected) ||
-    (Boolean(focusTopic) && label.kind === "group") ||
-    lowMatch.has(label.owner);
+  const dimmed = (label) => isDim(label, { selected, focusTopic, lowMatch });
   const dotSize = (group) => Math.max(3, Math.min(7, 4 * group.scale));
   let canvas = spatial
     ? "clamp(370px, 51vh, 610px)"
@@ -688,12 +879,16 @@ export default function ConversationPlot({
   const hoverColor = hover?.group ? groupColor(hover.group) : null;
   const pointColor =
     hover?.point && scale ? scale.colorOf(hover.point, hover.group) : null;
+  const markedColor = marked
+    ? dotColor(marked.point, marked.group, groupColor(marked.group))
+    : null;
 
   return (
     <Box
       ref={surface}
       role="group"
       aria-label={mapName}
+      aria-describedby={spatial ? hintId : undefined}
       tabIndex={0}
       onKeyDown={handleKey}
       sx={{
@@ -709,8 +904,20 @@ export default function ConversationPlot({
         },
       }}
     >
+      {spatial && (
+        <>
+          <span id={hintId} hidden>
+            Tab goes from group to group, Enter opens the one you are on, the
+            arrow keys move the map
+          </span>
+          <Box component="span" aria-live="polite" sx={visuallyHidden}>
+            {said}
+          </Box>
+        </>
+      )}
       <Box
         component="svg"
+        ref={drawing}
         aria-hidden="true"
         width="100%"
         height={compact ? height : "100%"}
@@ -724,28 +931,9 @@ export default function ConversationPlot({
         onContextMenu={(event) => event.preventDefault()}
         onDoubleClick={onDoubleClick}
         onPointerDown={(event) => {
-          // Drag rotates in 3D and pans in 2D; right-drag or Ctrl/Cmd-drag
-          // always pans.
-          const pan = event.button === 2 || event.ctrlKey || event.metaKey;
-          if ((event.button !== 0 && !pan) || !event.isPrimary) return;
-          cancelAnimationFrame(frame.current);
+          if (!press(event)) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           setHover(null);
-          const at = localPoint(event);
-          // On the live map the Select tool or Shift-drag lassoes dots and
-          // Alt-Shift-drag draws a box; Shift adds to the selection.
-          let select = null;
-          if (spatial && !pan && (selecting || event.shiftKey))
-            select = event.shiftKey && event.altKey ? "box" : "lasso";
-          gesture.current = {
-            ...at,
-            camera,
-            orbit: is3d && !event.shiftKey && !pan,
-            pan: event.button === 2,
-            select,
-            add: event.shiftKey,
-            path: [at],
-          };
         }}
         onPointerMove={move}
         onPointerLeave={() => {
@@ -802,15 +990,16 @@ export default function ConversationPlot({
             opacity={gridOpacity}
           />
         )}
-        {leads.map(({ key, lead }) => (
+        {leads.map((label) => (
           <line
-            key={key}
-            x1={lead[0]}
-            y1={lead[1]}
-            x2={lead[2]}
-            y2={lead[3]}
+            key={label.key}
+            x1={label.lead[0]}
+            y1={label.lead[1]}
+            x2={label.lead[2]}
+            y2={label.lead[3]}
             stroke={theme.palette.text.disabled}
             strokeWidth={1}
+            opacity={dimmed(label) ? 0.4 : 1}
           />
         ))}
         {spatial &&
@@ -980,14 +1169,29 @@ export default function ConversationPlot({
             strokeDasharray="4 3"
           />
         )}
-        {crosshair && (
-          <circle
-            cx={crosshair.x}
-            cy={crosshair.y}
-            r={7}
-            fill="none"
-            stroke={theme.palette.text.primary}
-          />
+        {marked && (
+          // The dot itself once more on top, larger, in a tight outline: a ring
+          // round it held its neighbours too.
+          <g data-testid="marked-dot">
+            <circle
+              cx={marked.point.x}
+              cy={marked.point.y}
+              r={7}
+              fill={theme.palette.text.primary}
+            />
+            <circle
+              cx={marked.point.x}
+              cy={marked.point.y}
+              r={6}
+              fill={theme.palette.background.paper}
+            />
+            <circle
+              cx={marked.point.x}
+              cy={marked.point.y}
+              r={4.5}
+              fill={markedColor}
+            />
+          </g>
         )}
       </Box>
       {spatial && !compact ? (
@@ -1000,7 +1204,23 @@ export default function ConversationPlot({
             dim={dimmed(label)}
             selecting={selecting}
             onHover={hoverLabel}
-            onClick={() => pickLabel(label)}
+            onClick={(event) => pickLabel(label, event)}
+            pointer={{
+              // Held, so that a release outside of the map is heard as well.
+              onPointerDown: (event) => {
+                if (!press(event, true)) return;
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+              },
+              onPointerMove: (event) => overLabel(label, event),
+              // Not dragged, it is a click of the label's.
+              onPointerUp: () => {
+                gesture.current = null;
+              },
+              onPointerCancel: () => {
+                gesture.current = null;
+              },
+              onContextMenu: (event) => event.preventDefault(),
+            }}
           />
         ))
       ) : (
@@ -1035,12 +1255,12 @@ export default function ConversationPlot({
               <Tooltip
                 arrow
                 key={group.topic.id}
-                title={group.topic.name}
+                title={groupName(group.topic)}
                 describeChild
               >
                 <ButtonBase
                   aria-pressed={selected === group.topic.id}
-                  aria-label={`${group.topic.name}, ${formatCount(count)} ${unit}`}
+                  aria-label={`${groupName(group.topic)}, ${formatCount(count)} ${unit}`}
                   onClick={() => onPick(group.topic.id)}
                   sx={{
                     pointerEvents: selecting ? "none" : undefined,
@@ -1055,6 +1275,7 @@ export default function ConversationPlot({
                     borderRadius: 0.5,
                     bgcolor: "background.paper",
                     typography: "s1",
+                    fontFamily: "inherit",
                     opacity: selected && selected !== group.topic.id ? 0.8 : 1,
                     "&:hover, &:focus-visible": {
                       opacity: 1,
@@ -1076,7 +1297,7 @@ export default function ConversationPlot({
                     }}
                   />
                   <Typography variant="s1" noWrap sx={{ fontWeight: 500 }}>
-                    {group.topic.name}
+                    {groupName(group.topic)}
                   </Typography>
                   <Typography variant="s1" color="text.secondary">
                     {formatCount(count)}
@@ -1177,7 +1398,9 @@ ConversationPlot.propTypes = {
   pointColors: PropTypes.instanceOf(Map),
   is3d: PropTypes.bool.isRequired,
   selected: PropTypes.string,
+  // The dot that is marked, and the one whose session is open.
   pinned: PropTypes.string,
+  read: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   selecting: PropTypes.bool.isRequired,
   onSelect: PropTypes.func.isRequired,
@@ -1213,6 +1436,10 @@ ConversationPlot.propTypes = {
   fade: PropTypes.object,
   // Compare with last week: labels say which groups grew.
   compare: PropTypes.bool,
+  // The map itself, for whoever gives it the focus.
+  surfaceRef: PropTypes.object,
+  // Enter on a group (its id): into its panel.
+  onEnterGroup: PropTypes.func,
   // Drawn over the map: the selection bar.
   children: PropTypes.node,
 };

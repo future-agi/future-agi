@@ -12,6 +12,7 @@ from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
     PROVIDER_URL_ERROR,
     WEBHOOK_PRIVATE_URL_ERROR,
+    WEBHOOK_UNRESOLVABLE_URL_ERROR,
     ensure_provider_base_url_allowed,
     ensure_public_http_url,
     private_provider_urls_allowed,
@@ -88,6 +89,22 @@ def test_webhook_urls_stay_strict():
     for url in ("http://mock-llm:8080", "http://tailnet-box"):
         with pytest.raises(ValueError, match=WEBHOOK_PRIVATE_URL_ERROR):
             ensure_public_http_url(url, WEBHOOK_PRIVATE_URL_ERROR)
+
+
+def test_webhook_url_resolution_failure_has_a_distinct_message(dns):
+    with pytest.raises(ValueError, match=WEBHOOK_UNRESOLVABLE_URL_ERROR):
+        ensure_public_http_url(
+            "http://no-such-host.invalid",
+            WEBHOOK_PRIVATE_URL_ERROR,
+            unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+        )
+
+    with pytest.raises(ValueError, match=WEBHOOK_PRIVATE_URL_ERROR):
+        ensure_public_http_url(
+            "http://127.0.0.1",
+            WEBHOOK_PRIVATE_URL_ERROR,
+            unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+        )
 
 
 def test_opt_in_is_off_when_unset(monkeypatch):

@@ -13,6 +13,7 @@ const TOPIC_ID = "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
 // counts every trace unless it is asked for the voice-call population.
 
 const harness = vi.hoisted(() => ({
+  agentGraphCalls: [],
   emptyFilters: [],
   observeHeader: {
     activeViewConfig: null,
@@ -37,6 +38,7 @@ const harness = vi.hoisted(() => ({
     setOpenReplaySessionDrawer: vi.fn(),
   },
   selectedTab: "trace",
+  showCompare: undefined,
   testDetailState: { setTestDetailDrawerOpen: vi.fn() },
 }));
 
@@ -60,6 +62,7 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
         {
           selectedTab: harness.selectedTab,
           remove_simulation_calls: harness.removeSimulationCalls,
+          showCompare: harness.showCompare,
         }[key] ?? defaultValue,
       ),
   };
@@ -198,12 +201,15 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
 }));
 
 vi.mock("src/api/project/agent-graph", () => ({
-  useAgentGraph: () => ({
-    data: undefined,
-    isLoading: false,
-    isError: false,
-    pollingPaused: false,
-  }),
+  useAgentGraph: (...args) => {
+    harness.agentGraphCalls.push(args);
+    return {
+      data: undefined,
+      isLoading: false,
+      isError: false,
+      pollingPaused: false,
+    };
+  },
 }));
 
 vi.mock("src/sections/projects/SessionsView/ReplaySessions/store", () => ({
@@ -404,6 +410,146 @@ describe("LLMTracingView graph population", () => {
     const grid = primaryCallGrid();
     expect(grid.params).not.toHaveProperty("topic");
     expect(grid.onPageLoaded).toBeUndefined();
+  });
+});
+
+// The list opened from a topic holds the topic's traces: whatever stands over
+// it, the chart, the Agent graph or the Agent path, counts the same ones.
+describe("LLMTracingView graphs over a topic's list", () => {
+  const topic = `want:${TOPIC_ID}`;
+
+  beforeEach(() => {
+    harness.agentGraphCalls = [];
+    harness.primaryGraphProps = [];
+    harness.selectedTab = "trace";
+    harness.showCompare = undefined;
+    window.history.replaceState({}, "", `/?topic=${topic}`);
+  });
+
+  afterEach(() => {
+    harness.showCompare = undefined;
+    harness.selectedTab = "trace";
+    window.history.replaceState({}, "", "/");
+    useTopicFilterMeta.setState({ traces: null });
+  });
+
+  it.each(["simulator", "observe"])(
+    "draws the chart for the topic of a %s project",
+    async (source) => {
+      harness.projectDetail = { source };
+      renderView();
+
+      expect((await lastPrimaryGraphProps()).topic).toBe(topic);
+    },
+  );
+
+  it("draws both charts of a comparison for the topic", async () => {
+    harness.projectDetail = { source: "observe" };
+    harness.showCompare = true;
+    renderView();
+
+    const compared = () =>
+      harness.primaryGraphProps.findLast((p) => p.graphLabel);
+    await waitFor(() => expect(compared()).toBeDefined());
+    expect(compared().topic).toBe(topic);
+    expect(harness.primaryGraphProps.findLast((p) => !p.graphLabel).topic).toBe(
+      topic,
+    );
+  });
+
+  it("asks the Agent graph and path for the topic", async () => {
+    harness.projectDetail = { source: "observe" };
+    renderView();
+
+    await lastPrimaryGraphProps();
+    // The graph itself, and the path beside it in a comparison.
+    expect(
+      harness.agentGraphCalls.slice(-2).map(([, , options]) => options.topic),
+    ).toEqual([topic, topic]);
+  });
+
+  // The Spans list takes no topic, and its graph's request refuses one.
+  it("leaves the Spans tab as it is", async () => {
+    harness.projectDetail = { source: "observe" };
+    harness.selectedTab = "spans";
+    renderView();
+
+    const props = await lastPrimaryGraphProps();
+    expect(props.graphEndpoint).toBe("/spans/graph/");
+    expect(props.topic).toBeUndefined();
+    expect(harness.agentGraphCalls.at(-1)[2].topic).toBeUndefined();
+  });
+
+  // The Agent graph and path filter at the grain of the grid beside them.
+  it("asks the Spans tab's Agent graph and path for the span grain", async () => {
+    harness.projectDetail = { source: "observe" };
+    harness.selectedTab = "spans";
+    renderView();
+
+    await lastPrimaryGraphProps();
+    expect(
+      harness.agentGraphCalls
+        .slice(-2)
+        .map(([, , options]) => options.observeType),
+    ).toEqual(["span", "span"]);
+  });
+
+  it("keeps the Traces tab's Agent graph and path on the trace grain", async () => {
+    harness.projectDetail = { source: "observe" };
+    renderView();
+
+    await lastPrimaryGraphProps();
+    expect(
+      harness.agentGraphCalls
+        .slice(-2)
+        .map(([, , options]) => options.observeType),
+    ).toEqual([undefined, undefined]);
+  });
+});
+
+// In a comparison the Agent graph's second pane filters at the same grain.
+describe("LLMTracingView compare Agent graph grain", () => {
+  beforeEach(() => {
+    harness.agentGraphCalls = [];
+    harness.projectDetail = { source: "observe" };
+    harness.llmTracingState = { viewMode: "agentGraph" };
+    harness.showCompare = true;
+    harness.selectedTab = "trace";
+  });
+
+  afterEach(() => {
+    harness.llmTracingState = {};
+    harness.showCompare = undefined;
+    harness.selectedTab = "trace";
+  });
+
+  // The view's compare Agent Path request (disabled outside Agent Path) and
+  // the compare pane's own request share the compare filters; the pane's is
+  // the enabled one.
+  const comparePaneCalls = () => {
+    const comparePath = harness.agentGraphCalls.findLast(
+      ([, , options]) => options.enabled === false,
+    );
+    if (!comparePath) return [];
+    return harness.agentGraphCalls.filter(
+      ([, filters, options]) =>
+        filters === comparePath[1] && options.enabled === true,
+    );
+  };
+
+  it("asks the Spans tab's compare pane for the span grain", async () => {
+    harness.selectedTab = "spans";
+    renderView();
+
+    await waitFor(() => expect(comparePaneCalls().length).toBeGreaterThan(0));
+    expect(comparePaneCalls().at(-1)[2].observeType).toBe("span");
+  });
+
+  it("keeps the Traces tab's compare pane on the trace grain", async () => {
+    renderView();
+
+    await waitFor(() => expect(comparePaneCalls().length).toBeGreaterThan(0));
+    expect(comparePaneCalls().at(-1)[2].observeType).toBeUndefined();
   });
 });
 

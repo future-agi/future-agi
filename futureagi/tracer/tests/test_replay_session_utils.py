@@ -163,8 +163,11 @@ class TestGetSystemPrompt:
 class TestGetAgentSuggestions:
     """Tests for get_agent_suggestions function."""
 
+    @pytest.mark.parametrize("may_update", [True, False])
     @patch("tracer.utils.replay_session._resolve_agent_definition_for_project")
-    def test_returns_existing_agent_definition(self, mock_get_agent_def_from_sessions):
+    def test_returns_existing_agent_definition(
+        self, mock_get_agent_def_from_sessions, may_update
+    ):
         """Should return existing agent definition data when found."""
         mock_project = MagicMock()
         mock_project.name = "Test Project"
@@ -178,7 +181,7 @@ class TestGetAgentSuggestions:
         mock_version.version_name = "v1.0"
         mock_agent_def.latest_version = mock_version
 
-        mock_get_agent_def_from_sessions.return_value = mock_agent_def
+        mock_get_agent_def_from_sessions.return_value = (mock_agent_def, may_update)
 
         with patch(
             "tracer.utils.replay_session._get_next_replay_scenario_version",
@@ -189,6 +192,7 @@ class TestGetAgentSuggestions:
             )
 
         assert exists is True
+        assert suggestions["agent_editable"] is may_update
         assert suggestions["agent_name"] == "Existing Agent"
         assert suggestions["agent_description"] == "Agent description"
         assert suggestions["agent_type"] == "voice"
@@ -211,7 +215,7 @@ class TestGetAgentSuggestions:
         mock_project.name = "New Project"
         mock_project.id = uuid.uuid4()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         with (
             patch(
@@ -227,6 +231,7 @@ class TestGetAgentSuggestions:
             )
 
         assert exists is False
+        assert suggestions["agent_editable"] is True
         assert "New Project" in suggestions["agent_name"]
         assert suggestions["agent_description"] == ""
         assert suggestions["agent_type"] == "text"
@@ -241,7 +246,7 @@ class TestGetAgentSuggestions:
         mock_project.id = uuid.uuid4()
         mock_project.organization = MagicMock()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         with (
             patch(
@@ -273,7 +278,7 @@ class TestGetAgentSuggestions:
         mock_agent_def.agent_type = "text"
         mock_agent_def.latest_version = None
 
-        mock_get_agent_def_from_sessions.return_value = mock_agent_def
+        mock_get_agent_def_from_sessions.return_value = (mock_agent_def, True)
 
         with patch(
             "tracer.utils.replay_session._get_next_replay_scenario_version",
@@ -291,13 +296,6 @@ class TestGetAgentSuggestions:
 @pytest.mark.unit
 class TestUpdateAgentDefinition:
     """Tests for _update_agent_definition function."""
-
-    @pytest.fixture(autouse=True)
-    def _not_environment_owned(self, monkeypatch):
-        # These agents are mocks with no row to look the owner up by.
-        monkeypatch.setattr(
-            "tracer.utils.replay_session.environment_owned", lambda _pk: False
-        )
 
     def test_updates_changed_fields(self):
         """Should update fields that have changed."""
@@ -371,14 +369,16 @@ class TestGetOrCreateAgentDefinition:
         mock_project.organization = MagicMock()
 
         mock_agent_def = MagicMock()
-        mock_get_agent_def_from_sessions.return_value = mock_agent_def
+        mock_get_agent_def_from_sessions.return_value = (mock_agent_def, True)
 
         result = get_or_create_agent_definition(
             mock_project, "Updated Agent", "New description", "voice"
         )
 
         assert result == mock_agent_def
-        mock_get_agent_def_from_sessions.assert_called_once_with(mock_project)
+        mock_get_agent_def_from_sessions.assert_called_once_with(
+            mock_project, refuse_managed=True
+        )
         mock_update.assert_called_once_with(
             agent_def=mock_agent_def,
             agent_name="Updated Agent",
@@ -397,7 +397,7 @@ class TestGetOrCreateAgentDefinition:
         mock_project.organization = MagicMock()
         mock_project.id = uuid.uuid4()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         mock_new_agent_def = MagicMock()
         mock_new_agent_def.id = uuid.uuid4()
@@ -421,7 +421,7 @@ class TestGetOrCreateAgentDefinition:
         mock_project.organization = MagicMock()
         mock_project.id = uuid.uuid4()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         mock_new_agent_def = MagicMock()
         mock_new_agent_def.id = uuid.uuid4()
@@ -453,7 +453,7 @@ class TestGetOrCreateAgentDefinition:
         mock_project.organization = MagicMock()
         mock_project.id = uuid.uuid4()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         mock_new_agent_def = MagicMock()
         mock_new_agent_def.id = uuid.uuid4()
@@ -551,6 +551,32 @@ class TestGetTranscripts:
         transcript_json = result[trace_id]["transcript"]
         parsed = json.loads(transcript_json)
         assert parsed == [{"input": "Test", "output": "Response"}]
+
+    @patch("tracer.utils.replay_session._is_voice_trace_query", return_value=False)
+    @patch("tracer.utils.replay_session._get_transcripts_from_session_query")
+    @patch("tracer.utils.replay_session._build_trace_query")
+    def test_bounds_per_transcript_chars_and_payload_size(
+        self, mock_build_query, mock_get_session_transcripts, mock_is_voice
+    ):
+        """Each serialized transcript is bounded and 50 sessions stay under 4 MB."""
+        import json
+
+        from tracer.utils.replay_session import MAX_REPLAY_TRANSCRIPT_CHARS
+
+        big_input = "u" * 5_000
+        big_output = "a" * 5_000
+        turns = [{"input": big_input, "output": big_output} for _ in range(20)]
+        mock_get_session_transcripts.return_value = {
+            f"session-{i}": turns for i in range(50)
+        }
+
+        result = get_transcripts(str(uuid.uuid4()), "session", [], True)
+
+        assert result is not None
+        assert len(result) == 50
+        for entry in result.values():
+            assert len(entry["transcript"]) <= MAX_REPLAY_TRANSCRIPT_CHARS
+        assert len(json.dumps({"transcripts": result})) < 4 * 1024 * 1024
 
 
 @pytest.mark.unit
@@ -1221,15 +1247,15 @@ class TestResolveAgentDefinitionForProject:
             agent_definition=agent,
         )
 
-        assert _resolve_agent_definition_for_project(project) == agent
+        assert _resolve_agent_definition_for_project(project) == (agent, True)
 
     def test_empty_and_no_providers_returns_none(self, project):
         from tracer.utils.replay_session import _resolve_agent_definition_for_project
 
         result = _resolve_agent_definition_for_project(project)
-        assert result is None
+        assert result == (None, False)
 
-    def test_empty_replay_sessions_returns_newest_provider_agent(self, project):
+    def test_empty_replay_sessions_returns_latest_updated_provider_agent(self, project):
         from datetime import UTC, datetime, timedelta
 
         from simulate.models import AgentDefinition
@@ -1256,11 +1282,415 @@ class TestResolveAgentDefinitionForProject:
         )
         old_agent = _make_agent(project, observability_provider=prov_old, name="Old")
         new_agent = _make_agent(project, observability_provider=prov_new, name="New")
-        # created_at is auto_now_add; force a deterministic order.
+        # Ties break by -updated_at: the agent created first but updated last
+        # wins, so neither created_at nor insertion order explains a pass.
         now = datetime(2026, 6, 23, tzinfo=UTC)
         AgentDefinition.objects.filter(id=old_agent.id).update(
-            created_at=now - timedelta(days=1)
+            created_at=now - timedelta(days=1), updated_at=now
         )
-        AgentDefinition.objects.filter(id=new_agent.id).update(created_at=now)
+        AgentDefinition.objects.filter(id=new_agent.id).update(
+            created_at=now, updated_at=now - timedelta(days=1)
+        )
 
-        assert _resolve_agent_definition_for_project(project) == new_agent
+        assert _resolve_agent_definition_for_project(project) == (old_agent, True)
+
+    def test_production_project_link_returns_agent_read_only(self, project):
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Linked",
+            production_project=project,
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (agent, False)
+
+    def test_production_link_beats_prior_replay_session(self, project):
+        from tracer.models.replay_session import ReplaySession, ReplayType
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        stray = _make_agent(project, name="Stray")
+        ReplaySession.objects.create(
+            project=project, replay_type=ReplayType.SESSION, agent_definition=stray
+        )
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Linked",
+            production_project=project,
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (agent, False)
+
+    def test_disabled_provider_ignored(self, project):
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        provider = _make_provider(
+            project.organization, project.workspace, project, enabled=False
+        )
+        _make_agent(project, observability_provider=provider)
+
+        assert _resolve_agent_definition_for_project(project) == (None, False)
+
+    def test_code_agent_export_project_not_linked(self, project):
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        provider = _make_provider(project.organization, project.workspace, project)
+        _linked(
+            project.organization,
+            project.workspace,
+            "Code",
+            observability_provider=provider,
+            agent_kind="source",
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (None, False)
+
+    @pytest.mark.parametrize("stray_session", [False, True])
+    def test_hosted_agent_with_live_provider_updates_unless_stray(
+        self, project, stray_session
+    ):
+        from tracer.models.replay_session import ReplaySession, ReplayType
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        if stray_session:
+            ReplaySession.objects.create(
+                project=project,
+                replay_type=ReplayType.SESSION,
+                agent_definition=_make_agent(project, name="Stray"),
+            )
+        provider = _make_provider(project.organization, project.workspace, project)
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Hosted",
+            production_project=project,
+            observability_provider=provider,
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (
+            agent,
+            not stray_session,
+        )
+
+    @pytest.mark.parametrize("provider_state", ["other-project", "disabled"])
+    def test_production_link_with_provider_not_live_is_read_only(
+        self, project, provider_state
+    ):
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import (
+            _make_project,
+            _make_provider,
+        )
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        org, ws = project.organization, project.workspace
+        if provider_state == "other-project":
+            provider = _make_provider(org, ws, _make_project(org, ws, "Other"))
+        else:
+            provider = _make_provider(org, ws, project, enabled=False)
+        agent = _linked(
+            org,
+            ws,
+            "Hosted",
+            production_project=project,
+            observability_provider=provider,
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (agent, False)
+
+    def test_provider_link_beats_prior_replay_session(self, project):
+        from tracer.models.replay_session import ReplaySession, ReplayType
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        ReplaySession.objects.create(
+            project=project,
+            replay_type=ReplayType.SESSION,
+            agent_definition=_make_agent(project, name="Stray"),
+        )
+        provider = _make_provider(project.organization, project.workspace, project)
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Provider only",
+            observability_provider=provider,
+        )
+
+        # The link wins, but it displaces the earlier replay agent: read only.
+        assert _resolve_agent_definition_for_project(project) == (agent, False)
+
+    @pytest.mark.parametrize("production", [False, True])
+    @pytest.mark.parametrize("stray_session", [False, True])
+    def test_sessions_on_the_linked_agent_do_not_change_editability(
+        self, project, production, stray_session
+    ):
+        from tracer.models.replay_session import ReplaySession, ReplayType
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        if stray_session:
+            ReplaySession.objects.create(
+                project=project,
+                replay_type=ReplayType.SESSION,
+                agent_definition=_make_agent(project, name="Stray"),
+            )
+        provider = _make_provider(project.organization, project.workspace, project)
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Hosted",
+            production_project=project if production else None,
+            observability_provider=provider,
+        )
+        before = _resolve_agent_definition_for_project(project)
+        # A newer session pointing at the linked agent, as replay create stores.
+        ReplaySession.objects.create(
+            project=project, replay_type=ReplayType.SESSION, agent_definition=agent
+        )
+
+        assert before == (agent, not stray_session)
+        assert _resolve_agent_definition_for_project(project) == before
+
+
+def _project_list_linked_agent_id(project):
+    from tracer.models.project import Project
+    from tracer.queries.projects import annotate_linked_agent
+
+    payload = (
+        annotate_linked_agent(Project.no_workspace_objects.filter(pk=project.pk))
+        .get()
+        .linked_agent_payload
+    )
+    return payload["id"] if payload else None
+
+
+def _link_case(project, case):
+    """Set up one way an agent can be linked to ``project``."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import AgentDefinition
+    from tracer.models.replay_session import ReplaySession, ReplayType
+    from tracer.tests.test_project_agent_link import _make_agent as _linked
+    from tracer.tests.test_project_agent_link import _make_provider
+
+    org, ws = project.organization, project.workspace
+    now = timezone.now()
+
+    def provider():
+        return _make_provider(org, ws, project)
+
+    def touch(agent, minutes):
+        AgentDefinition._base_manager.filter(pk=agent.pk).update(
+            updated_at=now + timedelta(minutes=minutes)
+        )
+
+    if case in ("stray-production", "stray-provider"):
+        ReplaySession.objects.create(
+            project=project,
+            replay_type=ReplayType.SESSION,
+            agent_definition=_make_agent(project, name="Stray"),
+        )
+    if case in ("production-only", "stray-production"):
+        _linked(org, ws, "Production", production_project=project)
+    elif case in ("provider-only", "stray-provider"):
+        _linked(org, ws, "Provider", observability_provider=provider())
+    elif case == "code-agent-with-provider":
+        hosted = _linked(org, ws, "Hosted", observability_provider=provider())
+        code = _linked(
+            org, ws, "Code", observability_provider=provider(), agent_kind="source"
+        )
+        touch(hosted, -5)
+        touch(code, 5)
+    elif case == "production-beats-provider":
+        prod = _linked(org, ws, "Production", production_project=project)
+        hosted = _linked(org, ws, "Hosted", observability_provider=provider())
+        touch(prod, -5)
+        touch(hosted, 5)
+    elif case == "tie":
+        first = _linked(org, ws, "First", production_project=project)
+        second = _linked(org, ws, "Second", production_project=project)
+        touch(first, 1)
+        touch(second, 1)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "case",
+    [
+        "production-only",
+        "provider-only",
+        "code-agent-with-provider",
+        "production-beats-provider",
+        "tie",
+        "stray-production",
+        "stray-provider",
+    ],
+)
+def test_replay_agent_matches_project_list_linked_agent(project, case):
+    from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+    _link_case(project, case)
+
+    listed = _project_list_linked_agent_id(project)
+    resolved, _ = _resolve_agent_definition_for_project(project)
+
+    assert listed is not None
+    assert str(resolved.id) == listed
+
+
+@pytest.mark.django_db
+class TestGetTranscriptsLimit:
+    """DB-backed tests for newest-first session/trace narrowing in get_transcripts."""
+
+    @staticmethod
+    def _seed_sessions(project, *, count: int = 5):
+        from datetime import UTC, datetime, timedelta
+
+        from tracer.models.trace import Trace
+
+        base = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        sessions: list[uuid.UUID] = []
+        traces_by_order: list[Trace] = []
+        for s_idx in range(count):
+            session_id = uuid.uuid4()
+            sessions.append(session_id)
+            for t_idx in range(2):
+                trace = Trace.no_workspace_objects.create(
+                    project=project,
+                    session_id=session_id,
+                    input=f"in-{s_idx}-{t_idx}",
+                    output=f"out-{s_idx}-{t_idx}",
+                )
+                ts = base + timedelta(hours=s_idx * 10 + t_idx)
+                Trace.no_workspace_objects.filter(id=trace.id).update(created_at=ts)
+                traces_by_order.append(trace)
+        return sessions, traces_by_order
+
+    @staticmethod
+    def _mock_reader():
+        reader = MagicMock()
+        reader.per_trace_root_span_start_times.return_value = {}
+        reader.__enter__ = lambda s: s
+        reader.__exit__ = MagicMock(return_value=False)
+        return reader
+
+    def test_session_and_trace_limit_returns_newest_and_none_returns_all(self, project):
+        import json
+
+        sim_lookup = (
+            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id"
+        )
+        sessions, traces = self._seed_sessions(project, count=5)
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=self._mock_reader(),
+            ),
+            patch(sim_lookup, return_value=set()),
+            patch(
+                "tracer.utils.replay_session._is_voice_trace_query",
+                return_value=False,
+            ),
+        ):
+            session_limited = get_transcripts(
+                str(project.id), "session", [], True, limit=2
+            )
+            trace_limited = get_transcripts(str(project.id), "trace", [], True, limit=2)
+            unbounded = get_transcripts(
+                str(project.id), "session", [], True, limit=None
+            )
+
+        assert session_limited is not None
+        assert set(session_limited.keys()) == {str(sessions[-1]), str(sessions[-2])}
+        for entry in session_limited.values():
+            assert len(json.loads(entry["transcript"])) == 2
+
+        assert trace_limited is not None
+        assert set(trace_limited.keys()) == {str(traces[-1].id), str(traces[-2].id)}
+
+        assert unbounded is not None
+        assert len(unbounded) == 5
+
+    def test_voice_session_replay_narrows_by_trace_count(self, project):
+        self._seed_sessions(project, count=5)
+        seen_counts: list[int] = []
+
+        def fake_load_voice_spans(trace_query):
+            ids = list(trace_query.values_list("id", flat=True))
+            seen_counts.append(len(ids))
+            return [
+                {"trace_id": str(tid), "audio_url": f"https://example.com/{tid}.wav"}
+                for tid in ids
+            ]
+
+        with (
+            patch(
+                "tracer.utils.replay_session._is_voice_trace_query",
+                return_value=True,
+            ),
+            patch(
+                "tracer.utils.replay_session._load_voice_conversation_spans",
+                side_effect=fake_load_voice_spans,
+            ),
+            patch(
+                "tracer.utils.replay_session._extract_recording_urls_from_spans",
+                side_effect=lambda spans: {
+                    s["trace_id"]: s["audio_url"] for s in spans
+                },
+            ),
+        ):
+            result = get_transcripts(str(project.id), "session", [], True, limit=2)
+
+        assert seen_counts == [2]
+        assert result is not None
+        assert len(result) == 2
+
+    def test_hard_cap_max_replay_transcripts_enforced(self, project):
+        sim_lookup = (
+            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id"
+        )
+        sessions, traces = self._seed_sessions(project, count=5)
+        with (
+            patch("tracer.utils.replay_session.MAX_REPLAY_TRANSCRIPTS", 3),
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=self._mock_reader(),
+            ),
+            patch(sim_lookup, return_value=set()),
+            patch(
+                "tracer.utils.replay_session._is_voice_trace_query",
+                return_value=False,
+            ),
+        ):
+            session_capped = get_transcripts(
+                str(project.id), "session", [], True, limit=1000
+            )
+            trace_capped = get_transcripts(
+                str(project.id), "trace", [], True, limit=1000
+            )
+
+        assert session_capped is not None
+        assert set(session_capped.keys()) == {
+            str(sessions[-1]),
+            str(sessions[-2]),
+            str(sessions[-3]),
+        }
+        assert trace_capped is not None
+        assert set(trace_capped.keys()) == {
+            str(traces[-1].id),
+            str(traces[-2].id),
+            str(traces[-3].id),
+        }

@@ -4,7 +4,12 @@ import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
-import { cohortCacheParams, createLiveCohorts } from "../liveCohort";
+import {
+  cohortCacheParams,
+  createLiveCohorts,
+  keepLiveCohorts,
+  liveCohortsFor,
+} from "../liveCohort";
 import { liveTopicPath } from "../liveModel";
 import LiveTopicDetail from "../../topic/LiveTopicDetail";
 
@@ -52,6 +57,7 @@ vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("../../../why/modelSwitches", () => ({ useModelSwitches: () => [] }));
 vi.mock("../../../why/whyList", () => ({
   useWhyInTopics: () => ({ on: true, projectId: "p1" }),
 }));
@@ -172,6 +178,34 @@ describe("live topic cohort handoff", () => {
       cohortCacheParams({ filters: JSON.stringify(filters), page: 2 }, filters),
     ).toEqual({ cohort: id, page: 2 });
   });
+  it("finds the selection again on the way back from another page", () => {
+    const left = liveCohortsFor("p1", "ws", "u1");
+    const id = left.save([row]);
+    keepLiveCohorts(left);
+    // Datasets was opened, and Back leads here: the hub page is a new one.
+    const again = liveCohortsFor("p1", "ws", "u1");
+    mount(again, id);
+    expect(screen.queryByText(/selection is unavailable/)).toBeNull();
+    expect(h.detail).toHaveBeenCalledWith(
+      "p1",
+      "t1",
+      expect.objectContaining({ filters: [api] }),
+    );
+    // Nobody else's, no other project's, and none beside rows brought along.
+    const carried = { rows: [row], from: "p2" };
+    [
+      ["p1", "ws", "u2"],
+      ["p1", "ws", undefined],
+      ["p1", "other", "u1"],
+      ["p2", "ws", "u1"],
+      ["p1", "ws", "u1", carried],
+    ].forEach((scope) =>
+      expect(liveCohortsFor(...scope).get(id)).toBeUndefined(),
+    );
+    keepLiveCohorts(null);
+    expect(liveCohortsFor("p1", "ws", "u1").get(id)).toBeUndefined();
+  });
+
   it.each([
     "reopened",
     "different workspace",
@@ -201,5 +235,10 @@ describe("live topic cohort handoff", () => {
     expect(h.detail).not.toHaveBeenCalled();
     expect(h.sessions).not.toHaveBeenCalled();
     expect(h.why).not.toHaveBeenCalled();
+    // The person asks for all sessions; the topic is a click away.
+    const whole = screen.getByRole("link", { name: "Open the whole topic" });
+    expect(whole.getAttribute("href")).toBe(
+      url(id).replace(/&?cohort=[a-f0-9]+/, ""),
+    );
   });
 });
