@@ -17,6 +17,7 @@ from simulate.selectors.agent_environments import (
     environment_jobs,
     listed_environment_jobs,
 )
+from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_environment import environment_row, row_stage_for
 from simulate.services.hosted_harness import (
     delete_environment,
@@ -25,6 +26,7 @@ from simulate.services.hosted_harness import (
     register_attempt,
     request_cancellation,
 )
+from simulate.tests.hosted_job_payloads import hosted_job_payload
 
 CANCEL_WORKFLOW = "simulate.temporal.client.cancel_hosted_harness_gateway_workflow"
 ENVIRONMENTS_URL = "/simulate/api/harness-environments/"
@@ -100,22 +102,6 @@ def test_row_stage_for_preserves_terminal_stage_even_with_cancel_requested_at(
     assert row_stage_for(job, source_review=None) == current_stage
 
 
-def test_environment_jobs_queryset_excludes_deferred_delete_reason() -> None:
-    where = environment_jobs().query.where
-    negated_children = [
-        child for child in where.children if getattr(child, "negated", False)
-    ]
-    excluded_reasons = [
-        getattr(leaf, "rhs", None)
-        for node in negated_children
-        for leaf in getattr(node, "children", ())
-        if getattr(getattr(leaf, "lhs", None), "target", None) is not None
-        and leaf.lhs.target.name == "cancel_reason"
-    ]
-
-    assert DELETE_CANCEL_REASON in excluded_reasons
-
-
 def _create_env_job(
     organization, workspace, *, run_test=None, state=None, current_stage=None, **fields
 ):
@@ -127,7 +113,7 @@ def _create_env_job(
         idempotency_key=f"cancel-delete-{uuid4()}",
         request_digest=f"sha256:{'0' * 64}",
         schema_version="1.4",
-        payload={},
+        payload=hosted_job_payload(),
         state=resolved_state,
         current_stage=current_stage or resolved_state,
         seed=1,
@@ -138,6 +124,79 @@ def _create_env_job(
         run_test=run_test,
         **fields,
     )
+
+
+@pytest.mark.django_db
+def test_environment_jobs_leaves_out_only_the_environment_being_deleted(
+    organization, workspace
+) -> None:
+    running = _create_env_job(organization, workspace)
+    stopped = _create_env_job(organization, workspace, cancel_reason=USER_CANCELED)
+    _create_env_job(organization, workspace, cancel_reason=DELETE_CANCEL_REASON)
+
+    listed = environment_jobs().filter(organization=organization)
+
+    assert set(listed.values_list("id", flat=True)) == {running.id, stopped.id}
+
+
+@pytest.mark.django_db
+def test_version_list_does_not_count_an_environment_being_deleted(
+    organization, workspace
+) -> None:
+    agent = AgentDefinition.objects.create(
+        agent_name="Version Count Agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = agent.create_version(
+        description="v1", commit_message="v1", status="active"
+    )
+    run_test = RunTest.objects.create(
+        name="Version Count Run Test",
+        organization=organization,
+        workspace=workspace,
+        agent_definition=agent,
+        agent_version=version,
+    )
+    _create_env_job(organization, workspace, agent_version=version)
+    _create_env_job(
+        organization,
+        workspace,
+        agent_version=version,
+        cancel_reason=DELETE_CANCEL_REASON,
+    )
+    _create_env_job(
+        organization,
+        workspace,
+        run_test=run_test,
+        cancel_reason=DELETE_CANCEL_REASON,
+    )
+
+    counts = version_list_context([version])["environments_count"]
+
+    assert counts == {version.id: 1}
+
+
+@pytest.mark.django_db
+def test_deleting_a_cancelling_environment_sends_an_update(
+    organization, workspace
+) -> None:
+    env_job = _create_env_job(
+        organization,
+        workspace,
+        state=HostedHarnessJob.State.CLEANING_UP,
+        cancel_requested_at=timezone.now(),
+        cancel_reason=USER_CANCELED,
+    )
+
+    with patch("simulate.signals.schedule_environment_update") as send_update:
+        request_cancellation(env_job, DELETE_CANCEL_REASON)
+
+    send_update.assert_called_once()
+    assert send_update.call_args.kwargs["environment_id"] == env_job.id
 
 
 @pytest.mark.django_db
@@ -170,15 +229,12 @@ def test_deleting_cancelling_environment_hides_immediately_and_soft_deletes_on_c
         provider_ref="sbx-cancel-delete",
     ).attempt
 
-    # Step 1: User stops the active build -> enters CLEANING_UP with user_canceled.
     env_job = request_cancellation(env_job, USER_CANCELED)
     assert env_job.state == HostedHarnessJob.State.CLEANING_UP
     assert env_job.cancel_reason == USER_CANCELED
     assert environment_row(env_job)["stage"] == STAGE_CANCELLING
     assert listed_environment_jobs().filter(id=env_job.id).exists()
 
-    # Step 2: While still cancelling, user deletes the environment -> HTTP 204,
-    # cancel_reason upgrades to DELETE_CANCEL_REASON, and listings drop it immediately.
     with patch(CANCEL_WORKFLOW):
         response = auth_client.delete(
             f"{ENVIRONMENTS_URL}{env_job.id}/",
@@ -206,7 +262,6 @@ def test_deleting_cancelling_environment_hides_immediately_and_soft_deletes_on_c
         == 404
     )
 
-    # Step 3: Sandbox cleanup completes -> deferred delete soft-deletes env and hides RunTest.
     record_cleanup(
         attempt.id,
         provider_ref="sbx-cancel-delete",

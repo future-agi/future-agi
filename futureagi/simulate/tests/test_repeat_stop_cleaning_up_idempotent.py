@@ -157,7 +157,6 @@ def test_delete_while_cleaning_up_upgrades_cancel_reason_and_preserves_stop_meta
     assert job.cancel_confirmed_by == HostedHarnessJob.CancelConfirmation.CLEANUP_FAILED
     job.save.assert_called_once_with(update_fields=["cancel_reason", "updated_at"])
 
-    # Once cleanup finishes, deferred delete sees the upgraded cancel_reason and hides the job.
     with (
         patch(
             "simulate.services.harness_build_checkpoint.clear_build_checkpoint_on_commit",
