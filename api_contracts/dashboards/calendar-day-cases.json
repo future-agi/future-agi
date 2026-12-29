@@ -1,0 +1,35 @@
+{
+  "description": "Dashboard 'today'/'yesterday' presets in the viewer's local day. Read by futureagi/tracer/tests/test_dashboard_calendar_day_zone.py (resolve_calendar_preset) and frontend/src/sections/dashboards/__tests__/dashboardDateRange.test.js (getDateRange). All instants are UTC.",
+  "cases": [
+    {
+      "now": "2026-01-15T01:00:00.000Z",
+      "zone": "America/Los_Angeles",
+      "today_start": "2026-01-14T08:00:00.000Z",
+      "yesterday_start": "2026-01-13T08:00:00.000Z",
+      "yesterday_end": "2026-01-14T07:59:59.999999Z"
+    },
+    {
+      "note": "DST start: a 23 h yesterday",
+      "now": "2026-03-09T12:00:00.000Z",
+      "zone": "America/New_York",
+      "today_start": "2026-03-09T04:00:00.000Z",
+      "yesterday_start": "2026-03-08T05:00:00.000Z",
+      "yesterday_end": "2026-03-09T03:59:59.999999Z"
+    },
+    {
+      "note": "DST end: a 25 h yesterday",
+      "now": "2026-11-02T12:00:00.000Z",
+      "zone": "America/New_York",
+      "today_start": "2026-11-02T05:00:00.000Z",
+      "yesterday_start": "2026-11-01T04:00:00.000Z",
+      "yesterday_end": "2026-11-02T04:59:59.999999Z"
+    },
+    {
+      "now": "2026-01-15T20:00:00.000Z",
+      "zone": "Asia/Kolkata",
+      "today_start": "2026-01-15T18:30:00.000Z",
+      "yesterday_start": "2026-01-14T18:30:00.000Z",
+      "yesterday_end": "2026-01-15T18:29:59.999999Z"
+    }
+  ]
+}

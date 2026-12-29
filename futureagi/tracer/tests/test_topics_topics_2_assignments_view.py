@@ -217,8 +217,8 @@ def test_a_trace_row_carries_the_id_its_sessions_topic_is_read_by(
     assert response.status_code == status.HTTP_200_OK, response.content
     rows = {row["trace_id"]: row for row in response.json()["result"]["table"]}
     assert set(rows) == {*expected, alone["trace_id"]}
-    assert rows.pop(alone["trace_id"])["trace_session_id"] is None
-    ids = {trace: row["trace_session_id"] for trace, row in rows.items()}
+    assert rows.pop(alone["trace_id"])["session_id"] is None
+    ids = {trace: row["session_id"] for trace, row in rows.items()}
     assert ids == {trace: session for trace, (session, _) in expected.items()}
     # The customer's name for the session stays in its own cell.
     assert rows[spans[0]["trace_id"]]["session.id"] == "wc-90351b85c597"

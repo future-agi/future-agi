@@ -4372,13 +4372,39 @@ def hand_move(user: Any, version_id: Any) -> dict[str, Any]:
     }
 
 
-def record_hand_move(locked: HostedHarnessJob, user: Any, version_id: Any) -> None:
+def _outside_production(version_id: Any) -> bool:
+    version = AgentVersion._base_manager.filter(id=version_id).first()
+    return (
+        version is not None
+        and (version.deleted or version.status != AgentVersion.StatusChoices.ACTIVE)
+        and not environment_owned(version.agent_definition_id)
+    )
+
+
+def _note_hand_move(
+    environment: HostedHarnessJob,
+    metadata: dict[str, Any],
+    moved: Mapping[str, Any],
+    *,
+    may_pin: bool,
+) -> None:
+    metadata[HAND_MOVE_KEY] = dict(moved)
+    if (
+        may_pin
+        and environment_policy(environment) == POLICY_FOLLOW
+        and _outside_production(moved["to"])
+    ):
+        metadata[POLICY_KEY] = POLICY_PINNED
+
+
+def record_hand_move(
+    locked: HostedHarnessJob, user: Any, version_id: Any, *, may_pin: bool = False
+) -> None:
     """Record on the locked environment that ``version_id`` is its default by hand."""
     payload = dict(locked.payload or {})
-    payload["metadata"] = {
-        **(payload.get("metadata") or {}),
-        HAND_MOVE_KEY: hand_move(user, version_id),
-    }
+    metadata = dict(payload.get("metadata") or {})
+    _note_hand_move(locked, metadata, hand_move(user, version_id), may_pin=may_pin)
+    payload["metadata"] = metadata
     locked.payload = payload
     locked.save(update_fields=["payload", "updated_at"])
 
@@ -6009,6 +6035,29 @@ def mirror_default_status(version: AgentVersion) -> None:
             ),
             updated_at=now,
         )
+
+
+def mirror_sealed_default(version: AgentVersion) -> None:
+    if not environment_owned(version.agent_definition_id):
+        return
+    Statuses = AgentVersion.StatusChoices
+    versions = AgentVersion._base_manager.filter(
+        agent_definition_id=version.agent_definition_id
+    )
+    with transaction.atomic():
+        lock_agent_production(version.agent_definition_id)
+        never_shown = (
+            versions.filter(id=version.id, status=Statuses.DRAFT)
+            .exclude(harness_runtime__preflight_status=Status.FAILED)
+            .exists()
+        )
+        newer_shown = versions.filter(
+            status=Statuses.ACTIVE,
+            deleted=False,
+            version_number__gt=version.version_number,
+        ).exists()
+        if never_shown and not newer_shown:
+            mirror_default_status(version)
 
 
 def _own_snapshot_facts(

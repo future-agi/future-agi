@@ -647,6 +647,14 @@ def _trace_list_row_tags(row: dict) -> Any:
     return parse_ingested_tags(row.get("trace_tags"))
 
 
+def _trace_row_session_id(row: dict) -> str | None:
+    """A trace list row's session id as the root span stores it; ``None`` when
+    the trace has none (nil UUID, empty or missing)."""
+
+    session = str(row.get("trace_session_id") or "")
+    return session if session and session != NIL_UUID else None
+
+
 def _format_trace_list_created_at(value: datetime) -> str:
     """Serialize a ClickHouse datetime as canonical RFC 3339 UTC."""
 
@@ -7351,10 +7359,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 # The session's id, as the root span stores it: what Topics
                 # keeps a session under. The customer's own name for it is the
                 # ``session.id`` attribute below. The CSV keeps its columns.
-                session = str(row.get("trace_session_id") or "")
-                entry["trace_session_id"] = (
-                    session if session and session != NIL_UUID else None
-                )
+                entry["session_id"] = _trace_row_session_id(row)
 
             # Add eval metrics
             trace_evals = eval_map.get(trace_id, {})
@@ -9511,11 +9516,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "cost": row.get("cost"),
                 "model": row.get("model"),
                 "provider": row.get("provider"),
-                "session_id": (
-                    None
-                    if str(row.get("trace_session_id", "")) == NIL_UUID
-                    else row.get("trace_session_id")
-                ),
+                "session_id": _trace_row_session_id(row),
                 "tags": _trace_list_row_tags(row),
                 "user_id": user_id_map.get(
                     (str(row.get("project_id") or project_id), trace_id)

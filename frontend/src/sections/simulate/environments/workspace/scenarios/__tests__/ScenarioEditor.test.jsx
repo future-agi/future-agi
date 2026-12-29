@@ -822,3 +822,107 @@ describe("ScenarioEditor save refusal surfacing", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe("ScenarioEditor Passes when validation", () => {
+  it("shows a validation error and disables Save scenario when Passes when is cleared or whitespace-only", () => {
+    const onSave = vi.fn(async () => ({ refused: [], failed: false }));
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={vi.fn()}
+        onSave={onSave}
+        scenarioEditing={{
+          ...EDITING,
+          editable_fields: ["tests", "must_pass"],
+          rework_fields: [],
+        }}
+      />,
+    );
+
+    const passesWhen = screen.getByLabelText("Passes when");
+    const saveButton = screen.getByRole("button", { name: "Save scenario" });
+
+    expect(passesWhen).toBeRequired();
+    expect(passesWhen).toHaveAttribute("aria-invalid", "false");
+    expect(
+      screen.getByText("What a pass looks like. Evals grade against this."),
+    ).toBeInTheDocument();
+
+    fireEvent.change(passesWhen, { target: { value: "" } });
+    expect(passesWhen).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText("Required. Describe what a pass looks like."),
+    ).toBeInTheDocument();
+    expect(saveButton).toBeDisabled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: `Mark ${ROW.name} as must pass` }),
+    );
+    expect(saveButton).toBeDisabled();
+
+    fireEvent.change(passesWhen, { target: { value: "   \n\t  " } });
+    expect(passesWhen).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText("Required. Describe what a pass looks like."),
+    ).toBeInTheDocument();
+    expect(saveButton).toBeDisabled();
+
+    fireEvent.click(saveButton);
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(passesWhen, {
+      target: { value: "Refunds once and confirms by email." },
+    });
+    expect(passesWhen).toHaveAttribute("aria-invalid", "false");
+    expect(
+      screen.getByText("What a pass looks like. Evals grade against this."),
+    ).toBeInTheDocument();
+    expect(saveButton).toBeEnabled();
+  });
+
+  it("blocks clearing Passes when on a row that also stores a hidden reviewed-source block", () => {
+    const hidden =
+      "\n\nReviewed source expectations: " +
+      JSON.stringify({ citations: [], starting_facts: [] });
+    const { onSave } = openEditor(
+      undefined,
+      scenarioFromApi({ ...ROW_API, tests: `refunds once${hidden}` }),
+    );
+
+    const passesWhen = screen.getByLabelText("Passes when");
+    expect(passesWhen).toHaveValue("refunds once");
+
+    fireEvent.change(passesWhen, { target: { value: "" } });
+    expect(passesWhen).toHaveAttribute("aria-invalid", "true");
+    const saveButton = screen.getByRole("button", { name: "Save scenario" });
+    expect(saveButton).toBeDisabled();
+
+    fireEvent.click(saveButton);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("does not show a validation error when Passes when is read-only", () => {
+    render(
+      <ScenarioEditor
+        open
+        row={scenarioFromApi({ ...ROW_API, tests: "" })}
+        env={ENV}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        scenarioEditing={{
+          ...EDITING,
+          editable_fields: ["faults"],
+        }}
+      />,
+    );
+
+    const passesWhen = screen.getByLabelText("Passes when");
+    expect(passesWhen).not.toBeRequired();
+    expect(passesWhen).toHaveAttribute("aria-invalid", "false");
+    expect(
+      screen.queryByText("Required. Describe what a pass looks like."),
+    ).toBeNull();
+  });
+});

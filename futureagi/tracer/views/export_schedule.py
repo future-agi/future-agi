@@ -33,6 +33,7 @@ from tracer.services.bulk_export_topic import (
     effective_window,
     resolve_topic_filter,
 )
+from tracer.services.export_schedule import last_run_statuses
 from tracer.utils.workspace_scope import project_queryset_for_request
 
 logger = structlog.get_logger(__name__)
@@ -161,9 +162,14 @@ class ExportScheduleListView(APIView):
             project_queryset_for_request(request),
             pk=request.validated_query_data["project_id"],
         )
-        schedules = _scoped_schedules(request).filter(project=project)
+        schedules = list(_scoped_schedules(request).filter(project=project))
+        statuses = last_run_statuses([schedule.id for schedule in schedules])
         return Response(
-            {"results": ExportScheduleReadSerializer(schedules, many=True).data}
+            {
+                "results": ExportScheduleReadSerializer(
+                    schedules, many=True, context={"last_statuses": statuses}
+                ).data
+            }
         )
 
     @validated_request(
@@ -219,13 +225,14 @@ class ExportScheduleDetailView(APIView):
                 schedule, data=request.validated_data, partial=True
             )
             serializer.is_valid(raise_exception=True)
-            serializer.save()
-            _audit_change(
-                request,
-                schedule,
-                "updated",
-                changed_fields=request.validated_data.keys(),
-            )
+            previous_principal_id = schedule.created_by_id
+            # The admin who saves a change runs the schedule from now on, so it
+            # keeps running after its creator leaves.
+            serializer.save(created_by=request.user)
+            changed_fields = list(request.validated_data.keys())
+            if previous_principal_id != request.user.id:
+                changed_fields.append("created_by")
+            _audit_change(request, schedule, "updated", changed_fields=changed_fields)
         return Response(ExportScheduleReadSerializer(schedule).data)
 
     @validated_request(responses={204: None, **ERROR_RESPONSES})

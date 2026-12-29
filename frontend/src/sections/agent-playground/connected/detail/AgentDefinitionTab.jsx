@@ -17,6 +17,7 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
+  isEnteredSource,
   isPlatformSource,
   sourceLabel,
 } from "src/sections/common/agents/connectedAgentLabels";
@@ -334,7 +335,7 @@ export default function AgentDefinitionTab() {
   const source = agent?.source ?? version?.config?.provider;
   const isPhone = source === "phone";
   const readFrom = source ? sourceLabel(source) : null;
-  const provenance = isPhone
+  const provenance = isEnteredSource(source)
     ? "Read-only · entered by you"
     : readFrom
       ? `Read-only · read from ${readFrom}`

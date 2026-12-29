@@ -99,6 +99,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   github: "GitHub",
   archive: "Code upload",
   phone: "Phone",
+  chat_endpoint: "Chat endpoint",
   mcp: "MCP",
 };
 

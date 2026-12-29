@@ -4021,6 +4021,10 @@
           "allow_sampled": {
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
+          },
+          "attribute_keys": {
+            "type": "string",
+            "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute."
           }
         },
         "additionalProperties": false
@@ -4044,7 +4048,8 @@
             "page_size",
             "cursor",
             "cursor_mode",
-            "allow_sampled"
+            "allow_sampled",
+            "attribute_keys"
           ],
           "body": []
         }
@@ -6963,6 +6968,10 @@
             "type": "integer",
             "default": 0,
             "minimum": 0
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 200
           }
         },
         "additionalProperties": false,
@@ -6985,7 +6994,8 @@
           ],
           "query": [
             "limit",
-            "offset"
+            "offset",
+            "search"
           ],
           "body": []
         }
@@ -8880,7 +8890,8 @@
                   "retell",
                   "bland",
                   "eleven_labs",
-                  "phone"
+                  "phone",
+                  "chat_endpoint"
                 ]
               },
               {
@@ -8895,7 +8906,8 @@
                     "retell",
                     "bland",
                     "eleven_labs",
-                    "phone"
+                    "phone",
+                    "chat_endpoint"
                   ]
                 }
               },
@@ -23758,8 +23770,8 @@
           "height": {
             "title": "Height",
             "type": "integer",
-            "maximum": 2147483647,
-            "minimum": -2147483648
+            "maximum": 10000,
+            "minimum": 1
           },
           "query_config": {
             "title": "Query config",
@@ -23847,8 +23859,8 @@
           "height": {
             "title": "Height",
             "type": "integer",
-            "maximum": 2147483647,
-            "minimum": -2147483648
+            "maximum": 10000,
+            "minimum": 1
           },
           "query_config": {
             "title": "Query config",
@@ -24549,6 +24561,11 @@
                 "title": "Custom end",
                 "type": "string",
                 "format": "date-time"
+              },
+              "timezone": {
+                "title": "Timezone",
+                "type": "string",
+                "minLength": 1
               }
             },
             "additionalProperties": false

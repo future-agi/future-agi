@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from functools import lru_cache
 from typing import Any, TypedDict
 
-from django.db.models import F, TextField
+from django.db.models import TextField
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast
 
@@ -59,7 +59,6 @@ class CallFacts(TypedDict):
 
     scenario_key: str | None
     # The searched texts, already upper-cased as Postgres ``UPPER`` does.
-    scenario_name: str | None
     ended_reason: str | None
     error_message: str | None
     # The sub-goal filter values this call matches.
@@ -162,7 +161,6 @@ def read_call_facts(execution_ids: list[Any]) -> dict[Any, dict[str, CallFacts]]
             fact_metadata_sub_goals=Cast(
                 KeyTransform("sub_goals", "call_metadata"), TextField()
             ),
-            fact_scenario_name=F("scenario__name"),
             fact_trial=Cast(
                 KeyTransform("harness_trial_index", "call_metadata"), TextField()
             ),
@@ -179,7 +177,6 @@ def read_call_facts(execution_ids: list[Any]) -> dict[Any, dict[str, CallFacts]]
             "fact_member_key",
             "fact_receipt_sub_goals",
             "fact_metadata_sub_goals",
-            "fact_scenario_name",
             "fact_trial",
         )
     )
@@ -212,7 +209,7 @@ def read_call_facts(execution_ids: list[Any]) -> dict[Any, dict[str, CallFacts]]
     if suites:
         keys = {
             key
-            for _, run_id, *_, member_key, _, _, _, _ in rows
+            for _, run_id, *_, member_key, _, _, _ in rows
             if run_id in suites and (key := member_key)
         } | {key for key, _ in registrations.values()}
         members = {
@@ -238,7 +235,6 @@ def read_call_facts(execution_ids: list[Any]) -> dict[Any, dict[str, CallFacts]]
         member_key,
         receipt_text,
         metadata_text,
-        scenario_name,
         trial_text,
     ) in rows:
         receipt_goals = _json(receipt_text)
@@ -283,7 +279,6 @@ def read_call_facts(execution_ids: list[Any]) -> dict[Any, dict[str, CallFacts]]
             or receipt_key
             or (str(row_id) if row_id else None)
             or (str(scenario_id) if scenario_id else None),
-            "scenario_name": pg_upper(scenario_name),
             "ended_reason": pg_upper(ended_reason),
             "error_message": pg_upper(error_message),
             "sub_goals": sorted(sub_goals),
@@ -304,7 +299,7 @@ def matches(
         value is not None and search in value
         for value in (
             _folded_goal(row["result_goal"]),
-            facts["scenario_name"],
+            _folded_goal(row["result_shown_scenario"]),
             facts["ended_reason"],
             facts["error_message"],
         )

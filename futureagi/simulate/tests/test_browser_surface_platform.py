@@ -657,6 +657,7 @@ def test_harness_environment_scenarios_project_surface_task_and_persona() -> Non
         id=uuid.uuid4(),
         scenario_id=uuid.uuid4(),
         scenario_key="desktop-cua-refund-pass",
+        name="",
         scenario=SimpleNamespace(
             name="Retry Invoice INV-2291",
             prompt="Settle INV-2291 and save report.",
@@ -669,6 +670,7 @@ def test_harness_environment_scenarios_project_surface_task_and_persona() -> Non
         id=uuid.uuid4(),
         scenario_id=uuid.uuid4(),
         scenario_key="voice-refund-check",
+        name="",
         scenario=SimpleNamespace(
             name="Voice Refund Check",
             prompt="Ask for a refund.",

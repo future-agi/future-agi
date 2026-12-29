@@ -99,6 +99,8 @@ describe("sourceLabel", () => {
     expect(sourceLabel("livekit")).toBe("LiveKit");
     expect(sourceLabel("vapi")).toBe("Vapi");
     expect(sourceLabel("retell")).toBe("Retell");
+    expect(sourceLabel("phone")).toBe("Phone");
+    expect(sourceLabel("chat_endpoint")).toBe("Chat endpoint");
   });
 
   it("names a LiveKit bridge agent LiveKit", () => {
@@ -319,6 +321,16 @@ describe("tracingProjectLabel", () => {
       text: "Not linked",
       id: null,
       empty: true,
+    });
+  });
+
+  it("includes Chat endpoint in the Source filter options", () => {
+    const sourceField = CONNECTED_AGENT_FILTER_FIELDS.find(
+      (f) => f.id === "source",
+    );
+    expect(sourceField?.options).toContainEqual({
+      value: "chat_endpoint",
+      label: "Chat endpoint",
     });
   });
 

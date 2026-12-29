@@ -280,8 +280,16 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model, priceHint string
 }
 
 // priceTableName is the name the price table keys providerID's models under
-// for rc's org (SetPriceTables), or "" when none is set or stated.
+// for rc's org (SetPriceTables), or "" when none is set or stated. When rc
+// records the serving provider instance for providerID (rc.ServedBy), that
+// instance's price table wins over a post-hoc org or registry lookup.
 func (p *Plugin) priceTableName(rc *models.RequestContext, providerID string) string {
+	if rc != nil && rc.ServedBy != nil && providerID != "" && providerID == rc.Provider {
+		if n, ok := rc.ServedBy.(interface{ PriceTableName() string }); ok {
+			return n.PriceTableName()
+		}
+		return ""
+	}
 	if p.priceTables == nil || providerID == "" {
 		return ""
 	}

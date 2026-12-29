@@ -21,6 +21,7 @@ from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 
@@ -568,6 +569,40 @@ PRESET_RANGES: dict[str, timedelta | None] = {
     "12M": timedelta(days=365),
 }
 
+# Presets that cover a calendar day rather than a rolling span.
+CALENDAR_PRESETS: tuple[str, ...] = ("today", "yesterday")
+
+
+def calendar_preset_day(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of the whole local day ``today``/``yesterday`` names.
+
+    ``tz_name`` is an IANA zone; ``None`` keeps UTC days. The day ends 1 µs
+    before the next local midnight, so a DST day spans 23 h or 25 h.
+    """
+    local_now = now.astimezone(ZoneInfo(tz_name or "UTC"))
+    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+    if preset != "today":
+        day_start -= timedelta(days=1)
+    next_start = day_start + timedelta(days=1)
+    return (
+        day_start.astimezone(UTC),
+        next_start.astimezone(UTC) - timedelta(microseconds=1),
+    )
+
+
+def resolve_calendar_preset(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of ``today``/``yesterday`` as a local day in ``tz_name``.
+
+    Today ends at ``now``; yesterday is the whole local day before it.
+    """
+    start, end = calendar_preset_day(preset, tz_name, now)
+    return (start, now) if preset == "today" else (start, end)
+
+
 GRANULARITY_TO_CH: dict[str, str] = {
     "minute": "toStartOfMinute",
     "hour": "toStartOfHour",
@@ -1011,14 +1046,8 @@ class DashboardQueryBuilder:
         if custom_start and custom_end:
             return _parse_dt(custom_start), _parse_dt(custom_end)
 
-        if preset == "today":
-            return now.replace(hour=0, minute=0, second=0, microsecond=0), now
-        if preset == "yesterday":
-            yesterday = now - timedelta(days=1)
-            return (
-                yesterday.replace(hour=0, minute=0, second=0, microsecond=0),
-                yesterday.replace(hour=23, minute=59, second=59, microsecond=999999),
-            )
+        if preset in CALENDAR_PRESETS:
+            return resolve_calendar_preset(preset, tr.get("timezone"), now)
 
         delta = PRESET_RANGES.get(preset)
         if delta:
@@ -3818,6 +3847,16 @@ class DashboardQueryBuilder:
         project_ids = [str(project) for project in self.project_ids if project]
         active_memo: dict[Any, Any] = memo if memo is not None else {}
         gated_results: list[tuple[dict, list[dict]]] = []
+        # Per metric: its slot lookups and parsed rows, or None when it holds
+        # no URL row. Collected first so the lookups can split one walk budget.
+        plans: list[
+            tuple[
+                dict[tuple[int, str, str], list[str]],
+                list[tuple[dict, bool, list[str] | None]],
+                bool,
+            ]
+            | None
+        ] = []
 
         for metric_info, rows in metric_results:
             if not any(
@@ -3825,7 +3864,7 @@ class DashboardQueryBuilder:
                 and value_holds_a_url(row.get("breakdown_value"))
                 for row in rows
             ):
-                gated_results.append((metric_info, rows))
+                plans.append(None)
                 continue
 
             metric_type = self._metric_type_for_info(metric_info)
@@ -3858,7 +3897,27 @@ class DashboardQueryBuilder:
                     else:
                         row_checkable = False
                 parsed_rows.append((row, True, parts if row_checkable else None))
+            plans.append((needed, parsed_rows, widen_on_miss))
 
+        from tracer.services.clickhouse.filter_value_reads import (
+            system_metric_url_source_spec,
+        )
+
+        # Only the slots that run a lookup share the walk budget.
+        lookup_count = sum(
+            1
+            for plan in plans
+            if plan is not None
+            for _slot_idx, slot_kind, slot_key in plan[0]
+            if slot_kind != "system_metric"
+            or system_metric_url_source_spec(slot_key) is not None
+        )
+        lookup_index = 0
+        for (metric_info, rows), plan in zip(metric_results, plans, strict=True):
+            if plan is None:
+                gated_results.append((metric_info, rows))
+                continue
+            needed, parsed_rows, widen_on_miss = plan
             served_by_slot: dict[int, frozenset[str]] = {}
             lookup_errored = False
             for (slot_idx, slot_kind, slot_key), candidates in needed.items():
@@ -3872,10 +3931,6 @@ class DashboardQueryBuilder:
                     value_sql = "toString(tags)"
                     held_sql = "tags != '' AND tags != '[]'"
                 else:
-                    from tracer.services.clickhouse.filter_value_reads import (
-                        system_metric_url_source_spec,
-                    )
-
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
                         continue
@@ -3895,7 +3950,11 @@ class DashboardQueryBuilder:
                     deadline=deadline,
                     trace_execute=trace_execute,
                     memo=active_memo,
+                    slice_window=True,
+                    lookup_index=lookup_index,
+                    lookup_count=lookup_count,
                 )
+                lookup_index += 1
                 served_by_slot[slot_idx] = verdicts.served
                 lookup_errored = lookup_errored or verdicts.errored
 

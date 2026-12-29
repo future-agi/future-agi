@@ -5,6 +5,7 @@ from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from rest_framework import serializers
 
+from model_hub.services.experiment_schedules import valid_timezone
 from tracer.constants.dashboard import (
     DASHBOARD_AGGREGATIONS,
     DASHBOARD_NUMERIC_ONLY_AGGREGATIONS,
@@ -21,6 +22,7 @@ from tracer.serializers.filters import (
     skill_filter_list_field,
 )
 from tracer.serializers.saved_view import SavedViewCreatorSerializer
+from tracer.services.clickhouse.query_builders.dashboard import CALENDAR_PRESETS
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_BREAKDOWN_COLUMNS,
     DATASET_DIMENSION_SOURCES,
@@ -99,6 +101,9 @@ DASHBOARD_CHART_TYPES = (
     "distribution",
     TOPICS_CHART_TYPE,
 )
+# Widget heights are grid rows (legacy) or pixels (UI); the bound only keeps
+# them well inside the int4 column.
+DASHBOARD_WIDGET_MAX_HEIGHT = 10_000
 
 
 def chart_query_mismatch(chart_config, query_config) -> str | None:
@@ -193,6 +198,35 @@ class DashboardTimeRangeSerializer(StrictInputSerializer):
         if not attrs.get("preset") and not (has_custom_start and has_custom_end):
             raise serializers.ValidationError(
                 "Provide either preset or custom_start/custom_end."
+            )
+        return attrs
+
+
+class DashboardReadTimeRangeSerializer(DashboardTimeRangeSerializer):
+    """Read-only time range: ``timezone`` picks the viewer's calendar day.
+
+    Never used for saved configs, so no widget stores an author's zone. It
+    reuses the ``DashboardTimeRange`` component name, which is safe only while
+    the stored time range is never rendered in swagger.
+    """
+
+    timezone = serializers.CharField(required=False)
+
+    class Meta(DashboardTimeRangeSerializer.Meta):
+        ref_name = "DashboardTimeRange"
+
+    def validate_timezone(self, value: str) -> str:
+        if not valid_timezone(value):
+            raise serializers.ValidationError("Unknown timezone.")
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        attrs = super().validate(attrs)
+        if "timezone" in attrs and (
+            attrs.get("preset") not in CALENDAR_PRESETS or "custom_start" in attrs
+        ):
+            raise serializers.ValidationError(
+                "timezone is allowed only with preset today or yesterday."
             )
         return attrs
 
@@ -444,6 +478,7 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_by", "created_at", "updated_at"]
         extra_kwargs = {
+            "height": {"min_value": 1, "max_value": DASHBOARD_WIDGET_MAX_HEIGHT},
             "query_config": {
                 "help_text": (
                     "Saved query in the same shape as the dashboard query request: "
@@ -478,11 +513,6 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
     def validate_width(self, value):
         if value < 1 or value > 12:
             raise serializers.ValidationError("Width must be between 1 and 12.")
-        return value
-
-    def validate_height(self, value):
-        if value < 1:
-            raise serializers.ValidationError("Height must be at least 1.")
         return value
 
     def validate_query_config(self, value):
@@ -667,8 +697,8 @@ class DashboardQuerySerializer(StrictInputSerializer):
     )
 
     class Meta:
-        # Keep the established OpenAPI component identity explicit so runtime
-        # read-compatibility subclasses can share the same unchanged contract.
+        # Keep the established OpenAPI component identity explicit. Read
+        # subclasses share it and add only ``time_range.timezone``.
         ref_name = "DashboardQuery"
         swagger_schema_fields = {"additionalProperties": False}
 
@@ -875,6 +905,8 @@ class DashboardQuerySerializer(StrictInputSerializer):
 
 class DashboardReadFilterQuerySerializer(DashboardQuerySerializer):
     """Accept scalar operands for global membership filters on reads only."""
+
+    time_range = DashboardReadTimeRangeSerializer(required=True)
 
     @staticmethod
     def _normalize_global_filter(item):
@@ -1659,7 +1691,10 @@ class DashboardWidgetExportSerializer(StrictInputSerializer):
         required=False, default=12, min_value=1, max_value=12
     )
     height = serializers.IntegerField(
-        required=False, default=4, min_value=1, max_value=100
+        required=False,
+        default=4,
+        min_value=1,
+        max_value=DASHBOARD_WIDGET_MAX_HEIGHT,
     )
     query_config = serializers.JSONField(required=False, default=dict)
     chart_config = serializers.JSONField(required=False, default=dict)

@@ -4,7 +4,10 @@ import pytest
 
 from accounts.models.workspace import Workspace
 from tracer.models.dashboard import Dashboard, DashboardWidget
-from tracer.serializers.dashboard import DASHBOARD_EXPORT_SCHEMA_VERSION
+from tracer.serializers.dashboard import (
+    DASHBOARD_EXPORT_SCHEMA_VERSION,
+    DASHBOARD_WIDGET_MAX_HEIGHT,
+)
 from tracer.services.topics.dashboard_widget import CHART_TYPE as TOPICS_CHART_TYPE
 from tracer.services.topics.dashboard_widget import HEIGHT as TOPICS_HEIGHT
 from tracer.services.topics.dashboard_widget import SOURCE as TOPICS_SOURCE
@@ -322,6 +325,87 @@ class TestDashboardExportImport:
         widget.refresh_from_db()
         assert widget.name == "Renamed Overview"
         assert widget.chart_config == {"chart_type": TOPICS_CHART_TYPE}
+
+    def test_export_then_import_round_trip_keeps_pixel_height(
+        self, auth_client, workspace, user
+    ):
+        source = Dashboard.objects.create(
+            workspace=workspace,
+            name="Pixel Heights",
+            created_by=user,
+            updated_by=user,
+        )
+        for position, height in enumerate((320, 380)):
+            DashboardWidget.objects.create(
+                dashboard=source,
+                name=f"Widget {height}",
+                position=position,
+                width=12,
+                height=height,
+                query_config={},
+                chart_config={"chart_type": "line"},
+                created_by=user,
+            )
+
+        export_resp = auth_client.get(f"/tracer/dashboard/{source.id}/export/")
+        assert export_resp.status_code == 200
+        exported_payload = export_resp.json()["result"]
+        assert [w["height"] for w in exported_payload["dashboard"]["widgets"]] == [
+            320,
+            380,
+        ]
+
+        import_resp = auth_client.post(
+            "/tracer/dashboard/import/", exported_payload, format="json"
+        )
+        assert import_resp.status_code == 201
+        created = import_resp.json()["result"]
+        assert [w["height"] for w in created["widgets"]] == [320, 380]
+
+    @pytest.mark.parametrize("height", [DASHBOARD_WIDGET_MAX_HEIGHT + 1, 2**31])
+    def test_import_rejects_oversized_widget_height_without_persisting_dashboard(
+        self, auth_client, height
+    ):
+        response = auth_client.post(
+            "/tracer/dashboard/import/",
+            {
+                "schema_version": 1,
+                "dashboard": {
+                    "name": "Oversized Height",
+                    "widgets": [{"name": "Tall", "height": height}],
+                },
+            },
+            format="json",
+        )
+        assert response.status_code == 400
+        assert not Dashboard.objects.filter(name="Oversized Height").exists()
+
+    @pytest.mark.parametrize(
+        ("height", "expected_status"),
+        [(320, 200), (DASHBOARD_WIDGET_MAX_HEIGHT + 1, 400)],
+    )
+    def test_widget_create_uses_same_height_bound_as_import(
+        self, auth_client, workspace, user, height, expected_status
+    ):
+        dashboard = Dashboard.objects.create(
+            workspace=workspace, name="Bounds", created_by=user, updated_by=user
+        )
+        response = auth_client.post(
+            f"/tracer/dashboard/{dashboard.id}/widgets/",
+            {
+                "name": "w",
+                "query_config": {},
+                "chart_config": {"chart_type": "line"},
+                "width": 12,
+                "height": height,
+                "position": 0,
+            },
+            format="json",
+        )
+        assert response.status_code == expected_status
+        assert DashboardWidget.objects.filter(dashboard=dashboard).exists() is (
+            expected_status == 200
+        )
 
     def test_import_requires_authentication(self, api_client):
         response = api_client.post(

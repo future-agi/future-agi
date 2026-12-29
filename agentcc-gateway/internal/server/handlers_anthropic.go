@@ -219,7 +219,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		if !completeNativeInput("anthropic", body) {
 			rc.GuardrailInputUnsupported = "Messages input contains content without a complete text projection"
 		} else if grReq := guardrailRequest("anthropic", body); grReq != nil {
-			rc.SelectedGuardrailRequest = grReq
+			rc.SetSelectedGuardrailRequest(grReq)
 		} else {
 			rc.GuardrailInputUnsupported = "Messages input contains content without a complete text projection"
 		}

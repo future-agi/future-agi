@@ -55,7 +55,7 @@ def test_monitor_patch_refuses_other_destinations(auth_client, user_alert_monito
 def test_unified_create_checks_destination_even_when_disabled(
     auth_client, observe_project, monkeypatch
 ):
-    monkeypatch.setattr("tracer.views.alerts.check_ee_can_create", Mock())
+    monkeypatch.setattr("tfc.ee_gating.check_ee_can_create", Mock())
     fields = {
         "kind": "metric",
         "project": str(observe_project.pk),
