@@ -116,9 +116,9 @@ from simulate.services.harness_credentials import (
     staged_file_in_workspace,
 )
 from simulate.services.harness_environment_evidence import (
-    INTERNAL_TABLES,
     _secret_safe,
     has_verified_system_prompt,
+    is_internal_table,
 )
 from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
@@ -17777,7 +17777,11 @@ def _seeded_stores(build_output: Any) -> list[dict[str, Any]]:
             continue
         counts = record.get("row_counts")
         tables = [
-            {"name": str(name), "rows": rows, "internal": name in INTERNAL_TABLES}
+            {
+                "name": str(name),
+                "rows": rows,
+                "internal": is_internal_table(str(name)),
+            }
             for name, rows in sorted((counts or {}).items())
             if type(rows) is int and rows >= 0
         ]
