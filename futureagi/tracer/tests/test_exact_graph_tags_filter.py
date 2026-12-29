@@ -240,7 +240,10 @@ def test_time_series_exact_graph_uses_single_spans_scan_for_tag_filter(
     ):
         query, params = TimeSeriesQueryBuilder(
             project_id=PROJECT_ID,
-            filters=[_time_filter(), _tag_filter(filter_op=filter_op, filter_value=value)],
+            filters=[
+                _time_filter(),
+                _tag_filter(filter_op=filter_op, filter_value=value),
+            ],
             interval="day",
             exact_snapshot=True,
             observe_type=observe_type,

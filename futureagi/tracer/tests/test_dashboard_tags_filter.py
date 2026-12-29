@@ -95,7 +95,9 @@ def _bound_placeholders(sql: str) -> set[str]:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2])
+@pytest.mark.parametrize(
+    "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+)
 @pytest.mark.parametrize("placement", ["global", "per-metric"])
 @pytest.mark.parametrize(
     ("filter_op", "filter_value"),
@@ -165,7 +167,9 @@ def test_multi_metric_widget_with_tags_filter_compiles_all_five_trace_metrics():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2])
+@pytest.mark.parametrize(
+    "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+)
 def test_tags_filter_compiles_across_custom_eval_and_annotation_metrics(
     builder_cls,
     monkeypatch,
@@ -363,7 +367,12 @@ def test_cataloged_tags_remains_rejected_as_metric_or_breakdown():
     breakdown_config = {
         **metric_config,
         "metrics": [
-            {"id": "latency", "name": "latency", "type": "system_metric", "aggregation": "avg"}
+            {
+                "id": "latency",
+                "name": "latency",
+                "type": "system_metric",
+                "aggregation": "avg",
+            }
         ],
         "breakdowns": [
             {
@@ -437,7 +446,9 @@ def _ch_literal(value: object) -> str:
 
 
 def _execute_chdb(session: object, sql: str, params: dict[str, object]) -> list[dict]:
-    rendered = _PARAM_RE.sub(lambda match: _ch_literal(params[match.group("name")]), sql)
+    rendered = _PARAM_RE.sub(
+        lambda match: _ch_literal(params[match.group("name")]), sql
+    )
     raw = session.query(rendered, "JSONEachRow").bytes().decode("utf-8").strip()  # type: ignore[attr-defined]
     if not raw:
         return []
