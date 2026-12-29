@@ -50164,8 +50164,8 @@ export interface HarnessScenarioTagsChangeResultApi {
 
 export interface HarnessScenarioTagsApi {
   /**
-   * The scenario's tags; an empty list clears them.
-   * @maxItems 20
+   * The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.
+   * @maxItems 100
    */
   tags: string[];
 }
@@ -73371,6 +73371,8 @@ export interface DashboardQueryMetricResultApi {
   series_total?: number;
   series_truncated?: boolean;
   /** @minimum 0 */
+  series_shown?: number;
+  /** @minimum 0 */
   unscored_count?: number;
   query_complete?: boolean;
   query_sampled?: boolean;
@@ -77325,7 +77327,6 @@ export interface FeedStatsApi {
   reopened: number;
   acknowledged: number;
   resolved: number;
-  affected_users: number;
 }
 
 export interface FeedStatsApiResponseApi {
@@ -77835,6 +77836,8 @@ export interface TrendsTabResponseApi {
   events_over_time: EventsOverTimePointApi[];
   score_trends: ScoreTrendApi[];
   activity_heatmap: HeatmapCellApi[][];
+  /** @minLength 1 */
+  time_zone: string;
 }
 
 export interface TrendsTabApiResponseApi {
@@ -92111,6 +92114,10 @@ export interface UserAlertMonitorBulkMuteRequestApi {
   exclude_ids?: string[];
 }
 
+export type UserAlertMonitorDuplicateApiDefinition = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface UserAlertMonitorDuplicateApi {
   id: string;
   /**
@@ -92118,6 +92125,7 @@ export interface UserAlertMonitorDuplicateApi {
    * @maxLength 255
    */
   name: string;
+  definition?: UserAlertMonitorDuplicateApiDefinition;
 }
 
 export interface UserAlertMonitorDuplicateResultApi {
@@ -108012,6 +108020,11 @@ export type TracerFeedIssuesTrendsListParams = {
    * @maximum 90
    */
   days?: number;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  tz?: string;
 };
 
 export type TracerGetAnnotationLabelsListParams = {

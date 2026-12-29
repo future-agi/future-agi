@@ -699,13 +699,34 @@ def read_units(
         if not item.get("ok", True):
             out[key] = {"error": _unit_error(item)}
             continue
-        facets = normalise(item.get("facets") or {}, attributes)
-        evidence, dropped = verified_evidence(item.get("evidence"), contents[key], key)
-        if facets["failure_present"] and not evidence:
-            # A failure claim needs a quote that backs it.
-            facets["failure_present"] = False
-        facets["evidence"] = evidence
-        facets["dropped_quotes"] = dropped + int(item.get("dropped_quotes") or 0)
+        raw_facets = item.get("facets") if isinstance(item.get("facets"), dict) else {}
+        facets = normalise(raw_facets, attributes)
+        raw_evidence = item.get("evidence")
+        evidence_items = raw_evidence if isinstance(raw_evidence, list) else []
+        has_supports = any(
+            isinstance(evidence, dict) and "supports" in evidence
+            for evidence in evidence_items
+        )
+        if not has_supports:
+            # Older Omega v1 replies had no ``supports`` field. A verified
+            # quote from that schema still backs the declared failure.
+            raw_evidence = [
+                {**evidence, "supports": "failure"}
+                if isinstance(evidence, dict)
+                else evidence
+                for evidence in evidence_items
+            ]
+        # Keep Omega v1 behind the same evidence, contradiction and unsupported
+        # claim checks as the built-in engine.
+        from ee.agenthub.insights.facets import backed
+
+        facets = backed(
+            facets,
+            {**raw_facets, "evidence": raw_evidence},
+            contents[key],
+            key,
+        )
+        facets["dropped_quotes"] += int(item.get("dropped_quotes") or 0)
         out[key] = {"facets": facets}
     for key in contents:
         out.setdefault(

@@ -1154,6 +1154,48 @@ describe("WidgetChart — pie with multiple metrics", () => {
     h.query.data = null;
   });
 
+  it.each([
+    [true, "hides the total and says how many values are shown"],
+    [false, "shows the total when the breakdown is complete"],
+  ])("capped breakdown=%s: %s", (truncated) => {
+    h.query.data = multiMetricResult([
+      {
+        name: "Traces",
+        aggregation: "count",
+        unit: "",
+        series: Array.from({ length: 100 }, (_, i) => ({
+          name: `user-${i}`,
+          data: [pt(1)],
+        })),
+        ...(truncated && {
+          series_total: 150,
+          series_truncated: true,
+          series_shown: 100,
+        }),
+      },
+    ]);
+    render(
+      <WidgetChart
+        widget={pieWidget(
+          [{ name: "Traces", aggregation: "count" }],
+          [{ name: "user" }],
+        )}
+        globalDateRange={null}
+      />,
+    );
+
+    const caption = screen.queryByText(
+      "Top 100 of 150 values; total not shown",
+    );
+    if (truncated) expect(caption).toBeInTheDocument();
+    else expect(caption).not.toBeInTheDocument();
+
+    const donutCalls = h.apex.mock.calls.filter(([p]) => p.type === "donut");
+    const { labels } = donutCalls.at(-1)[0].options.plotOptions.pie.donut;
+    expect(labels.total.show).toBe(!truncated);
+    expect(labels.value.show).toBe(!truncated);
+  });
+
   it("renders one donut per metric when three metrics are broken down", () => {
     h.query.data = multiMetricResult([
       {
