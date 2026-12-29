@@ -657,6 +657,24 @@ This is for a gateway on Linux. **What to do:** nothing.
 Proof: `TestTheBufferOfANearConnectionDoesNotGrow`, `TestOnlyANearConnectionIsBounded`,
 `TestAConnectionIsBoundedAtItsFirstUse`.
 
+### A slow client holds less memory
+
+- This is for streams with large events over HTTP/1.1. The connection to the client takes only
+  a small part of such a stream before it can send it. The rest waits in the gateway, where it
+  counts in the memory for answers.
+- So a large event needs a smaller part of that memory, and more of these streams run at the
+  same time.
+- Such a request lasts until the client has received nearly all of it. The time limit of the
+  request counts for that too.
+- The connection stays as it was for all other answers, over HTTP/2, and for a gateway
+  without a memory limit.
+
+**Who notices:** operators with many slow clients that read such streams, on Linux. **What to
+do:** nothing.
+
+Proof: `TestALargeEventBoundsTheConnectionOfItsClient`, `TestASlowClientLeavesLittle`,
+`TestEachListenerBoundsWhatASlowClientLeaves`.
+
 ### The gateway closes an HTTP/2 connection that takes nothing for a minute
 
 - This is for clients that connect to the gateway over HTTP/2. When such a connection takes

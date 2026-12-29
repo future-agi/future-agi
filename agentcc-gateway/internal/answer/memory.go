@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -72,9 +73,11 @@ type holder struct {
 	memory *Memory
 	caller string
 	weight Weight
-	outer  *holder // of the request that this call runs in (WithOwnMemory), or nil
+	client net.Conn // that the answers go to, nil when they do not or ToClient was not used
+	outer  *holder  // of the request that this call runs in (WithOwnMemory), or nil
 
 	mu      sync.Mutex
+	unbound func()      // ends the bound of client, nil without one
 	share   *room.Share // of the last answer that was read
 	sent    int64       // what share keeps when the client reads
 	reading int         // answers that are read now
@@ -108,6 +111,7 @@ type wait struct {
 // done gives back what the request holds.
 func WithMemory(ctx context.Context, m *Memory, caller string, weight Weight) (_ context.Context, done func()) {
 	h := &holder{memory: m, caller: caller, weight: weight}
+	h.client, _ = ctx.Value(clientKey{}).(net.Conn)
 	return context.WithValue(ctx, holderKey{}, h), h.finish
 }
 
@@ -135,6 +139,7 @@ func (h *holder) finish() {
 		h.whenLate(h.late, false)
 	}
 	h.whenLate = nil
+	h.unbind()
 	h.drop()
 }
 
@@ -152,6 +157,7 @@ func Sent(ctx context.Context) {
 	h := holderOf(ctx)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.unbind() // the events of a stream can have become one answer
 	if h.share != nil {
 		h.share.Keep(h.sent)
 	}
