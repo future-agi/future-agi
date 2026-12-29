@@ -101,6 +101,9 @@ DASHBOARD_CHART_TYPES = (
     "distribution",
     TOPICS_CHART_TYPE,
 )
+# Widget heights are grid rows (legacy) or pixels (UI); the bound only keeps
+# them well inside the int4 column.
+DASHBOARD_WIDGET_MAX_HEIGHT = 10_000
 
 
 def chart_query_mismatch(chart_config, query_config) -> str | None:
@@ -475,6 +478,7 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_by", "created_at", "updated_at"]
         extra_kwargs = {
+            "height": {"min_value": 1, "max_value": DASHBOARD_WIDGET_MAX_HEIGHT},
             "query_config": {
                 "help_text": (
                     "Saved query in the same shape as the dashboard query request: "
@@ -509,11 +513,6 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
     def validate_width(self, value):
         if value < 1 or value > 12:
             raise serializers.ValidationError("Width must be between 1 and 12.")
-        return value
-
-    def validate_height(self, value):
-        if value < 1:
-            raise serializers.ValidationError("Height must be at least 1.")
         return value
 
     def validate_query_config(self, value):
@@ -1692,7 +1691,10 @@ class DashboardWidgetExportSerializer(StrictInputSerializer):
         required=False, default=12, min_value=1, max_value=12
     )
     height = serializers.IntegerField(
-        required=False, default=4, min_value=1, max_value=100
+        required=False,
+        default=4,
+        min_value=1,
+        max_value=DASHBOARD_WIDGET_MAX_HEIGHT,
     )
     query_config = serializers.JSONField(required=False, default=dict)
     chart_config = serializers.JSONField(required=False, default=dict)

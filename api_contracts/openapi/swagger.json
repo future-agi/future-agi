@@ -365555,7 +365555,7 @@
                     "title": "Height",
                     "type": "integer",
                     "default": 4,
-                    "maximum": 100,
+                    "maximum": 10000,
                     "minimum": 1
                 },
                 "query_config": {
@@ -367553,8 +367553,8 @@
                 "height": {
                     "title": "Height",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": -2147483648
+                    "maximum": 10000,
+                    "minimum": 1
                 },
                 "query_config": {
                     "title": "Query config",
