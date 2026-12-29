@@ -92,17 +92,29 @@ def _span_source_trace_id(source_type, source_obj):
     return span_source_trace_id(source_type, source_obj)
 
 
+def _own_values(stored: tuple[Any, Any] | None) -> list[Any]:
+    """The caller's current value and every earlier one, from ``(value, history)``."""
+    if stored is None:
+        return []
+    value, history = stored
+    return [
+        value,
+        *(entry.get("value") for entry in history or [] if isinstance(entry, dict)),
+    ]
+
+
 def _changed_value_error(
-    label: AnnotationsLabels, value: Any, stored_value: Any
+    label: AnnotationsLabels, value: Any, own_values: list[Any]
 ) -> str | None:
     """Why ``value`` breaks ``label``'s rules, or None.
 
-    Only a changed answer is checked, so a stored answer that a later label
-    change made invalid does not block resaving it.
+    Only a new answer is checked: a value this score holds or held before
+    (``own_values``) may be saved again, so a later label change does not block
+    resaving it or taking back a newer answer.
     """
     from model_hub.views.annotation_queues import _validate_annotation_value_for_label
 
-    if value == stored_value:
+    if value in own_values:
         return None
     try:
         _validate_annotation_value_for_label(label, value)
@@ -112,17 +124,17 @@ def _changed_value_error(
 
 
 def _single_score_value_error(
-    label: AnnotationsLabels, value: Any, stored_value: Any
+    label: AnnotationsLabels, value: Any, own_values: list[Any]
 ) -> str | None:
     """Why ``value`` cannot be written to one score of ``label``, or None.
 
-    ``stored_value`` is the caller's current value for that score (None if none).
+    ``own_values`` are that score's current and earlier values (see _own_values).
     """
     from model_hub.views.annotation_queues import _annotation_value_is_blank
 
     if _annotation_value_is_blank(value):
         return "value is required; delete the score instead."
-    return _changed_value_error(label, value, stored_value)
+    return _changed_value_error(label, value, own_values)
 
 
 class QueueItemAccessError(Exception):
@@ -1037,12 +1049,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 "queue_item": queue_item,
                 "deleted": False,
             }
-            stored_value = (
+            own_values = _own_values(
                 Score.no_workspace_objects.filter(**own_score_lookup)
-                .values_list("value", flat=True)
+                .values_list("value", "value_history")
                 .first()
             )
-            value_error = _single_score_value_error(label, data["value"], stored_value)
+            value_error = _single_score_value_error(label, data["value"], own_values)
             if value_error:
                 # Drop the default queue item this request may have made.
                 transaction.set_rollback(True)
@@ -1268,12 +1280,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     ):
                         cleared_any = True
                     continue
-                stored_value = (
+                own_values = _own_values(
                     Score.no_workspace_objects.filter(**own_score_lookup)
-                    .values_list("value", flat=True)
+                    .values_list("value", "value_history")
                     .first()
                 )
-                value_error = _changed_value_error(label, value, stored_value)
+                value_error = _changed_value_error(label, value, own_values)
                 if value_error:
                     failed_reasons[str(label.pk)] = value_error
                     errors.append(f"{label.name}: {value_error}")
@@ -1455,7 +1467,9 @@ class ScoreViewSet(viewsets.ModelViewSet):
             )
         if "value" in request.validated_data:
             value_error = _single_score_value_error(
-                score.label, request.validated_data["value"], score.value
+                score.label,
+                request.validated_data["value"],
+                _own_values((score.value, score.value_history)),
             )
             if value_error:
                 return self._gm.bad_request(value_error)

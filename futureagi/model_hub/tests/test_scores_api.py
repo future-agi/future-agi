@@ -3128,6 +3128,7 @@ class TestScoreValueRules:
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
         assert not Score.all_objects.filter(label=star_label).exists()
+        assert not QueueItem.objects.filter(observation_span=observation_span).exists()
 
     @pytest.mark.parametrize("value", [{"value": ["up"]}, {"value": {}}])
     def test_thumbs_refuses_non_text_value(
@@ -3227,6 +3228,33 @@ class TestScoreValueRules:
             SCORE_URL, {**payload, "value": {"rating": 4}}, format="json"
         )
         assert changed.status_code == status.HTTP_400_BAD_REQUEST, changed.data
+        assert Score.objects.get(label=star_label, deleted=False).value == {
+            "rating": 5
+        }
+
+    def test_create_restores_own_earlier_value_after_label_change(
+        self, auth_client, observation_span, star_label
+    ):
+        """Take-back: stored S, a label change makes S invalid, press N, restore S."""
+        payload = {
+            "source_type": "observation_span",
+            "source_id": observation_span.id,
+            "label_id": str(star_label.id),
+            "value": {"rating": 5},
+        }
+        created = auth_client.post(SCORE_URL, payload, format="json")
+        assert created.status_code == status.HTTP_200_OK, created.data
+        star_label.settings = {"no_of_stars": 3}
+        star_label.save(update_fields=["settings"])
+
+        pressed = auth_client.post(
+            SCORE_URL, {**payload, "value": {"rating": 2}}, format="json"
+        )
+        assert pressed.status_code == status.HTTP_200_OK, pressed.data
+
+        restored = auth_client.post(SCORE_URL, payload, format="json")
+        assert restored.status_code == status.HTTP_200_OK, restored.data
+        assert restored.data["result"]["id"] == created.data["result"]["id"]
         assert Score.objects.get(label=star_label, deleted=False).value == {
             "rating": 5
         }
