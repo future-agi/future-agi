@@ -1605,7 +1605,7 @@ class FutureAGIOAuthProvider:
                 provider_refresh_grants.find,
                 token_hash=_refresh_token_hash(refresh_token.token),
             )
-        except Exception:
+        except (AccountCheckUnavailable, TokenError, DatabaseError, InterfaceError):
             return False
         return stored is None
 
