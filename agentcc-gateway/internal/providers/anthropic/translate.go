@@ -233,7 +233,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		// following a user turn belongs in that same turn. Keeping all blocks
 		// together preserves parallel tool calls and avoids adjacent user turns,
 		// which Anthropic rejects.
-		if msg.Role == "tool" && len(ar.Messages) > 0 && ar.Messages[len(ar.Messages)-1].Role == "user" {
+		if am.Role == "user" && len(ar.Messages) > 0 && ar.Messages[len(ar.Messages)-1].Role == "user" {
 			if merged, ok := mergeAnthropicUserMessages(ar.Messages[len(ar.Messages)-1], am); ok {
 				ar.Messages[len(ar.Messages)-1] = merged
 				continue

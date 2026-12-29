@@ -2249,3 +2249,32 @@ func TestTranslateRequest_PreservesCacheControl(t *testing.T) {
 		t.Errorf("tool_result cache_control not preserved: %+v", toolBlocks)
 	}
 }
+
+func TestTranslateRequest_UserFollowupAfterToolResultCoalesced(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-3-7-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"Initial"`)},
+			{Role: "assistant", ToolCalls: []models.ToolCall{{ID: "call_1", Type: "function", Function: models.FunctionCall{Name: "lookup", Arguments: `{}`}}}},
+			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
+			{Role: "user", Content: json.RawMessage(`"Follow up"`)},
+		},
+	}
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(ar.Messages); got != 3 {
+		t.Fatalf("messages = %d, want 3 (user, assistant, coalesced user turn)", got)
+	}
+	if ar.Messages[2].Role != "user" {
+		t.Fatalf("coalesced role = %q, want user", ar.Messages[2].Role)
+	}
+	var blocks []anthropicContentBlock
+	if err := json.Unmarshal(ar.Messages[2].Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Type != "tool_result" || blocks[1].Type != "text" || blocks[1].Text != "Follow up" {
+		t.Fatalf("coalesced blocks = %#v", blocks)
+	}
+}
