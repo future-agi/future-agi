@@ -561,7 +561,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	var systemParts []geminiPart
 	leadingSystem := true
 	for _, msg := range messages {
-		if msg.Role == "system" {
+		if msg.Role == "system" || msg.Role == "developer" {
 			if leadingSystem {
 				text := extractTextContent(msg.Content)
 				if text != "" {

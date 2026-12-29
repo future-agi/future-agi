@@ -307,6 +307,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		}
 		return p.refusal(resp, respBody)
 	}
+	models.MarkStreamAccepted(ctx)
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -317,10 +318,10 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		if line == "" {
 			continue
 		}
-		if !strings.HasPrefix(line, "data: ") {
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
 			return nil
 		}

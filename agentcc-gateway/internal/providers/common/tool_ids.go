@@ -26,9 +26,11 @@ func SanitizeToolID(raw string) string {
 	}
 	b.WriteByte('_')
 	b.WriteString(suffix)
-	out := b.String()
-	if len(out) > 64 {
-		out = out[:64]
+	stem := b.String()
+	if len(stem) > 64 {
+		// Keep the digest suffix intact so distinct raw IDs remain distinct.
+		suffixLen := len(suffix) + 1
+		stem = stem[:64-suffixLen] + "_" + suffix
 	}
-	return out
+	return stem
 }
