@@ -2281,10 +2281,15 @@ const SpanDetailPane = ({
   );
 
   const span = getSpan(entry);
-  const spanAttributes = span?.span_attributes || span?.eval_attributes || {};
-  const metadata = span?.metadata || {};
-  // Merge span_attributes + metadata for the Attributes table
-  const attributes = { ...metadata, ...spanAttributes };
+  // Merge span_attributes + metadata for the Attributes table. The object stays
+  // the same for a span, so the preview reads its messages once.
+  const attributes = useMemo(
+    () => ({
+      ...(span?.metadata || {}),
+      ...(span?.span_attributes || span?.eval_attributes || {}),
+    }),
+    [span],
+  );
   const input = span?.input;
   const output = span?.output;
   const spanEvents = span?.span_events || [];
