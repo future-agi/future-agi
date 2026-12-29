@@ -20,6 +20,8 @@ EE_CLOUD_OPERATOR_COMMANDS = (
     "generate_invoices",
     "grandfather_autoreload_consent",
     "mark_internal_billing_exempt",
+    "migrate_payg_to_team",
+    "migrate_startup_program",
     "notify_expiring_contracts",
     "older_wallet_payments",
     "reconcile_usage_from_event_log",
