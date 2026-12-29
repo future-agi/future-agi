@@ -92,6 +92,11 @@ type storedJob struct {
 	SubmitterKeyID string                         `json:"submitter_key_id,omitempty"`
 	SubmitterOrgID string                         `json:"submitter_org_id,omitempty"`
 	SubmitterHash  string                         `json:"submitter_hash,omitempty"`
+
+	// The caller's metadata key names (never their values) and routing options.
+	// A record without them decodes to a job that has none.
+	CallerMetadataKeys []string               `json:"caller_metadata_keys,omitempty"`
+	Routing            *models.RoutingOptions `json:"routing,omitempty"`
 }
 
 func sanitizeMetadataForRedis(m map[string]string) map[string]string {
@@ -127,8 +132,26 @@ func encodeStoredJob(j *Job) ([]byte, error) {
 		SubmitterKeyID: j.SubmitterKeyID,
 		SubmitterOrgID: j.SubmitterOrgID,
 		SubmitterHash:  j.SubmitterHash,
+
+		CallerMetadataKeys: j.CallerMetadataKeys,
+		Routing:            j.Routing,
 	}
 	return json.Marshal(rec)
+}
+
+// storedRouting returns r, decoded from a record, with its unset raw JSON fields
+// nil. Such a field is encoded as null and decodes to the bytes "null", which
+// readers would take for a value the caller sent.
+func storedRouting(r *models.RoutingOptions) *models.RoutingOptions {
+	if r == nil {
+		return nil
+	}
+	for _, raw := range []*json.RawMessage{&r.Plugins, &r.Transforms, &r.Caching} {
+		if string(*raw) == "null" {
+			*raw = nil
+		}
+	}
+	return r
 }
 
 func decodeStoredJob(raw string) (*Job, error) {
@@ -157,6 +180,9 @@ func decodeStoredJob(raw string) (*Job, error) {
 		SubmitterKeyID: rec.SubmitterKeyID,
 		SubmitterOrgID: rec.SubmitterOrgID,
 		SubmitterHash:  rec.SubmitterHash,
+
+		CallerMetadataKeys: rec.CallerMetadataKeys,
+		Routing:            storedRouting(rec.Routing),
 	}, nil
 }
 
