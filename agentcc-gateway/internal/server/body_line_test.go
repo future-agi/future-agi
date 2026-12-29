@@ -141,32 +141,40 @@ func TestBodyLineTurnLastsUntilTheBodyIsDecoded(t *testing.T) {
 // large or without a valid key has its answer at once and takes nobody's turn.
 func TestBodyLineWhoWaits(t *testing.T) {
 	oneAtATime(t)
-	srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) {
-		cfg.Server.MaxRequestBodySize = 100 << 10
-		cfg.Server.MaxWaitingBodies = 1
-	})
-	srv.bodyLine.Wait = 50 * time.Millisecond
-	leave := takeTheTurn(t, srv)
-	send := func(path, key, contentType, body string) *httptest.ResponseRecorder {
+	send := func(srv *Server, path, key, contentType, timeout, body string) *httptest.ResponseRecorder {
 		req := heldBodyRequest(path, key, strings.NewReader(body))
 		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("x-agentcc-timeout", timeout)
 		rr := httptest.NewRecorder()
 		srv.httpServer.Handler.ServeHTTP(rr, req)
 		return rr
 	}
 	large := `{"messages":["` + lineText + `"]}`
+	srv := newHeldBodyServer(t, "http://127.0.0.1:1", nil)
+	srv.bodyLine.Wait = 50 * time.Millisecond
+	takeTheTurn(t, srv)
+	var all sync.WaitGroup
 	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent", "/v1/models/gemini-held:streamGenerateContent",
 		"/v1/count_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/search", "/v1beta/models/gemini-held:countTokens", "/v1beta/models/gemini-held:embedContent",
 		"/v1/threads", "/v1/vector_stores/v/search")
 	for _, path := range paths {
 		for _, contentType := range []string{"application/json", "text/plain", ""} {
-			rr := send(path, heldBodyKey, contentType, large)
-			if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != "1" || !strings.Contains(rr.Body.String(), "large requests waiting") {
-				t.Errorf("%s, content type %q = %d %.200s, want 503 with Retry-After after the wait", path, contentType, rr.Code, rr.Body)
-			}
+			all.Go(func() {
+				rr := send(srv, path, heldBodyKey, contentType, "4s", large) // it waits for half of that
+				if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != "1" || !strings.Contains(rr.Body.String(), "large requests waiting") {
+					t.Errorf("%s, content type %q = %d %.200s, want 503 with Retry-After after the wait", path, contentType, rr.Code, rr.Body)
+				}
+			})
 		}
 	}
+	all.Wait()
+
+	srv = newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) {
+		cfg.Server.MaxRequestBodySize = 100 << 10
+		cfg.Server.MaxWaitingBodies = 1
+	})
 	srv.bodyLine.Wait = time.Minute
+	leave := takeTheTurn(t, srv)
 	for name, tc := range map[string]struct {
 		key, body string
 		want      int
@@ -177,19 +185,50 @@ func TestBodyLineWhoWaits(t *testing.T) {
 		"no key":           {"", large, http.StatusUnauthorized},
 		"unknown, too big": {"sk-unknown", large + large, http.StatusUnauthorized},
 	} {
-		if rr := send("/v1/chat/completions", tc.key, "application/json", tc.body); rr.Code != tc.want {
+		if rr := send(srv, "/v1/chat/completions", tc.key, "application/json", "1m", tc.body); rr.Code != tc.want {
 			t.Errorf("%s = %d %.200s, want %d", name, rr.Code, rr.Body, tc.want)
 		}
 	}
 	var waiting sync.WaitGroup
 	waiting.Go(func() {
-		if rr := send("/v1/chat/completions", heldBodyKey, "application/json", large); rr.Code != http.StatusBadRequest {
+		if rr := send(srv, "/v1/chat/completions", heldBodyKey, "application/json", "1m", large); rr.Code != http.StatusBadRequest {
 			t.Errorf("a body whose turn came = %d %.200s, want 400 for its missing model", rr.Code, rr.Body)
 		}
 	})
 	time.Sleep(20 * time.Millisecond)
 	leave()
 	waiting.Wait()
+}
+
+// A body waits longer than the shortest wait when its call has time for that.
+func TestBodyLineWaitsForHalfOfTheTimeOfTheCall(t *testing.T) {
+	oneAtATime(t)
+	srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) {
+		cfg.Server.MaxRequestTimeout = 4 * time.Second
+	})
+	srv.bodyLine.Wait = 20 * time.Millisecond
+	leave := takeTheTurn(t, srv)
+	time.AfterFunc(300*time.Millisecond, leave)
+	for name, tc := range map[string]struct {
+		timeout string
+		want    int
+	}{
+		"the setting":     {"", http.StatusBadRequest}, // no model
+		"a short timeout": {"200ms", http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			req := heldBodyRequest("/v1/chat/completions", heldBodyKey, strings.NewReader(`{"messages":["`+lineText+`"]}`))
+			if tc.timeout != "" {
+				req.Header.Set("x-agentcc-timeout", tc.timeout)
+			}
+			rr := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(rr, req)
+			if rr.Code != tc.want {
+				t.Errorf("status %d %.200s, want %d", rr.Code, rr.Body, tc.want)
+			}
+		})
+	}
 }
 
 // A setting of 0 or less decodes every body at once.

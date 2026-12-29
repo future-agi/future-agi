@@ -107,6 +107,10 @@ const NO_ACTIONS = [];
 const SEEN_MS = 1000;
 // So long after its words what stands around them waits for the next one's.
 const REST_MS = 1000;
+// One that is gone to with Prev or Next has to stay for so long before its
+// evals and answers are read. Asked for with every step they fill the server,
+// and it is the next one's words that wait for them.
+const SETTLE_MS = 400;
 
 const SessionScreen = React.forwardRef(function SessionScreen(
   {
@@ -376,8 +380,19 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   // but never longer than a moment, whatever the way to the next one does.
   const nextId = isSession && !walk?.nextIsOther ? near?.nextId : null;
   const isNextUnknown = isSession && Boolean(near?.waiting);
+  // Who opens one means to read it: only after a step it has to settle.
+  const [settledAt, setSettledAt] = useState(null);
+  const isSettled = drawn && (!walked.current || settledAt === sessionId);
+  useEffect(() => {
+    if (!drawn) return undefined;
+    const timer = setTimeout(() => setSettledAt(sessionId), SETTLE_MS);
+    return () => {
+      clearTimeout(timer);
+      setSettledAt(null);
+    };
+  }, [drawn, sessionId]);
   const [restsAt, setRestsAt] = useState(null);
-  const isResting = drawn && restsAt === sessionId;
+  const isResting = isSettled && restsAt === sessionId;
   useEffect(() => {
     if (!drawn) return undefined;
     const timer = setTimeout(() => setRestsAt(sessionId), REST_MS);
@@ -482,9 +497,10 @@ const SessionScreen = React.forwardRef(function SessionScreen(
 
   // ---- Evals ----
   // The words say how many the session has. The results themselves are read
-  // for whoever comes near their tab, and at once for the AI's reading, which
-  // names them. Where the server does not say how many there are they are read
-  // for their number; where it could not count them it is not asked again.
+  // at once for whoever comes near their tab, and for the AI's reading, which
+  // names them, as soon as the session has settled. Where the server does not
+  // say how many there are they are read for their number; where it could not
+  // count them it is not asked again.
   const [evalsNear, setEvalsNear] = useState(null);
   useEffect(() => {
     if (tab === "evals") setEvalsNear(sessionId);
@@ -500,7 +516,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   const said = ofSession.evalTotal;
   const asksEvals =
     evalsNear === sessionId ||
-    (said > 0 && isRead) ||
+    (said > 0 && isRead && isSettled) ||
     (said === undefined && isResting);
   const { data: evalPages } = useSessionEvals(sessionId, {
     enabled: isSession && drawn && asksEvals,

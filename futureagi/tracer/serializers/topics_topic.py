@@ -187,7 +187,7 @@ class TopicDetailTopicSerializer(serializers.Serializer):
     expected_handoff = serializers.BooleanField()
     # {text, evidence: [{quote, unit_id}], fix, as_of}
     root_cause = serializers.JSONField(allow_null=True)
-    # No errors, yet users show it in how they act (SPEC.md:92).
+    # Few or no errors, yet users show it in how they act (SPEC.md:92).
     silent_failure = serializers.BooleanField()
 
 

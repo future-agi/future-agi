@@ -222,7 +222,7 @@ class TestObservationSpanServiceUnit:
             request = create_test_otlp_request()
 
             with (
-                patch("ee.usage.services.rate_limiter.RateLimiter", None),
+                patch.dict(sys.modules, {"ee.usage.services.rate_limiter": None}),
                 patch(
                     "tracer.services.grpc.payload_storage.store",
                     return_value="payload-key",

@@ -1,16 +1,18 @@
 """A server that is not a catalogue app and signs people in at that app's vendor
 needs the organization's own OAuth app: it does not get Future AGI's client."""
 
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
+from structlog.testing import capture_logs
 
 from agentcc.services import connector_borrowed_sign_in as borrowed
 from agentcc.services import connector_catalog_oauth as catalog
 from agentcc.services import connector_oauth_discovery as discovery
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.tests.mcp_upstream_oauth_helpers import ISSUER, _response, seed_config
-from agentcc.tests.test_connector_registers_by_itself import (  # noqa: F401
+from agentcc.tests.test_connector_registers_by_itself import (  # noqa: F401 - pytest fixture imported into module scope
     APP_URL,
     AppVendor,
     _query,
@@ -88,7 +90,7 @@ def _added(url, **more):
 def test_a_server_with_an_apps_sign_in_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     moved,
     app_answers,
@@ -123,7 +125,7 @@ def test_a_server_with_an_apps_sign_in_is_refused(
 def test_other_servers_sign_in_as_before(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     url,
     issuer,
@@ -141,7 +143,7 @@ def test_with_the_organizations_own_app_the_server_signs_in(
     auth_client,
     organization,
     user,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     from agentcc.tests.test_mcp_connections import ORG_CLIENT_ID, _org_app
@@ -155,7 +157,7 @@ def test_with_the_organizations_own_app_the_server_signs_in(
 
 def test_an_app_whose_vendor_signs_in_at_another_ones_is_no_borrower(
     auth_client,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     """As Trello does at Atlassian."""
@@ -220,7 +222,7 @@ class Web:
 def test_a_vendors_own_server_added_by_its_address_signs_in(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     server,
     path,
 ):
@@ -245,7 +247,7 @@ def test_a_vendors_own_server_added_by_its_address_signs_in(
 def test_the_host_alone_makes_no_server_the_vendors(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     url,
     lent,
 ):
@@ -338,7 +340,7 @@ class _EndpointNeighbours(AppVendor):
 def test_a_server_with_an_apps_authorize_or_token_endpoint_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     authorize,
     token,
@@ -365,7 +367,7 @@ def test_a_server_with_an_apps_authorize_or_token_endpoint_is_refused(
 def test_an_issuer_with_another_port_still_matches_the_app(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     alt_port = f"{ISSUER}:8443"
@@ -391,7 +393,7 @@ def test_an_issuer_with_another_port_still_matches_the_app(
 def test_a_distinct_issuer_path_at_the_same_host_still_starts(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     tenant = f"{ISSUER}/tenant"
@@ -413,7 +415,7 @@ def test_a_distinct_issuer_path_at_the_same_host_still_starts(
 def test_datadog_eu_is_refused_elsewhere_and_allowed_on_datadog(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
 ):
     eu_url = "https://mcp.datadoghq.eu/v1/mcp"
     eu_issuer = "https://mcp.datadoghq.eu/v1/mcp"
@@ -437,7 +439,7 @@ def test_datadog_eu_is_refused_elsewhere_and_allowed_on_datadog(
 def test_neon_on_neon_tech_signs_in_when_catalogue_address_is_unavailable(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
 ):
     neon_sse = "https://mcp.neon.tech/sse"
     neon_issuer = "https://mcp.neon.tech"
@@ -482,7 +484,7 @@ def test_neon_on_neon_tech_signs_in_when_catalogue_address_is_unavailable(
 def test_a_server_with_a_non_canonical_endpoint_path_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     authorize,
     token,
@@ -509,7 +511,7 @@ def test_a_server_with_a_non_canonical_endpoint_path_is_refused(
 def test_an_http_endpoint_for_a_catalogue_vendor_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     http_server = "http://mcp.other.example/mcp"
@@ -586,7 +588,7 @@ def test_an_http_endpoint_for_a_catalogue_vendor_is_refused(
 def test_a_shared_host_server_mixing_another_vendors_endpoint_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     monkeypatch,
     issuer,
     authorize,
@@ -689,7 +691,7 @@ def test_a_shared_host_server_mixing_another_vendors_endpoint_is_refused(
 def test_a_vendors_own_server_on_another_path_starts_when_catalogue_address_is_503(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
 ):
     trello_v2 = "https://mcp.trello.com/v2/mcp"
     trello_issuer = "https://auth.atlassian.com/trello"
@@ -812,7 +814,7 @@ def test_a_vendors_own_server_on_another_path_starts_when_catalogue_address_is_5
 def test_a_server_with_a_non_canonical_endpoint_url_fails_discovery(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     authorize,
     token,
@@ -993,7 +995,7 @@ def test_endpoint_of_validates_canonical_endpoint_urls(fn):
     ],
 )
 def test_borrowed_sign_in_refuses_non_canonical_endpoint_urls_directly(
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     authorize,
     token,
@@ -1038,7 +1040,7 @@ def test_borrowed_sign_in_refuses_non_canonical_endpoint_urls_directly(
     ],
 )
 def test_shared_host_lookup_does_not_accept_non_canonical_endpoint_urls(
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     authorize,
 ):
     turso_v2 = "https://mcp.turso.ai/v2/mcp"
@@ -1088,3 +1090,293 @@ def test_shared_host_lookup_does_not_accept_non_canonical_endpoint_urls(
         borrowed.refuse(turso_v2, found)
 
     assert (exc_info.value.status, exc_info.value.code) == (409, CODE)
+
+
+def test_catalog_error_fails_closed_with_503(
+    auth_client,
+    organization,
+    answers,  # noqa: F811 - pytest fixture imported into module scope
+    monkeypatch,
+):
+    answers(Neighbours())
+    seed_config(organization, {"other": _added(OTHER)})
+    monkeypatch.setattr(
+        catalog,
+        "load_bundle",
+        lambda: (_ for _ in ()).throw(
+            catalog.ConnectorCatalogError("catalog_corrupt", "corrupt bundle")
+        ),
+    )
+
+    with pytest.raises(discovery.ConnectRefused) as exc_info:
+        borrowed.refuse(
+            OTHER,
+            SimpleNamespace(
+                resource=OTHER,
+                issuer=ISSUER,
+                authorization_endpoint=f"{ISSUER}/authorize",
+                token_endpoint=f"{ISSUER}/token",
+            ),
+        )
+    assert exc_info.value.code == "catalog_unavailable"
+    assert exc_info.value.status == 503
+
+    response = _start(auth_client, "other")
+    assert response.status_code == 503
+    assert response.json()["code"] == "catalog_unavailable"
+
+
+def test_logs_name_a_server_without_its_credentials(monkeypatch):
+    address = "https://user:pass@host.example/path?token=secret#fragment"
+    plain = "https://host.example/path"
+
+    def no_catalog():
+        raise catalog.ConnectorCatalogError("catalog_corrupt", "corrupt bundle")
+
+    def refused(url, **kwargs):
+        raise connect.ConnectRefused("discovery_failed", "no answer", 502)
+
+    monkeypatch.setattr(catalog, "load_bundle", no_catalog)
+    monkeypatch.setattr(connect, "discover", refused)
+    found = SimpleNamespace(
+        issuer=ISSUER,
+        authorization_endpoint=f"{ISSUER}/authorize",
+        token_endpoint=f"{ISSUER}/token",
+    )
+    with capture_logs() as logs:
+        with pytest.raises(discovery.ConnectRefused):
+            borrowed.lender(address, found)
+        borrowed._DiscoveryMemo().discover(address)
+        borrowed._DiscoveryMemo(budget_seconds=0).discover(address)
+
+    assert {
+        entry["event"]: entry.get("server_url") or entry["url"] for entry in logs
+    } == {
+        "connector_catalog_unavailable": plain,
+        "connector_borrowed_sign_in_discovery_refused": plain,
+        "connector_borrowed_sign_in_discovery_budget_exhausted": plain,
+    }
+
+
+def test_discovery_memoizes_duplicate_urls_and_enforces_overall_deadline(monkeypatch):
+    same_url = "https://mcp.same.vendor.example/mcp"
+    first_url = "https://mcp.one.vendor.example/mcp"
+    second_url = "https://mcp.two.vendor.example/mcp"
+    third_url = "https://mcp.three.vendor.example/mcp"
+
+    found = SimpleNamespace(
+        resource=OTHER,
+        issuer="https://auth.vendor.example",
+        authorization_endpoint="https://auth.vendor.example/authorize",
+        token_endpoint="https://auth.vendor.example/token",
+    )
+    different = SimpleNamespace(
+        resource=same_url,
+        issuer="https://other.vendor.example",
+        authorization_endpoint="https://other.vendor.example/authorize",
+        token_endpoint="https://other.vendor.example/token",
+    )
+
+    # 1. Duplicate URLs across providers only trigger connect.discover once.
+    dup_apps = {
+        "dup": {"name": "DupVendor", "vendor": {"domains": ["vendor.example"]}},
+    }
+    dup_providers = {
+        "p1": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": same_url},
+        },
+        "p2": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": same_url},
+        },
+    }
+    dup_bundle = catalog.CatalogBundle(
+        dup_apps, dup_providers, {"dup": [dup_providers["p1"], dup_providers["p2"]]}
+    )
+    monkeypatch.setattr(catalog, "load_bundle", lambda: dup_bundle)
+    calls: list[tuple[str, float | None]] = []
+    monkeypatch.setattr(
+        connect,
+        "discover",
+        lambda url, *, timeout=None: (calls.append((url, timeout)), different)[1],
+    )
+    assert borrowed.lender(OTHER, found) is None
+    assert len(calls) == 1
+    assert calls[0][0] == same_url
+    assert (
+        calls[0][1] is not None
+        and 0.1 <= calls[0][1] <= borrowed.DISCOVERY_BUDGET_SECONDS
+    )
+
+    # 2. Overall request deadline stops discovery loops and fails closed.
+    multi_providers = {
+        "p1": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": first_url},
+        },
+        "p2": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": second_url},
+        },
+        "p3": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": third_url},
+        },
+    }
+    multi_bundle = catalog.CatalogBundle(
+        dup_apps,
+        multi_providers,
+        {"dup": list(multi_providers.values())},
+    )
+    monkeypatch.setattr(catalog, "load_bundle", lambda: multi_bundle)
+
+    now = [100.0]
+    monkeypatch.setattr(borrowed.time, "monotonic", lambda: now[0])
+    deadline_calls: list[tuple[str, float | None]] = []
+    warnings: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        borrowed.logger,
+        "warning",
+        lambda event, **kw: warnings.append((event, kw)),
+    )
+
+    def slow_discover(url: str, *, timeout: float | None = None):
+        deadline_calls.append((url, timeout))
+        # Simulate spending 5s on the first call, then exhausting the rest on the second.
+        if len(deadline_calls) == 1:
+            now[0] += 5.0
+        else:
+            now[0] += max(0.0, timeout or 0.0)
+        return different
+
+    monkeypatch.setattr(connect, "discover", slow_discover)
+    # First call gets full 8s budget and takes 5s; second call receives the
+    # remaining 3s timeout and exhausts the budget; third provider never calls
+    # connect.discover, logs exhaustion, and fails closed as a borrowed sign-in.
+    assert borrowed.lender(OTHER, found) == "DupVendor"
+    assert [u for u, _ in deadline_calls] == [first_url, second_url]
+    assert deadline_calls[0][1] == pytest.approx(8.0)
+    assert deadline_calls[1][1] == pytest.approx(3.0)
+    assert (now[0] - 100.0) <= borrowed.DISCOVERY_BUDGET_SECONDS
+    assert any(
+        ev == "connector_borrowed_sign_in_discovery_budget_exhausted"
+        and kw.get("url") == third_url
+        for ev, kw in warnings
+    )
+
+
+def test_upstream_discover_clamps_fetch_timeout_to_remaining_deadline(monkeypatch):
+    from agentcc.services import mcp_safe_fetch
+
+    now = [200.0]
+    monkeypatch.setattr(connect.time, "monotonic", lambda: now[0])
+    seen_timeouts: list[float] = []
+
+    def fake_fetch(url: str, *, max_bytes=None, timeout=None, **_kw):
+        seen_timeouts.append(timeout)
+        now[0] += 1.5
+        return _response(
+            200,
+            {
+                "resource": "https://mcp.example/mcp",
+                "authorization_servers": ["https://auth.example"],
+            },
+        )
+
+    monkeypatch.setattr(mcp_safe_fetch, "fetch", fake_fetch)
+    with pytest.raises(discovery.ConnectRefused) as exc_info:
+        connect.discover("https://mcp.example/mcp", timeout=1.0)
+    assert exc_info.value.code == "discovery_failed"
+    assert seen_timeouts == [1.0]
+
+
+def test_discovery_sub_100ms_remaining_never_overruns_deadline(monkeypatch):
+    from agentcc.services import mcp_safe_fetch
+
+    now = [500.0]
+    monkeypatch.setattr(borrowed.time, "monotonic", lambda: now[0])
+    memo = borrowed._DiscoveryMemo(budget_seconds=1.0)
+    now[0] = 500.975  # 25ms remaining
+    seen_discover_timeouts: list[float | None] = []
+    with monkeypatch.context() as memo_patch:
+        memo_patch.setattr(
+            connect,
+            "discover",
+            lambda url, *, timeout=None: (seen_discover_timeouts.append(timeout), None)[
+                1
+            ],
+        )
+        memo.discover("https://mcp.tight.vendor.example/mcp")
+    assert len(seen_discover_timeouts) == 1
+    assert seen_discover_timeouts[0] == pytest.approx(0.025)
+    assert seen_discover_timeouts[0] < 0.1
+
+    oauth_now = [600.0]
+    monkeypatch.setattr(connect.time, "monotonic", lambda: oauth_now[0])
+    fetch_timeouts: list[float] = []
+
+    def fake_fetch(url: str, *, max_bytes=None, timeout=None, **_kw):
+        fetch_timeouts.append(timeout)
+        oauth_now[0] += 0.03
+        return _response(
+            200,
+            {
+                "resource": "https://mcp.tight.example/mcp",
+                "authorization_servers": ["https://auth.tight.example"],
+            },
+        )
+
+    monkeypatch.setattr(mcp_safe_fetch, "fetch", fake_fetch)
+    with pytest.raises(discovery.ConnectRefused) as exc_info:
+        connect.discover("https://mcp.tight.example/mcp", timeout=0.025)
+    assert exc_info.value.code == "discovery_failed"
+    assert len(fetch_timeouts) == 1
+    assert fetch_timeouts[0] == pytest.approx(0.025)
+    assert fetch_timeouts[0] < 0.1
+
+    fetch_timeouts.clear()
+    with pytest.raises(discovery.ConnectRefused) as zero_exc:
+        connect.discover("https://mcp.tight.example/mcp", timeout=0.0)
+    assert zero_exc.value.code == "discovery_failed"
+    assert fetch_timeouts == []
+
+
+def test_discovery_memo_logs_warning_on_connect_refused(monkeypatch):
+    warnings: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        borrowed.logger,
+        "warning",
+        lambda event, **kw: warnings.append((event, kw)),
+    )
+    monkeypatch.setattr(
+        connect,
+        "discover",
+        lambda _url, *, timeout=None: (_ for _ in ()).throw(
+            discovery.ConnectRefused(
+                "discovery_failed",
+                "OAuth metadata discovery exceeded time budget",
+                502,
+            )
+        ),
+    )
+    memo = borrowed._DiscoveryMemo(budget_seconds=1.0)
+    url = "https://mcp.slow.vendor.example/mcp"
+    assert memo.discover(url) is None
+    assert any(
+        ev == "connector_borrowed_sign_in_discovery_refused"
+        and kw.get("url") == url
+        and kw.get("error_code") == "discovery_failed"
+        and kw.get("status") == 502
+        for ev, kw in warnings
+    )
