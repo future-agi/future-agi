@@ -34,6 +34,12 @@ from tracer.serializers.filters import (
     filter_list_query_param_field,
 )
 from tracer.utils.monitor import monitor_eval_output, uses_choice_threshold
+from tracer.utils.monitor_anomaly import (
+    MAX_HISTORY_PERIODS,
+    MAX_STD_MULTIPLIER,
+    MIN_HISTORY_PERIODS,
+    MIN_STD_MULTIPLIER,
+)
 from tracer.validators import validate_slack_webhook_url
 
 OBSERVATION_SPAN_TYPES = [t[0] for t in ObservationSpan.OBSERVATION_SPAN_TYPES]
@@ -181,10 +187,22 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         fields = "__all__"
         extra_kwargs = {
             "slack_webhook_url": {"validators": [validate_slack_webhook_url]},
+            # Read-only drops the model's blank=True; "" means not checked yet.
+            "last_evaluation_state": {"allow_blank": True},
+            "anomaly_std_multiplier": {
+                "min_value": MIN_STD_MULTIPLIER,
+                "max_value": MAX_STD_MULTIPLIER,
+            },
+            "anomaly_history_periods": {
+                "min_value": MIN_HISTORY_PERIODS,
+                "max_value": MAX_HISTORY_PERIODS,
+            },
         }
         read_only_fields = (
             "last_checked_at",
             "last_derived_run_id",
+            "last_evaluation_state",
+            "last_evaluation_at",
             "logs",
             "deleted",
             "deleted_at",

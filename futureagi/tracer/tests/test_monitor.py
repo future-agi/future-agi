@@ -187,6 +187,8 @@ class TestUserAlertMonitorCreateAPI:
                 "critical_threshold_value": 1,
                 "alert_frequency": 60,
                 "last_checked_at": timezone.now().isoformat(),
+                "last_evaluation_state": "anomaly",
+                "last_evaluation_at": timezone.now().isoformat(),
                 "deleted": True,
                 "logs": [{"message": "injected"}],
             },
@@ -195,6 +197,8 @@ class TestUserAlertMonitorCreateAPI:
         assert response.status_code == status.HTTP_200_OK
         monitor = UserAlertMonitor.objects.get(name="Tamper Alert")
         assert monitor.last_checked_at is None
+        assert monitor.last_evaluation_state == ""
+        assert monitor.last_evaluation_at is None
         assert monitor.deleted is False
         assert all(entry.get("message") != "injected" for entry in monitor.logs)
 
@@ -207,13 +211,67 @@ class TestUserAlertMonitorCreateAPI:
         stamp = timezone.now().isoformat()
         response = auth_client.patch(
             f"/tracer/user-alerts/{user_alert_monitor.id}/",
-            {"last_checked_at": stamp, "deleted": True},
+            {
+                "last_checked_at": stamp,
+                "last_evaluation_state": "anomaly",
+                "last_evaluation_at": stamp,
+                "deleted": True,
+            },
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
         user_alert_monitor.refresh_from_db()
         assert user_alert_monitor.last_checked_at is None
+        assert user_alert_monitor.last_evaluation_state == ""
+        assert user_alert_monitor.last_evaluation_at is None
         assert user_alert_monitor.deleted is False
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("anomaly_std_multiplier", 0),
+            ("anomaly_std_multiplier", 0.05),
+            ("anomaly_std_multiplier", 50.5),
+            ("anomaly_history_periods", 0),
+            ("anomaly_history_periods", 2),
+            ("anomaly_history_periods", 91),
+        ],
+    )
+    def test_update_rejects_anomaly_settings_out_of_range(
+        self, auth_client, user_alert_monitor, field, value
+    ):
+        """The API refuses the k and history values the worker would not use."""
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {field: value},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert field in str(response.json())
+        user_alert_monitor.refresh_from_db()
+        saved = {"anomaly_std_multiplier": 3.0, "anomaly_history_periods": 7}
+        assert getattr(user_alert_monitor, field) == saved[field]
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("anomaly_std_multiplier", 0.1),
+            ("anomaly_std_multiplier", 50),
+            ("anomaly_history_periods", 3),
+            ("anomaly_history_periods", 90),
+        ],
+    )
+    def test_update_accepts_anomaly_settings_at_the_bounds(
+        self, auth_client, user_alert_monitor, field, value
+    ):
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {field: value},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert getattr(user_alert_monitor, field) == value
 
     def test_edit_without_recipients_keeps_an_unsubscribed_address_out(
         self, auth_client, user_alert_monitor
@@ -2350,6 +2408,32 @@ class TestUserAlertMonitorDuplicateAPI:
 
         copied_monitor = UserAlertMonitor.objects.get(name=f"Copy {rule}")
         assert copied_monitor.threshold_rule == rule
+
+    def test_duplicate_keeps_the_anomaly_settings(
+        self, auth_client, user_alert_monitor
+    ):
+        # A copy fires at the same band; it has not been checked yet.
+        user_alert_monitor.threshold_type = "anomaly_detection"
+        user_alert_monitor.critical_threshold_value = None
+        user_alert_monitor.anomaly_std_multiplier = 2.5
+        user_alert_monitor.anomaly_history_periods = 14
+        user_alert_monitor.last_evaluation_state = "anomaly"
+        user_alert_monitor.last_evaluation_at = timezone.now()
+        user_alert_monitor.save()
+
+        response = auth_client.post(
+            "/tracer/user-alerts/duplicate/",
+            {"id": str(user_alert_monitor.id), "name": "Copy anomaly"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        copied_monitor = UserAlertMonitor.objects.get(name="Copy anomaly")
+        assert copied_monitor.threshold_type == "anomaly_detection"
+        assert copied_monitor.anomaly_std_multiplier == 2.5
+        assert copied_monitor.anomaly_history_periods == 14
+        assert copied_monitor.last_evaluation_state == ""
+        assert copied_monitor.last_evaluation_at is None
 
     def test_duplicate_monitor_rejects_duplicate_name(
         self, auth_client, user_alert_monitor
