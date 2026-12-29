@@ -20,9 +20,11 @@ from tracer.models.trace_investigation import (
     TraceInvestigationGroupingStatus,
 )
 from tracer.queries import feed
+from tracer.serializers.feed import OverviewResponseSerializer
 from tracer.tests.test_feed_voice_provider import _make_cluster, _make_voice_project
 from tracer.tests.test_grouping_snapshot import _saved_report
 from tracer.types.feed_types import FeedListResponse, TrendPoint
+from tracer.utils import shared_trace_projection
 
 
 def _week(now: datetime, *, days_ago: dict[int, int] | None = None) -> list[TrendPoint]:
@@ -246,6 +248,100 @@ def test_overview_reads_each_cohort_once_for_both_metrics(issue):
     calls = reader.totals_by_trace_ids.call_args_list
     assert [set(call.args[0]) for call in calls] == [set(failing), set(passing)]
     group_mode.assert_called_once_with(issue.cluster_id, project)
+
+
+def _seed_members_on_two_days(issue) -> dict[str, set[str]]:
+    """Three members today (u1, u2) and one yesterday (u1); u1 hits both days."""
+    users = {
+        str(uuid4()): {"u1"},
+        str(uuid4()): {"u2"},
+        str(uuid4()): set(),
+        str(uuid4()): {"u1"},
+    }
+    tids = list(users)
+    for tid in tids:
+        ErrorClusterTraces.objects.create(cluster=issue, trace_id=tid)
+    ErrorClusterTraces.objects.filter(trace_id=tids[-1]).update(
+        created_at=timezone.now() - timedelta(days=1)
+    )
+    return users
+
+
+def _users_reader(get_reader, users: dict[str, set[str]], project: str):
+    def distinct_end_users(ids, projects):
+        assert projects == [project]
+        return {tid: users[tid] for tid in ids if tid in users}
+
+    reader = get_reader.return_value.__enter__.return_value
+    reader.roots_by_trace_ids.return_value = []
+    reader.totals_by_trace_ids.return_value = {}
+    reader.distinct_end_users_by_trace_ids.side_effect = distinct_end_users
+    return reader
+
+
+def test_overview_counts_distinct_users_per_day_and_once_in_window(issue):
+    project = str(issue.project_id)
+    users = _seed_members_on_two_days(issue)
+    with (
+        patch.object(feed, "_passing_baseline_trace_ids", return_value=[]),
+        patch.object(feed, "_root_input_texts", return_value={}),
+        patch.object(feed, "get_reader") as get_reader,
+    ):
+        _users_reader(get_reader, users, project)
+        overview = feed.get_overview(issue.cluster_id, [project])
+
+    assert overview is not None
+    points = overview.events_over_time
+    assert [(p.errors, p.users) for p in points] == [(1, 1), (3, 2)]
+    # u1 is hit on both days: the window counts them once (2, not 3).
+    assert overview.users_in_window == 2
+    assert OverviewResponseSerializer(overview).data["users_in_window"] == 2
+
+
+def test_shared_overview_keeps_users_in_window_under_hide_io(issue, monkeypatch):
+    project = str(issue.project_id)
+    users = _seed_members_on_two_days(issue)
+    with (
+        patch.object(feed, "_passing_baseline_trace_ids", return_value=[]),
+        patch.object(feed, "_root_input_texts", return_value={}),
+        patch.object(feed, "get_reader") as get_reader,
+    ):
+        _users_reader(get_reader, users, project)
+        overview = feed.get_overview(issue.cluster_id, [project])
+    monkeypatch.setattr(shared_trace_projection, "_policy_mode", lambda _pid: "hide_io")
+
+    shared = shared_trace_projection.project_shared_feed_payload(
+        {"overview": OverviewResponseSerializer(overview).data}, project
+    )
+
+    # A structural count, like the per-day users it sums: never hidden.
+    users_in_window = shared["overview"]["users_in_window"]
+    assert isinstance(users_in_window, int)
+    assert users_in_window == 2
+    assert [p["users"] for p in shared["overview"]["events_over_time"]] == [1, 2]
+
+
+def test_overview_and_trends_users_agree(issue):
+    project = str(issue.project_id)
+    users = _seed_members_on_two_days(issue)
+    with (
+        patch.object(feed, "_passing_baseline_trace_ids", return_value=[]),
+        patch.object(feed, "_root_input_texts", return_value={}),
+        patch.object(feed, "_project_scope_total", return_value=0),
+        patch.object(feed, "get_reader") as get_reader,
+    ):
+        _users_reader(get_reader, users, project)
+        overview = feed.get_overview(issue.cluster_id, [project])
+        trend_points = feed._fetch_events_over_time_with_passing(
+            issue.cluster_id, project, 14
+        )
+        metrics = feed._fetch_trend_metrics(issue.cluster_id, project, 14)
+
+    assert overview is not None
+    trend_users = {p.date: p.users for p in trend_points}
+    assert {p.date: p.users for p in overview.events_over_time} == trend_users
+    affected = next(m for m in metrics if m.label == "Affected users")
+    assert overview.users_in_window == int(affected.value)
 
 
 @pytest.fixture

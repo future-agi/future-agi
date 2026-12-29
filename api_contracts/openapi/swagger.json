@@ -377166,6 +377166,11 @@
                     "type": "integer",
                     "default": 0
                 },
+                "users_in_window": {
+                    "title": "Users in window",
+                    "type": "integer",
+                    "default": 0
+                },
                 "voice_provider": {
                     "title": "Voice provider",
                     "type": "string",

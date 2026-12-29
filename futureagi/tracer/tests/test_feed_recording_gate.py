@@ -260,6 +260,9 @@ class _TraceStore:
     def totals_by_trace_ids(self, trace_ids, project_ids=None):
         return {}
 
+    def distinct_end_users_by_trace_ids(self, trace_ids, project_ids=None):
+        return {}
+
     def cost_by_trace_ids(self, trace_ids, project_ids=None):
         return {}
 
