@@ -270,6 +270,7 @@ const KEY_PLACEHOLDERS = {
   xai: "xai-...",
   huggingface: "hf_...",
   azure: "Enter your Azure API key",
+  "vercel-ai-gateway": "vck_...",
 };
 
 function registryPreset(host) {
@@ -459,3 +460,5 @@ export const PROVIDER_GROUPS = Object.freeze([
   },
   { label: "Other", ids: ["custom"] },
 ]);
+
+export function resolvePresetId(providerId) { return providerId === "vercel" ? "vercel-ai-gateway" : providerId; }

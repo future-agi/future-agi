@@ -9,42 +9,26 @@ import TableCell from "@mui/material/TableCell";
 import TableRow from "@mui/material/TableRow";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
-import { GatewayStatusChip } from "../components/frame";
+import { extractQuotaWindows, formatAbsoluteReset, formatResetCountdown, isLimitedWindowStatus, nextUtcPeriodResetIso } from "../utils/resetWindow";
 
-function formatCooldown(cooldownUntil) {
+function formatCooldown(cooldownUntil, cooldownReason) {
   if (!cooldownUntil) return null;
-  const remainingSec = Math.max(
-    0,
-    Math.ceil((new Date(cooldownUntil).getTime() - Date.now()) / 1000),
-  );
-  if (remainingSec <= 0) return "Recovering";
-  if (remainingSec < 60) return `429 cooldown · ${remainingSec}s`;
-  const mins = Math.floor(remainingSec / 60);
-  const secs = remainingSec % 60;
-  return `429 cooldown · ${mins}m ${secs}s`;
+  const labels = { usage_limit_reached: "Usage limit reached", rate_limited_429: "429 rate-limited", http_429: "429 rate-limited", provider_overloaded_529: "Overloaded (529)", http_529: "Overloaded (529)", retryable_error: "Retrying after error" };
+  const label = labels[cooldownReason] || "Cooldown";
+  return `${label} · ${formatResetCountdown(cooldownUntil) || "Recovering"}`;
 }
 
 function isTokenExpired(account) {
-  if (
-    account?.needs_reconnect ||
-    account?.status === "reauth_required" ||
-    account?.status === "expired"
-  ) {
+  if (account?.status === "reauth_required" || account?.status === "expired") {
     return true;
   }
   if (!account?.token_expires_at) return false;
   const diffMs = new Date(account.token_expires_at).getTime() - Date.now();
   return Number.isFinite(diffMs) && diffMs <= 0;
 }
-
-const HEALTH_TONE = {
-  default: "neutral",
-  warning: "warning",
-  error: "error",
-  success: "healthy",
-};
 
 function getLiveHealth(account) {
   if (account?.paused || account?.status === "paused") {
@@ -65,7 +49,7 @@ function getLiveHealth(account) {
     return {
       label: "Rate-limited",
       color: "warning",
-      detail: formatCooldown(account?.quota?.cooldown_until) || "429 cooldown",
+      detail: formatCooldown(account?.quota?.cooldown_until, account?.quota?.cooldown_reason) || "429 cooldown",
     };
   }
   if (isTokenExpired(account)) {
@@ -76,7 +60,7 @@ function getLiveHealth(account) {
     };
   }
   return {
-    label: "Active",
+    label: "Active · Auto-refresh",
     color: "success",
     detail: "OAuth session healthy and auto-refreshing",
   };
@@ -90,97 +74,27 @@ function formatCompact(n) {
 }
 
 function QuotaAndCacheCell({ account }) {
+  const theme = useTheme();
   const quota = account.quota || {};
-  const headroom = Math.max(
-    0,
-    Math.min(100, Math.round(quota.headroom_pct ?? 100)),
-  );
-  const utilization = Math.max(
-    0,
-    Math.min(100, Math.round(quota.utilization_pct ?? 100 - headroom)),
-  );
-  const hitPct = Math.max(
-    0,
-    Math.min(100, Math.round(quota.cache_hit_rate_pct ?? 0)),
-  );
+  const windows = extractQuotaWindows(quota);
+  const utilization = Math.max(0, Math.min(100, Math.round(quota.utilization_pct ?? 0)));
+  const hitPct = Math.max(0, Math.min(100, Math.round(quota.cache_hit_rate_pct ?? 0)));
   const cooling = account.status === "cooling";
-  const cooldownText = cooling ? formatCooldown(quota.cooldown_until) : null;
-  const barColor = cooling
-    ? "warning"
-    : utilization >= 80
-      ? "error"
-      : utilization >= 55
-        ? "warning"
-        : "success";
-
-  const hasConfiguredLimit =
-    quota.rpm_limit > 0 ||
-    quota.tpm_limit > 0 ||
-    Number(account.daily_token_cap || 0) > 0 ||
-    Number(account.monthly_usd_cap || 0) > 0;
-
-  const quotaDetail =
-    cooldownText ||
-    (quota.rpm_limit > 0
-      ? `${quota.rpm_remaining}/${quota.rpm_limit} RPM`
-      : quota.tpm_limit > 0
-        ? `${formatCompact(quota.tpm_remaining)}/${formatCompact(quota.tpm_limit)} TPM`
-        : !hasConfiguredLimit && utilization === 0
-          ? "No limit set"
-          : `${utilization}% quota used`);
-
-  const capParts = [];
-  if (Number(account.daily_token_cap) > 0) {
-    capParts.push(
-      `${Number(account.daily_token_cap).toLocaleString()} tokens/day`,
-    );
-  }
-  if (Number(account.monthly_usd_cap) > 0) {
-    capParts.push(`$${Number(account.monthly_usd_cap).toLocaleString()}/month`);
-  }
-  const capsSummary = capParts.join(" · ");
-
-  return (
-    <Box sx={{ minWidth: 168 }}>
-      <Stack
-        direction="row"
-        justifyContent="space-between"
-        alignItems="center"
-        spacing={1}
-      >
-        <Typography
-          variant="s3"
-          fontWeight="fontWeightMedium"
-          color="text.primary"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {hitPct}% cache hit
-        </Typography>
-        <Typography
-          variant="s3"
-          color="text.secondary"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {quotaDetail}
-        </Typography>
-      </Stack>
-      <LinearProgress
-        variant="determinate"
-        value={cooling ? 100 : Math.max(4, utilization)}
-        color={barColor}
-        sx={{ mt: 0.5 }}
-      />
-      {capsSummary && (
-        <Typography
-          variant="s3"
-          color="text.secondary"
-          sx={{ display: "block", mt: 0.5, fontVariantNumeric: "tabular-nums" }}
-        >
-          {capsSummary}
-        </Typography>
-      )}
-    </Box>
-  );
+  const cooldownText = cooling ? formatCooldown(quota.cooldown_until, quota.cooldown_reason) : null;
+  const hasConfiguredLimit = quota.rpm_limit > 0 || quota.tpm_limit > 0 || Number(account.daily_token_cap || 0) > 0 || Number(account.monthly_usd_cap || 0) > 0;
+  const windowText = windows.length ? windows.map((w) => `${w.label}: ${w.usedPct}% · ${formatResetCountdown(w.resetsAt) || "No reset reported"}`).join(" · ") : null;
+  const upstreamText = quota.rpm_limit > 0 ? `${quota.rpm_remaining}/${quota.rpm_limit} RPM` : quota.tpm_limit > 0 ? `${formatCompact(quota.tpm_remaining)}/${formatCompact(quota.tpm_limit)} TPM` : null;
+  const dailyText = Number(account.daily_token_cap || 0) > 0 ? `${formatCompact(quota.daily_tokens_used || 0)} / ${formatCompact(account.daily_token_cap)} tok/day · ${formatResetCountdown(quota.daily_reset_at || nextUtcPeriodResetIso("daily"))}` : null;
+  const monthlyText = Number(account.monthly_usd_cap || 0) > 0 ? `$${Number(quota.monthly_usd_used || 0).toFixed(2)} / $${Number(account.monthly_usd_cap).toLocaleString()}/mo · ${formatResetCountdown(quota.monthly_reset_at || nextUtcPeriodResetIso("monthly"))}` : null;
+  const quotaDetail = cooldownText || windowText || upstreamText || dailyText || monthlyText || (quota.total_requests === 0 ? "Awaiting live usage" : hasConfiguredLimit ? `${utilization}% quota used` : "No cap configured");
+  const barColor = cooling || windows.some((w) => w.usedPct >= 90 || isLimitedWindowStatus(w.status)) ? "error" : utilization >= 80 ? "error" : utilization >= 55 ? "warning" : "success";
+  return <Box sx={{ minWidth: 168 }} data-testid={`pool-quota-cell-${account.id}`}>
+    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+      <Typography variant="s3" fontWeight={600} color={hitPct > 0 ? "success.main" : "text.primary"} sx={{ fontVariantNumeric: "tabular-nums" }}>{hitPct}% cache hit</Typography>
+      <Tooltip title={formatAbsoluteReset(quota.cooldown_until) || ""}><Typography variant="s3" color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>{quotaDetail}</Typography></Tooltip>
+    </Stack>
+    {windows.length ? windows.map((w) => <LinearProgress key={w.id} data-testid={`pool-window-${account.id}-${w.id}`} variant="determinate" value={w.usedPct} color={w.usedPct >= 90 || isLimitedWindowStatus(w.status) ? "error" : w.usedPct >= 70 ? "warning" : "success"} sx={{ mt: 0.5, height: 5, borderRadius: 3, bgcolor: alpha(theme.palette.text.primary, 0.08) }} />) : <LinearProgress variant="determinate" value={cooling ? 100 : Math.max(4, utilization)} color={barColor} sx={{ mt: 0.5, height: 5, borderRadius: 3, bgcolor: alpha(theme.palette.text.primary, 0.08) }} />}
+  </Box>;
 }
 
 QuotaAndCacheCell.propTypes = { account: PropTypes.object.isRequired };
@@ -189,97 +103,48 @@ export default function AccountPoolRow({
   account,
   mobile,
   busy,
-  canMutate = true,
-  canToggleScope = true,
   onToggleScope,
   onTogglePause,
   onRemove,
   onViewUsage,
-  onTest,
-  onEditLimits,
   onRefreshOAuth,
   onReconnect,
 }) {
-  const isWorkspace =
-    account.scope === "workspace_pool" || account.scope === "workspace";
+  const isWorkspace = account.scope === "workspace_pool";
   const isPaused = Boolean(account.paused || account.status === "paused");
-  const scopeLabel = isWorkspace ? "Team pool" : "Only me";
+  const scopeLabel = isWorkspace ? "Team Pool" : "Only Me";
   const health = getLiveHealth(account);
   const needsReauth = health.label === "Re-auth needed";
-  const ownerName = account.owner_name || "";
-  const ownerEmail = account.email || account.owner_email || "";
   const secondaryIdentity =
-    ownerName ||
-    ownerEmail ||
+    account.email ||
+    account.owner_email ||
     (isWorkspace ? "Team subscription" : "Personal subscription");
-  const renderIdentitySubtitle = () =>
-    ownerName && ownerEmail && ownerEmail !== ownerName ? (
-      <>
-        <span>{ownerName}</span>
-        {" · "}
-        <span>{ownerEmail}</span>
-      </>
-    ) : (
-      secondaryIdentity
-    );
 
   const scopePill = (
-    <Tooltip
-      title={
-        canToggleScope
-          ? "Click to switch between team pool and only me"
-          : "Only organization admins can change team pool sharing"
-      }
-    >
+    <Tooltip title="Click to switch between Team Pool and Only Me">
       <Chip
         clickable
         size="small"
-        disabled={busy || !canToggleScope}
-        aria-disabled={busy || !canToggleScope ? "true" : undefined}
-        onClick={() => {
-          if (canToggleScope && !busy) {
-            onToggleScope(account);
-          }
-        }}
+        disabled={busy}
+        onClick={() => onToggleScope(account)}
         data-testid={`pool-scope-toggle-${account.id}`}
         label={scopeLabel}
-        variant="outlined"
+        color={isWorkspace ? "primary" : "default"}
+        variant={isWorkspace ? "filled" : "outlined"}
       />
     </Tooltip>
   );
 
-  const modelsUnverified =
-    account?.models_status === "unverified" ||
-    account?.models_verified === false;
   const healthBadge = (
-    <Stack
-      direction="row"
-      spacing={0.5}
-      alignItems="center"
-      flexWrap="wrap"
-      useFlexGap
-    >
-      <Tooltip title={health.detail}>
-        <Box
-          component="span"
-          sx={{ display: "inline-flex" }}
-          data-testid={`pool-health-badge-${account.id}`}
-        >
-          <GatewayStatusChip
-            tone={HEALTH_TONE[health.color] || "neutral"}
-            label={health.label}
-          />
-        </Box>
-      </Tooltip>
-      {modelsUnverified && (
-        <Chip
-          size="small"
-          variant="outlined"
-          label="Models unverified"
-          data-testid="models-unverified-chip"
-        />
-      )}
-    </Stack>
+    <Tooltip title={health.detail}>
+      <Chip
+        size="small"
+        label={health.label}
+        color={health.color}
+        variant="outlined"
+        data-testid={`pool-health-badge-${account.id}`}
+      />
+    </Tooltip>
   );
 
   const usageHref = `${paths.dashboard.gateway.accounts}?tab=usage&account_pool_id=${encodeURIComponent(account.id)}`;
@@ -295,30 +160,19 @@ export default function AccountPoolRow({
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="solar:chart-2-linear" width={14} />}
+        startIcon={<Iconify icon="solar:chart-2-linear" width={15} />}
         {...(onViewUsage
           ? { onClick: () => onViewUsage(account) }
           : { component: "a", href: usageHref })}
         data-testid={`pool-usage-btn-${account.id}`}
       >
-        Usage and logs
+        Usage &amp; Logs
       </Button>
-      {onTest && (
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={busy || isPaused || needsReauth}
-          onClick={() => onTest(account)}
-          data-testid={`pool-test-btn-${account.id}`}
-        >
-          Test
-        </Button>
-      )}
       {(onRefreshOAuth || onReconnect) && (
         <Button
           size="small"
           variant="outlined"
-          disabled={busy || !canMutate}
+          disabled={busy}
           onClick={() =>
             needsReauth && onReconnect
               ? onReconnect(account)
@@ -329,22 +183,11 @@ export default function AccountPoolRow({
           {needsReauth ? "Reconnect" : "Refresh"}
         </Button>
       )}
-      {onEditLimits && (
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={busy || !canMutate}
-          onClick={() => onEditLimits(account)}
-          data-testid={`pool-limits-btn-${account.id}`}
-        >
-          Limits
-        </Button>
-      )}
       {onTogglePause && (
         <Button
           size="small"
           variant="outlined"
-          disabled={busy || !canMutate}
+          disabled={busy}
           onClick={() => onTogglePause(account)}
           data-testid={`pool-pause-toggle-${account.id}`}
         >
@@ -354,7 +197,7 @@ export default function AccountPoolRow({
       <Button
         size="small"
         variant="outlined"
-        disabled={busy || !canMutate}
+        disabled={busy}
         onClick={() => onRemove(account)}
         data-testid={`pool-remove-btn-${account.id}`}
       >
@@ -377,27 +220,16 @@ export default function AccountPoolRow({
       >
         <Stack spacing={1.25}>
           <Box sx={{ minWidth: 0 }}>
-            <Typography component="div" variant="s1" fontWeight={600} noWrap>
+            <Typography variant="s1" fontWeight={600} noWrap>
               {account.label || secondaryIdentity || account.provider}
             </Typography>
             {secondaryIdentity && secondaryIdentity !== account.label && (
-              <Typography
-                component="div"
-                variant="s3"
-                color="text.secondary"
-                noWrap
-              >
-                {renderIdentitySubtitle()}
+              <Typography variant="s3" color="text.secondary" noWrap>
+                {secondaryIdentity}
               </Typography>
             )}
           </Box>
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={0.75}
-            flexWrap="wrap"
-            useFlexGap
-          >
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
             {scopePill}
             {healthBadge}
           </Stack>
@@ -422,7 +254,7 @@ export default function AccountPoolRow({
               sx={{ display: "block" }}
               noWrap
             >
-              {renderIdentitySubtitle()}
+              {secondaryIdentity}
             </Typography>
           )}
         </Box>
@@ -441,14 +273,10 @@ AccountPoolRow.propTypes = {
   account: PropTypes.object.isRequired,
   mobile: PropTypes.bool,
   busy: PropTypes.bool,
-  canMutate: PropTypes.bool,
-  canToggleScope: PropTypes.bool,
   onToggleScope: PropTypes.func.isRequired,
   onTogglePause: PropTypes.func,
   onRemove: PropTypes.func.isRequired,
   onViewUsage: PropTypes.func,
-  onTest: PropTypes.func,
-  onEditLimits: PropTypes.func,
   onRefreshOAuth: PropTypes.func,
   onReconnect: PropTypes.func,
 };

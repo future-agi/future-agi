@@ -204,6 +204,8 @@ export const PROVIDER_BRANDS = {
     initials: "CU",
     accentToken: "data.0",
   },
+  vercel: { id: "vercel", label: "Vercel", name: "Vercel", type: "byok" },
+  "vercel-ai-gateway": { id: "vercel-ai-gateway", label: "Vercel AI Gateway", name: "Vercel AI Gateway", type: "byok" },
 };
 
 export const POPULAR_BYOK_PROVIDERS = [

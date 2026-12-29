@@ -15,18 +15,12 @@ import {
   useMCPTools,
   useRemoveMCPServer,
 } from "../hooks/useMCPConfig";
-import {
-  HOSTED_UNAVAILABLE_MESSAGE,
-  HOSTED_UNAVAILABLE_TITLE,
-  isHostedClosed,
-  useOptionalGatewayContext,
-} from "../hooks/hostedAvailability";
 import FilterSelect from "../components/FilterSelect";
 import McpIcon from "../components/McpIcon";
 import { hasStoredCredential, stripSecrets } from "../utils";
+import { useMCPCredentials } from "../hooks/useMCPCredentials";
 import AddMCPServerDialog from "./AddMCPServerDialog";
 import { REGISTRY_PREFILL_STATE } from "./registryPrefill";
-import { removeServerMessage, virtualServersWith } from "./removeServer";
 import ServerCatalog from "./ServerCatalog";
 import ServerDrawer from "./ServerDrawer";
 import ToolsGrid from "./ToolsGrid";
@@ -60,19 +54,8 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
     isError,
     refetch,
   } = useGatewayConfig(gatewayId);
-  const gwCtx = useOptionalGatewayContext();
-  const {
-    data: mcpStatus,
-    isError: statusError,
-    isLoading: statusLoading,
-  } = useMCPStatus(gatewayId);
-  const hostedClosed = isHostedClosed({
-    status: mcpStatus,
-    isError: statusError,
-    isLoading: statusLoading,
-    gatewayHosted: gwCtx?.hosted,
-    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
-  });
+  const { data: mcpStatus, isError: statusError } = useMCPStatus(gatewayId);
+  const { data: credentials } = useMCPCredentials(gatewayId);
   const {
     data: mcpTools,
     isLoading: toolsLoading,
@@ -102,9 +85,8 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   // as the banner does, not "Not connected".
   const rows = useMemo(
     () =>
-      serverRows(config?.mcp, runtimeOff ? undefined : mcpStatus, [], {
+      serverRows(config?.mcp, runtimeOff ? undefined : mcpStatus, credentials || [], {
         statusRead: !statusError,
-        tools: mcpTools,
       }).map((row) =>
         runtimeOff
           ? {
@@ -118,14 +100,13 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
             }
           : row,
       ),
-    [config, mcpStatus, statusError, mcpTools, runtimeOff],
+    [config, mcpStatus, statusError, runtimeOff],
   );
   const shown = useMemo(() => filterServers(rows, filters), [rows, filters]);
   const open = rows.find((row) => row.id === openId) || null;
-  const takenIds = useMemo(() => rows.map((row) => row.id), [rows]);
 
   const openAdd = () => {
-    if (!canEdit || hostedClosed) return;
+    if (!canEdit) return;
     setEditServer(null);
     setPrefill(null);
     setDialogOpen(true);
@@ -138,7 +119,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   const registryEntry = location.state?.[REGISTRY_PREFILL_STATE] || null;
   useEffect(() => {
     if (!wantsAdd) return;
-    if (canEdit && !hostedClosed) {
+    if (canEdit) {
       setEditServer(null);
       setPrefill(registryEntry);
       setDialogOpen(true);
@@ -146,14 +127,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
     const next = new URLSearchParams(searchParams);
     next.delete("add");
     setSearchParams(next, { replace: true });
-  }, [
-    wantsAdd,
-    searchParams,
-    setSearchParams,
-    canEdit,
-    hostedClosed,
-    registryEntry,
-  ]);
+  }, [wantsAdd, searchParams, setSearchParams, canEdit, registryEntry]);
 
   // Saving under an ID the org already has would replace that server, so a
   // registry entry whose ID is taken leaves the ID for the user to choose.
@@ -196,8 +170,10 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
           setConfirmRemove(false);
           if (openId === serverId) setOpenId(null);
         },
-        // useRemoveMCPServer toasts the failure with the server's reason.
-        onError: () => setConfirmRemove(false),
+        onError: () => {
+          enqueueSnackbar("Failed to remove server", { variant: "error" });
+          setConfirmRemove(false);
+        },
       },
     );
   };
@@ -217,7 +193,6 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   if (isError) {
     body = (
       <GatewayEmptyState
-        variant="error"
         icon="monitoring"
         title="Servers could not be loaded"
         description="The organization's gateway config did not load. Try again."
@@ -238,14 +213,6 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
           <Skeleton key={key} variant="rounded" height={132} />
         ))}
       </Box>
-    );
-  } else if (hostedClosed) {
-    body = (
-      <GatewayEmptyState
-        icon="mcp"
-        title={HOSTED_UNAVAILABLE_TITLE}
-        description={HOSTED_UNAVAILABLE_MESSAGE}
-      />
     );
   } else if (empty) {
     body = (
@@ -290,19 +257,17 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
           onSearchChange={set("search")}
           searchPlaceholder="Search servers"
           actions={
-            !hostedClosed ? (
-              <GatewayAdminOnly allowed={canEdit}>
-                <Button
-                  variant="contained"
-                  color="primary"
-                  startIcon={<McpIcon name="plus" size={16} />}
-                  onClick={openAdd}
-                  disabled={!canEdit}
-                >
-                  Add server
-                </Button>
-              </GatewayAdminOnly>
-            ) : undefined
+            <GatewayAdminOnly allowed={canEdit}>
+              <Button
+                variant="contained"
+                color="primary"
+                startIcon={<McpIcon name="plus" size={16} />}
+                onClick={openAdd}
+                disabled={!canEdit}
+              >
+                Add server
+              </Button>
+            </GatewayAdminOnly>
           }
         >
           <FilterSelect
@@ -328,7 +293,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         <Typography typography="s2" color="text.secondary">
           {runtimeOff
             ? MCP_SAVED_SERVER_NOTICE
-            : `${shown.length} of ${rows.length} ${rows.length === 1 ? "server" : "servers"}`}
+            : `${shown.length} of ${rows.length} ${rows.length === 1 ? "server" : "servers"}. Each server's tools reach agents as <server>__<tool> at the organization's MCP endpoint; virtual servers narrow them per agent.`}
         </Typography>
       )}
 
@@ -349,11 +314,9 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
       <ServerDrawer
         runtimeOff={runtimeOff}
         row={open}
-        usedBy={open ? virtualServersWith(config?.mcp, open.id) : []}
         tools={mcpTools || []}
         toolsLoading={toolsLoading}
         toolsError={toolsError}
-        onRetryTools={refetchTools ? () => refetchTools() : undefined}
         gatewayId={gatewayId}
         onClose={() => setOpenId(null)}
         onEdit={openEdit}
@@ -368,7 +331,6 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         gatewayId={gatewayId}
         editServer={editServer}
         prefill={dialogPrefill}
-        takenIds={takenIds}
       />
 
       <ConfirmDialog
@@ -377,12 +339,8 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         onConfirm={remove}
         title="Remove server?"
         showClose
-        message={removeServerMessage(
-          removeId,
-          virtualServersWith(config?.mcp, removeId),
-        )}
+        message={`This removes "${removeId}" from the saved configuration and revokes its stored credentials.`}
         confirmLabel="Remove server"
-        confirmColor="error"
         isLoading={removeMutation.isPending}
       />
     </Box>

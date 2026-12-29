@@ -5,6 +5,7 @@ import {
   keepPreviousData,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 
 import { rotateApiKey } from "../rotate";
 
@@ -13,45 +14,16 @@ const QUERY_KEY = "agentcc-api-keys";
 export function normalizeApiKey(key) {
   if (!key) return key;
 
-  const expiresAt = key.expiresAt ?? key.expires_at ?? null;
-  const expiresMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
-  const status =
-    key.status === "active" &&
-    !Number.isNaN(expiresMs) &&
-    expiresMs <= Date.now()
-      ? "expired"
-      : key.status;
-
   return {
     ...key,
-    status,
-    metadataEnforcement:
-      key.metadataEnforcement ?? key.metadata_enforcement ?? "off",
     gatewayKeyId: key.gatewayKeyId ?? key.gateway_key_id ?? "",
     keyPrefix: key.keyPrefix ?? key.key_prefix ?? "",
     allowedModels: key.allowedModels ?? key.allowed_models ?? [],
     allowedProviders: key.allowedProviders ?? key.allowed_providers ?? [],
-    // null when the reply does not carry it: unknown, not "any address".
-    allowedIps: key.allowedIps ?? key.allowed_ips ?? null,
     createdAt: key.createdAt ?? key.created_at ?? null,
     updatedAt: key.updatedAt ?? key.updated_at ?? null,
     lastUsedAt: key.lastUsedAt ?? key.last_used_at ?? null,
-    expiresAt,
-    // Secret rotation (TH-14033): the API key serializers send these in
-    // snake_case, like the fields above.
-    previousKeyPrefix: key.previousKeyPrefix ?? key.previous_key_prefix ?? "",
-    previousKeyExpiresAt:
-      key.previousKeyExpiresAt ?? key.previous_key_expires_at ?? null,
-    previousSecretActive:
-      key.previousSecretActive ?? key.previous_secret_active ?? false,
-    secretRotatedAt: key.secretRotatedAt ?? key.secret_rotated_at ?? null,
-    previousSecretLastUsedAt:
-      key.previousSecretLastUsedAt ?? key.previous_secret_last_used_at ?? null,
-    // null when the organization stores no request logs: unknown, not 0.
-    previousSecretRequestCount:
-      key.previousSecretRequestCount ??
-      key.previous_secret_request_count ??
-      null,
+    expiresAt: key.expiresAt ?? key.expires_at ?? null,
   };
 }
 
@@ -151,7 +123,6 @@ export function useSyncApiKeys() {
       });
       return data.result;
     },
-    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
     },
@@ -167,8 +138,6 @@ export function useRotateApiKey() {
   const mutation = useMutation({
     // Unmounting must not retain the show-once reply for the default cache TTL.
     gcTime: 0,
-    // The page says itself why a key was not replaced: no app-wide toast too.
-    meta: { errorHandled: true },
     mutationFn: async (key) => {
       if (typeof key?.id !== "string" || !key.id) {
         throw new Error("Key rotation is not permitted");
@@ -206,52 +175,20 @@ export function useRotateApiKey() {
   };
 }
 
-// Rotate a key's secret in place (TH-14033). The reply holds the new secret
-// once: the mutation keeps no cache entry for it (gcTime 0), and the dialog
-// that shows it drops it when it closes.
-export function useRotateApiKeySecret() {
-  const queryClient = useQueryClient();
 
-  return useMutation({
-    gcTime: 0,
-    meta: { errorHandled: true },
-    mutationFn: async ({ keyId, gracePeriod }) => {
-      const { data } = await axios.post(
-        endpoints.gateway.rotateApiKeySecret(keyId),
-        { grace_period: gracePeriod },
-      );
-      const result = data?.result || {};
-      return {
-        key: normalizeApiKey(result),
-        secret: result.key,
-        gracePeriod: result.grace_period ?? gracePeriod,
-        warning: result.warning || null,
-      };
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
-    },
-  });
-}
-
-// End a rotated key's grace period now: its previous secret stops working.
-export function useEndApiKeyGracePeriod() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    meta: { errorHandled: true },
-    mutationFn: async (keyId) => {
-      const { data } = await axios.post(
-        endpoints.gateway.endApiKeyGracePeriod(keyId),
-        {},
-      );
-      return {
-        key: normalizeApiKey(data?.result),
-        warning: data?.result?.warning || null,
-      };
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
-    },
+export function useApiKeyLimits(gatewayId, keyId, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: [QUERY_KEY, "limits", gatewayId, keyId],
+    queryFn: async () => {
+      try {
+        const { data } = await axios.get(uncontractedApiPath("/agentcc/api-keys/{keyId}/limits/", { keyId: encodeURIComponent(keyId) }), { meta: { errorHandled: true } });
+        const payload = data?.result ?? data;
+        const rawLimits = payload?.rate_limits || {};
+        const rateLimits = Object.fromEntries(["rpm", "tpm", "rps", "concurrency"].map((name) => { const entry = rawLimits[name] || {}; return [name, { limit: Number(entry.limit || 0), used: Number(entry.used || 0), remaining: Number(entry.remaining ?? Math.max(0, Number(entry.limit || 0) - Number(entry.used || 0))), in_flight: Number(entry.in_flight || 0), resets_at: entry.resets_at ?? entry.reset_at ?? null }]; }));
+        const rawBudgets = Array.isArray(payload?.budgets) ? payload.budgets : Object.entries(payload?.budgets || {}).map(([scope, value]) => ({ scope, ...(value || {}) }));
+        const budgets = rawBudgets.map((b) => ({ ...b, resets_at: b.resets_at ?? b.reset_at ?? null }));
+        return { supported: true, object: "gateway.limits", rate_limits: rateLimits, budgets, credits: payload?.credits || { enabled: false } };
+      } catch (error) { if ([404, 501].includes(error?.response?.status)) return { supported: false }; throw error; }
+    }, enabled: Boolean(gatewayId && keyId && enabled), staleTime: 10000, retry: false, meta: { errorHandled: true },
   });
 }
