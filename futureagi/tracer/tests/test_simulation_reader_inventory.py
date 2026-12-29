@@ -2808,6 +2808,17 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.trace_session_dict_reader": {
+        "_lookup_clickhouse_session_ids": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "resolves native session filter values against trace_sessions "
+                "and trace_session_id_remap for the caller's authorized project_ids"
+            ),
+            table="trace_sessions and trace_session_id_remap",
+        ),
+    },
     "tracer.services.clickhouse.v2.trajectory_lifecycle": {
         "_audit_bucket": filed(
             NOT_A_USER_READ,

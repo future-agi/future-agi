@@ -945,7 +945,8 @@ def compile_exact_graph_row_predicates(
             and builder is not None
             and (
                 (
-                    normalized_col_type in {"SYSTEM_METRIC", "TRACE_END_USER"}
+                    normalized_col_type
+                    in {"", "NORMAL", "SYSTEM_METRIC", "TRACE_END_USER"}
                     and _is_root_only_system_metric(builder, column_id)
                 )
                 or is_internal_trace_root_filter(original_item)
