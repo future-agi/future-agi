@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"net/http"
@@ -20,6 +21,10 @@ const (
 	// earlyPrice is what a turn before its age costs a tenant: for each byte of it,
 	// that many bytes of its oldest work come next. So the oldest gets three quarters.
 	earlyPrice = 3
+	// guestShare is how many times larger all bodies at work are than one that gets its
+	// turn beside them, and maxGuests how many there can be.
+	guestShare = 10
+	maxGuests  = 2
 )
 
 // BodyLine lets a few large request bodies and answers be worked on at once and the
@@ -32,17 +37,26 @@ const (
 // cost of those that are there: a pause saves no turns.
 //
 // Of one tenant the oldest goes first, but a part of its turns goes to a body that has
-// waited for half of its time, and then to the cheapest: so a small one does not wait
+// waited for five seconds, and then to the cheapest: so a small one does not wait
 // for all the large ones before it.
+//
+// A much smaller body does not wait for the end of a large one: it gets its turn beside
+// one that has had Alone for itself.
 //
 // When maxWaiting bodies wait, a new one takes the place of the newest body of the
 // tenant that has the most there, if its own has at least two fewer.
 type BodyLine struct {
 	// Wait is how long a body waits for its turn before it is refused.
 	Wait time.Duration
+	// Late is how long a body waits before it goes ahead of the cheaper work of its
+	// tenant.
+	Late time.Duration
 	// Hold is how long a body keeps others waiting at most: after it, a slow one
 	// lets the next in. Its bytes stay counted until its request ends.
 	Hold time.Duration
+	// Alone is how long a body has its turn before one of a tenth of its size gets one
+	// beside it.
+	Alone time.Duration
 	// AnswerHold is Hold for one step of the work on an answer.
 	AnswerHold time.Duration
 
@@ -51,8 +65,9 @@ type BodyLine struct {
 	maxWaiting int
 
 	mu      sync.Mutex
-	taken   int
-	bodies  int         // of taken
+	taken   int         // places
+	bodies  []*lineWork // that have their turn, the first one first
+	guests  int         // of bodies, in no place
 	arrived int64       // how many bodies and answers have come
 	last    *lineTenant // that had the last turn
 	waiting []*lineWork // the oldest first
@@ -83,6 +98,8 @@ type lineWork struct {
 	age     int64 // arrived, when its body or answer came
 	cost    int64
 	came    time.Time
+	began   time.Time     // when its turn came
+	guest   bool          // it has its turn beside larger bodies, in no place
 	early   bool          // it had its turn before its age
 	called  chan struct{} // closed with its turn, or when it lost its place in the line
 	refused bool
@@ -97,7 +114,7 @@ func NewBodyLine(places, bodyPlaces, maxWaiting, maxInFlight int) *BodyLine {
 		maxWaiting = max(min(maxWaiting, maxInFlight/2), 1)
 	}
 	return &BodyLine{
-		Wait: 10 * time.Second, Hold: time.Second / 4, AnswerHold: time.Second,
+		Wait: 30 * time.Second, Late: 5 * time.Second, Hold: 5 * time.Second, Alone: time.Second / 4, AnswerHold: time.Second,
 		places: places, bodyPlaces: bodyPlaces, maxWaiting: maxWaiting,
 		tenants: make(map[string]*lineTenant),
 	}
@@ -164,7 +181,12 @@ func (l *BodyLine) turn(w *lineWork, hold time.Duration) (leave func()) {
 		l.giveBack(w, int64(time.Since(start).Seconds()*bytesPerSecond)-w.cost)
 	})
 	late := time.AfterFunc(hold, giveBack)
+	beside := late
+	if w.kind != anAnswer {
+		beside = time.AfterFunc(l.Alone, l.callNext)
+	}
 	return func() {
+		beside.Stop()
 		late.Stop()
 		giveBack()
 	}
@@ -182,12 +204,14 @@ func (l *BodyLine) wait(ctx context.Context, key string, backend bool, cost int6
 	}
 	l.mu.Lock()
 	t := l.tenant(key, backend)
-	if kind == aBody && !l.free(kind) && l.lineLength() >= l.maxWaiting && !l.makeRoom(t.waiting) {
+	b := &lineWork{tenant: t, kind: kind, cost: cost}
+	if kind == aBody && !l.fits(b) && l.lineLength() >= l.maxWaiting && !l.makeRoom(t.waiting) {
 		l.forgetIdle()
 		l.mu.Unlock()
 		return nil
 	}
-	b := l.enter(&lineWork{tenant: t, kind: kind, age: l.nextAge(), cost: cost})
+	b.age = l.nextAge()
+	l.enter(b)
 	l.mu.Unlock()
 
 	var over <-chan time.Time
@@ -228,9 +252,22 @@ func (l *BodyLine) nextAge() int64 {
 	return l.arrived
 }
 
-// free reports whether work of kind can have its turn at once.
+// free reports whether there is a place for work of kind.
 func (l *BodyLine) free(kind lineKind) bool {
-	return l.taken < l.places && (kind == anAnswer || l.bodies < l.bodyPlaces)
+	return l.taken < l.places && (kind == anAnswer || len(l.bodies)-l.guests < l.bodyPlaces)
+}
+
+// fits reports whether w can have its turn at once: in a place, or beside the bodies at
+// work when the smallest of them is much larger and has had Alone for itself.
+func (l *BodyLine) fits(w *lineWork) bool {
+	if l.free(w.kind) {
+		return true
+	}
+	if w.kind == anAnswer || l.guests == maxGuests || len(l.bodies) == 0 {
+		return false
+	}
+	least := slices.MinFunc(l.bodies, func(a, b *lineWork) int { return cmp.Compare(a.cost, b.cost) })
+	return w.cost <= least.cost/guestShare && time.Since(least.began) >= l.Alone
 }
 
 // enter gives w its turn, or its place in the line behind all that is older. While a
@@ -238,7 +275,7 @@ func (l *BodyLine) free(kind lineKind) bool {
 func (l *BodyLine) enter(w *lineWork) *lineWork {
 	w.called, w.came = make(chan struct{}), time.Now()
 	w.tenant.here++
-	if l.free(w.kind) {
+	if l.fits(w) {
 		l.call(w)
 		return w
 	}
@@ -332,9 +369,14 @@ func (l *BodyLine) remove(i int) *lineWork {
 }
 
 func (l *BodyLine) call(b *lineWork) {
-	l.taken++
+	b.began, b.guest = time.Now(), !l.free(b.kind)
+	if b.guest {
+		l.guests++
+	} else {
+		l.taken++
+	}
 	if b.kind != anAnswer {
-		l.bodies++
+		l.bodies = append(l.bodies, b)
 	}
 	l.last = b.tenant
 	b.tenant.cost += b.cost / l.share(b.tenant)
@@ -371,28 +413,43 @@ func (t *lineTenant) settle(early bool, cost, all int64) {
 func (l *BodyLine) giveBack(w *lineWork, more int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.taken--
-	if w.kind != anAnswer {
-		l.bodies--
+	if w.guest {
+		l.guests--
+	} else {
+		l.taken--
+	}
+	if i := slices.Index(l.bodies, w); i >= 0 {
+		l.bodies = slices.Delete(l.bodies, i, i+1)
 	}
 	t := w.tenant
 	t.here--
 	more = max(more, 0)
 	t.cost += more / l.share(t)
 	t.settle(w.early, more, w.cost+more)
-	for i := l.next(); i >= 0; i = l.next() {
-		l.call(l.remove(i))
-	}
+	l.callAll()
 	l.forgetIdle()
 }
 
-// next is what has the next turn, -1 for none: of all that a place is free for, the
+// callNext gives those their turn that can have it by now.
+func (l *BodyLine) callNext() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.callAll()
+}
+
+func (l *BodyLine) callAll() {
+	for i := l.next(); i >= 0; i = l.next() {
+		l.call(l.remove(i))
+	}
+}
+
+// next is what has the next turn, -1 for none: of all that can have it, the
 // next one of the tenant with the least cost, and not of the one that had the last turn
 // when another has the same.
 func (l *BodyLine) next() int {
 	var t *lineTenant
 	for _, b := range l.waiting {
-		if l.free(b.kind) && (t == nil || b.tenant.cost < t.cost ||
+		if l.fits(b) && (t == nil || b.tenant.cost < t.cost ||
 			b.tenant.cost == t.cost && t == l.last && b.tenant != l.last) {
 			t = b.tenant
 		}
@@ -404,12 +461,12 @@ func (l *BodyLine) next() int {
 }
 
 // nextOf is what of t has the next turn: the oldest, or before its age a body that has
-// waited for half of its time, or else the cheapest. A body that waits until its own
+// waited for five seconds, or else the cheapest. A body that waits until its own
 // deadline goes after the others.
 func (l *BodyLine) nextOf(t *lineTenant) int {
 	oldest, early := -1, -1
 	for i, b := range l.waiting {
-		if b.tenant != t || !l.free(b.kind) {
+		if b.tenant != t || !l.fits(b) {
 			continue
 		}
 		if oldest < 0 || l.waiting[oldest].kind == aPatientBody && b.kind != aPatientBody {
@@ -431,7 +488,7 @@ func (l *BodyLine) nextOf(t *lineTenant) int {
 	return early
 }
 
-// late reports whether b is a body that has waited for half of its time.
+// late reports whether b is a body that has waited for l.Late.
 func (l *BodyLine) late(b *lineWork) bool {
-	return b.kind == aBody && time.Since(b.came) > l.Wait/2
+	return b.kind == aBody && time.Since(b.came) > l.Late
 }
