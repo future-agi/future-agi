@@ -742,15 +742,16 @@ def apply_startup_plan_preset(
 
         # Orgs without a paid Stripe subscription keep the legacy plan row in
         # lockstep with the comped Startup contract. (Paid orgs returned early.)
+        # A failure ends the transaction: with the contract and the credit alone, the
+        # usage would still be charged by the plan before.
         if legacy_sub is not None:
-            try:
-                from ee.usage.models.usage import OrganizationSubscription, PlanChoices
+            from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 
-                OrganizationSubscription.objects.filter(pk=legacy_sub.pk).update(
-                    plan=PlanChoices.STARTUP
-                )
-            except Exception:  # noqa: BLE001 - best-effort legacy subscription sync
-                logger.debug("startup_plan_subscription_sync_failed", exc_info=True)
+            stored = OrganizationSubscription.objects.filter(pk=legacy_sub.pk).update(
+                plan=PlanChoices.STARTUP
+            )
+            if stored != 1:
+                raise RuntimeError("The Startup Plan was not stored on the plan row.")
 
         return {
             "contract": contract,

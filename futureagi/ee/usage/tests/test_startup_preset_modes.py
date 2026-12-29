@@ -8,9 +8,15 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from django.db import OperationalError
 from django.utils import timezone
 
 from accounts.models.organization import Organization
+from ee.usage.models.custom_billing import (
+    OrganizationBillingContract,
+    ScopedCreditGrant,
+)
+from ee.usage.models.usage import OrganizationSubscription, SubscriptionTier
 from ee.usage.services.scoped_credits import (
     apply_startup_plan_preset,
     refill_due_monthly_scoped_credits,
@@ -79,3 +85,37 @@ def test_an_unknown_mode_gives_nothing(org):
     with pytest.raises(ValueError, match="monthly or once"):
         apply_startup_plan_preset(org, grant_mode="weekly")
     assert not org.scoped_credit_grants.exists()
+
+
+@pytest.mark.parametrize("how", ["raises", "no row"])
+def test_a_plan_that_cannot_be_stored_leaves_no_contract_and_no_credit(org, how):
+    """Else the usage would be charged by the plan before, beside an active credit."""
+    tier, _ = SubscriptionTier.objects.get_or_create(
+        name="free", defaults={"wallet_refill_amount": 0}
+    )
+    OrganizationSubscription.objects.filter(organization=org).delete()
+    OrganizationSubscription.objects.create(
+        organization=org, subscription_tier=tier, plan="payg"
+    )
+    rows = type(OrganizationSubscription.objects.all())
+    real = rows.update
+
+    def fails(self, **values):
+        if self.model is OrganizationSubscription and "plan" in values:
+            if how == "raises":
+                raise OperationalError("the connection is gone")
+            return 0
+        return real(self, **values)
+
+    with (
+        patch.object(rows, "update", fails),
+        pytest.raises((OperationalError, RuntimeError)),
+    ):
+        apply_startup_plan_preset(org, grant_mode="once", end_date=date(2099, 6, 30))
+
+    assert OrganizationSubscription.objects.get(organization=org).plan == "payg"
+    assert not OrganizationBillingContract.objects.filter(organization=org).exists()
+    assert not ScopedCreditGrant.objects.filter(organization=org).exists()
+
+    assert apply_startup_plan_preset(org)["applied"]
+    assert OrganizationSubscription.objects.get(organization=org).plan == "startup"
