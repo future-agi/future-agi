@@ -172,6 +172,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "ledger_legacy_backfill_repair",
         # Leaves our own companies out of the invoices; shows only, without --execute.
         "mark_internal_billing_exempt",
+        # Move companies off the older plans. Without --execute they only list.
+        "migrate_payg_to_team",
+        "migrate_startup_program",
         # Tells Sales of contracts that end soon; shows only, without --execute.
         "notify_expiring_contracts",
         # Lists payments in the older wallet; books one by name, with --book and --yes.

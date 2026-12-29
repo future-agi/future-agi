@@ -29,6 +29,8 @@ BILLING_V2_OPERATOR_COMMANDS = frozenset(
         "grandfather_autoreload_consent",
         "ledger_legacy_backfill_repair",
         "mark_internal_billing_exempt",
+        "migrate_payg_to_team",
+        "migrate_startup_program",
         "notify_expiring_contracts",
         "older_wallet_payments",
         "provision_billing_v2_stripe",
