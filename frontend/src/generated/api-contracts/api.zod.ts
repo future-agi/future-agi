@@ -175937,6 +175937,7 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
     last_run: zod.iso.datetime({ offset: true }).nullable(),
     run_type: zod.enum(["continuous", "historical", ""]).nullable(),
     row_type: zod.enum(["spans", "traces", "sessions", "voiceCalls"]),
+    weekly_spend_limit_usd: zod.string().nullable(),
     run_condition: zod.union([zod.looseObject({}), zod.null()]),
     webhook_configured: zod.boolean(),
     webhook_condition: zod.union([zod.looseObject({}), zod.null()]),
@@ -207229,6 +207230,12 @@ export const TracerTraceGetTraceExportDataQueryParams = zod.object({
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
     ),
+  bookmarked: zod
+    .boolean()
+    .optional()
+    .describe(
+      "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+    ),
   topic: zod
     .string()
     .max(tracerTraceGetTraceExportDataQueryTopicMax)
@@ -215289,6 +215296,7 @@ export const TracerWhyExplanationsReadResponse = zod.object({
       })
       .optional(),
     rescore: zod.looseObject({}).optional(),
+    rescore_allowed: zod.boolean().optional(),
   }),
 });
 

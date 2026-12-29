@@ -36,7 +36,7 @@ from model_hub.serializers.ai_filter import (
     AIFilterRequestSerializer,
     AIFilterResponseSerializer,
 )
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
@@ -2171,6 +2171,8 @@ class AIFilterView(APIView):
             response.data = replacement.data
         return response
 
+    # The body carries the query and field schema; the handler only reads.
+    @read_only_post
     @validated_request(
         request_serializer=AIFilterRequestSerializer,
         responses={200: AIFilterResponseSerializer, **ERROR_RESPONSES},
