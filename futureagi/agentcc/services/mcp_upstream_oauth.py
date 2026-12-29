@@ -87,6 +87,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import time
 import uuid
 from collections.abc import Mapping
@@ -1144,7 +1145,7 @@ def _resource_covers(resource: str, server_url: str, from_root: bool) -> bool:
 
 
 def _is_public_cimd_url(url: str) -> bool:
-    """CIMD is safe only when the metadata document is publicly reachable."""
+    """CIMD is safe only when every address for its HTTPS host is public."""
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -1152,12 +1153,24 @@ def _is_public_cimd_url(url: str) -> bool:
     if parts.scheme.lower() != "https" or not parts.hostname:
         return False
     host = parts.hostname.rstrip(".").lower()
-    if host == "localhost" or host.endswith(_PRIVATE_NAMES):
+    private_names = {name.lstrip(".") for name in _PRIVATE_NAMES}
+    if host in private_names or any(host.endswith(name) for name in _PRIVATE_NAMES):
         return False
     try:
-        return mcp_safe_fetch.classify(host) == mcp_safe_fetch.PUBLIC
-    except (ValueError, TypeError):
-        return "." in host and not host.endswith(_PRIVATE_NAMES)
+        literal = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        literal = None
+    if literal is not None:
+        return mcp_safe_fetch.classify(literal) == mcp_safe_fetch.PUBLIC
+    try:
+        infos = socket.getaddrinfo(host, parts.port or 443, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError, OSError):
+        return False
+    addresses = {str(info[4][0]).split("%", 1)[0] for info in infos}
+    return bool(addresses) and all(
+        mcp_safe_fetch.classify(address) == mcp_safe_fetch.PUBLIC
+        for address in addresses
+    )
 
 
 def choose_client(
@@ -1200,7 +1213,7 @@ def choose_client(
         if hosted
         else client_metadata_url(issuer_part(found))
     )
-    if found.cimd_supported and _is_public_cimd_url(cimd_url):
+    if uses_client_document(found, registers_at) and _is_public_cimd_url(cimd_url):
         return connect_clients.Client(
             cimd_url,
             AgentccMCPConnectState.ClientKind.CIMD,
