@@ -550,6 +550,9 @@ class TestLabelOfAnotherProject:
         assert response.data["result"] == {
             "scores": [],
             "errors": [f"Label not found: {other_label.id}"],
+            "failed_labels": [str(other_label.id)],
+            "failed_reasons": {str(other_label.id): "Annotation label not found"},
+            "success_labels": [],
         }
         assert not Score.no_workspace_objects.filter(label=other_label).exists()
         kept = QueueItem.objects.filter(
