@@ -242,17 +242,6 @@ type nativeTextCompletionProvider interface {
 	TextCompletion(ctx context.Context, req *models.CompletionRequest) (*models.CompletionResponse, error)
 }
 
-// isLegacyCompletionModel returns true for models that only expose the
-// legacy /v1/completions surface and reject /v1/chat/completions.
-func isLegacyCompletionModel(model string) bool {
-	switch model {
-	case "gpt-3.5-turbo-instruct", "gpt-3.5-turbo-instruct-0914",
-		"davinci-002", "babbage-002":
-		return true
-	}
-	return false
-}
-
 func supportsNativeTextCompletion(p providers.Provider) (nativeTextCompletionProvider, bool) {
 	native, ok := p.(nativeTextCompletionProvider)
 	if !ok {
@@ -262,6 +251,17 @@ func supportsNativeTextCompletion(p providers.Provider) (nativeTextCompletionPro
 		return nil, false
 	}
 	return native, true
+}
+
+// isLegacyCompletionModel returns true for models that only expose the
+// legacy /v1/completions surface and reject /v1/chat/completions.
+func isLegacyCompletionModel(model string) bool {
+	switch model {
+	case "gpt-3.5-turbo-instruct", "gpt-3.5-turbo-instruct-0914",
+		"davinci-002", "babbage-002":
+		return true
+	}
+	return false
 }
 
 // handleCompletionNative forwards the raw legacy request to the provider's

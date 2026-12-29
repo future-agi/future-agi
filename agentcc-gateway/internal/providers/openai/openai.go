@@ -224,10 +224,7 @@ func (p *Provider) acceptsMessagePrefix() bool {
 	return p.isMistral()
 }
 
-// UpstreamModelName returns the model identifier sent to this provider. OpenAI
-// compatible providers preserve nested model paths, while an identifier prefixed
-// with this provider id is stripped exactly once.
-func (p *Provider) UpstreamModelName(model string) string {
+func (p *Provider) resolveUpstreamModel(model string) string {
 	model = resolveModelName(model)
 	if p.openAIAPI && p.id != "" {
 		if rest, ok := strings.CutPrefix(model, p.id+"/"); ok && rest != "" && !strings.Contains(rest, "/") {
@@ -235,10 +232,6 @@ func (p *Provider) UpstreamModelName(model string) string {
 		}
 	}
 	return model
-}
-
-func (p *Provider) resolveUpstreamModel(model string) string {
-	return p.UpstreamModelName(model)
 }
 
 // prepareChatRequest builds the per-dispatch outbound request copy without

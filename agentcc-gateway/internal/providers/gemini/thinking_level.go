@@ -70,7 +70,7 @@ func fitLevel(tc *geminiThinkingConfig, model string, vertexAI bool) (changed bo
 			budget, changed = 128, true // its least
 		}
 		// Thoughts cannot be asked for when there are none.
-		*tc = geminiThinkingConfig{IncludeThoughts: budget > 0, ThinkingBudget: &budget}
+		*tc = geminiThinkingConfig{IncludeThoughts: tc.IncludeThoughts && budget > 0, ThinkingBudget: &budget}
 		return changed
 	}
 	for _, known := range thinkingLevels {

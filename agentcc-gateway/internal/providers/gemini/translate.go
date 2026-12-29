@@ -817,6 +817,7 @@ func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool)
 			if err := json.Unmarshal(raw, &obj); err == nil {
 				switch strings.ToLower(strings.TrimSpace(obj.Type)) {
 				case "disabled":
+					tc.ThinkingLevel = "none"
 					zero := 0
 					tc.ThinkingBudget = &zero
 					set = true
