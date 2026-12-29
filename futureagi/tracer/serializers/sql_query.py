@@ -58,6 +58,9 @@ class SQLSaveSerializer(SQLProjectSerializer):
 
 
 class SQLSavedSerializer(serializers.ModelSerializer):
+    is_owner = serializers.BooleanField(read_only=True)
+    can_manage = serializers.BooleanField(read_only=True)
+
     class Meta:
         model = SavedSQLQuery
         fields = (
@@ -70,6 +73,8 @@ class SQLSavedSerializer(serializers.ModelSerializer):
             "window_hours",
             "created_at",
             "created_by_id",
+            "is_owner",
+            "can_manage",
         )
         read_only_fields = fields
 

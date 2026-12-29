@@ -89,6 +89,10 @@ func newOrgPolicyFailoverGateway(t *testing.T, rules *tenant.RoutingConfig, targ
 		if !orgRuleRefuses(id) {
 			own.ZDRAttested, own.DataRegion = true, "eu-west-1"
 		}
+		// An internal key calls the operator's instance, which config.yaml attests.
+		pc := cfg.Providers[id]
+		pc.ZDRAttested, pc.DataRegion = own.ZDRAttested, own.DataRegion
+		cfg.Providers[id] = pc
 		org.Providers[id] = own
 	}
 	var order []string

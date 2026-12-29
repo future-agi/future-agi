@@ -26,6 +26,18 @@ from tracer.types.feed_types import FeedListResponse, TrendPoint
 from tracer.utils import shared_trace_projection
 
 
+def _week(now: datetime, *, days_ago: dict[int, int] | None = None) -> list[TrendPoint]:
+    """The list's 7 zero-filled UTC days ending on `now`'s date."""
+    today = datetime.combine(
+        now.astimezone(UTC).date(), datetime.min.time(), tzinfo=UTC
+    )
+    counts = days_ago or {}
+    return [
+        TrendPoint(today - timedelta(days=ago), counts.get(ago, 0))
+        for ago in range(6, -1, -1)
+    ]
+
+
 @pytest.fixture
 def issue(observe_project):
     return TraceErrorGroup.objects.create(
@@ -358,25 +370,25 @@ def test_list_reuses_members_for_trends_counts_and_latest(
                 [project], sort_by="error_count", limit=2, offset=1, stages=stages
             )
 
-    def midnight(at):
-        return datetime.combine(at.date(), datetime.min.time(), tzinfo=UTC)
-
     assert page == FeedListResponse(
         data=[
             feed._row_from_cluster(
                 issue,
-                trends=[TrendPoint(midnight(cutoff), 1), TrendPoint(midnight(now), 3)],
+                # Occurrences 14 days back fall outside the 7 UTC days.
+                trends=_week(now, days_ago={0: 3}),
                 users_affected=3,
                 sessions=2,
                 latest_trace_id=newer,
                 root_cause_preview="Check the input.",
+                events_7d=3,
             ),
             feed._row_from_cluster(
                 omega,
-                trends=[TrendPoint(midnight(report.recorded_at), len(findings))],
+                trends=_week(now, days_ago={1: len(findings)}),
                 users_affected=1,
                 sessions=1,
                 latest_trace_id=trace,
+                events_7d=len(findings),
             ),
         ],
         total=3,
@@ -440,19 +452,21 @@ def test_list_reuses_session_turns_per_project(
         data=[
             feed._row_from_cluster(
                 other,
-                trends=[],
+                trends=_week(now),
                 users_affected=1,
                 sessions=1,
                 latest_trace_id=turn,
                 modality="voice",
                 voice_provider=provider or None,
+                events_7d=0,
             ),
             feed._row_from_cluster(
                 issue,
-                trends=[],
+                trends=_week(now),
                 users_affected=3,
                 sessions=2,
                 latest_trace_id=last,
+                events_7d=0,
             ),
         ],
         total=2,

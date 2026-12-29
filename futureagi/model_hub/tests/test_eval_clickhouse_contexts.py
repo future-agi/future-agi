@@ -100,7 +100,7 @@ def test_eval_list_charts_accepts_over_budget_request_and_explicitly_degrades(
     }
 
 
-def test_eval_list_charts_uses_one_uncapped_materialized_clickhouse_aggregate(
+def test_eval_list_charts_uses_one_bounded_materialized_clickhouse_aggregate(
     monkeypatch,
 ):
     template_id = uuid4()
@@ -139,6 +139,7 @@ def test_eval_list_charts_uses_one_uncapped_materialized_clickhouse_aggregate(
     assert len(client.calls) == 1
     call = client.calls[0]
     assert call["timeout_ms"] is None
+    assert call["settings"]["max_execution_time"] == 20.0
     assert call["settings"]["max_threads"] == 2
     assert call["settings"]["max_rows_to_read"] == 0
     assert call["settings"]["max_bytes_to_read"] == 0

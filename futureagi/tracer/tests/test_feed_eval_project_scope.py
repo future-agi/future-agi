@@ -282,6 +282,40 @@ def test_issue_sidebar_shows_no_eval_from_another_organization(
         assert sidebar["ai_metadata"]["eval_score"] is None
 
 
+def test_issue_sidebar_sends_a_verdict_per_eval_shape(
+    auth_client, scope, organization, workspace, no_clickhouse, error_feed_licensed
+):
+    project = scope["cluster"].project
+    outputs = {
+        "Bool Eval": {"output_bool": False},
+        "Judge Eval": {"output_float": 0.2},
+        "Label Eval": {"output_str": "positive"},
+    }
+    for name, output in outputs.items():
+        EvalLogger.objects.create(
+            trace_id=SHARED_TRACE,
+            observation_span_id=f"span-{uuid.uuid4().hex[:12]}",
+            custom_eval_config=_eval_config(project, organization, workspace, name),
+            target_type=EvalTargetType.SPAN,
+            eval_task_id=f"et-{uuid.uuid4().hex[:12]}",
+            **output,
+        )
+
+    response = auth_client.get(
+        f"/tracer/feed/issues/{CLUSTER_ID}/sidebar/", {"trace_id": SHARED_TRACE}
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    rows = {e["label"]: e for e in response.json()["result"]["evaluations"]}
+    assert (rows["Bool Eval"]["result"], rows["Bool Eval"]["value"]) == (
+        "failed",
+        "Failed",
+    )
+    assert rows["Judge Eval"]["result"] == "failed"
+    assert rows["Judge Eval"]["score"] == pytest.approx(0.2)
+    assert rows["Label Eval"]["result"] == "unscored"
+
+
 def test_traces_and_trends_tabs_score_only_the_local_eval(both_evals, no_clickhouse):
     project_id = str(both_evals["cluster"].project_id)
 
@@ -320,6 +354,88 @@ def test_session_evals_from_another_organization_are_left_out(scope):
 
     assert judges == {session_id: (LOCAL_REASON, pytest.approx(0.6))}
     assert avg == pytest.approx(0.6)
+
+
+# ---------------------------------------------------------------------------
+# A session-target eval issue reads only its own eval
+# ---------------------------------------------------------------------------
+
+SESSION_ID = str(uuid.uuid4())
+REP_TRACE = str(uuid.uuid4())
+
+
+@pytest.fixture
+def session_eval_issue(scope, organization, workspace):
+    """Eval A's session issue; the same session also fails eval B (lower),
+    and its rep trace carries a span eval of a third config C."""
+    project = scope["cluster"].project
+    config_a = _eval_config(project, organization, workspace, "Eval A")
+    config_b = _eval_config(project, organization, workspace, "Eval B")
+    config_c = _eval_config(project, organization, workspace, "Eval C")
+    _session_eval(config_a, SESSION_ID, 0.6, "A-reason")
+    _session_eval(config_b, SESSION_ID, 0.1, "B-reason")
+    _trace_eval(config_c, 0.9, "C-reason", trace_id=REP_TRACE)
+    cluster = TraceErrorGroup.objects.create(
+        project=project,
+        cluster_id="E-SESSION-A",
+        target_type="error_feed",
+        source=ClusterSource.EVAL,
+        error_type="eval",
+        issue_group=config_a.name,
+        eval_target_type=EvalTargetType.SESSION,
+        eval_config=config_a,
+    )
+    ErrorClusterTraces.objects.create(cluster=cluster, trace_session_id=SESSION_ID)
+    return cluster
+
+
+def test_session_judge_reads_only_the_issue_eval(session_eval_issue):
+    project_id = str(session_eval_issue.project_id)
+    rows_q = feed.eval_issue_rows_q(session_eval_issue)
+
+    scoped = feed._session_judges_batch(
+        [SESSION_ID], project_id=project_id, rows_q=rows_q
+    )
+    scoped_avg = feed._avg_session_eval_score(
+        [SESSION_ID], project_id=project_id, rows_q=rows_q
+    )
+    unscoped = feed._session_judges_batch([SESSION_ID], project_id=project_id)
+    unscoped_avg = feed._avg_session_eval_score([SESSION_ID], project_id=project_id)
+
+    assert scoped == {SESSION_ID: ("A-reason", pytest.approx(0.6))}
+    assert scoped_avg == pytest.approx(0.6)
+    assert unscoped == {SESSION_ID: ("B-reason", pytest.approx(0.1))}
+    assert unscoped_avg == pytest.approx(0.35)
+
+
+def test_session_eval_issue_scores_agree_across_tabs(session_eval_issue, no_clickhouse):
+    cluster = session_eval_issue
+    project_id = str(cluster.project_id)
+
+    with (
+        patch.object(
+            feed, "_session_traces_map", return_value={SESSION_ID: [REP_TRACE]}
+        ),
+        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
+    ):
+        overview = feed.get_overview(cluster.cluster_id, [project_id])
+        tab = feed.get_traces_tab(cluster.cluster_id, [project_id])
+        metrics = feed._fetch_trend_metrics(cluster.cluster_id, project_id, days=14)
+        meta = feed._fetch_sidebar_ai_metadata(
+            cluster, [REP_TRACE], session_ids=[SESSION_ID]
+        )
+        trends = feed._fetch_score_trends(cluster, 14, project_id=project_id)
+
+    [card] = overview.representative_traces
+    assert card.evidence.judge_reason == "A-reason"
+    assert card.evidence.score == pytest.approx(0.6)
+    assert card.summary.eval_score == pytest.approx(0.6)
+    assert [row.score for row in tab.traces] == [pytest.approx(0.6)]
+    assert tab.aggregates.avg_score == pytest.approx(0.6)
+    score = next(m for m in metrics if m.label == "Avg eval score")
+    assert score.value == "0.60"
+    assert meta.eval_score == pytest.approx(0.6)
+    assert [t.label for t in trends] == ["Eval A"]
 
 
 def test_eval_reads_without_a_project_return_nothing(both_evals):

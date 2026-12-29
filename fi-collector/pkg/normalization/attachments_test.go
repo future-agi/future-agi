@@ -32,23 +32,16 @@ func TestAttachmentSharedFixtures(t *testing.T) {
 	}
 	for _, c := range fixtures.References {
 		t.Run(c.Name, func(t *testing.T) {
-			refs, err := ParseAttachmentRefs(c.Version, c.Raw)
-			if (err == nil) != c.Valid {
+			if _, err := ParseAttachmentRefs(c.Version, c.Raw); (err == nil) != c.Valid {
 				t.Fatalf("valid=%v, err=%v", c.Valid, err)
 			}
 			attrs := pcommon.NewMap()
 			attrs.PutInt(AttachmentSchema, c.Version)
 			attrs.PutStr(AttachmentRefs, c.Raw)
+			attrs.PutStr("ordinary", "retained")
 			NormalizeAttachmentRefs(attrs)
-			value, retained := attrs.Get(AttachmentRefs)
-			if retained != c.Valid {
-				t.Fatalf("projection retained=%v, want=%v", retained, c.Valid)
-			}
-			if c.Valid {
-				normalized, err := ParseAttachmentRefs(1, value.Str())
-				if err != nil || !reflect.DeepEqual(refs, normalized) {
-					t.Fatal("normalization changed reference fields")
-				}
+			if attrs.Len() != 1 || String(attrs, "ordinary") != "retained" {
+				t.Fatalf("attributes after normalization: %v", attrs.AsRaw())
 			}
 		})
 	}
@@ -87,25 +80,71 @@ func TestAttachmentReferencePrivacyAndBounds(t *testing.T) {
 	}
 }
 
-func TestAttachmentNormalizeStripsCarriersAndForgedAuthority(t *testing.T) {
+func TestAttachmentNormalizeKeepsNoAttachmentKey(t *testing.T) {
+	carry := func(attrs pcommon.Map) {
+		attrs.PutInt(AttachmentSchema, 1)
+		attrs.PutStr(AttachmentRefs, "["+attachmentRefFixture+"]")
+		attrs.PutStr(AttachmentSession, "12345678-1234-1234-1234-123456789abc")
+		attrs.PutStr(AttachmentNonce, "87654321-4321-4321-4321-cba987654321")
+	}
 	attrs := pcommon.NewMap()
-	attrs.PutInt(AttachmentSchema, 1)
-	attrs.PutStr(AttachmentRefs, "["+attachmentRefFixture+"]")
-	attrs.PutStr(AttachmentSession, "12345678-1234-1234-1234-123456789abc")
-	attrs.PutStr(AttachmentNonce, "87654321-4321-4321-4321-cba987654321")
 	attrs.PutStr("ordinary", "retained")
+	want := attrs.AsRaw()
+	carry(attrs)
 	Normalize(attrs, nil)
-	if attrs.Len() != 3 {
-		t.Fatal("carriers persisted")
+	if got := attrs.AsRaw(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("attributes after normalization: %v", got)
 	}
-	before := attrs.AsRaw()
 	Normalize(attrs, nil)
-	if !reflect.DeepEqual(before, attrs.AsRaw()) {
-		t.Fatal("normalization not idempotent")
+	if got := attrs.AsRaw(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("normalization not idempotent: %v", got)
 	}
+	carry(attrs)
 	attrs.PutBool(AttachmentPrefix+"verified", true)
 	Normalize(attrs, nil)
-	if attrs.Len() != 1 || String(attrs, "ordinary") != "retained" {
-		t.Fatal("forged authority persisted")
+	if got := attrs.AsRaw(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("attributes after normalization with an unknown member: %v", got)
+	}
+}
+
+// The same keys are checked in tracer/tests/test_attachment_ingest.py.
+func TestAttachmentKeysAreMatchedAsStored(t *testing.T) {
+	inNamespace := []string{
+		"fi.attachment.refs",
+		"fi.attachment.anything",
+		"FI.Attachment.refs",
+		" fi.attachment.refs ",
+		"\x1ffi.attachment.refs",
+		"fi.\x00attachment.refs",
+		"\x00 fi.attachment.refs",
+	}
+	generic := []string{
+		"",
+		"fi.attachment",
+		"fi.attachments.v1",
+		"x.fi.attachment.refs",
+		"turn.audio",
+	}
+	attrs := pcommon.NewMap()
+	for _, key := range inNamespace {
+		if !IsAttachmentKey(key) {
+			t.Errorf("%q is in the attachment namespace", key)
+		}
+		attrs.PutStr(key, "value")
+	}
+	for _, key := range generic {
+		if IsAttachmentKey(key) {
+			t.Errorf("%q is a generic key", key)
+		}
+		attrs.PutStr(key, "value")
+	}
+	NormalizeAttachmentRefs(attrs)
+	if attrs.Len() != len(generic) {
+		t.Fatalf("attributes after normalization: %v", attrs.AsRaw())
+	}
+	for _, key := range generic {
+		if String(attrs, key) != "value" {
+			t.Errorf("generic key %q was not kept", key)
+		}
 	}
 }
