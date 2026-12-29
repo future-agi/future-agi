@@ -67,7 +67,7 @@ func (h *Handlers) Deps() *InjectedDeps {
 // health, and events dropped.
 func (h *Handlers) defaultInjectedDeps() *InjectedDeps {
 	return &InjectedDeps{
-		Prices:      ModelDBPriceLookup(h.ModelDB),
+		Prices:      ModelDBPriceLookup(h.ModelDB, h.ConfigPriceTable),
 		Priced:      ModelDBPriced(h.ModelDB),
 		ModelHealth: routing.NoModelHealth,
 		Events:      models.DiscardEvents,
@@ -78,10 +78,15 @@ func (h *Handlers) defaultInjectedDeps() *InjectedDeps {
 // call time: the provider-qualified id first, then the bare model. A model
 // with no non-zero price has no card. A model the price schedule dates is
 // priced as of now (the managed reserve card is taken at admission, the
-// request's start), with the schedule's reasoning price.
-func ModelDBPriceLookup(db func() *modeldb.ModelDB) models.PriceLookup {
+// request's start), with the schedule's reasoning price. tableOf, when given,
+// names the price table of a provider by its id (ConfigPriceTable).
+func ModelDBPriceLookup(db func() *modeldb.ModelDB, tableOf ...func(providerID string) string) models.PriceLookup {
 	return func(providerID, model, endpointID string) (models.PriceCard, bool) {
-		info := modelDBInfo(db(), providerID, model)
+		prices := db()
+		for _, table := range tableOf {
+			prices = prices.OnTable(table(providerID))
+		}
+		info := modelDBInfo(prices, providerID, model)
 		if info == nil {
 			return models.PriceCard{}, false
 		}
@@ -128,7 +133,13 @@ func (h *Handlers) OwnKeyHoldPrice(providerID, model, endpointID string) (models
 // tablePrice is a model's price in the gateway's own table.
 func (h *Handlers) tablePrice(providerID, model, endpointID string) (models.PriceCard, bool) {
 	table := func() *modeldb.ModelDB { return h.ModelDB().WithoutManaged() }
-	return ModelDBPriceLookup(table)(providerID, model, endpointID)
+	return ModelDBPriceLookup(table, h.ConfigPriceTable)(providerID, model, endpointID)
+}
+
+// ConfigPriceTable is the price table of a provider in the gateway's own config,
+// "" for another: a price lookup is given no org to know an org's own by.
+func (h *Handlers) ConfigPriceTable(providerID string) string {
+	return h.priceTableName("", providerID)
 }
 
 // ModelDBPriced reports whether the model database db returns at call time
@@ -148,11 +159,11 @@ func modelDBInfo(db *modeldb.ModelDB, providerID, model string) *modeldb.ModelIn
 	}
 	if providerID != "" {
 		if info, ok := db.Get(providerID + "/" + model); ok {
-			return info
+			return db.ConnectionPriced(info, providerID, model)
 		}
 	}
 	if info, ok := db.Get(model); ok {
-		return info
+		return db.ConnectionPriced(info, providerID, model)
 	}
 	return nil
 }

@@ -8,12 +8,55 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/redis/go-redis/v9"
 )
+
+type reserveHoldWarnKey struct {
+	org   string
+	level string
+}
+
+const (
+	reserveHoldWarnInterval   = 30 * time.Second
+	maxReserveHoldWarnEntries = 1024
+)
+
+type reserveHoldWarnLimiter struct {
+	mu     sync.Mutex
+	lastAt map[reserveHoldWarnKey]time.Time
+}
+
+func (l *reserveHoldWarnLimiter) allow(org, level string, now time.Time) bool {
+	if l == nil {
+		return true
+	}
+	key := reserveHoldWarnKey{org: org, level: level}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lastAt == nil {
+		l.lastAt = make(map[reserveHoldWarnKey]time.Time)
+	}
+	if last, ok := l.lastAt[key]; ok && now.Sub(last) < reserveHoldWarnInterval {
+		return false
+	}
+	if len(l.lastAt) >= maxReserveHoldWarnEntries {
+		for k, ts := range l.lastAt {
+			if now.Sub(ts) >= reserveHoldWarnInterval {
+				delete(l.lastAt, k)
+			}
+		}
+		if len(l.lastAt) >= maxReserveHoldWarnEntries {
+			clear(l.lastAt)
+		}
+	}
+	l.lastAt[key] = now
+	return true
+}
 
 // BudgetStore provides Redis-backed budget counter operations.
 // All monetary values are stored as integer microdollars (1 USD = 1,000,000)
@@ -25,6 +68,11 @@ type BudgetStore struct {
 	at                   time.Time
 	guardKey, guardToken string
 	receiptTTL           time.Duration
+	reserveHoldWarn      *reserveHoldWarnLimiter
+}
+
+func (s *BudgetStore) shouldWarnReserveHold(org, level string, now time.Time) bool {
+	return s.reserveHoldWarn.allow(org, level, now)
 }
 
 const microUnit = 1_000_000 // 1 USD = 1,000,000 microdollars
@@ -39,7 +87,7 @@ func NewBudgetStore(client *Client, prefix string) *BudgetStore {
 	if prefix == "" {
 		prefix = "agentcc:budget:"
 	}
-	return &BudgetStore{client: client, prefix: prefix}
+	return &BudgetStore{client: client, prefix: prefix, reserveHoldWarn: &reserveHoldWarnLimiter{}}
 }
 
 // budgetKey encodes the period start into the key so period resets happen
@@ -295,24 +343,61 @@ func (s *BudgetStore) GetSpend(org, level, key, period string) (float64, map[str
 	if err != nil {
 		return 0, nil, false
 	}
+	total, perModel := parseSpend(fields)
+	return total, perModel, true
+}
 
-	if len(fields) == 0 {
-		return 0, nil, true // key doesn't exist yet
+// GetSpends is GetSpend for several levels of org, in one round trip. The
+// readings are in the order of levels.
+func (s *BudgetStore) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	readings := make([]budgetpkg.SpendReading, len(levels))
+	if len(levels) == 0 || !s.Available() {
+		return readings
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
 
-	var totalSpend float64
-	modelSpend := make(map[string]float64)
+	cmds := make([]*redis.MapStringStringCmd, len(levels))
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		_, err := rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+			for i, l := range levels {
+				cmds[i] = pipe.HGetAll(ctx, s.budgetKey(org, l.Level, l.Key, l.Period))
+			}
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		slog.Debug("redis budget batch read failed", "org", org, "error", err)
+	}
+	for i, cmd := range cmds {
+		if cmd == nil {
+			continue // the breaker opened: nothing was asked
+		}
+		if fields, err := cmd.Result(); err == nil {
+			readings[i].Total, readings[i].PerModel = parseSpend(fields)
+			readings[i].OK = true
+		}
+	}
+	return readings
+}
 
+// parseSpend reads a counter hash. One that does not exist yet has no fields
+// and no spend.
+func parseSpend(fields map[string]string) (total float64, perModel map[string]float64) {
+	if len(fields) == 0 {
+		return 0, nil
+	}
+	perModel = make(map[string]float64)
 	for field, value := range fields {
 		micros, _ := strconv.ParseInt(value, 10, 64)
 		if field == "total" {
-			totalSpend = microsToUSD(micros)
+			total = microsToUSD(micros)
 		} else if strings.HasPrefix(field, "model:") {
-			modelSpend[field[6:]] = microsToUSD(micros)
+			perModel[field[6:]] = microsToUSD(micros)
 		}
 	}
-
-	return totalSpend, modelSpend, true
+	return total, perModel
 }
 
 // SeedSpendAt pins the Redis key to the window checked by the caller, even
@@ -544,6 +629,17 @@ if model_field ~= '' and model_limit > 0 then
     if own_field == model_field then
         model_held = math.max(model_held - own_amt, 0)
     end
+    for i = 10, #ARGV do
+        local alias = ARGV[i]
+        if alias ~= '' and alias ~= model_field then
+            model_spent = model_spent + tonumber(redis.call('HGET', key, alias) or '0')
+            local alias_held = tonumber(redis.call('HGET', held_key, alias) or '0')
+            if own_field == alias then
+                alias_held = math.max(alias_held - own_amt, 0)
+            end
+            model_held = model_held + alias_held
+        end
+    end
     if refused(model_limit, model_spent, model_held) then
         return -2
     end
@@ -610,9 +706,21 @@ func (s *BudgetStore) holdKeys(org, level, key, period string) (budgetKey, holds
 // amount against limit and modelLimit, and records a bounded-TTL hold in Redis.
 // admitLone lets a call through while nothing else is held and the limit is
 // not spent, though amount is more than what is left. A hold already placed
-// under holdID is replaced, and kept when the new one is refused.
-func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool) (float64, bool, bool) {
-	if s.client == nil || !s.client.Available() || holdID == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || limit < 0 || modelLimit < 0 || math.IsNaN(limit) || math.IsNaN(modelLimit) {
+// under holdID is replaced, and kept when the new one is refused. Optional
+// modelAliases name legacy model keys (without the "model:" prefix) whose
+// recorded spend and active holds are summed atomically alongside model.
+func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool, modelAliases ...string) (float64, bool, bool) {
+	if s.client == nil || holdID == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || limit < 0 || modelLimit < 0 || math.IsNaN(limit) || math.IsNaN(modelLimit) {
+		return -1, false, false
+	}
+	if !s.client.Available() {
+		now := time.Now().UTC()
+		if !s.at.IsZero() {
+			now = s.at.UTC()
+		}
+		if s.shouldWarnReserveHold(org, level, now) {
+			slog.Warn("redis budget reserve-hold unavailable", "org", org, "level", level)
+		}
 		return -1, false, false
 	}
 	if ttl <= 0 {
@@ -629,6 +737,30 @@ func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string,
 	metaTTL := max(int64((ttl*2)/time.Second), 600)
 	bKey, holdsKey, holdExpKey, heldKey := s.holdKeys(org, level, key, period)
 
+	args := make([]any, 0, 9+len(modelAliases))
+	args = append(args,
+		holdID, models.SpendMicros(amount), usdToMicros(limit), modelField, usdToMicros(modelLimit),
+		now.Add(ttl).UnixMilli(), now.UnixMilli(), metaTTL, admitLone,
+	)
+	if modelField != "" && modelLimit > 0 && len(modelAliases) > 0 {
+		var seen map[string]struct{}
+		if len(modelAliases) > 1 {
+			seen = make(map[string]struct{}, len(modelAliases))
+		}
+		for _, alias := range modelAliases {
+			if alias == "" || alias == model {
+				continue
+			}
+			if seen != nil {
+				if _, dup := seen[alias]; dup {
+					continue
+				}
+				seen[alias] = struct{}{}
+			}
+			args = append(args, "model:"+alias)
+		}
+	}
+
 	var result int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -636,13 +768,16 @@ func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string,
 		var err error
 		result, err = reserveBudgetHoldScript.Run(ctx, rdb,
 			[]string{bKey, holdsKey, holdExpKey, heldKey},
-			holdID, models.SpendMicros(amount), usdToMicros(limit), modelField, usdToMicros(modelLimit),
-			now.Add(ttl).UnixMilli(), now.UnixMilli(), metaTTL, admitLone,
+			args...,
 		).Int64()
 		return err
 	})
 	if err != nil {
-		slog.Debug("redis budget reserve-hold failed", "org", org, "level", level, "error", err)
+		if s.shouldWarnReserveHold(org, level, now) {
+			slog.Warn("redis budget reserve-hold failed", "org", org, "level", level, "error", err)
+		} else {
+			slog.Debug("redis budget reserve-hold failed", "org", org, "level", level, "error", err)
+		}
 		return -1, false, false
 	}
 	if result < 0 {

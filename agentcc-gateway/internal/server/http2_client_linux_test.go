@@ -8,9 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -106,39 +104,6 @@ func TestAnHTTP2ClientThatTakesNothingLosesItsConnection(t *testing.T) {
 	}
 }
 
-// takenAhead is TCP_NOTSENT_LOWAT of the socket of this process whose other end is client.
-func takenAhead(t *testing.T, client net.Addr) int {
-	t.Helper()
-	fds, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range fds {
-		fd, _ := strconv.Atoi(f.Name())
-		peer, err := syscall.Getpeername(fd)
-		if err != nil {
-			continue
-		}
-		var addr string
-		switch p := peer.(type) {
-		case *syscall.SockaddrInet4:
-			addr = (&net.TCPAddr{IP: p.Addr[:], Port: p.Port}).String()
-		case *syscall.SockaddrInet6:
-			addr = (&net.TCPAddr{IP: p.Addr[:], Port: p.Port}).String()
-		}
-		if addr != client.String() {
-			continue
-		}
-		size, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_TCP, tcpNotSentLowat)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return size
-	}
-	t.Fatalf("no socket of the gateway for %s", client)
-	return 0
-}
-
 // The HTTPS listener serves its HTTP/2 connections that way, and no others.
 func TestTheHTTPSListenerEndsStoppedHTTP2Clients(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -169,7 +134,7 @@ func TestTheHTTPSListenerEndsStoppedHTTP2Clients(t *testing.T) {
 			if err != nil || resp.StatusCode != http.StatusOK || (resp.ProtoMajor == 2) != h2 {
 				t.Fatalf("%s %s: %s %v", resp.Proto, resp.Status, body, err)
 			}
-			if size := takenAhead(t, client); (size == http2ClientAhead) != h2 {
+			if size := aheadOfPeer(t, client); (size == http2ClientAhead) != h2 {
 				t.Errorf("the connection takes %d ahead", size)
 			}
 		})

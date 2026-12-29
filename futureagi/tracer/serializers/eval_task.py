@@ -356,6 +356,9 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
         choices=[*RunType.choices, ("", "")], allow_null=True, allow_blank=True
     )
     row_type = serializers.ChoiceField(choices=RowType.choices)
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18, decimal_places=6, allow_null=True, required=True
+    )
     run_condition = serializers.JSONField(allow_null=True)
     webhook_configured = serializers.BooleanField()
     webhook_condition = serializers.JSONField(allow_null=True)

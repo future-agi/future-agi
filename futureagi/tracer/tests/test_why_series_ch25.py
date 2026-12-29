@@ -14,6 +14,8 @@ import pytest
 from conftest import _ch_test_native_client, _ch_test_owned_database
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
 from tracer.services.clickhouse.v2.query_builders import why_series
+from tracer.services.why import deployment_sample
+from tracer.services.why.collectors import eval as eval_lane
 from tracer.tests.test_why_events_ch25 import H0, OTHER, PROJECT, SPANS_DDL
 
 pytestmark = pytest.mark.integration
@@ -68,7 +70,7 @@ EVAL_ROWS = [
     eval_row(1, H0, 1),
     eval_row(1, H0, 0, version=2),
     eval_row(2, H0 + timedelta(minutes=10), 1),
-    # Errored: a unit of traffic, but not in the pass rate.
+    # Errored: not counted, neither in the pass rate nor in units.
     eval_row(3, H0 + timedelta(minutes=20), None, error=1),
     # Live, then deleted: the older live version never comes back.
     eval_row(4, H0 + timedelta(minutes=30), 1),
@@ -76,10 +78,10 @@ EVAL_ROWS = [
     eval_row(5, H0, 1, config=OTHER_CONFIG),
     eval_row(6, H0 + timedelta(hours=1), 1),
     eval_row(7, H0 - timedelta(days=2), 0),
-    # An hour with only an errored row has traffic but no pass rate.
+    # An hour with only an errored row has no counted rows: no value, no units.
     eval_row(8, H0 + timedelta(hours=2), None, error=1),
-    # Not completed, so traffic but not in the pass rate, even with a pass/fail
-    # value set: errored, still running, or errored by status.
+    # Not completed, so not counted, even with a pass/fail value set: errored,
+    # still running, or errored by status.
     eval_row(9, H0 + timedelta(hours=3), 0, error=1),
     eval_row(10, H0 + timedelta(hours=3, minutes=5), 1, status="running"),
     eval_row(11, H0 + timedelta(hours=3, minutes=10), 1, status="errored"),
@@ -91,6 +93,18 @@ EVAL_ROWS = [
     eval_row(14, H0 + timedelta(hours=3, minutes=25), 0),
     eval_row(20, H0, None, config=SCORE_CONFIG, score=0.5),
     eval_row(21, H0 + timedelta(minutes=10), None, config=SCORE_CONFIG, score=0.25),
+    # Scores on rows that errored or are still pending are not counted.
+    eval_row(
+        22, H0 + timedelta(minutes=20), None, config=SCORE_CONFIG, score=1.0, error=1
+    ),
+    eval_row(
+        23,
+        H0 + timedelta(minutes=30),
+        None,
+        config=SCORE_CONFIG,
+        score=1.0,
+        status="pending",
+    ),
 ]
 
 # Every span of an hour has the same latency, so its t-digest is exact.
@@ -325,12 +339,13 @@ def test_pass_rate_series_reads_the_newest_live_version_of_each_row(ch, settings
     # In the fourth hour only rows 13 and 14 are completed. Counting rows that
     # are not completed would give 66.67 (33.33 or 66.67 for any one of them);
     # testing completion before picking the newest version would bring back
-    # row 12's failed first version: 33.33 over 3.
+    # row 12's failed first version: 33.33 over 3. Units are the counted rows
+    # the value is computed over, never the errored or unfinished ones.
     assert naive == [
-        (H0, 50.0, 3),
+        (H0, 50.0, 2),
         (H0 + timedelta(hours=1), 100.0, 1),
-        (H0 + timedelta(hours=2), None, 1),
-        (H0 + timedelta(hours=3), 50.0, 6),
+        (H0 + timedelta(hours=2), None, 0),
+        (H0 + timedelta(hours=3), 50.0, 2),
     ]
 
 
@@ -340,4 +355,26 @@ def test_score_series_is_the_mean_score_in_percent(ch, settings):
         str(SCORE_CONFIG), H0, H0 + timedelta(hours=2), "hour", SCORE
     )
     rows = ch.execute(sql, params)
+    # Rows 22 and 23 (errored, pending) carry a score but are not counted.
     assert [(t.replace(tzinfo=None), v, n) for t, v, n in rows] == [(H0, 37.5, 2)]
+
+
+@pytest.mark.parametrize(
+    ("config", "output"), [(CONFIG, PASS_FAIL), (SCORE_CONFIG, SCORE)]
+)
+def test_series_units_are_the_rows_the_version_sample_reads(
+    ch, settings, monkeypatch, config, output
+):
+    # The change journey compares each period's units with the version sample
+    # and drops the evidence when they differ; errored, pending and unscored
+    # rows must not count on either side.
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    # The owned table has no definition hash column.
+    monkeypatch.setattr(eval_lane, "_has_hash_column", lambda *_: False)
+    start, end = H0, H0 + timedelta(hours=4)
+    sql, params = why_series.eval_series_query(str(config), start, end, "hour", output)
+    units = sum(n for _, _, n in ch.execute(sql, params))
+    metric = {"type": "eval_metric", "id": str(config), "output": output}
+    sql, params = deployment_sample._eval_query(metric, start, end, 100)
+    sampled = ch.execute(sql, params)
+    assert units == len(sampled) == (5 if output == PASS_FAIL else 2)

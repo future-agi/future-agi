@@ -36,7 +36,8 @@ from model_hub.serializers.ai_filter import (
     AIFilterRequestSerializer,
     AIFilterResponseSerializer,
 )
-from tfc.utils.api_contracts import validated_request
+from model_hub.throttles import PlatformFeatureLimited, SmartFilterThrottle
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
@@ -45,6 +46,7 @@ logger = structlog.get_logger(__name__)
 ERROR_RESPONSES = {
     400: ApiTextErrorResponseSerializer,
     422: ApiTextErrorResponseSerializer,
+    429: ApiTextErrorResponseSerializer,
     503: ApiTextErrorResponseSerializer,
     500: ApiTextErrorResponseSerializer,
 }
@@ -334,6 +336,10 @@ def _normalize_grounding_search(search_query):
     return value
 
 
+# End-user fields the compiler filters but smart grounding does not read.
+_UNGROUNDED_END_USER_COLUMNS = frozenset({"user_id_hash"})
+
+
 def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
     """Whether a smart trace row can be answered: typed rows need no values,
     choice rows carry theirs, other rows only where a value reader exists."""
@@ -354,7 +360,10 @@ def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
         return True
     return category == "system" and (
         metric_name in SYSTEM_FILTER_VALUE_METRICS
-        or metric_name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+        or (
+            metric_name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+            and metric_name not in _UNGROUNDED_END_USER_COLUMNS
+        )
     )
 
 
@@ -434,7 +443,10 @@ def _fetch_trace_field_values(
     try:
         if metric_type == "system_metric":
             end_user_columns = ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
-            if metric_name in end_user_columns:
+            if (
+                metric_name in end_user_columns
+                and metric_name not in _UNGROUNDED_END_USER_COLUMNS
+            ):
                 # The compiler filters these on the end-user dimension; ground
                 # them on the same column.
                 analytics = V2AnalyticsQueryService()
@@ -1953,13 +1965,6 @@ def _authorize_smart_property_schema(
         "eval_config",
         "annotation",
     }
-    filter_column_type_by_category = {
-        "system": "SYSTEM_METRIC",
-        "attribute": "SPAN_ATTRIBUTE",
-        "eval": "EVAL_METRIC",
-        "annotation": "ANNOTATION",
-        "dataset_column": "CUSTOM_COLUMN",
-    }
     normalized = []
     for raw in schema:
         field_schema = dict(raw)
@@ -1983,10 +1988,10 @@ def _authorize_smart_property_schema(
             validate_property_filter_binding(
                 property_id,
                 column_id=native_field,
-                column_type=filter_column_type_by_category[declared_category],
+                column_type=decoded["filter_column_type"],
                 source=property_row_binding_source(decoded, source),
             )
-        except (KeyError, ValueError) as exc:
+        except ValueError as exc:
             raise _grounding_too_broad() from exc
 
         if (
@@ -2119,7 +2124,7 @@ def _authorize_smart_property_schema(
     return normalized
 
 
-class AIFilterView(APIView):
+class AIFilterView(PlatformFeatureLimited, APIView):
     """
     POST /model-hub/ai-filter/
 
@@ -2152,6 +2157,7 @@ class AIFilterView(APIView):
 
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
+    platform_throttle = SmartFilterThrottle
 
     def dispatch(self, request, *args, **kwargs):
         """Own one wall from APIView dispatch through the finalized response."""
@@ -2178,6 +2184,8 @@ class AIFilterView(APIView):
             response.data = replacement.data
         return response
 
+    # The body carries the query and field schema; the handler only reads.
+    @read_only_post
     @validated_request(
         request_serializer=AIFilterRequestSerializer,
         responses={200: AIFilterResponseSerializer, **ERROR_RESPONSES},

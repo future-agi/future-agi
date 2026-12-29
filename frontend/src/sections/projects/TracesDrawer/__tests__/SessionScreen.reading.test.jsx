@@ -834,6 +834,35 @@ describe("The list a conversation was opened from", () => {
     expect(readings(server)).toHaveLength(2);
   });
 
+  it("reads the evals of one that is gone to only once it has settled", async () => {
+    const passed = {
+      id: "e1",
+      eval_name: "Tone",
+      result: "Passed",
+      score: null,
+      status: "completed",
+      detail: { output_bool: 1 },
+      created_at: "2026-12-01T10:00:00Z",
+    };
+    const server = serveRead(
+      { [A]: rows(3, 2), [B]: rows(3, 2) },
+      { [A]: read(A, 3, 2), [B]: read(B, 3, 2) },
+      { evals: [passed] },
+    );
+    const pass = holdMoments(400);
+    render(<Page {...plain} />);
+    expect(await claim()).toBeVisible();
+    // Of the one that was opened at once.
+    await waitFor(() => expect(server.evalsAsked()).toBe(1));
+    fireEvent.keyDown(box(), { key: "j" });
+    await showsSession(B);
+    expect(await claim()).toBeVisible();
+    await soon();
+    expect(server.evalsAsked()).toBe(1);
+    await pass();
+    await waitFor(() => expect(server.evalsAsked()).toBe(2));
+  });
+
   it("gives the focus to the words of a next one that was not read", async () => {
     serveRead({ [A]: rows(3, 2), [B]: rows(3, 2) }, { [A]: read(A, 3, 2) });
     render(<Page {...plain} />);

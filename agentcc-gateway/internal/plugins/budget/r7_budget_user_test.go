@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -145,6 +146,10 @@ func (f *r7FakeRedis) RecordSpend(org, level, key, period, model string, cost fl
 
 func (f *r7FakeRedis) GetSpend(org, level, key, period string) (float64, map[string]float64, bool) {
 	return f.spend[org+"|"+level+"|"+key+"|"+period], nil, true
+}
+
+func (f *r7FakeRedis) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	return readEach(f.GetSpend, org, levels)
 }
 
 func (f *r7FakeRedis) Available() bool { return true }

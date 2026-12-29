@@ -187,6 +187,29 @@ describe("New deployment: a refused deploy (OME-1654)", () => {
     expect(alert).toHaveTextContent(MEMBER_HINT);
     expect(within(alert).queryByTestId("deploy-engine-step")).toBeNull();
   });
+
+  it("warns that the deployment may have started when sign-in expires during deploy", () => {
+    render(
+      <CreateError
+        error={
+          new OmegaError({
+            state: "unavailable",
+            status: null,
+            code: "network_error",
+            signInExpired: true,
+          })
+        }
+      />,
+    );
+    const alert = screen.getByTestId("deploy-error");
+    expect(alert).toHaveTextContent("Your sign-in to this site has expired");
+    expect(alert).toHaveTextContent(
+      "The deployment may have started all the same: look in the list first.",
+    );
+    expect(
+      within(alert).getByRole("button", { name: "Reload page" }),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("Agents tab: hosted agents when Deployments are off (OME-1654)", () => {

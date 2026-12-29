@@ -1,7 +1,9 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { OmegaError } from "src/sections/omega/shared/omegaStates";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
 import { TestAgentPanel } from "../detail/TestAgent";
@@ -295,5 +297,48 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
     expect(submit).toBeDisabled();
     fireEvent.submit(screen.getByTestId("deployment-test-form"));
     expect(invokeEndpoint).not.toHaveBeenCalled();
+  });
+
+  it("shows the expired sign-in banner with Reload page when refresh fails on an open deployment", async () => {
+    let expired = false;
+    const dep = detailView({ status: "live", liveRevision: 2 });
+    const api = fakeApi({
+      get: vi.fn(async () => {
+        if (expired) {
+          throw new OmegaError({
+            state: "unavailable",
+            status: null,
+            code: "network_error",
+            signInExpired: true,
+          });
+        }
+        return dep;
+      }),
+    });
+    const { queryClient } = renderDeployments(<DeploymentDetailPage />, {
+      api,
+      route: at(),
+    });
+    expect(
+      await screen.findByTestId("deployment-live-status"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("deployment-detail-sign-in-expired"),
+    ).toBeNull();
+
+    expired = true;
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+
+    const banner = await screen.findByTestId(
+      "deployment-detail-sign-in-expired",
+    );
+    expect(banner).toHaveTextContent("Your sign-in to this site has expired");
+    expect(banner).toHaveTextContent("Reload the page to sign in again");
+    expect(
+      within(banner).getByRole("button", { name: "Reload page" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("deployment-live-status")).toBeInTheDocument();
   });
 });

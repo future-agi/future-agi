@@ -6715,6 +6715,7 @@ const TraceFilterPanel = ({
     parseQuery: aiParseQuery,
     loading: aiLoading,
     error: aiError,
+    limitMessage: aiLimitMessage,
     refusal: aiRefusal,
   } = useAIFilter(schemaAi ? schemaAi.schema : aiFilterSchema);
   const [rows, setRows] = useState([{ ...DEFAULT_ROW }]);
@@ -7807,9 +7808,12 @@ const TraceFilterPanel = ({
                 variant="caption"
                 sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}
               >
-                {/* A request the server refused says what to change; only
-                    an outage or a timeout is "unavailable". */}
-                {aiRefusal || "AI unavailable, use filters below"}
+                {/* A rate limit says which budget ran out and how long to
+                    wait; a request the server refused says what to change;
+                    only an outage or a timeout is "unavailable". */}
+                {aiLimitMessage ||
+                  aiRefusal ||
+                  "AI unavailable, use filters below"}
               </Typography>
             )}
             {aiEmpty && !aiError && !aiLoading && (

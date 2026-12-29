@@ -13,6 +13,7 @@ from simulate.services.hosted_harness import (
     rerun_calls_in_run,
     update_execution_counts,
 )
+from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.services.run_outcome import outcome_fields, receipt_outcome_counts
 from simulate.tests.test_rerun_calls_in_run import (
     BASE_URL,
@@ -77,6 +78,23 @@ def test_terminal_rerun_without_replacement_counts_selected_call_once(
         status=run.test_execution.status, receipts=tally, calls=None
     )
     assert fields["scored"] == scored
+
+
+def test_stopping_a_queued_rerun_cancels_it_and_only_its_open_call(queued_rerun):
+    run, rows = queued_rerun
+
+    stopped = HostedHarnessGateway(require_provider=False).cancel(
+        run, reason="user_canceled"
+    )
+
+    assert stopped.state == run.State.CANCELED
+    calls = [row.call_execution for row in rows]
+    for call in calls:
+        call.refresh_from_db()
+    assert [call.status for call in calls] == [
+        calls[0].CallStatus.CANCELLED,
+        calls[1].CallStatus.COMPLETED,
+    ]
 
 
 def test_current_rerun_receipt_takes_precedence_over_failed_call(queued_rerun):

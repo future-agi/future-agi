@@ -1842,10 +1842,19 @@ export const useEvaluateRule = () => {
         if (result?.error) {
           enqueueSnackbar(result.error, { variant: "error" });
         } else {
-          enqueueSnackbar(
-            `Rule evaluated: ${result?.added || 0} items added, ${result?.duplicates || 0} duplicates skipped`,
-            { variant: "success" },
-          );
+          const parts = [
+            `${result?.added || 0} items added`,
+            `${result?.duplicates || 0} duplicates skipped`,
+          ];
+          if (result?.failed > 0) {
+            parts.push(`${result.failed} failed`);
+          }
+          if (result?.deferred > 0) {
+            parts.push(`${result.deferred} deferred to the next run`);
+          }
+          enqueueSnackbar(`Rule evaluated: ${parts.join(", ")}`, {
+            variant: result?.outcome === "partial" ? "warning" : "success",
+          });
           invalidateAutomationRuleDestination(queryClient, variables.rule);
         }
       }
