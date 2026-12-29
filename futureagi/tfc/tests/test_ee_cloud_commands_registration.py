@@ -20,6 +20,7 @@ EE_CLOUD_OPERATOR_COMMANDS = (
     "grandfather_autoreload_consent",
     "older_wallet_payments",
     "reconcile_usage_from_event_log",
+    "retake_refused_usage",
     "retie_month_invoices",
     "rights_without_security_pack",
     "start_usage_consumer",
