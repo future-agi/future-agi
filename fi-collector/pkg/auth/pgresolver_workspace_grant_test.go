@@ -95,9 +95,10 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	wsAdminPair, _ := f.orgMember(org, intPtr(8), "workspace_admin")
 	add("org_level8_workspace_admin_pair_without_grant", "", "user", &ws, &wsAdminPair)
 
+	// An org Viewer's personal key is refused before any grant is read.
 	orgViewer, _ := f.orgMember(org, intPtr(1), "Viewer")
 	f.grant(orgViewer, ws, intPtr(3), "workspace_member")
-	add("org_viewer_with_member_grant", ws, "user", &ws, &orgViewer)
+	add("org_viewer_with_member_grant", "", "user", &ws, &orgViewer)
 
 	orgViewerNoGrant, _ := f.orgMember(org, intPtr(1), "Viewer")
 	add("org_viewer_without_grant", "", "user", &ws, &orgViewerNoGrant)
@@ -115,6 +116,11 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	legacyViewerGrant, _ := f.orgMember(org, intPtr(3), "Member")
 	f.grant(legacyViewerGrant, ws, nil, "workspace_viewer")
 	add("legacy_viewer_grant", "", "user", &ws, &legacyViewerGrant)
+
+	// A role rewritten to viewer caps a stale writable level.
+	staleLevelGrant, _ := f.orgMember(org, intPtr(3), "Member")
+	f.grant(staleLevelGrant, ws, intPtr(3), "workspace_viewer")
+	add("member_level_grant_with_viewer_role", "", "user", &ws, &staleLevelGrant)
 
 	legacyMemberGrant, _ := f.orgMember(org, intPtr(3), "Member")
 	f.grant(legacyMemberGrant, ws, nil, "workspace_member")
@@ -135,17 +141,21 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	crossAPI, crossSec := f.userKey("user", otherOrg, &otherOrgWS, &member)
 	cases = append(cases, keyCase{"cross_org_key_without_grant_in_its_org", crossAPI, crossSec, ""})
 
-	// Unchanged: system keys and unbound personal keys are not checked here.
+	// System keys skip the grant check. An unbound personal key below org
+	// Admin writes only to a workspace it holds a writable grant on.
 	add("system_key_with_user_without_grant", ws, "system", &ws, &noGrant)
-	add("unbound_personal_key_without_grant", defaultWS, "user", nil, &noGrant)
+	add("unbound_personal_key_without_grant", "", "user", nil, &noGrant)
+	unboundGrant, _ := f.orgMember(org, intPtr(3), "Member")
+	f.grant(unboundGrant, defaultWS, intPtr(3), "workspace_member")
+	add("unbound_personal_key_with_default_workspace_grant", defaultWS, "user", nil, &unboundGrant)
 
 	// A legacy account (users.organization_id is org, no membership row)
 	// passes owner_member_active. Its bound key is refused, as Django refuses
-	// it with no membership row; its unbound key is still accepted, the
-	// collector's unchanged behaviour.
+	// it with no membership row; its unbound key is refused too, as it holds
+	// no writable workspace grant.
 	legacyAccount := f.user(&org, true)
 	add("legacy_account_bound_key", "", "user", &ws, &legacyAccount)
-	add("legacy_account_unbound_key", defaultWS, "user", nil, &legacyAccount)
+	add("legacy_account_unbound_key", "", "user", nil, &legacyAccount)
 
 	for _, state := range []columnState{columnsPresent, columnsMissing} {
 		r := routingResolver(pool, state)
@@ -164,8 +174,10 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	}
 }
 
-// ownerWorkspaceWriteQuery copies levels, role strings and rules from the
-// platform; this pins each copy to the platform source so drift fails here.
+// The bound-key write decision (orgMembershipLevel for the org level,
+// ownerWorkspaceGrantQuery for the grant) copies levels, role strings and
+// rules from the platform; this pins each copy to the platform source so
+// drift fails here.
 func TestOwnerWorkspaceWriteQueryMatchesPlatformRule(t *testing.T) {
 	read := func(parts ...string) string {
 		t.Helper()
@@ -218,21 +230,14 @@ func TestOwnerWorkspaceWriteQueryMatchesPlatformRule(t *testing.T) {
 		t.Fatal("WRITE_ACCESS_ROLES is empty in roles.py")
 	}
 
-	// Legacy org roles that level_or_legacy reads as Admin or Owner.
-	var legacyAdmin []string
+	// Legacy org roles and whether level_or_legacy reads each as Admin or Owner.
+	legacyIsAdmin := map[string]bool{}
 	wsAdminRole := roleValue["WORKSPACE_ADMIN"]
-	wsAdminPairIsAdmin := true
 	for _, m := range regexp.MustCompile(`(?m)^\s+"([^"]+)": (\w+),$`).FindAllStringSubmatch(block(levels, "ORG_STRING_TO_LEVEL = {"), -1) {
-		isAdmin := m[2] == "ADMIN" || m[2] == "OWNER"
-		if isAdmin {
-			legacyAdmin = append(legacyAdmin, "'"+m[1]+"'")
-		}
-		if m[1] == wsAdminRole {
-			wsAdminPairIsAdmin = isAdmin
-		}
+		legacyIsAdmin[m[1]] = m[2] == "ADMIN" || m[2] == "OWNER"
 	}
-	if wsAdminRole == "" || wsAdminPairIsAdmin {
-		t.Fatalf("ORG_STRING_TO_LEVEL[%q] reads as Admin or is missing; the query reads that pair as not Admin", wsAdminRole)
+	if isAdmin, ok := legacyIsAdmin[wsAdminRole]; wsAdminRole == "" || !ok || isAdmin {
+		t.Fatalf("ORG_STRING_TO_LEVEL[%q] reads as Admin or is missing; orgMembershipLevel reads that pair as not Admin", wsAdminRole)
 	}
 
 	// The platform rule's shape, which the query's CASE arms follow.
@@ -245,21 +250,31 @@ func TestOwnerWorkspaceWriteQueryMatchesPlatformRule(t *testing.T) {
 		{"authentication.py", authn, "can_write = org_level in (Level.ADMIN, Level.OWNER) or bool(grant_writable)"},
 	} {
 		if !strings.Contains(squash(c.src), squash(c.want)) {
-			t.Errorf("%s no longer has %q; update ownerWorkspaceWriteQuery to match", c.file, c.want)
+			t.Errorf("%s no longer has %q; update ownerWorkspaceGrantQuery and orgMembershipLevel to match", c.file, c.want)
 		}
 	}
 
-	query := squash(ownerWorkspaceWriteQuery)
+	// The org level is read once, by orgMembershipLevel.
+	if orgLevelAdmin != admin || orgLevelOwner != owner {
+		t.Errorf("orgLevelAdmin/orgLevelOwner = %d/%d, platform gives %d/%d", orgLevelAdmin, orgLevelOwner, admin, owner)
+	}
+	for role, isAdmin := range legacyIsAdmin {
+		if got := orgMembershipLevel(role, nil) >= orgLevelAdmin; got != isAdmin {
+			t.Errorf("orgMembershipLevel(%q, nil) reads Admin or Owner = %v, level_or_legacy gives %v", role, got, isAdmin)
+		}
+	}
+	if got := orgMembershipLevel(wsAdminRole, intPtr(admin)); got >= orgLevelAdmin {
+		t.Errorf("orgMembershipLevel(%q, %d) = %d, want below Admin as level_or_legacy reads it", wsAdminRole, admin, got)
+	}
+
+	query := squash(ownerWorkspaceGrantQuery)
 	for _, want := range []string{
-		fmt.Sprintf("WHEN m.level IS NULL THEN m.role IN (%s)", strings.Join(legacyAdmin, ", ")),
-		fmt.Sprintf("WHEN m.level = %d AND m.role = '%s' THEN false", admin, wsAdminRole),
-		fmt.Sprintf("ELSE m.level IN (%d, %d) END", admin, owner),
 		fmt.Sprintf("WHEN g.level = %d THEN false", wsViewer),
 		fmt.Sprintf("WHEN g.level IN (%d, %d) THEN true", wsMember, wsAdmin),
 		fmt.Sprintf("ELSE g.role IN (%s) END", strings.Join(writable, ", ")),
 	} {
 		if !strings.Contains(query, want) {
-			t.Errorf("ownerWorkspaceWriteQuery lacks %q, which the platform source gives", want)
+			t.Errorf("ownerWorkspaceGrantQuery lacks %q, which the platform source gives", want)
 		}
 	}
 }
