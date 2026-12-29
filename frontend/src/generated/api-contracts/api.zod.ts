@@ -199390,8 +199390,9 @@ export const TracerSharedSidebarListResponse = zod.object({
 });
 
 /**
- * Only traces linked to the shared issue are readable through its token.
- * @summary One trace of a shared Error Feed issue, under the issue link's rules.
+ * Only traces linked to the shared issue or belonging to the shared session
+are readable through its token.
+ * @summary One trace of a shared Error Feed issue or session, under the link's rules.
  */
 export const TracerSharedTracesReadParams = zod.object({
   token: zod.string(),
