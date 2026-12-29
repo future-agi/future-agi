@@ -117,8 +117,8 @@ CALL_VALUE_FIELDS = (
     "result_has_step_trajectory",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v15"
-GRADING_RULES_VERSION = "v6"
+ROWS_SHAPE = "calls:v17"
+GRADING_RULES_VERSION = "v7"
 RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
 RUN_VERDICTS_SHAPE = f"run-verdicts:v4:{GRADING_RULES_VERSION}"
 TRIALS_SHAPE = f"trials:v2:{GRADING_RULES_VERSION}"
