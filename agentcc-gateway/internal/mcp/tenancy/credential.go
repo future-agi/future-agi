@@ -1,6 +1,7 @@
 package tenancy
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -43,7 +44,7 @@ func (e *entry) credentialReason() string {
 func (e *entry) reasonIn(cfg *tenant.OrgConfig) string {
 	sp := e.spec()
 	if cfg == nil || cfg.MCP == nil || !cfg.MCP.Enabled {
-		return "disabled"
+		return mcp.ServerOff
 	}
 	if sp.source == SourceManaged {
 		c := managedCredential(cfg, e.id)
@@ -59,7 +60,7 @@ func (e *entry) reasonIn(cfg *tenant.OrgConfig) string {
 	}
 	s, ok := cfg.MCPServer(e.id)
 	if !ok || !s.Enabled {
-		return "disabled"
+		return mcp.ServerOff
 	}
 	if reason := credentialReason(s.CredentialState, s.Credential.ExpiresAt, e.pool.m.now()); reason != "" {
 		return reason
@@ -68,6 +69,30 @@ func (e *entry) reasonIn(cfg *tenant.OrgConfig) string {
 		return "superseded"
 	}
 	return ""
+}
+
+// credentialRequired refuses a call for the reason that the server's
+// credential cannot be used. One that an admin stored is named as that.
+func (e *entry) credentialRequired(reason string) error {
+	if sp := e.spec(); sp.stored() {
+		if !sp.credentialKnown && reason != mcp.ServerOff {
+			reason = mcp.StoredMissing
+		}
+		return mcp.StoredCredentialRequired(e.id, reason)
+	}
+	return mcp.CredentialRequired(e.id, reason)
+}
+
+// notConnected is credentialRequired for a server that has no connection: by
+// what happened when it was tried last.
+func (e *entry) notConnected() error {
+	if !e.spec().stored() {
+		return e.credentialRequired("needs_reauth")
+	}
+	e.mu.Lock()
+	failure := e.lastFailure
+	e.mu.Unlock()
+	return e.credentialRequired(cmp.Or(failure, mcp.StoredNotConnected))
 }
 
 // authorize runs before every send and every client construction. The
@@ -81,13 +106,13 @@ func (e *entry) authorize() error {
 	}
 	if reason := e.credentialReason(); reason != "" {
 		e.retire()
-		return mcp.CredentialRequired(e.id, reason)
+		return e.credentialRequired(reason)
 	}
 	e.mu.Lock()
 	retired := e.retired
 	e.mu.Unlock()
 	if retired {
-		return mcp.CredentialRequired(e.id, "superseded")
+		return e.credentialRequired("superseded")
 	}
 	return nil
 }
@@ -179,7 +204,7 @@ func (t *timeoutClient) begin(ctx context.Context) (context.Context, func(), err
 	}
 	if e.retired || !current {
 		e.mu.Unlock()
-		return nil, nil, mcp.CredentialRequired(e.id, "superseded")
+		return nil, nil, e.credentialRequired("superseded")
 	}
 	call, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(life, cancel)
@@ -198,7 +223,7 @@ func (t *timeoutClient) begin(ctx context.Context) (context.Context, func(), err
 	if life.Err() != nil {
 		stop()
 		cancel()
-		return nil, nil, mcp.CredentialRequired(e.id, "superseded")
+		return nil, nil, e.credentialRequired("superseded")
 	}
 	call = mcp.GuardUpstreamNotifications(call, func() error { return t.finish(call, nil) })
 	return call, func() { stop(); cancel() }, nil
@@ -234,7 +259,7 @@ func (t *timeoutClient) finish(ctx context.Context, err error) error {
 	}
 	e.mu.Unlock()
 	if !current {
-		return mcp.CredentialRequired(e.id, "superseded")
+		return e.credentialRequired("superseded")
 	}
 	// Redis is outside the entry lock. Recheck the same local identity after
 	// the distributed fence so replacement cannot make an old result current.
@@ -255,7 +280,13 @@ func (t *timeoutClient) finish(ctx context.Context, err error) error {
 	}
 	e.mu.Unlock()
 	if !current {
-		return mcp.CredentialRequired(e.id, "superseded")
+		return e.credentialRequired("superseded")
+	}
+	// The server took the credential when the connection was made, and refuses it
+	// now. The connection stays: another call may still run on it, and the server
+	// may refuse this call only.
+	if err != nil && !t.user && e.spec().stored() && mcp.StoredFailure(err) == mcp.StoredRefused {
+		return e.credentialRequired(mcp.StoredRefused)
 	}
 	return err
 }

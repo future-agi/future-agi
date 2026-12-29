@@ -55,7 +55,9 @@ class AdoptParentKeyResponseSerializer(serializers.Serializer):
 
 
 class DeploymentGrantsView(_ServiceView):
-    """POST mints (the key, once); GET lists the parent's grants."""
+    """POST mints (the key, once); GET lists the parent's grants, or only those of
+    one deployment (``?deployment=``) or of one exchange
+    (``?exchange_idempotency_key=``)."""
 
     @validated_request(
         DeploymentGrantCreateRequestSerializer,
@@ -106,6 +108,7 @@ class DeploymentGrantsView(_ServiceView):
                 request.auth,
                 parent_id,
                 request.query_params.get("exchange_idempotency_key"),
+                deployment=request.query_params.get("deployment"),
             )
         except grants.GrantError as exc:
             return _refusal(exc)

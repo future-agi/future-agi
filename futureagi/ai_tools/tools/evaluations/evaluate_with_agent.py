@@ -5,6 +5,8 @@ from django.conf import settings
 from django.utils import timezone
 from pydantic import BaseModel as PydanticBaseModel
 
+from evaluations.usage_step import single_run_event_id
+
 logger = structlog.get_logger(__name__)
 from pydantic import Field
 
@@ -261,6 +263,9 @@ def _charge_ai_credits(
         from agentic_eval.core_evals.fi_utils.token_count_helper import (
             calculate_total_cost,
         )
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_price_instant,
+        )
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.schemas.events import UsageEvent
         from ee.usage.services.config import BillingConfig
@@ -276,6 +281,7 @@ def _charge_ai_credits(
         # event is dated with, so the two cannot fall either side of a price
         # change.
         charged_at = timezone.now()
+        priced_at = platform_price_instant(charged_at)
         cost_usd = 0.0
         prompt_tokens = 0
         completion_tokens = 0
@@ -288,7 +294,7 @@ def _charge_ai_credits(
                 "prompt_tokens": int(entry.get("prompt_tokens") or 0),
                 "completion_tokens": int(entry.get("completion_tokens") or 0),
             }
-            cost = calculate_total_cost(model, tokens, at=charged_at)
+            cost = calculate_total_cost(model, tokens, at=priced_at)
             cost_usd += float(cost.get("total_cost") or 0)
             prompt_tokens += tokens["prompt_tokens"]
             completion_tokens += tokens["completion_tokens"]
@@ -304,6 +310,7 @@ def _charge_ai_credits(
         credits = BillingConfig.get().calculate_ai_credits(cost_usd)
         emit(
             UsageEvent(
+                event_id=single_run_event_id(),
                 org_id=org_id,
                 event_type=BillingEventType.FALCON_AI_CHAT,
                 amount=credits,

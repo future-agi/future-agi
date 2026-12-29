@@ -34,13 +34,6 @@ import {
   runResultLabel,
 } from "./suiteSchedules.copy";
 
-function errorMessage(error: unknown, fallback: string): string {
-  const data = (error as { response?: { data?: Record<string, unknown> } })
-    ?.response?.data;
-  const message = data?.message ?? data?.detail;
-  return typeof message === "string" && message ? message : fallback;
-}
-
 function History({ envId, scheduleId }: { envId: string; scheduleId: string }) {
   const { data, isLoading } = useSuiteScheduleHistory(envId, scheduleId);
   if (isLoading) return <CircularProgress size={16} />;
@@ -272,9 +265,7 @@ function CreateForm({
         }
       />
       {create.isError && (
-        <Alert severity="error">
-          {errorMessage(create.error, SCHEDULE_COPY.saveError)}
-        </Alert>
+        <Alert severity="error">{SCHEDULE_COPY.saveError}</Alert>
       )}
       <Stack direction="row" spacing={1} justifyContent="flex-end">
         <Button size="small" onClick={onDone}>

@@ -317,6 +317,7 @@ describe("eval-owned source host", () => {
             project_id: PROJECT,
             expected_span_id: SPAN,
           },
+          signal: expect.any(AbortSignal),
         },
       ],
     ]);

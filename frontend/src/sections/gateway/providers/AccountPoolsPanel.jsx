@@ -712,7 +712,7 @@ export default function AccountPoolsPanel({
     await run(
       target.id,
       () => deleteAccount.mutateAsync(target.id),
-      "Subscription disconnected and OAuth tokens revoked",
+      "Subscription disconnected. Its stored sign-in was removed here.",
     );
   };
 
@@ -1313,7 +1313,7 @@ export default function AccountPoolsPanel({
         title="Disconnect subscription"
         content={
           removeTarget
-            ? `Disconnect "${removeTarget.label || removeTarget.provider}"? Stored OAuth tokens will be permanently revoked.`
+            ? `Disconnect "${removeTarget.label || removeTarget.provider}"? Its stored sign-in is removed here. To end it at the provider too, remove this app's access in your account settings there.`
             : ""
         }
         action={

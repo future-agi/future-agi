@@ -91,6 +91,7 @@ func TestInternalServiceFlushedLogEntryOrg(t *testing.T) {
 				r.Header.Set("x-agentcc-billing-mode", "managed")
 				r.Header.Set("x-agentcc-log-content", mode)
 				r.Header.Set("x-agentcc-metadata", `{"team":"log-org-test"}`)
+				r.Header.Set("x-agentcc-tags", "credit-repeat")
 				w := httptest.NewRecorder()
 				g.srv.internalServer.Handler.ServeHTTP(w, r)
 				if w.Code != http.StatusOK {
@@ -155,6 +156,10 @@ func TestInternalServiceFlushedLogEntryOrg(t *testing.T) {
 					}
 				} else if entry["request_body"] != nil || entry["response_body"] != nil {
 					t.Error("restrictive content mode retained bodies")
+				}
+				// The backend knows its own repeated call by this tag, in every mode.
+				if tags, _ := entry["tags"].([]any); len(tags) != 1 || tags[0] != "credit-repeat" {
+					t.Errorf("tags = %v, want the caller tag", entry["tags"])
 				}
 				if mode == "none" {
 					if _, present := metadata["team"]; present {

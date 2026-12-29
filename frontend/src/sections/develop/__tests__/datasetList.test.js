@@ -128,27 +128,34 @@ describe("dataset list helpers", () => {
     );
   });
 
-  it("names deletes with counts and refuses while experiments use the dataset", () => {
-    // A dataset that experiments use can't be deleted (server: dataset_in_use).
+  it("names deletes with counts, the experiments that go along included", () => {
+    // DeleteDatasetView deletes a dataset together with its experiments.
     const one = deleteConfirmCopy([DS]);
-    expect(one.title).toBe('Can\'t delete "Support agent - golden set"');
+    expect(one.title).toBe('Delete "Support agent - golden set"?');
     expect(one.body).toBe(
-      "This dataset is used by 8 experiments. Delete those experiments first, then delete the dataset.",
+      "8 experiments on this dataset will be deleted too. This also removes 6 versions. You can undo for a few seconds.",
     );
-    expect(one.blocked).toBe(true);
+    expect(one.blocked).toBe(false);
     expect(one.typedConfirm).toBeUndefined();
     const two = deleteConfirmCopy([
-      DS,
+      { name: "Used once", numberOfExperiments: 1 },
       { name: "Empty", numberOfExperiments: 0 },
     ]);
-    expect(two.title).toBe("Can't delete 2 datasets");
-    expect(two.blocked).toBe(true);
+    expect(two.title).toBe("Delete 2 datasets?");
+    expect(two.body).toBe(
+      "1 experiment on these datasets will be deleted too. You can undo for a few seconds.",
+    );
+    expect(two.blocked).toBe(false);
     expect(two.confirmLabel).toBe("Delete 2");
+    // A count that is not loaded is never told as none.
+    expect(deleteConfirmCopy([{ name: "Uncounted" }]).body).toBe(
+      "Any experiments on this dataset will be deleted too. You can undo for a few seconds.",
+    );
     const free = deleteConfirmCopy([
       { name: "Versions only", numberOfExperiments: 0, latest_version: { number: 6 } },
     ]);
     expect(free.title).toBe('Delete "Versions only"?');
-    expect(free.body).toBe("This also removes 6 versions. You can undo for 10 seconds.");
+    expect(free.body).toBe("This also removes 6 versions. You can undo for a few seconds.");
     expect(free.blocked).toBe(false);
     expect(free.typedConfirm).toBeUndefined();
   });
@@ -170,13 +177,14 @@ describe("dataset list default layout (one view, A1-01/A1-07)", () => {
     ]);
   });
 
-  it("keeps the rest one click away (`6 hidden`), none dropped", () => {
+  it("keeps the rest one click away (`7 hidden`), none dropped", () => {
     expect(hidden).toEqual([
       "version",
       "numberOfExperiments",
       "createdAt",
       "owner",
       "numberOfOptimisations",
+      "derivedDatasets",
       "source",
     ]);
   });

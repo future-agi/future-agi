@@ -30,6 +30,12 @@ class MCPConnectionSerializer(serializers.ModelSerializer):
 
 
 class MCPConnectionUpdateSerializer(serializers.ModelSerializer):
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=[*validated_data, "updated_at"])
+        return instance
+
     class Meta:
         model = MCPConnection
         fields = ["connection_mode", "is_active"]

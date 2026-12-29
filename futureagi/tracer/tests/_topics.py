@@ -4,6 +4,9 @@ in each role, and fixture projects, settings and topics."""
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+from django.db import OperationalError, connection, transaction
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -102,3 +105,23 @@ def live(project, **fields) -> TopicConfig:
 
 def topic(project, name, lens="want", **fields) -> Topic:
     return Topic.objects.create(project=project, lens=lens, name=name, **fields)
+
+
+def project_is_free(project) -> bool:
+    """Whether another connection can take the project's row right now, as a
+    delete, a drain or a trace's arrival would. Only for tests whose rows are
+    committed (``transaction=True``)."""
+
+    def take() -> bool:
+        try:
+            with transaction.atomic():
+                rows = Project._base_manager.select_for_update(no_key=True, nowait=True)
+                rows.get(pk=project.pk)
+        except OperationalError:
+            return False
+        finally:
+            connection.close()
+        return True
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(take).result(timeout=10)

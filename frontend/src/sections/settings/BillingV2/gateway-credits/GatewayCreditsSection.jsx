@@ -13,6 +13,8 @@ import Section from "src/components/section";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 
+import { reloadReasonText } from "../reloadReason";
+import { chargedCardGone, useReloadSettings } from "../reloadSettings";
 import { hasVisibleWallet } from "../useCentralBilling";
 import { useGatewayCreditSummary } from "./api";
 import AutoReloadForm from "./AutoReloadForm";
@@ -88,14 +90,20 @@ Figure.propTypes = {
 };
 
 // One line saying what the saved low-balance and auto-reload settings do,
-// read from the summary only. Nothing here is a default.
-function autoReloadStatus(summary) {
+// read from the summary. Only `cardGone` is not in it: it does not ask for the
+// card a reload charges. Nothing here is a default.
+function autoReloadStatus(summary, cardGone) {
   const reload = summary.auto_reload || {};
   if (autoReloadUnavailable(summary)) {
     return reload.enabled === true
       ? AUTO_RELOAD_NOT_RUNNING_TEXT
       : AUTO_RELOAD_UNAVAILABLE_TEXT;
   }
+  const reason = reloadReasonText(
+    cardGone ? "payment_method_removed" : reload.disabled_reason,
+    { enabled: reload.enabled === true && !cardGone, canTurnOn: false },
+  );
+  if (reason) return reason;
   if (reload.enabled === true) {
     const amount = reload.amount_usd;
     const threshold = reload.threshold_usd;
@@ -123,6 +131,9 @@ export default function GatewayCreditsSection({ variant = "full" }) {
   const { isCloud } = useDeploymentMode();
   const { data: summary, isError } = useGatewayCreditSummary();
   const { confirming } = useCheckoutReturn();
+  const reloadRuns =
+    summary?.auto_reload?.enabled === true && !autoReloadUnavailable(summary);
+  const { data: reload } = useReloadSettings({ enabled: reloadRuns });
 
   if (isError || !hasVisibleWallet(summary, isCloud)) return null;
 
@@ -305,7 +316,8 @@ export default function GatewayCreditsSection({ variant = "full" }) {
           data-testid="auto-reload-status"
         >
           <Typography typography="s2" color="text.secondary">
-            {autoReloadStatus(summary)} · {lowBalanceStatus(summary)}
+            {autoReloadStatus(summary, reloadRuns && chargedCardGone(reload))} ·{" "}
+            {lowBalanceStatus(summary)}
           </Typography>
           <Button
             size="small"

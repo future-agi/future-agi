@@ -309,6 +309,16 @@ class BackupTests(unittest.TestCase):
                 self.assertTrue(all(c['State']['Running'] for c in self.daemon.containers.values()))
                 self.assertEqual(self.ledger()['phase'], 'failed_available')
 
+    def test_each_container_gets_its_own_time_to_stop(self):
+        # The gateway in the app container can need more than the 60 seconds that an older Compose file gives.
+        app = self.daemon.containers['1' * 64]
+        app['Config']['StopTimeout'] = 240
+        self.run_backup()
+        stops = {c[-1]: c[1:-1] for c in self.mutation_calls() if c[0] == 'stop'}
+        self.assertEqual(stops.pop(app['Id']), ['--time', '240'])
+        self.assertTrue(stops)
+        self.assertEqual({tuple(words) for words in stops.values()}, {('--time', '60')})
+
     def test_forced_stop_is_not_a_consistent_backup_even_after_safe_restart(self):
         def killed(container):
             container['State']['ExitCode'] = 137

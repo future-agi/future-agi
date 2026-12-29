@@ -699,8 +699,9 @@ def organization_has_calls(organization, memo: dict | None = None) -> bool:
 
 # --- Recording URLs -------------------------------------------------------------
 
-# Escaped slashes a JSON encoder may write into a URL.
+# Escaped slashes and printable ASCII ``\u00XX`` escapes a JSON encoder may write.
 _ESCAPED_SLASHES = ("\\/", "\\u002f", "\\u002F")
+_ASCII_UNICODE_ESCAPE = re.compile(r"\\u00([2-6][0-9a-fA-F]|7[0-9a-eA-E])")
 
 # One slash of a URL in free text: ``/`` or ``%2f`` (percent-encoded once or
 # more), behind any number of backslashes or encoded backslashes, or
@@ -734,18 +735,23 @@ _UNPARSABLE = object()
 
 
 def normalised_text(text: str) -> str:
-    """``text`` as recording URLs are matched in it.
+    """``text`` as recording URLs and attachment markers are matched in it.
 
-    Escaped slashes (``\\/``, ``\\u002f``) and percent-encoding are undone,
-    a few rounds until the text stops changing so a doubly encoded URL reads
-    as a plain one, and the whole text is casefolded. Casefolding all of it,
-    not only the scheme and host, is the stricter choice: a path that differs
-    only in case is taken for the same recording.
+    Escaped slashes (``\\/``, ``\\u002f``), printable ASCII ``\\u00XX`` JSON
+    escapes, and percent-encoding are undone a few rounds until the text stops
+    changing so a doubly encoded spelling reads as a plain one, and the whole
+    text is casefolded. Casefolding all of it, not only the scheme and host, is
+    the stricter choice: a path that differs only in case is taken for the same
+    recording.
     """
     for _ in range(4):
         decoded = text
         for escaped in _ESCAPED_SLASHES:
             decoded = decoded.replace(escaped, "/")
+        decoded = _ASCII_UNICODE_ESCAPE.sub(
+            lambda match: chr(int(match.group(1), 16)),
+            decoded,
+        )
         decoded = unquote(decoded)
         if decoded == text:
             break
@@ -839,8 +845,9 @@ def _blank_url_text(text: str) -> str:
 
 # --- Attachment references -----------------------------------------------------
 
-# The prefix of the span attribute keys that carry attachment references, and
-# the scheme of a reference held in message content, as ingestion writes them
+# The prefix of the span attribute keys that carry attachment references, which
+# a stored span may hold and ingestion does not keep, and the scheme of a
+# reference held in message content
 # (``tracer.services.attachments.references``).
 ATTACHMENT_KEY_PREFIX = "fi.attachment."
 ATTACHMENT_SCHEME = "fi-attachment:"
@@ -868,6 +875,26 @@ def _holds_marker(text: str, marker: str) -> bool:
 def _holds_attachment_marker(text: str) -> bool:
     """Whether ``text`` holds an attachment reference or an attachment key."""
     return any(_holds_marker(text, marker) for marker in _ATTACHMENT_MARKERS)
+
+
+_ATTACHMENT_MARKER_AT = re.compile(r"fi-attachment:|fi\.attachment\.", re.IGNORECASE)
+
+
+def preview_without_attachment_markers(preview: Any) -> Any:
+    """Shorten a cut JSON-text list preview before its first attachment marker."""
+    if not isinstance(preview, str) or not _holds_attachment_marker(preview):
+        return preview
+    if _unwrapped_json_text(preview.strip()) is None:
+        return preview
+    body = preview.removesuffix("…")
+    found = _ATTACHMENT_MARKER_AT.search(body)
+    if found:
+        body = body[: found.start()]
+    if _holds_attachment_marker(body):
+        body = re.split(r"[\\%]", body, maxsplit=1)[0]
+    if _holds_attachment_marker(body):
+        body = re.split(r"[^\x00-\x7f]", body, maxsplit=1)[0]
+    return body + "…"
 
 
 def _is_reference_text(value: Any) -> bool:

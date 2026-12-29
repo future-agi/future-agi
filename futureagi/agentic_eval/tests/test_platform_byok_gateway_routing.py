@@ -30,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -51,6 +52,7 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.llm_handler import (
     LLMHandler,
 )
+from model_hub.utils.model_endpoints import capture_llm_messages
 from tfc.temporal.experiments import provider_policy
 
 # ---------------------------------------------------------------------------
@@ -242,6 +244,29 @@ def test_llm_handler_all_four_paths_route_via_org_gateway(
             assert hdrs[PROVIDER_HINT_HEADER] == "openai"
         else:
             assert PROVIDER_KEY_HEADER not in hdrs
+
+
+@pytest.mark.parametrize("own_key", [True, False])
+def test_an_experiment_row_keeps_the_messages_it_sent(own_key):
+    """An evaluation that reads the prompt ("Answers the request") is scored
+    from them, whichever way the call took."""
+    ctx = _make_ctx(uses_saved_provider_key=own_key)
+    client = MagicMock()
+    client.chat.completions.create.return_value = _fake_completion()
+
+    with (
+        patch(
+            "agentcc.services.platform_key.get_org_gateway_client",
+            return_value=(client, MagicMock()),
+        ),
+        patch("litellm.completion", return_value=_fake_completion()) as direct,
+        capture_llm_messages() as sent,
+    ):
+        LLMHandler(ctx).execute_sync()
+
+    assert client.chat.completions.create.called is own_key
+    assert direct.called is not own_key
+    assert sent["messages"] == [{"role": "user", "content": "hi"}]
 
 
 def test_llm_eval_judge_byok_routing_and_non_byok_fallback_preserved():
@@ -443,16 +468,19 @@ def test_llm_handler_and_provider_policy_forward_reasoning_effort_and_thinking()
     "status_code,err_type,err_code",
     [
         (503, "guardrail", "guardrail_unavailable"),
+        (503, "server_error", "budget_state_unavailable"),
         (402, "invalid_request_error", "call_cap_unenforceable"),
     ],
 )
 def test_fail_closed_gateway_policy_refusals_do_not_fall_back(
     status_code, err_type, err_code
 ):
-    """503 guardrail_unavailable and 402 call_cap_unenforceable MUST propagate without direct fallback."""
+    """These refusals MUST propagate without direct fallback."""
     err = RuntimeError(f"fail-closed {err_code}")
     err.status_code = status_code
     err.body = {"error": {"type": err_type, "code": err_code}}
+    if err_code == "budget_state_unavailable":
+        err.body["error"]["metadata"] = {"reason": "spend_not_read"}
 
     gw_client = MagicMock()
     gw_client.chat.completions.create.side_effect = err
@@ -624,16 +652,19 @@ def _start_log_receiver():
         def do_GET(self):
             from datetime import datetime
 
-            now = datetime.now(UTC)
-            period_start = now.replace(
-                day=1, hour=0, minute=0, second=0, microsecond=0
-            ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            # The spend of the period that the gateway asks for: it holds a
+            # hard budget until it has it.
+            query = parse_qs(urlsplit(self.path).query)
+            period = query.get("period", ["monthly"])[0]
+            start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+            if period == "monthly":
+                start = start.replace(day=1)
             body = json.dumps(
                 {
                     "status": True,
                     "result": {
-                        "period": "monthly",
-                        "period_start": period_start,
+                        "period": period,
+                        "period_start": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
                         "orgs": {},
                         "next_cursor": "",
                     },

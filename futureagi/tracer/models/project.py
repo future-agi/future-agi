@@ -129,6 +129,21 @@ class Project(BaseModel):
         self.full_clean()
         super().save(*args, **kwargs)
 
+    @classmethod
+    def has_live_name_conflict(cls, project: "Project", new_name: str) -> bool:
+        """Return whether another live project in the same scope holds *new_name*."""
+        duplicate_qs = cls.with_simulation.filter(
+            organization_id=project.organization_id,
+            trace_type=project.trace_type,
+            name=new_name,
+            deleted=False,
+        )
+        if project.workspace_id is None:
+            duplicate_qs = duplicate_qs.filter(workspace_id__isnull=True)
+        else:
+            duplicate_qs = duplicate_qs.filter(workspace_id=project.workspace_id)
+        return bool(duplicate_qs.exclude(pk=project.pk).exists())
+
     def __str__(self):
         return self.name
 

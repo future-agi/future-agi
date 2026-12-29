@@ -3,6 +3,8 @@ package requestview
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -25,7 +27,8 @@ func Gemini(body []byte, model string, stream bool) *View {
 // and tools, as Vertex AI takes them) or as a generateContentRequest, under
 // either name. Each is read as a generateContent body is, in that order.
 // Its answer is a token count, so the checks on the answer do not read it
-// (NoChatAnswerView).
+// (NoChatAnswerView). A declaration's JSON Schema is read by a check that
+// rewrites alone (models.SentFields).
 func GeminiCountTokens(body []byte, model string) NoChatAnswerView {
 	return NoChatAnswerView{&View{body: body, read: func(d *doc) (*chat, error) {
 		top, ok := d.object(d.body)
@@ -33,7 +36,7 @@ func GeminiCountTokens(body []byte, model string) NoChatAnswerView {
 			return nil, errors.New("the body is not a JSON object")
 		}
 		b := newBuilder(d)
-		if err := readGeminiAt(b, top, nil); err != nil {
+		if err := readGeminiAt(b, top, nil, true); err != nil {
 			return nil, err
 		}
 		if raw, key := field(top, "generateContentRequest", "generate_content_request"); raw != nil {
@@ -41,7 +44,7 @@ func GeminiCountTokens(body []byte, model string) NoChatAnswerView {
 			if !ok {
 				return nil, readError(path{key}, "is not an object")
 			}
-			if err := readGeminiAt(b, inner, path{key}); err != nil {
+			if err := readGeminiAt(b, inner, path{key}, true); err != nil {
 				return nil, err
 			}
 		}
@@ -70,15 +73,15 @@ func readGemini(d *doc) (*chat, error) {
 		return nil, errors.New("the body is not a JSON object")
 	}
 	b := newBuilder(d)
-	if err := readGeminiAt(b, top, nil); err != nil {
+	if err := readGeminiAt(b, top, nil, false); err != nil {
 		return nil, err
 	}
 	return &b.c, nil
 }
 
 // readGeminiAt reads top, a generateContent request at path prefix in the
-// body, into b (readGemini).
-func readGeminiAt(b *builder, top map[string]json.RawMessage, prefix path) error {
+// body, into b (readGemini). With count it is a countTokens body.
+func readGeminiAt(b *builder, top map[string]json.RawMessage, prefix path, count bool) error {
 	d := b.d
 	if raw, key := field(top, "systemInstruction", "system_instruction"); raw != nil {
 		at := prefix.to(key)
@@ -134,8 +137,20 @@ func readGeminiAt(b *builder, top map[string]json.RawMessage, prefix path) error
 			if v, _ := field(cfg, "topP", "top_p"); v != nil {
 				_ = json.Unmarshal(v, &req.TopP)
 			}
+			if v, _ := field(cfg, "stopSequences", "stop_sequences"); v != nil {
+				b.c.sent.Stop = v
+			}
+			schemas := []string{"responseSchema", "response_schema", "responseJsonSchema", "response_json_schema"}
+			for _, key := range schemas {
+				if v := cfg[key]; !absent(v) {
+					b.c.sent.ResponseSchemas = append(b.c.sent.ResponseSchemas, slices.Concat(json.RawMessage(`{"schema":`), v, json.RawMessage(`}`)))
+				}
+			}
+			b.leaveRest(cfg, append(schemas, "stopSequences", "stop_sequences")...)
 		}
 	}
+	b.leaveRest(top, "model", "contents", "systemInstruction", "system_instruction", "generationConfig", "generation_config", "tools",
+		"generateContentRequest", "generate_content_request")
 
 	if raw, key := field(top, "tools"); raw != nil {
 		tools, tpaths, ok := geminiList(d, raw, prefix.to(key))
@@ -157,7 +172,8 @@ func readGeminiAt(b *builder, top map[string]json.RawMessage, prefix path) error
 				if dkey != "functionDeclarations" && dkey != "function_declarations" {
 					// A tool Google runs (Google Search, code execution, URL
 					// context, ...), by its field, in one spelling.
-					b.tool(snakeCase(dkey), "", nil)
+					b.tool(snakeCase(dkey), "", nil, nil, "")
+					b.c.sent.Others = append(b.c.sent.Others, values[k])
 					continue
 				}
 				list, dpaths, ok := geminiList(d, values[k], tpaths[i].to(dkey))
@@ -178,7 +194,15 @@ func readGeminiAt(b *builder, top map[string]json.RawMessage, prefix path) error
 					if err != nil {
 						return err
 					}
-					b.tool(name, description, fn["parameters"])
+					// JSON Schema has a field of its own beside Google's Schema.
+					parameters, schema := field(fn, "parameters")
+					if raw, key := field(fn, "parametersJsonSchema", "parameters_json_schema"); count {
+						b.c.sent.Others = append(b.c.sent.Others, raw)
+					} else if parameters == nil {
+						parameters, schema = raw, key
+					}
+					b.tool(name, description, parameters, at, schema)
+					b.leaveRest(fn, "name", "description", "parameters", "parametersJsonSchema", "parameters_json_schema")
 				}
 			}
 		}
@@ -226,6 +250,8 @@ func geminiParts(b *builder, m *message, o map[string]json.RawMessage, at path) 
 		if !ok {
 			return readError(pat, "is not an object")
 		}
+		b.leaveRest(p, "text", "inlineData", "inline_data", "fileData", "file_data", "executableCode", "executable_code",
+			"functionCall", "function_call", "functionResponse", "function_response", "codeExecutionResult", "code_execution_result")
 		if raw, tkey := field(p, "text"); raw != nil {
 			s, ok := asString(raw)
 			if !ok {
@@ -237,6 +263,8 @@ func geminiParts(b *builder, m *message, o map[string]json.RawMessage, at path) 
 					t.part = pat
 				}
 				m.addText(t)
+			} else {
+				b.c.sent.Others = append(b.c.sent.Others, raw)
 			}
 		}
 		if raw, dkey := field(p, "inlineData", "inline_data"); raw != nil {
@@ -258,10 +286,15 @@ func geminiParts(b *builder, m *message, o map[string]json.RawMessage, at path) 
 					m.addImage(geminiString(file, "fileUri", "file_uri"))
 				} else {
 					d.skipMedia(raw)
+					b.leaveLink(file)
 				}
 			} else {
 				return readError(pat.to(fkey), "is not an object")
 			}
+		}
+		if raw, _ := field(p, "executableCode", "executable_code"); raw != nil {
+			code, _ := d.object(raw)
+			b.c.sent.Others = append(b.c.sent.Others, code["code"])
 		}
 		if raw, ckey := field(p, "functionCall", "function_call"); raw != nil {
 			call, ok := d.object(raw)
@@ -304,6 +337,13 @@ func geminiParts(b *builder, m *message, o map[string]json.RawMessage, at path) 
 				}
 			}
 			b.add(tm)
+			files, _, _ := geminiList(d, resp["parts"], nil)
+			for _, raw := range files {
+				part, _ := d.object(raw)
+				raw, _ = field(part, "fileData", "file_data")
+				file, _ := d.object(raw)
+				b.leaveLink(file)
+			}
 		}
 		if raw, rkey := field(p, "codeExecutionResult", "code_execution_result"); raw != nil {
 			if res, ok := d.object(raw); ok {
@@ -318,6 +358,22 @@ func geminiParts(b *builder, m *message, o map[string]json.RawMessage, at path) 
 		}
 	}
 	return nil
+}
+
+// leaveRest keeps the fields of o without those that but names, which are read
+// elsewhere.
+func (b *builder) leaveRest(o map[string]json.RawMessage, but ...string) {
+	for _, key := range slices.Sorted(maps.Keys(o)) {
+		if !slices.Contains(but, key) && !absent(o[key]) {
+			b.c.sent.Others = append(b.c.sent.Others, o[key])
+		}
+	}
+}
+
+// leaveLink keeps the link of file, which no message holds.
+func (b *builder) leaveLink(file map[string]json.RawMessage) {
+	link, _ := field(file, "fileUri", "file_uri")
+	b.c.sent.Others = append(b.c.sent.Others, link)
 }
 
 // geminiList is the items of a repeated field of a Google API body (raw, at

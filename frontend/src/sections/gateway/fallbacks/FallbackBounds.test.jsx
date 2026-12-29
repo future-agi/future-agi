@@ -20,6 +20,7 @@ vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "gw" }),
 }));
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: undefined }),
   useProviderHealth: () => ({
     data: { providers: [{ name: "example", models: ["m1", "m2"] }] },
   }),

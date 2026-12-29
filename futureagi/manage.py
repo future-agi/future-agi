@@ -8,6 +8,10 @@ import sys
 def main():
     """Run administrative tasks."""
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+    if sys.argv[1:2] == ["retention_report"]:
+        # Its output is read by people and scripts. The log goes to the error output
+        # from the start on, so the choice is made before the settings are read.
+        os.environ.setdefault("LOG_STREAM", "stderr")
     if os.getenv("ENV_TYPE") == "prod":
         pass
     try:

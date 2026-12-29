@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -50,14 +56,13 @@ const CELL = {
   ],
 };
 
-function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: 0 } } });
-  render(
+function tree(client, filters) {
+  return (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
         <MemoryRouter>
           <LiveCrossView
-            scope={{ project_id: "p1", start: "s", end: "e", filters: [] }}
+            scope={{ project_id: "p1", start: "s", end: "e", filters }}
             unit="sessions"
             units="sessions"
             topicPath={(t, example) =>
@@ -66,8 +71,14 @@ function mount() {
           />
         </MemoryRouter>
       </ThemeProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function mount(filters = []) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: 0 } } });
+  const { rerender } = render(tree(client, filters));
+  return { rerender: (next) => rerender(tree(client, next)) };
 }
 
 beforeEach(() => {
@@ -182,6 +193,69 @@ describe("which requests hit which failures", () => {
     ).toHaveAttribute("href", expect.stringContaining(`topic=want%3A${W1}`));
     const [, body] = axios.post.mock.calls.at(-1);
     expect(body).toMatchObject({ row_topic_id: W1, col_topic_id: S1 });
+  });
+
+  it("re-reads the pair when the hub filters change", async () => {
+    const FILTERED = {
+      ...CELL,
+      sessions: 40,
+      outcomes: { resolved: 10, partial: 0, escalated: 10, unresolved: 20 },
+      examples: [
+        {
+          unit_id: "u2",
+          outcome: "unresolved",
+          ask: "Filtered ask",
+          broke_reply: "Done.",
+          broke_turn: 1,
+        },
+      ],
+    };
+    const FILTERS = [
+      {
+        column_id: "model",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: ["gpt-5.1-mini"],
+        },
+      },
+    ];
+    axios.post.mockImplementation((url, body) => {
+      const cell = body?.filters?.length ? FILTERED : CELL;
+      return Promise.resolve({
+        data: { result: String(url).includes("/cell/") ? cell : CROSS },
+      });
+    });
+    const cellCalls = () =>
+      axios.post.mock.calls.filter(([url]) =>
+        String(url).includes("/tracer/topics/cross/cell/"),
+      );
+    const { rerender } = mount([]);
+    const name = "Refund status × Said done but tool failed";
+    fireEvent.click((await screen.findAllByTestId("cross-tile"))[0]);
+    let drawer = await screen.findByRole("dialog", { name });
+    expect(
+      await within(drawer).findByText("Where is my refund?"),
+    ).toBeVisible();
+    expect(within(drawer).getByText(/^230 sessions/)).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name })).toBeNull(),
+    );
+    expect(cellCalls()).toHaveLength(1);
+
+    rerender(FILTERS);
+    fireEvent.click((await screen.findAllByTestId("cross-tile"))[0]);
+    drawer = await screen.findByRole("dialog", { name });
+    expect(await within(drawer).findByText("Filtered ask")).toBeVisible();
+    expect(within(drawer).getByText(/^40 sessions/)).toBeInTheDocument();
+    expect(within(drawer).queryByText("Where is my refund?")).toBeNull();
+    expect(cellCalls()).toHaveLength(2);
+    expect(cellCalls().at(-1)[1]).toMatchObject({
+      row_topic_id: W1,
+      col_topic_id: S1,
+      filters: FILTERS,
+    });
   });
 
   it("makes each shaded cell a button the keyboard reaches", async () => {

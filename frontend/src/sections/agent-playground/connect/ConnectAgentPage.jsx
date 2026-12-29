@@ -9,6 +9,8 @@ import {
   UploadLockContext,
   useUploadLock,
 } from "src/sections/simulate/environments/components/uploadLock";
+import ReturnToTopicBanner from "src/sections/simulate/environments/workspace/ReturnToTopicBanner";
+import { CONNECTING_AGENT } from "src/sections/simulate/environments/workspace/returnToTopic";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import ConnectSection from "src/sections/simulate/environments/buildDrawer/ConnectSection";
 import BrandLogoTile from "src/sections/simulate/environments/buildDrawer/LogoTile";
@@ -20,8 +22,8 @@ import PlatformConnectFlow from "./PlatformConnectFlow";
 import SdkFrameworks from "./SdkFrameworks";
 import UploadConnectFlow from "./UploadConnectFlow";
 import UploadDropZone from "./UploadDropZone";
-import DraftStrip from "./DraftStrip";
-import DiscardChangesDialog from "./DiscardChangesDialog";
+import DraftStrip from "src/sections/common/agents/DraftStrip";
+import DiscardChangesDialog from "src/sections/common/agents/DiscardChangesDialog";
 import {
   AGENT_CONNECT_ITEMS,
   COMING_SOON_FRAMEWORKS,
@@ -39,7 +41,11 @@ import {
   saveConnectDraft,
   useDraftsVersion,
 } from "./connectDraft";
-import { FOLDER_KIND, scannedFolder, uploadTitleFor } from "./uploadKind";
+import {
+  FOLDER_KIND,
+  scannedFolder,
+  uploadTitleFor,
+} from "src/sections/common/agents/uploadKind";
 
 // The kept drafts, except the one the open drawer is showing.
 const draftRows = (openSource) =>
@@ -137,8 +143,13 @@ export default function ConnectAgentPage() {
             </IconButton>
           }
           title="New agent"
-          description="Connect it from where it runs today."
+          description={
+            prefillProjectName
+              ? `Connect the one that sends ${prefillProjectName}'s traces, from where it runs today.`
+              : "Connect it from where it runs today."
+          }
         />
+        <ReturnToTopicBanner environmentId={CONNECTING_AGENT} />
         <DraftStrip
           disabled={uploading}
           sx={{ mb: 2 }}

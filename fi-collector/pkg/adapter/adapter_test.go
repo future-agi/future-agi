@@ -178,6 +178,9 @@ func TestDeriveHotKeys_GenAICanonical(t *testing.T) {
 	if hk.PromptTokens != 120 || hk.TotalTokens != 158 {
 		t.Errorf("tokens: %+v", hk)
 	}
+	if hk.GenAIOperation != "chat" || hk.OperationName != "chat" {
+		t.Errorf("operation: %+v", hk)
+	}
 }
 
 func TestDeriveHotKeys_LegacyFallback(t *testing.T) {

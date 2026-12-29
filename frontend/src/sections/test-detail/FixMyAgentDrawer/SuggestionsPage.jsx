@@ -10,7 +10,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { useParams } from "react-router";
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import { FixMyAgentRefetchStates } from "./common";
-import { debugFailuresRefusalReason } from "../debugFailuresRule";
+import { debugFailuresRefusalReason } from "src/api/simulate-environments/debugFailuresRule";
 
 // The server refuses to start an analysis of a run that Debug failures' rule
 // blocks. The refusal is an answer, not a failure: it shows as its reason and

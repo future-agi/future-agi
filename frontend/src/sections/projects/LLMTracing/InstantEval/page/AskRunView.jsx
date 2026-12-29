@@ -82,7 +82,7 @@ import KeepAnswering from "../results/KeepAnswering";
 import { keepAnswering, stopAnswering } from "../results/liveAnswering";
 import { useJevAvailability } from "../useJevAvailability";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
-import { runBack } from "./askOrigin";
+import { askedFromWords, namedProblem, runBack } from "./askOrigin";
 import {
   agreement,
   useAskSplit,
@@ -90,16 +90,20 @@ import {
   useTopicsResolution,
 } from "./useAskOrigin";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
+import { matchesFilter } from "./viz/askSummary";
 import {
+  answerState,
   formatShares,
   problemAnswer as namedProblemAnswer,
+  unwantedAnswer,
+  withUnwanted,
 } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
 import AskWhyLink from "src/sections/topics/why/AskWhyLink";
 import { problemAnswer as trackProblemAnswer } from "src/sections/topics/explore/track/problemAnswer";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
-import { runScopeWords, runTime } from "./askFormat";
+import { answerReason, runScopeWords, runTime } from "./askFormat";
 import {
   answerFilter,
   answeredSplit,
@@ -110,6 +114,7 @@ import {
   rateWords,
   savedAnswerCount,
   sampleEstimate,
+  sampleReadWords,
   boundWords,
   unansweredBounds,
   UNANSWERED_BOUND_SHARE,
@@ -134,10 +139,13 @@ import {
   sourceViewTitle,
   userPageLink,
 } from "./askLinks";
+import { useStepLeft } from "../../../TracesDrawer/useBackStep";
 
 const TracesDrawer = lazy(() => import("../../../TracesDrawer/TracesDrawer"));
 
 const CONTENT_WIDTH = 1180;
+// So near the last loaded row an open session's screen has the next ones read.
+const ROWS_AHEAD = 3;
 // History read for the same question asked again, without its evaluators.
 const NO_CONFIGS = {};
 
@@ -186,7 +194,7 @@ const cancelWords = (answers) =>
 const USERS_VOTE_WORDS =
   "Each user counts once, with the most common answer across their answered sessions. Ties use the latest session among the tied answers and count as low-confidence. Unanswered sessions do not vote. Users wait while sessions are pending; a cancelled run uses only the sessions already answered. Confidence is the mean for sessions with the winning answer, scaled by its share of the sessions when tied.";
 
-// Explain in Reports hands over at most this many of an answer's rows.
+// Explain in Insights hands over at most this many of an answer's rows.
 const EXPLAIN_SAMPLE = 300;
 
 // A run the server can delete: one no longer being answered. Pause and Stop
@@ -202,7 +210,7 @@ const DELETABLE_STATES = new Set([
 ]);
 
 /**
- * The answer Explain in Reports asks about: the one in focus, else the one
+ * The answer Explain in Insights asks about: the one in focus, else the one
  * the question's origin or the question itself names as the answer you want
  * less of (the one the charts mark), else "No" for a Yes/No question, else
  * the most common category. `{answer, count}`, or null before anything is
@@ -707,137 +715,132 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
   const wide = bounds && bounds.share > UNANSWERED_BOUND_SHARE;
   // How the sample reads: a paragraph on Observe, the estimate's ⓘ inside
   // the hub.
-  const plus = sample.population_is_lower_bound ? "+" : "";
   const unanswered =
     bounds && !wide
       ? ` ${bounds.failed.toLocaleString()} couldn't be answered.`
       : "";
-  const howRead = `${sample.read.toLocaleString()} of ${sample.population.toLocaleString()}${plus} ${meta.plural} read, picked at random, so shares are estimates for the whole view (ranges are 95% intervals). Counts on the charts are the rows read.${unanswered}`;
+  const howRead = `${sampleReadWords(run, meta.plural)}, so shares are estimates for the whole view (ranges are 95% intervals). Counts on the charts are the rows read.${unanswered}`;
   return (
-    <Section
-      variant="panel"
-      sx={{
-        px: 2,
-        py: 1.25,
-
-        display: "flex",
-        alignItems: "flex-start",
-        gap: 1.5,
-      }}
-    >
-      <Iconify
-        icon="solar:graph-new-linear"
-        width={18}
-        sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
-      />
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        {/* The estimate gets the whole width, so three answers fit one line. */}
-        <Typography
-          variant="body2"
-          sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
-        >
-          {estimate
-            ? estimate.parts.map((part, index) => (
-                <React.Fragment key={part}>
-                  {index > 0 && " · "}
-                  {/* Wrap between the answers, never inside one. */}
-                  <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                    {part}
-                  </Box>
-                </React.Fragment>
-              ))
-            : "A random sample"}
-          {inHub && (
-            <Box
-              component="span"
-              sx={{ display: "inline-flex", ml: 0.75, verticalAlign: "-2px" }}
+    <Section variant="panel">
+      {/* The panel lays its children out one below the other, so the icon and
+          the text share a row of their own. */}
+      <Stack direction="row" alignItems="flex-start" spacing={1.5}>
+        <Iconify
+          icon="solar:graph-new-linear"
+          width={18}
+          sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
+        />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          {/* The estimate gets the whole width, so three answers fit one line. */}
+          <Typography
+            variant="body2"
+            sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
+          >
+            {estimate
+              ? estimate.parts.map((part, index) => (
+                  <React.Fragment key={part}>
+                    {index > 0 && " · "}
+                    {/* Wrap between the answers, never inside one. */}
+                    <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                      {part}
+                    </Box>
+                  </React.Fragment>
+                ))
+              : "A random sample"}
+            {inHub && (
+              <Box
+                component="span"
+                sx={{ display: "inline-flex", ml: 0.75, verticalAlign: "-2px" }}
+              >
+                <InfoTip tip={howRead} name="How the sample reads" />
+              </Box>
+            )}
+          </Typography>
+          {wide && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1.5}
+              useFlexGap
+              flexWrap="wrap"
+              sx={{ mt: 0.5 }}
             >
-              <InfoTip tip={howRead} name="How the sample reads" />
-            </Box>
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                sx={{
+                  flex: 1,
+                  minWidth: 260,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {boundWords(bounds, question)}
+              </Typography>
+              {run.failed > 0 && !cancelled && !resumeFirst && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={busy || live}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+                  onClick={() => onControl("retry_failed")}
+                >
+                  Retry {run.failed.toLocaleString()}{" "}
+                  {run.failed === 1 ? "row" : "rows"}
+                </Button>
+              )}
+            </Stack>
           )}
-        </Typography>
-        {wide && (
           <Stack
             direction="row"
             alignItems="center"
             spacing={1.5}
             useFlexGap
             flexWrap="wrap"
-            sx={{ mt: 0.5 }}
+            sx={{ mt: 0.25 }}
           >
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{
-                flex: 1,
-                minWidth: 260,
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {boundWords(bounds, question)}
-            </Typography>
-            {run.failed > 0 && !cancelled && !resumeFirst && (
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                disabled={busy || live}
-                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
-                onClick={() => onControl("retry_failed")}
+            {!inHub && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ flex: 1, minWidth: 260 }}
               >
-                Retry {run.failed.toLocaleString()}{" "}
-                {run.failed === 1 ? "row" : "rows"}
-              </Button>
+                {howRead}
+              </Typography>
             )}
-          </Stack>
-        )}
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1.5}
-          useFlexGap
-          flexWrap="wrap"
-          sx={{ mt: 0.25 }}
-        >
-          {inHub ? (
-            <Box sx={{ flex: 1 }} />
-          ) : (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ flex: 1, minWidth: 260 }}
-            >
-              {howRead}
-            </Typography>
-          )}
-          {remaining > 0 && !cancelled && !resumeFirst && (
-            <Stack direction="row" spacing={1}>
-              {sample.next_size > 0 && sample.next_size < remaining && (
+            {remaining > 0 && !cancelled && !resumeFirst && (
+              <Stack
+                direction="row"
+                spacing={1}
+                sx={{ mt: inHub ? 0.75 : undefined }}
+              >
+                {sample.next_size > 0 && sample.next_size < remaining && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={busy || live || !sample.can_extend}
+                    title={live ? "When this run finishes" : undefined}
+                    onClick={() =>
+                      onControl("read_more", { more: sample.next_size })
+                    }
+                  >
+                    Read {sample.next_size.toLocaleString()} more
+                  </Button>
+                )}
                 <Button
                   size="small"
                   variant="outlined"
                   disabled={busy || live || !sample.can_extend}
                   title={live ? "When this run finishes" : undefined}
-                  onClick={() =>
-                    onControl("read_more", { more: sample.next_size })
-                  }
+                  onClick={() => onControl("read_more", {})}
                 >
-                  Read {sample.next_size.toLocaleString()} more
+                  Read all {sample.population.toLocaleString()}
                 </Button>
-              )}
-              <Button
-                size="small"
-                variant="outlined"
-                disabled={busy || live || !sample.can_extend}
-                title={live ? "When this run finishes" : undefined}
-                onClick={() => onControl("read_more", {})}
-              >
-                Read all {sample.population.toLocaleString()}
-              </Button>
-            </Stack>
-          )}
-        </Stack>
-      </Box>
+              </Stack>
+            )}
+          </Stack>
+        </Box>
+      </Stack>
     </Section>
   );
 }
@@ -927,24 +930,26 @@ function SelectionBar({
   // In the hub the bar reads as one line: "3 sessions · No: <question>".
   const shownLabel = hub && label ? `· ${label}` : label;
   return (
-    <Section
-      variant="panel"
+    <Box
       role="region"
       aria-label="Selected rows"
       sx={{
+        // A strip along the bottom of the page: the charts and rows scroll
+        // out under its edge, none is half behind a floating box.
         position: "sticky",
-        bgcolor: "background.paper",
-        bottom: 16,
+        bottom: 0,
         zIndex: 2,
-        mx: "auto",
-        px: 2,
-        py: 1.25,
-
+        mx: -3,
+        px: 3,
+        py: 1,
+        bgcolor: "background.paper",
+        borderTop: "1px solid",
+        borderColor: "divider",
         display: "flex",
         alignItems: "center",
-        gap: 1.5,
+        columnGap: 1,
+        rowGap: 0.5,
         flexWrap: "wrap",
-        maxWidth: 880,
       }}
     >
       <Typography
@@ -1013,7 +1018,7 @@ function SelectionBar({
           {notice}
         </Typography>
       )}
-    </Section>
+    </Box>
   );
 }
 
@@ -1031,6 +1036,38 @@ SelectionBar.propTypes = {
   onClear: PropTypes.func.isRequired,
   // Mounted in the Insights hub.
   hub: PropTypes.bool,
+};
+
+/**
+ * Why a session is open: the question in focus, its answer here and Jev's
+ * reason for it.
+ */
+function OpenedAnswer({ record, question }) {
+  const { state, answer } = answerState(record, question.configId);
+  if (state === "waiting" || state === "reading") return null;
+  const reason = answerReason(record, question.configId);
+  return (
+    <Box
+      role="group"
+      aria-label="The question it was opened from"
+      sx={{ px: 2, py: 1, borderBottom: "1px solid", borderColor: "divider" }}
+    >
+      <Typography variant="s2" color="text.secondary" component="p">
+        {question.question}
+      </Typography>
+      <Typography variant="s1" component="p" sx={{ mt: 0.25 }}>
+        <Box component="span" sx={{ fontWeight: 600 }}>
+          {answerText(answer)}
+        </Box>
+        {reason && ` · ${reason}`}
+      </Typography>
+    </Box>
+  );
+}
+
+OpenedAnswer.propTypes = {
+  record: PropTypes.object.isRequired,
+  question: PropTypes.object.isRequired,
 };
 
 /**
@@ -1085,7 +1122,21 @@ export default function AskRunView({
   const rowNoun = unit === "users" ? "sessions" : meta.plural;
   // Its users' sessions are the most it can read, not a count.
   const upTo = unit === "users" ? "up to " : "";
-  const { questions, records, summary } = run;
+  const { questions: runQuestions, records, summary } = run;
+  // The bad answer the run's origin names, for its first question.
+  const runProblem = namedProblem(run);
+  // In the hub that question carries it, and any other the one it names
+  // itself or its words point to, so the page's colours, estimate and links
+  // all speak of one answer, the one its card marks.
+  const questions = useMemo(
+    () =>
+      inHub
+        ? runQuestions.map((item, index) =>
+            withUnwanted(item, index === 0 ? runProblem : null),
+          )
+        : runQuestions,
+    [inHub, runQuestions, runProblem],
+  );
   const [focus, setFocus] = useState({
     configId: initialQuestion || null,
     answer: null,
@@ -1094,6 +1145,12 @@ export default function AskRunView({
   // selects rows by id (it has every row).
   const [selection, setSelection] = useState(null);
   const [opened, setOpened] = useState(null);
+  const openedFrom = useRef(null);
+  // The answer, and where it and the page around it began when a session was
+  // opened from it.
+  const answerRef = useRef(null);
+  const [openedOver, setOpenedOver] = useState(null);
+  useStepLeft("openSession");
   const [copied, setCopied] = useState(false);
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState(null);
@@ -1129,6 +1186,7 @@ export default function AskRunView({
 
   const question =
     questions.find((item) => item.configId === focus.configId) || questions[0];
+  const originNames = question === questions[0] ? runProblem : null;
   const live = run.status === "running" || run.status === "preparing";
   // While Stop asks, the answers it says are kept are counted again from
   // the moment it opens and every 2 s: they land in bursts, and a busy
@@ -1158,16 +1216,12 @@ export default function AskRunView({
   const focusAnswer =
     question && focus.configId === question.configId ? focus.answer : null;
   // Only the problem answer becomes a topic: the one in focus, else the one
-  // the run's origin or the question itself names (as Explain in Reports
-  // reads it), else the one the question's words point to ("Yes" to "Did
-  // the agent say … while the tool said pending?").
+  // the page marks (as Explain in Insights reads it), else "No".
   const trackAnswer =
     question && question.answerType !== ANSWER_TYPES.CATEGORY
       ? trackProblemAnswer({
           focus: focusAnswer,
-          origin:
-            summary?.scope?.origin?.problem || namedProblemAnswer(question),
-          question: question.question,
+          origin: unwantedAnswer(question, originNames),
         })
       : focusAnswer;
   const focused = split?.labels.find((entry) => entry.label === trackAnswer);
@@ -1252,16 +1306,21 @@ export default function AskRunView({
   const origin = summary?.scope?.origin || null;
   // A topic's run that kept no origin (seeded, or from before origins were
   // kept) still goes back to its topic.
-  const back = inHub
+  const cameFrom = inHub
     ? runBack(origin, askedTopic, (lens, topicId) =>
         paths.dashboard.insightsHub.topic(projectId, lens, topicId),
       )
     : null;
-  // The answer you want less of, for the charts' red ring and tones: what
-  // the origin names ("Yes" to "Did this trace fail …?"), "No" for a "did it
-  // resolve?" check, else none (a question typed here is neutral).
+  // A change explanation is named apart, beside the way back to Ask.
+  const explanation = origin?.kind === "why" ? cameFrom : null;
+  const back = explanation ? null : cameFrom;
+  // The answer you want less of, for the charts' colours, red ring and tones,
+  // or none (a neutral question). Outside the hub only what the run's origin
+  // names or checks marks one.
   const problem =
-    origin?.problem || (origin?.check === "resolution" ? "No" : null);
+    inHub || origin?.check === "resolution"
+      ? unwantedAnswer(question, originNames)
+      : originNames;
   const runDone = run.status === "done";
   const versionSplit = useAskSplit({
     projectId,
@@ -1396,6 +1455,23 @@ export default function AskRunView({
     }
     setOpened(record);
   };
+  // The session's screen is gone with its row, so the focus is given back
+  // here: to what was pressed in the page.
+  const openFromPage = (id) => {
+    openedFrom.current = document.activeElement;
+    const answer = answerRef.current;
+    const page = answer?.closest("[data-ask-page]") ?? answer;
+    if (page)
+      setOpenedOver({
+        left: page.getBoundingClientRect().left,
+        words: answer.getBoundingClientRect().left,
+      });
+    openRow(id);
+  };
+  const closeSession = () => {
+    setOpened(null);
+    openedFrom.current?.focus?.({ preventScroll: true });
+  };
   // Inside the hub a session or trace opened from its answer shows its
   // topic (a trace's where Topics counts traces: an agent's runs).
   const openedTopic = useRowTopic({
@@ -1413,13 +1489,54 @@ export default function AskRunView({
         ),
       }
     : undefined;
-  // Next / Previous in the drawer walk the table's rows in their order.
-  const openedAt = opened
-    ? tableRows.findIndex((item) => item.id === opened.id)
-    : -1;
+  // Next / Previous in the drawer walk the table's rows in their order. One
+  // opened from its square can be past the rows the table has read: then they
+  // walk the squares, newest first as the table is, that the table's filter
+  // takes in.
+  const isOpened = (item) => item.id === opened?.id;
+  const inTable = tableRows.some(isOpened);
+  const squares =
+    opened && !inTable && records
+      ? records.filter((record) => matchesFilter(record, filter))
+      : null;
+  const walked = squares?.some(isOpened) ? squares : tableRows;
+  const openedAt = opened ? walked.findIndex(isOpened) : -1;
   const stepTo = (offset) => {
-    const record = tableRows[openedAt + offset];
+    const record = walked[openedAt + offset];
     if (record) setOpened(record);
+  };
+  // A session's screen goes through them itself: "3 of 40".
+  const besideOpened = (offset) =>
+    openedAt >= 0 ? walked[openedAt + offset] : undefined;
+  // It goes on past the rows that are loaded: the next ones are read as it
+  // comes near their end, and until they are here the way on is not known.
+  const isLast = openedAt >= 0 && openedAt === walked.length - 1;
+  const nearLast = openedAt >= 0 && openedAt >= walked.length - ROWS_AHEAD;
+  const { loadMore: loadMoreRows } = rows;
+  const readsOn =
+    unit === "sessions" &&
+    inTable &&
+    nearLast &&
+    !selectedRecords &&
+    !rows.isPlaceholder &&
+    rows.hasMore;
+  useEffect(() => {
+    if (readsOn && !rows.isFetchingMore) loadMoreRows();
+    // Once for each step: a page that failed is asked for again by the next
+    // one or by the table's own button, not over and over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readsOn, openedAt, tableRows.length, loadMoreRows]);
+  const sessionWalk = {
+    index: isLast && readsOn && rows.isFetchingMore ? null : openedAt,
+    total:
+      walked === tableRows
+        ? Math.max(tableTotal ?? 0, tableRows.length)
+        : walked.length,
+    prevId: besideOpened(-1)?.id ?? null,
+    nextId: besideOpened(1)?.id ?? null,
+    nameAt: (offset) =>
+      String(besideOpened(offset)?.excerpt || "").slice(0, 80),
+    onOpen: openRow,
   };
 
   const control = async (action, options = {}) => {
@@ -1503,6 +1620,10 @@ export default function AskRunView({
           : `What do ${subject} have in common?`,
         label,
         source: `Instant eval: ${question.question}`,
+        ...(summary?.window?.from &&
+          summary?.window?.to && {
+            sourceWindow: [summary.window.from, summary.window.to],
+          }),
         // In the hub the report says it came from these answers, with the
         // way back to them.
         ...(inHub && {
@@ -1553,8 +1674,8 @@ export default function AskRunView({
             }
           };
 
-  // Explain in Reports (Insights hub): a new report on why the rows got the
-  // problem answer, over up to EXPLAIN_SAMPLE of them.
+  // Explain in Insights (the hub's third tab): a new report on why the rows
+  // got the problem answer, over up to EXPLAIN_SAMPLE of them.
   const explained = inHub
     ? problemAnswer(
         question,
@@ -1605,7 +1726,7 @@ export default function AskRunView({
   // The hub ⋯'s Explain item; spans have no report.
   const explain = explained
     ? {
-        label: `Explain ${quoted(answerText(explained.answer))} in Reports`,
+        label: `Explain ${quoted(answerText(explained.answer))} in Insights`,
         onClick: explainAnswer,
         disabled: unit === "spans" || !explained.count || handing,
         title:
@@ -1712,7 +1833,7 @@ export default function AskRunView({
       "instant-eval-live-task",
       projectId,
       unit,
-      configIds,
+      runQuestions,
       liveFilters,
       liveFiltersBound,
       startedBy ?? null,
@@ -1723,7 +1844,7 @@ export default function AskRunView({
     queryFn: async () =>
       (await findContinuousTask({
         projectId,
-        items: questions,
+        items: runQuestions,
         scopeFilters: liveFilters,
         unit,
         userId: startedBy,
@@ -1767,7 +1888,7 @@ export default function AskRunView({
       const taskId = await keepAnswering({
         projectId,
         unit,
-        items: questions,
+        items: runQuestions,
         scopeFilters: liveFilters,
         userId: startedBy,
         signedInId: user?.id,
@@ -1864,7 +1985,7 @@ export default function AskRunView({
       setSelection(null);
     },
     onSelect,
-    onOpen: openRow,
+    onOpen: openFromPage,
     running,
     window: run.window,
     unit,
@@ -1908,6 +2029,7 @@ export default function AskRunView({
     filters: splitWindow(summary?.scope?.filters).filters,
     dateOption: summary?.scope?.date_preset || "Custom",
     window: run.window,
+    // Each with the answer this page marks, so asked again it is marked too.
     questions: questions.map((item) => ({
       ...item,
       question: item.fullQuestion || item.question,
@@ -1992,17 +2114,18 @@ export default function AskRunView({
     }
   };
 
-  // While an answer is focused the selection bar floats at the bottom: the
-  // page keeps room under its last rows so the bar never covers them. It
-  // shows while a selection is counted too.
+  // While an answer is focused the selection bar is docked at the bottom,
+  // after the last rows and never over them. It shows while a selection is
+  // counted too.
   const barShown =
     Boolean(filterLabel) && (tableCounting || (tableTotal ?? 1) > 0);
   return (
     <Box
+      ref={answerRef}
       sx={{
         px: 3,
         pt: 2.5,
-        pb: barShown ? 12 : 4,
+        pb: barShown ? 0 : 4,
         maxWidth: CONTENT_WIDTH,
         mx: "auto",
       }}
@@ -2020,16 +2143,6 @@ export default function AskRunView({
                   ? hubAskLink(projectId, unit)
                   : sourceViewLink(projectId, unit)
             }
-            // Back on the change explanation this run came from, its first
-            // crumb reads Ask and comes back to this run.
-            state={
-              back && origin?.kind === "why"
-                ? {
-                    from: "ask",
-                    back: `${runPlace.pathname}${runPlace.search}`,
-                  }
-                : undefined
-            }
             title={
               back
                 ? `Back to ${back.label}`
@@ -2045,6 +2158,25 @@ export default function AskRunView({
             <Iconify icon="solar:arrow-left-linear" width={14} />
             {back ? back.label : inHub ? "Ask" : sourceViewTitle(unit)}
           </Link>
+          {/* Somebody opening this run from the list never saw the explanation
+              it was asked from: the line says what it is. There, the first
+              crumb reads Ask and comes back to this run. */}
+          {explanation && (
+            <Link
+              component={RouterLink}
+              to={explanation.href}
+              state={{
+                from: "ask",
+                back: `${runPlace.pathname}${runPlace.search}`,
+              }}
+              underline="hover"
+              color="text.secondary"
+              variant="body2"
+              sx={{ ml: 1.5 }}
+            >
+              {askedFromWords(explanation.label)}
+            </Link>
+          )}
           <Stack
             direction="row"
             spacing={1.5}
@@ -2227,7 +2359,7 @@ export default function AskRunView({
                   // composer, or in the hub's Ask.
                   onEditAsNew={() =>
                     onEditAsNew
-                      ? onEditAsNew(questions, unit, hubSeed({}))
+                      ? onEditAsNew(runQuestions, unit, hubSeed({}))
                       : navigate(
                           askLink(projectId, hubSeed({}), {
                             target: HUB_TARGET,
@@ -2660,7 +2792,7 @@ export default function AskRunView({
               records={tableRows}
               questions={questions}
               unit={unit}
-              onOpen={openRow}
+              onOpen={openFromPage}
               filterLabel={filterLabel}
               onClearFilter={clearFilter}
               total={tableTotal}
@@ -2718,11 +2850,24 @@ export default function AskRunView({
       {opened && unit === "sessions" && (
         <Suspense fallback={null}>
           <TracesDrawer
-            key={opened.id}
             open
-            onClose={() => setOpened(null)}
+            onClose={closeSession}
+            projectId={projectId}
             rowData={{ session_id: opened.id }}
             topic={openedTopicChip}
+            walk={sessionWalk}
+            page={openedOver}
+            notice={
+              question && (
+                <OpenedAnswer
+                  record={
+                    // A square holds no reason; its row, where read, does.
+                    tableRows.find(isOpened) || opened
+                  }
+                  question={question}
+                />
+              )
+            }
           />
         </Suspense>
       )}
@@ -2740,7 +2885,7 @@ export default function AskRunView({
             onPrev={() => stepTo(-1)}
             onNext={() => stepTo(1)}
             hasPrev={openedAt > 0}
-            hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
+            hasNext={openedAt >= 0 && openedAt < walked.length - 1}
           />
         </TraceTopicContext.Provider>
       )}

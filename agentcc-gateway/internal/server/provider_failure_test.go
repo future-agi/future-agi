@@ -82,13 +82,13 @@ func TestProviderFailureKeepsWellFormedCodesAndOtherErrors(t *testing.T) {
 
 func TestStampProviderKeepsTheFirstProvider(t *testing.T) {
 	e := &models.APIError{Status: 500, ProviderStatus: 500}
-	stampProvider(e, "primary")
-	stampProvider(e, "fallback")
+	stampProvider(nil, e, "primary")
+	stampProvider(nil, e, "fallback")
 	if e.Provider != "primary" {
 		t.Fatalf("provider %q, want the first stamp", e.Provider)
 	}
 	own := models.ErrForbidden("nope")
-	stampProvider(own, "p")
+	stampProvider(nil, own, "p")
 	if own.Provider != "" {
 		t.Fatal("a gateway error was stamped")
 	}

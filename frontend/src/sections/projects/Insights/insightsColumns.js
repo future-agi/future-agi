@@ -16,7 +16,7 @@ const BASE_COLUMNS = [
     defaultOn: true,
     // Always shown, as Category is: the table is about each one's share.
     locked: true,
-    help: "Share of the analysed items in this category, and how many. Hover the bar for its 95% confidence interval.",
+    help: "Share of the report's items in this category, and how many. Hover the bar for its 95% confidence interval.",
   },
   {
     key: "users",

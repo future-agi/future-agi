@@ -184,13 +184,14 @@ function plan(env) {
   const publicKeys = publicKeySet(readNamedFile("jwks.json", JWKS));
   const gatewaySecret = namedSecret(
     secrets,
-    env.GATEWAY_KEY_ID,
+    // KEY_ID: a container made before the setting had this name starts with the script of today.
+    env.GATEWAY_KEY_ID || env.KEY_ID,
     "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID",
   );
   checkIssuer(env.ISSUER);
   const pem = issuerKey(publicKeys, env.SIGNING_KEY_ID);
   if (!pem && !env.SIGNING_KEY_ELSEWHERE)
-    console.log(
+    note(
       `If you give Future AGI a signing key of your own in another way, nothing is to be done. If not, set ${PRIVATE_KEY} in .env: nobody can open Omega without it.`,
     );
   const secret = futureAgiSecret(secrets, env.APP_KEY_ID, gatewaySecret);

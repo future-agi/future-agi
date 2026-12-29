@@ -78,9 +78,11 @@ export function behindLatestKeysOf(suite: NamedSuite): string[] {
 
 export async function listNamedSuites(
   environmentId: string,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<NamedSuite[]> {
   const response = await axios.get<NamedSuiteListResponse>(
     namedSuitesPath(environmentId),
+    { signal },
   );
   return response.data.suites;
 }
@@ -122,7 +124,8 @@ export function useNamedSuites(
   const { enabled = true } = options;
   return useQuery({
     queryKey: namedSuitesKey(environmentId ?? ""),
-    queryFn: () => listNamedSuites(environmentId as string),
+    queryFn: ({ signal }) =>
+      listNamedSuites(environmentId as string, { signal }),
     enabled: Boolean(environmentId) && enabled,
     staleTime: 30_000,
     retry: false,

@@ -9,6 +9,8 @@
 
 import { observeSettingOf } from "../api/deploymentsApi";
 import { liveRevisionOf } from "./format";
+import { isHostOnly } from "./reach";
+import { hasBriefGap, switchoverOf } from "./switchover";
 import {
   DEFAULT_TRACING,
   defaultScalingFor,
@@ -42,6 +44,9 @@ export function redeployBase(detail) {
     observe: detail.observe,
     limits: detail.limits,
     replicaFiles: detail.replicaFiles,
+    hostOnly: isHostOnly(detail),
+    // What callers notice while the new revision takes over.
+    switchover: { mode: switchoverOf(detail), briefGap: hasBriefGap(detail) },
   };
 }
 
@@ -49,11 +54,13 @@ export function redeployBase(detail) {
 export const noEdits = (name = "") => ({
   name,
   rows: [],
-  secrets: {},
   variables: { of: null, choices: {} },
   // Only the fields the person changed, and the deployment (its id, null for a
   // new one) they were changed for.
   tracing: { of: null, fields: {} },
+  // The same for the Studio page (`studio`), the replica limits (`scaling`)
+  // and the secrets, by name: true for one that was ticked.
+  serving: { of: null, secrets: {} },
 });
 
 /** What a person can change about tracing on this page, each by itself. */
@@ -84,6 +91,20 @@ function tracingFromBase(base) {
 }
 
 /**
+ * Studio runs on replica 0, so a deployment that serves it without a warm
+ * replica (one from before that rule) gets one: EE refuses the pair (409
+ * studio_unreachable). Without the Studio page its limits stay as they are.
+ */
+const warmFor = (studio, scaling) =>
+  studio && scaling?.minReplicas < 1
+    ? {
+        ...scaling,
+        minReplicas: 1,
+        maxReplicas: Math.max(1, scaling.maxReplicas),
+      }
+    : scaling;
+
+/**
  * The values of an untouched form. `replicaCap` is `replicaCapOf`'s answer;
  * `scaling` is null on a server where scaling is not set up.
  */
@@ -105,22 +126,13 @@ function startOf(base, replicaCap) {
     typeof base.studio === "boolean"
       ? base.studio
       : !scaling || scaling.minReplicas >= 1;
-  // Studio runs on replica 0, so a deployment that serves it without a warm
-  // replica starts with one: EE refuses the pair (409 studio_unreachable).
-  const warm =
-    studio && scaling?.minReplicas < 1
-      ? {
-          ...scaling,
-          minReplicas: 1,
-          maxReplicas: Math.max(1, scaling.maxReplicas),
-        }
-      : scaling;
+  // What the deployment has now, or the shown default when it reports none.
+  const savedScaling = saved || warmFor(studio, byDefault);
   return {
-    scaling: warm,
+    scaling: savedScaling,
     tracing: tracingFromBase(base),
     studio,
-    // What the deployment has now, or the shown default when it reports none.
-    savedScaling: saved || warm,
+    savedScaling,
   };
 }
 
@@ -137,34 +149,74 @@ function variablesOf(base, edits) {
 }
 
 /**
- * The person's tracing choices over what the deployment has. Choices made for
- * another deployment do not count here; `tracingLeftOut` says that they would
- * have changed something, so the page can tell.
+ * The `serving` edits that count for the deployment `id`: those made for it. Of
+ * those made before the name was in use, a ticked secret is added to it too; an
+ * unticked one was never taken from this deployment.
  */
-function tracingOf(edits, start, id) {
-  const { of, fields } = edits.tracing;
-  const chosen = { ...start.tracing, ...fields };
-  if (of === id) return { tracing: chosen, tracingLeftOut: false };
-  const leftOut = !same(
-    observeSettingOf(chosen),
-    observeSettingOf(start.tracing),
-  );
-  return { tracing: start.tracing, tracingLeftOut: leftOut };
+function servingFor({ serving }, id) {
+  if (serving.of === id) return serving;
+  const ticked =
+    serving.of === null
+      ? Object.entries(serving.secrets).filter(([, on]) => on)
+      : [];
+  return { of: id, secrets: Object.fromEntries(ticked) };
 }
+
+/** The secrets of the deployment, with those the person ticked or unticked. */
+function secretsOf(base, chosen) {
+  const picked = new Set(base?.secretRefs);
+  for (const [name, on] of Object.entries(chosen)) {
+    if (on) picked.add(name);
+    else picked.delete(name);
+  }
+  return [...picked].sort();
+}
+
+/** What the form shows for `tracing` and `serving` when these edits count. */
+function chosenOver(base, start, replicaCap, { tracing, serving }) {
+  const studio = serving.studio ?? start.studio;
+  return {
+    tracing: { ...start.tracing, ...tracing.fields },
+    secretRefs: secretsOf(base, serving.secrets),
+    studio,
+    // Limits typed before the server said that it has no scaling do not count.
+    scaling: replicaCap.off
+      ? null
+      : serving.scaling ?? warmFor(studio, start.scaling),
+  };
+}
+
+/**
+ * The settings whose choices do not count, in the words of the page, because
+ * they were made for another deployment and would change this one.
+ */
+const leftOutOf = (shown, all) =>
+  [
+    ["secrets", (value) => value.secretRefs],
+    [
+      "the replica limits",
+      ({ scaling }) => scaling && limits(normalizeScaling(scaling)),
+    ],
+    ["tracing", ({ tracing }) => observeSettingOf(tracing)],
+    ["the Studio page", (value) => value.studio],
+  ]
+    .filter(([, read]) => !same(read(shown), read(all)))
+    .map(([words]) => words);
 
 /**
  * The form's values: the person's edits over the deployment `base` (or over an
  * empty form when the name is new). A field nobody touched always shows, and
- * sends, what the deployment has. `id` is the deployment the name belongs to,
- * known before its settings are read.
+ * sends, what the deployment has; so does one that was changed for another
+ * deployment, and `leftOut` names those, so the page can tell. `id` is the
+ * deployment the name belongs to, known before its settings are read.
  */
 export function formSettings(edits, base, replicaCap, id = base?.id ?? null) {
   const start = startOf(base, replicaCap);
-  const picked = new Set(base?.secretRefs);
-  for (const [name, on] of Object.entries(edits.secrets)) {
-    if (on) picked.add(name);
-    else picked.delete(name);
-  }
+  const own = {
+    tracing: edits.tracing.of === id ? edits.tracing : noEdits().tracing,
+    serving: servingFor(edits, id),
+  };
+  const shown = chosenOver(base, start, replicaCap, own);
   return {
     id,
     base,
@@ -172,11 +224,13 @@ export function formSettings(edits, base, replicaCap, id = base?.id ?? null) {
     name: edits.name,
     rows: edits.rows,
     variables: variablesOf(base, edits),
-    secretRefs: [...picked].sort(),
-    studio: edits.studio ?? start.studio,
-    // Limits typed before the server said that it has no scaling do not count.
-    scaling: replicaCap.off ? null : edits.scaling ?? start.scaling,
-    ...tracingOf(edits, start, id),
+    ...shown,
+    // Nobody typed the minimum of 1: the Studio page needs it.
+    raisedForStudio:
+      !replicaCap.off &&
+      own.serving.scaling === undefined &&
+      shown.scaling !== start.scaling,
+    leftOut: leftOutOf(shown, chosenOver(base, start, replicaCap, edits)),
   };
 }
 
@@ -191,8 +245,19 @@ function tracingEdits(previous, of, before, after) {
 /** `next` is `settings` with the fields one control changed; -> new edits. */
 export function recordEdits(edits, settings, next) {
   const out = { ...edits, name: next.name, rows: next.rows };
-  for (const field of ["studio", "scaling"]) {
-    if (next[field] !== settings[field]) out[field] = next[field];
+  const changed = (field) => next[field] !== settings[field];
+  if (["studio", "scaling", "secretRefs"].some(changed)) {
+    const before = servingFor(edits, settings.id);
+    const serving = { ...before, secrets: { ...before.secrets } };
+    for (const field of ["studio", "scaling"])
+      if (changed(field)) serving[field] = next[field];
+    if (changed("secretRefs")) {
+      for (const name of settings.secretRefs)
+        if (!next.secretRefs.includes(name)) serving.secrets[name] = false;
+      for (const name of next.secretRefs)
+        if (!settings.secretRefs.includes(name)) serving.secrets[name] = true;
+    }
+    out.serving = serving;
   }
   if (next.tracing !== settings.tracing)
     out.tracing = tracingEdits(
@@ -201,13 +266,6 @@ export function recordEdits(edits, settings, next) {
       settings.tracing,
       next.tracing,
     );
-  if (next.secretRefs !== settings.secretRefs) {
-    out.secrets = { ...edits.secrets };
-    for (const name of settings.secretRefs)
-      if (!next.secretRefs.includes(name)) out.secrets[name] = false;
-    for (const name of next.secretRefs)
-      if (!settings.secretRefs.includes(name)) out.secrets[name] = true;
-  }
   if (next.variables !== settings.variables) {
     const of = settings.base?.id ?? null;
     const choices =
@@ -233,6 +291,19 @@ const scalingChanged = ({ scaling, start }) =>
   !same(limits(normalizeScaling(scaling)), limits(start.savedScaling));
 const tracingChanged = ({ tracing, start }) =>
   !same(observeSettingOf(tracing), observeSettingOf(start.tracing));
+
+/**
+ * `{ from, to }` when a request that sends `scaling` lowers the maximum that
+ * the deployment has now, else null: replicas that keep conversations and runs
+ * are switched off then. `current` is the deployment as it was read last: the
+ * maximum can be another one than when the review opened.
+ */
+export function loweredMaximum(scaling, current) {
+  if (!scaling || !current?.scaling) return null;
+  const from = normalizeScaling(current.scaling).maxReplicas;
+  const to = scaling.maxReplicas;
+  return to < from ? { from, to } : null;
+}
 
 /**
  * What the wizard hands to `api.create`, and what "Show as code" shows: one

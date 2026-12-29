@@ -51,6 +51,7 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
 from agentcc.services import guardrail_urls
 from agentcc.services.budget_validation import (
     active_org_keys,
+    budget_hard_limit_error,
     budget_keys_validation_error,
     budget_limits_error,
     match_budget_keys,
@@ -60,6 +61,7 @@ from agentcc.services.config_push import (
     field_input_names,
     push_only_secret_paths,
 )
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_guardrail_secrets,
@@ -84,6 +86,7 @@ _Identity = TypeVar("_Identity")
 # Keep in step with agentcc-gateway (mcpServerIDPattern / serverIDPattern)
 # and the console dialog validator.
 _MCP_SERVER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_ALERT_CHANNEL_TYPES = frozenset(("webhook", "slack", "teams", "log"))
 
 
 def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None:
@@ -777,7 +780,11 @@ def validate_inline_key_policies(
     policies = guardrails.get(field)
     if not isinstance(policies, list):
         return
-    context = {"organization": organization, "lookups": lookups}
+    context = {
+        "organization": organization,
+        "lookups": lookups,
+        "policy_in_settings": True,
+    }
     for index, policy in enumerate(policies):
         if isinstance(policy, dict):
             _validate_inline_key_policy(policy, f"guardrails.{field}[{index}]", context)
@@ -1051,6 +1058,10 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             data["guardrails"]
         )
+        # Read-only too: the rules and patterns with a mistake, and what comes of it.
+        data["guardrail_notes"] = guardrail_notes(
+            data["guardrails"], org_id=getattr(instance, "organization_id", None)
+        )
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
@@ -1104,6 +1115,56 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         ]
 
 
+class OrgConfigActivationSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True,
+        help_text="The person's name, or the email of an account without one. "
+        "Null for readers who are no Owner or Admin, and when the account no "
+        "longer exists.",
+    )
+    from_version = serializers.IntegerField(
+        allow_null=True, help_text="The version that was in use before."
+    )
+
+
+class OrgConfigGuardrailChangeSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True, help_text="Who it was, by the same rule as last_activation.by."
+    )
+
+
+class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
+    """A version as the history lists it (org_config_history.with_history)."""
+
+    created_by_name = serializers.CharField(
+        read_only=True,
+        allow_null=True,
+        help_text="Who saved the version, by the same rule as last_activation.by.",
+    )
+    last_activation = OrgConfigActivationSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time the version was put back into use, null when it "
+        "never was.",
+    )
+    last_guardrail_change = OrgConfigGuardrailChangeSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time a guardrail policy changed the checks of the "
+        "version while it was in use, which saves no new one. Null when none did.",
+    )
+
+    class Meta(AgentccOrgConfigSerializer.Meta):
+        fields = [
+            *AgentccOrgConfigSerializer.Meta.fields,
+            "created_by_name",
+            "last_activation",
+            "last_guardrail_change",
+        ]
+
+
 ORG_CONFIG_LIST_MAX_PAGE_SIZE = 100
 
 
@@ -1132,7 +1193,7 @@ class OrgConfigListQuerySerializer(serializers.Serializer):
 
 class OrgConfigListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = AgentccOrgConfigSerializer(many=True)
+    result = OrgConfigVersionSerializer(many=True)
     next_before_version = serializers.IntegerField(
         required=False,
         help_text="The before_version of the next page. Sent only with limit, "
@@ -1178,7 +1239,9 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
-        if reason := guardrails_empty_pattern_error(value):
+        if reason := guardrails_empty_pattern_error(value) or new_check_error(
+            value, self.context.get("organization")
+        ):
             raise serializers.ValidationError(reason)
         validate_inline_key_policies(
             value, organization=self.context.get("organization"), lookups=lookups
@@ -1270,9 +1333,13 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                             ) from None
         if reason := budget_limits_error(value):
             raise serializers.ValidationError(reason)
+        if reason := budget_hard_limit_error(value, self.context.get("stored_budgets")):
+            raise serializers.ValidationError(reason)
         org = self.context.get("organization")
         if org is not None:
-            key_error = budget_keys_validation_error(org, value)
+            key_error = budget_keys_validation_error(
+                org, value, self.context.get("stored_budgets")
+            )
             if key_error:
                 raise serializers.ValidationError({"keys": key_error})
         return value
@@ -1292,6 +1359,26 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_alerting(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("alerting must be a JSON object")
+        channels = value.get("channels")
+        entries: Iterable[tuple[object, object]]
+        if isinstance(channels, dict):
+            entries = channels.items()
+        elif isinstance(channels, list):
+            entries = enumerate(channels)
+        else:
+            entries = ()
+        for key, channel in entries:
+            if not isinstance(channel, dict):
+                continue
+            channel_type = channel.get("type", "webhook")
+            if (
+                not isinstance(channel_type, str)
+                or channel_type not in _ALERT_CHANNEL_TYPES
+            ):
+                raise serializers.ValidationError(
+                    f"alerting.channels[{key}].type must be one of: "
+                    f"{', '.join(sorted(_ALERT_CHANNEL_TYPES))}"
+                )
         lookups = self.context.get("lookups")
         reason = alerting_settings_error(value, lookups=lookups)
         reason = reason or alert_rule_windows_error(value)
@@ -1770,7 +1857,7 @@ def _go_glob(pattern):
     escapes. None for a malformed pattern, which path.Match matches nothing
     with. Python's fnmatch differs (a literal \\, [!...] negation), so it is
     not used for a glob the gateway also reads."""
-    out = []
+    pieces = [""]  # what stands between the stars
     i = 0
     while i < len(pattern):
         char = pattern[i]
@@ -1779,17 +1866,24 @@ def _go_glob(pattern):
             if parsed is None:
                 return None
             regex, i = parsed
-            out.append(regex)
+            pieces[-1] += regex
             continue
         if char == "\\":
             i += 1
             if i == len(pattern):
                 return None
-            out.append(re.escape(pattern[i]))
+            pieces[-1] += re.escape(pattern[i])
+        elif char == "*":
+            pieces.append("")
         else:
-            out.append({"*": "[^/]*", "?": "[^/]"}.get(char) or re.escape(char))
+            pieces[-1] += "[^/]" if char == "?" else re.escape(char)
         i += 1
-    return re.compile("".join(out), re.DOTALL)
+    regex, *others = pieces
+    if others:
+        # Compared from left to right, as path.Match does.
+        *between, end = others
+        regex += "".join(f"(?>[^/]*?{piece})" for piece in between) + f"[^/]*{end}"
+    return re.compile(regex, re.DOTALL)
 
 
 def _go_glob_class(pattern, i):
@@ -2274,6 +2368,28 @@ def refuse_misplaced_oauth_kind(value, stored=None):
         )
 
 
+def changed_mcp_server_error(value, stored) -> str | None:
+    """Why a server that ``value`` (an mcp section) adds or changes would, once
+    it is stored, block every save of the others, or None. update-config and
+    POST org-configs/ ask this, because they do not run enforce_mcp_write, which
+    checks the whole section on each save of one server. A bad one that is
+    stored already is left alone, so a request can still change or remove
+    another one."""
+    held = _section_servers(stored if isinstance(stored, Mapping) else {})
+    for server_id, entry in _section_servers(value).items():
+        if server_id in held and entry == held[server_id]:
+            continue
+        section = {"servers": {server_id: entry}}
+        try:
+            refuse_misplaced_oauth_kind(section)
+            # Against itself: as the next save of another server finds it.
+            _checked_mcp(section, section)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            return str(detail[0] if isinstance(detail, list) else detail)
+    return None
+
+
 def _credential_entries(mcp) -> dict:
     """``{server_id: credential}`` for each server entry with a credential."""
     servers = mcp.get("servers") if isinstance(mcp, dict) else None
@@ -2572,6 +2688,7 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
         raise serializers.ValidationError("mcp.virtual_servers must be a JSON object")
     stored = stored if isinstance(stored, dict) else {}
     out = {}
+    seen_ids: dict[str, str] = {}
     for slug, entry in virtual_servers.items():
         path = f"mcp.virtual_servers.{slug}"
         if slug not in stored and not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
@@ -2595,8 +2712,36 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
                 "change an existing one's.",
                 code=VS_ID_IMMUTABLE,
             )
-        out[slug] = {**entry, "id": stored_id or sent_id or _new_virtual_server_id()}
+        vs_id = stored_id or sent_id
+        if vs_id is None:
+            vs_id = _new_virtual_server_id()
+            while vs_id in seen_ids:
+                vs_id = _new_virtual_server_id()
+        elif vs_id in seen_ids:
+            prior_slug = seen_ids[vs_id]
+            raise serializers.ValidationError(
+                f"{path}.id duplicates mcp.virtual_servers.{prior_slug}.id",
+                code="virtual_server_id_duplicate",
+            )
+        seen_ids[vs_id] = slug
+        out[slug] = {**entry, "id": vs_id}
     return out
+
+
+def mcp_with_virtual_server_ids(value, stored):
+    """``value`` (an mcp section) with every virtual server's id, for
+    update-config, which does not run enforce_mcp_write. Call it under the org
+    lock with the active version's section."""
+    if not isinstance(value, dict) or value.get("virtual_servers") is None:
+        return value
+    stored = stored if isinstance(stored, dict) else {}
+    try:
+        servers = _with_virtual_server_ids(
+            value["virtual_servers"], stored.get("virtual_servers")
+        )
+    finally:
+        _ISSUED_VS_IDS.set(frozenset())
+    return {**value, "virtual_servers": servers}
 
 
 def _new_virtual_server_id() -> str:

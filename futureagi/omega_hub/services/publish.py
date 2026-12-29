@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from omega_hub.errors import HubError
 from omega_hub.models import Entry, Publisher, Submission, Version
-from omega_hub.services import audit, bundles, cache_keys, refs, storage
+from omega_hub.services import audit, bundles, cache_keys, refs, starting, storage
 
 DEFAULT_CAPABILITIES = {
     "cli": True,
@@ -161,6 +161,7 @@ def publish(
         capabilities={
             **DEFAULT_CAPABILITIES,
             **(report_step(job.report, "capabilities").get("result") or {}),
+            **starting.to_store(manifest, files),
         },
         check_summary=public_check_summary(job.report),
         disclosure=confirmed,
