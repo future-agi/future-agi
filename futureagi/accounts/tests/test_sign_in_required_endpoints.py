@@ -36,6 +36,7 @@ from accounts.models.user import OrgApiKey
 from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.permissions import RequiresUserSignIn
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
+from accounts.tests.test_webauthn_input import credential_envelope
 from accounts.views.two_factor_views import (
     TwoFactorVerifyPasskeyOptionsView,
     TwoFactorVerifyPasskeyView,
@@ -69,7 +70,7 @@ APPROVAL_REQUEST_ID = "synthetic-approval-request"
 PASSKEY_REGISTER_OPTIONS_URL = "/accounts/passkey/register/options/"
 PASSKEY_REGISTER_VERIFY_URL = "/accounts/passkey/register/verify/"
 PASSKEY_REGISTER_BODY = {
-    "credential": {"id": "synthetic", "type": "public-key"},
+    "credential": credential_envelope(registration=True),
     "name": "Spare",
 }
 

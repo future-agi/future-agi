@@ -24,6 +24,7 @@ from accounts.services.two_factor_challenge import (
     create_challenge,
     validate_challenge,
 )
+from accounts.tests.test_webauthn_input import credential_envelope
 
 FIFTEEN_MINUTES = 15 * 60
 ONE_DAY = 24 * 60 * 60
@@ -353,7 +354,7 @@ def _passkey_verify(api_client, user):
             "/accounts/2fa/verify/passkey/",
             {
                 "challenge_token": create_challenge(user, ["passkey"]),
-                "credential": {},
+                "credential": credential_envelope(),
                 "session_id": session_id,
             },
             format="json",
