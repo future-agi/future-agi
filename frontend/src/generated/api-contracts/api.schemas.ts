@@ -6720,6 +6720,18 @@ export interface ManagedCreditEntriesResponseApi {
   result: ManagedCreditEntriesPageApi;
 }
 
+/**
+ * Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit).
+ */
+export type ManagedCreditGrantRequestApiBucket =
+  (typeof ManagedCreditGrantRequestApiBucket)[keyof typeof ManagedCreditGrantRequestApiBucket];
+
+export const ManagedCreditGrantRequestApiBucket = {
+  promo: "promo",
+  commit: "commit",
+  topup: "topup",
+} as const;
+
 export interface ManagedCreditGrantRequestApi {
   /** The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in. */
   org_id?: string;
@@ -6738,6 +6750,10 @@ export interface ManagedCreditGrantRequestApi {
    * @maxLength 128
    */
   idempotency_key: string;
+  /** Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit). */
+  bucket?: ManagedCreditGrantRequestApiBucket;
+  /** Optional UTC expiry timestamp for promo or commit credit grants. */
+  expires_at?: string;
 }
 
 export interface ManagedCreditRefundRequestApi {
@@ -96231,6 +96247,76 @@ export interface PricingCardDetailsResponseApi {
   result: PricingCardDetailsResultApi;
 }
 
+export type UsageRetentionDataTypeApiPendingChange = { [key: string]: unknown };
+
+export interface UsageRetentionDataTypeApi {
+  /** @minLength 1 */
+  data_type: string;
+  days: number;
+  included_days?: number;
+  options?: number[];
+  read_only?: boolean;
+  /** @minLength 1 */
+  read_only_reason?: string;
+  contract?: boolean;
+  extension_usd_per_gb_month?: number;
+  measured?: boolean;
+  stored_gb?: number;
+  extra_gb_month?: number;
+  monthly_cost_usd?: number;
+  pending_change?: UsageRetentionDataTypeApiPendingChange;
+}
+
+export interface GatewayLogStorageModeOptionApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  display_name?: string;
+  usd_per_gb?: number;
+}
+
+export interface GatewayLogStorageStatusApi {
+  /** @minLength 1 */
+  mode: string;
+  usd_per_gb?: number;
+  measured?: boolean;
+  gb_month?: number;
+  monthly_cost_usd?: number;
+  /** @minLength 1 */
+  mode_of_gateway_config?: string;
+  /** @minLength 1 */
+  mode_from_before?: string;
+  can_store_as_before?: boolean;
+}
+
+export interface UsageRetentionV2ResultApi {
+  /** @minLength 1 */
+  plan?: string;
+  included_days?: number;
+  options?: number[];
+  read_only?: boolean;
+  /** @minLength 1 */
+  read_only_code?: string;
+  /** @minLength 1 */
+  read_only_reason?: string;
+  contract_retention_days?: number;
+  data_types?: UsageRetentionDataTypeApi[];
+  /** @minLength 1 */
+  gateway_log_storage_mode?: string;
+  gateway_log_storage_modes?: GatewayLogStorageModeOptionApi[];
+  gateway_log_storage?: GatewayLogStorageStatusApi;
+  paid_gateway_log_storage_available?: boolean;
+  monthly_cost_usd?: number;
+  cost_complete?: boolean;
+  counts_toward_minimum?: boolean;
+  shorten_grace_days?: number;
+}
+
+export interface UsageRetentionV2ResponseApi {
+  status: boolean;
+  result: UsageRetentionV2ResultApi;
+}
+
 export type RetentionPolicyUpdateRequestApiRetentionDays = {
   [key: string]: unknown;
 };
@@ -96688,6 +96774,11 @@ export interface UsageInvoiceSummaryApi {
 
 export interface UsageInvoiceListResultApi {
   invoices: UsageInvoiceSummaryApi[];
+  incomplete?: boolean;
+  /** @minLength 1 */
+  missing?: string;
+  older_payments_left_out?: boolean;
+  older_invoices_left_out?: boolean;
 }
 
 export interface UsageInvoiceListResponseApi {

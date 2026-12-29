@@ -18,6 +18,7 @@ from evaluations.engine.refusals import (
     MODEL_CALL_FAILED,
     input_too_large_refusal,
 )
+from evaluations.usage_step import scheduled_activity
 from tfc.temporal.common.client import get_workflow_result_sync
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
@@ -229,6 +230,8 @@ def evaluate_scenario_task(
     try:
         # Reconstruct evaluator
         evaluator = _reconstruct_evaluator(evaluator_config)
+        # Read here: the evals run in threads that do not see the activity.
+        evaluator.usage_scope = scheduled_activity()
 
         # Convert scenario to eval input
         eval_input = scenario

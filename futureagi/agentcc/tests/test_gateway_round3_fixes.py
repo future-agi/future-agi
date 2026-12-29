@@ -113,6 +113,7 @@ class TestDefaultRequestLogStorageMode:
             assert stored == 0
             save_mock.assert_not_called()
 
+    @pytest.mark.django_db  # the rows are saved in a transaction
     def test_fresh_org_ingests_and_stores_first_gateway_call(self):
         org = Organization(id=uuid.uuid4(), name="Fresh Test Org")
         fake_qs = MagicMock()
@@ -127,6 +128,7 @@ class TestDefaultRequestLogStorageMode:
             for idx, obj in enumerate(objs, start=1):
                 obj.id = f"log-{idx}"
             saved_objects.extend(objs)
+            return set(), set()
 
         filter_qs = MagicMock()
         filter_qs.values_list.return_value = ["log-1"]
@@ -153,8 +155,8 @@ class TestDefaultRequestLogStorageMode:
             patch.object(log_ingestion, "_save_request_logs", side_effect=fake_save),
             patch.object(
                 log_ingestion.AgentccRequestLog.no_workspace_objects,
-                "filter",
-                return_value=filter_qs,
+                "using",
+                return_value=MagicMock(filter=MagicMock(return_value=filter_qs)),
             ),
             patch.object(log_ingestion, "_dispatch_webhook_events"),
             patch.object(log_ingestion, "_send_email_alerts"),

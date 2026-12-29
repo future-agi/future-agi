@@ -82,7 +82,7 @@ from analytics.utils import (
 from common.utils.page_limits import API_MAX_PAGE_SIZE
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
-from evaluations.engine.billing import own_key_fee_event
+from evaluations.engine.billing import is_code_check, own_key_fee_event
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -194,6 +194,11 @@ from model_hub.utils.workspace_scope import (
     workspace_filter,
 )
 from model_hub.views.eval_runner import EvaluationRunner
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _get_billing_event_type,
+)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.temporal import temporal_activity
@@ -3535,10 +3540,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             config = evaluation_runner.update_config_list_values(config)
             from evaluations.engine.instance import resolve_binding_model
 
+            eval_model = resolve_binding_model(evaluation.config, eval_template)
             eval_instance = evaluation_runner._create_eval_instance(
                 config=config,
                 eval_class=eval_class,
-                model=resolve_binding_model(evaluation.config, eval_template),
+                model=eval_model,
                 kb_id=str(evaluation.kb_id) if evaluation.kb_id else None,
                 runtime_config=evaluation.config,
             )
@@ -3703,20 +3709,49 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     emit is not None
                     and UsageEvent is not None
                     and BillingEventType is not None
+                    # Jev is billed the one way every eval path bills it.
+                    and not _emit_jev_usage(
+                        eval_instance,
+                        org_id=str(org.id),
+                        run_id=(
+                            str(api_call_log_row.log_id)
+                            if api_call_log_row is not None
+                            else single_run_event_id()
+                        ),
+                    )
                 ):
+                    is_check = is_code_check(eval_template, eval_instance)
+                    event_fields = own_key_fee_event(
+                        eval_instance,
+                        {
+                            "source": "prompt_template",
+                            "source_id": str(eval_template.id),
+                            **token_usage_properties(metadata.get("usage", {})),
+                        },
+                    )
+                    if "amount" not in event_fields:
+                        # The default amount is one run. The fee for a run on the
+                        # customer's own key is a part of a credit, not of a run.
+                        event_fields["properties"].update(
+                            unit="check" if is_check else "run", count_is_runs=True
+                        )
                     emit(
                         UsageEvent(
                             event_id=single_run_event_id(),
                             org_id=str(org.id),
-                            event_type=BillingEventType.EVAL_EXPLANATION,
-                            **own_key_fee_event(
-                                eval_instance,
-                                {
-                                    "source": "prompt_template",
-                                    "source_id": str(eval_template.id),
-                                    **token_usage_properties(metadata.get("usage", {})),
-                                },
+                            event_type=(
+                                BillingEventType.CODE_EVALUATOR
+                                if is_check
+                                else _get_billing_event_type(
+                                    _get_api_call_type(
+                                        eval_model or "",
+                                        eval_template,
+                                        evaluation.config,
+                                    ),
+                                    evaluator=eval_instance,
+                                )
                             ),
+                            **event_fields,
                         )
                     )
             except Exception:

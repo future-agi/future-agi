@@ -1,3 +1,4 @@
+import json
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -49,6 +50,7 @@ from simulate.services.test_executor import (
     _run_simulate_evaluations_task,
     emit_text_call_usage,
     merge_call_metadata_preserving_watermark,
+    text_call_charge_claimed,
     text_call_emission_scope,
     text_call_usage_totals,
 )
@@ -127,6 +129,32 @@ def _attempt_start_from_metrics(metrics) -> datetime | None:
     if attempt_start is None:
         logger.warning("chat_store_attempt_start_unreadable", value=repr(carried)[:100])
     return attempt_start
+
+
+def _stored_message_id(
+    call_execution_id: str, sent_at: datetime | str, role: ChatRole, content: list[dict]
+) -> uuid.UUID:
+    """The row id of one side of a send: the same for every run of its store,
+    so a repeated store adds no second copy of the messages (and of their
+    tokens). ``str`` gives the send's time in one form, whether it arrives as
+    the datetime or as the text the dispatch makes of it."""
+    key = json.dumps(
+        [str(call_execution_id), str(sent_at), str(role), content],
+        sort_keys=True,
+        default=str,
+    )
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"simulate:chat-message:{key}")
+
+
+def _runs_as_store_activity() -> bool:
+    """Whether Temporal runs this store itself and so can run it again. False
+    for a store called inside a request or inside a prompt chat's activity."""
+    from temporalio import activity
+
+    return (
+        activity.in_activity()
+        and activity.info().activity_type == store_chat_messages._activity_name
+    )
 
 
 @temporal_activity(
@@ -262,7 +290,12 @@ def store_chat_messages(
         # - Simulator messages are stored as role="user"
         # - Agent-under-test messages are stored as role="assistant"
         input_chat_message_model = ChatMessageModel(
-            id=uuid.uuid4(),
+            id=_stored_message_id(
+                call_execution_id,
+                create_timestamp,
+                ChatRole.ASSISTANT,
+                input_messages_dict,
+            ),
             role=ChatRole.ASSISTANT,
             call_execution=call_execution,
             messages=input_messages_content,
@@ -276,7 +309,12 @@ def store_chat_messages(
         )
 
         output_chat_message_model = ChatMessageModel(
-            id=uuid.uuid4(),
+            id=_stored_message_id(
+                call_execution_id,
+                create_timestamp,
+                ChatRole.USER,
+                output_messages_dict,
+            ),
             role=ChatRole.USER,
             call_execution=call_execution,
             messages=output_messages_content,
@@ -292,7 +330,11 @@ def store_chat_messages(
         chats_messages.append(input_chat_message_model)
         chats_messages.append(output_chat_message_model)
 
-        ChatMessageModel.objects.bulk_create(chats_messages)
+        # A run of this store that stopped later on already added these rows.
+        ChatMessageModel.objects.bulk_create(chats_messages, ignore_conflicts=True)
+
+        if not chat_ended:
+            _charge_turn_stored_after_the_charge(call_execution)
 
         # Notify frontend so the simulation runs grid refreshes
         notify_simulation_update(
@@ -498,6 +540,10 @@ def store_chat_messages(
         return True
     except Exception as e:
         logger.exception(f"Error storing chat messages: {str(e)}")
+        # Answered as a success, the turn, or the whole chat's charge, would be
+        # lost: a failed activity is run again. Other callers read the None.
+        if _runs_as_store_activity():
+            raise
         return None
 
 
@@ -838,11 +884,38 @@ def monitor_chat_timeout_call_executions():
         return
 
 
-def _native_text_calls():
-    """TEXT calls the platform itself drives. A call marked for an external
-    runner, or on a run that has a hosted harness job, is closed by that
-    runner. The job link also covers a repository run's calls after a rerun
-    cleared their metadata."""
+def _charge_turn_stored_after_the_charge(call_execution: CallExecution) -> None:
+    """Charge a turn whose store ran after its chat was already charged.
+
+    Each SDK turn is stored by its own queued job, so the store that ends and
+    charges the chat can run before an earlier turn's. The watermark sends
+    only the tokens not charged yet, so a repeated store charges nothing."""
+    with transaction.atomic():
+        # The lock waits for a store that is charging the chat right now: its
+        # total may have been read before this turn's rows were there.
+        locked = (
+            _platform_text_calls()
+            .select_for_update(of=("self",))
+            .filter(id=call_execution.id)
+            .first()
+        )
+        if locked is None or not text_call_charge_claimed(locked):
+            return
+    turns, total_tokens = text_call_usage_totals(locked)
+    emit_text_call_usage(
+        locked,
+        org_id=str(call_execution.test_execution.run_test.organization_id),
+        total_tokens=total_tokens,
+        turns=turns,
+        outcome="completed",
+    )
+
+
+def _platform_text_calls():
+    """TEXT calls the platform itself drives, finished or not. A call marked
+    for an external runner, or on a run that has a hosted harness job, is
+    closed by that runner. The job link also covers a repository run's calls
+    after a rerun cleared their metadata."""
     # Any job row, soft-deleted or not, makes the run a hosted one.
     hosted_run = HostedHarnessJob._base_manager.filter(
         test_execution_id=OuterRef("test_execution_id")
@@ -850,11 +923,15 @@ def _native_text_calls():
     return (
         CallExecution.objects.filter(
             simulation_call_type=CallExecution.SimulationCallType.TEXT,
-            completed_at__isnull=True,
         )
         .exclude(call_metadata__contains={"external_runner": "alk"})
         .exclude(Exists(hosted_run))
     )
+
+
+def _native_text_calls():
+    """The TEXT calls the platform drives that are not finished."""
+    return _platform_text_calls().filter(completed_at__isnull=True)
 
 
 def _idle_started_chats(cutoff):

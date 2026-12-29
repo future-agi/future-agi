@@ -11827,8 +11827,9 @@ export const AgentccManagedCreditsEntriesListResponse = zod.object({
 /**
  * Returns 201 when written, or 200 when the idempotency key repeats an
 earlier grant of the same amount. Debt is repaid first, then any
-remainder becomes promotional credit; debt_repaid_usd reports the
-repayment recorded on this entry (also on an idempotent replay).
+remainder fills the requested bucket (promo, commit, or topup);
+debt_repaid_usd reports the repayment recorded on this entry (also on
+an idempotent replay).
  * @summary Grant credit using an authorized staff session or gateway administrator credential.
  */
 export const agentccManagedCreditsGrantCreateBodyAmountUsdMin = 0.000001;
@@ -11837,6 +11838,8 @@ export const agentccManagedCreditsGrantCreateBodyAmountUsdMax = 1000000000;
 export const agentccManagedCreditsGrantCreateBodyNoteMax = 2000;
 
 export const agentccManagedCreditsGrantCreateBodyIdempotencyKeyMax = 128;
+
+export const agentccManagedCreditsGrantCreateBodyBucketDefault = `promo`;
 
 export const AgentccManagedCreditsGrantCreateBody = zod.object({
   org_id: zod
@@ -11854,6 +11857,18 @@ export const AgentccManagedCreditsGrantCreateBody = zod.object({
     .string()
     .min(1)
     .max(agentccManagedCreditsGrantCreateBodyIdempotencyKeyMax),
+  bucket: zod
+    .enum(["promo", "commit", "topup"])
+    .default(agentccManagedCreditsGrantCreateBodyBucketDefault)
+    .describe(
+      "Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit).",
+    ),
+  expires_at: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Optional UTC expiry timestamp for promo or commit credit grants.",
+    ),
 });
 
 export const AgentccManagedCreditsGrantCreateResponse = zod.object({
@@ -218206,6 +218221,73 @@ retention write goes through the billed ``/usage/v2/retention/update/`` path.
  * @summary GET / PATCH organization data retention policy & gateway log storage mode.
  */
 
+export const UsageRetentionPolicyListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    plan: zod.string().min(1).optional(),
+    included_days: zod.number().optional(),
+    options: zod.array(zod.number()).optional(),
+    read_only: zod.boolean().optional(),
+    read_only_code: zod.string().min(1).optional(),
+    read_only_reason: zod.string().min(1).optional(),
+    contract_retention_days: zod.number().optional(),
+    data_types: zod
+      .array(
+        zod.object({
+          data_type: zod.string().min(1),
+          days: zod.number(),
+          included_days: zod.number().optional(),
+          options: zod.array(zod.number()).optional(),
+          read_only: zod.boolean().optional(),
+          read_only_reason: zod.string().min(1).optional(),
+          contract: zod.boolean().optional(),
+          extension_usd_per_gb_month: zod.number().optional(),
+          measured: zod.boolean().optional(),
+          stored_gb: zod.number().optional(),
+          extra_gb_month: zod.number().optional(),
+          monthly_cost_usd: zod.number().optional(),
+          pending_change: zod.looseObject({}).optional(),
+        }),
+      )
+      .optional(),
+    gateway_log_storage_mode: zod.string().min(1).optional(),
+    gateway_log_storage_modes: zod
+      .array(
+        zod.object({
+          key: zod.string().min(1),
+          display_name: zod.string().min(1).optional(),
+          usd_per_gb: zod.number().optional(),
+        }),
+      )
+      .optional(),
+    gateway_log_storage: zod
+      .object({
+        mode: zod.string().min(1),
+        usd_per_gb: zod.number().optional(),
+        measured: zod.boolean().optional(),
+        gb_month: zod.number().optional(),
+        monthly_cost_usd: zod.number().optional(),
+        mode_of_gateway_config: zod.string().min(1).optional(),
+        mode_from_before: zod.string().min(1).optional(),
+        can_store_as_before: zod.boolean().optional(),
+      })
+      .optional(),
+    paid_gateway_log_storage_available: zod.boolean().optional(),
+    monthly_cost_usd: zod.number().optional(),
+    cost_complete: zod.boolean().optional(),
+    counts_toward_minimum: zod.boolean().optional(),
+    shorten_grace_days: zod.number().optional(),
+  }),
+});
+
+/**
+ * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+retention write goes through the billed ``/usage/v2/retention/update/`` path.
+ * @summary GET / PATCH organization data retention policy & gateway log storage mode.
+ */
+
 export const UsageRetentionPolicyPartialUpdateBody = zod.object({
   data_type: zod.string().min(1).optional(),
   stream: zod.string().min(1).optional(),
@@ -218885,6 +218967,10 @@ export const UsageV2InvoicesListResponse = zod.object({
         created_at: zod.iso.datetime({ offset: true }),
       }),
     ),
+    incomplete: zod.boolean().optional(),
+    missing: zod.string().min(1).optional(),
+    older_payments_left_out: zod.boolean().optional(),
+    older_invoices_left_out: zod.boolean().optional(),
   }),
 });
 
@@ -219482,6 +219568,71 @@ export const UsageV2RemoveAddonDeleteResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     message: zod.string().min(1),
+  }),
+});
+
+/**
+ * GET /usage/v2/retention/: retention per data type, the windows the
+plan allows, measured stored GB and extension cost, pending shortening
+grace windows, and the gateway log storage mode.
+ */
+
+export const UsageV2RetentionListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    plan: zod.string().min(1).optional(),
+    included_days: zod.number().optional(),
+    options: zod.array(zod.number()).optional(),
+    read_only: zod.boolean().optional(),
+    read_only_code: zod.string().min(1).optional(),
+    read_only_reason: zod.string().min(1).optional(),
+    contract_retention_days: zod.number().optional(),
+    data_types: zod
+      .array(
+        zod.object({
+          data_type: zod.string().min(1),
+          days: zod.number(),
+          included_days: zod.number().optional(),
+          options: zod.array(zod.number()).optional(),
+          read_only: zod.boolean().optional(),
+          read_only_reason: zod.string().min(1).optional(),
+          contract: zod.boolean().optional(),
+          extension_usd_per_gb_month: zod.number().optional(),
+          measured: zod.boolean().optional(),
+          stored_gb: zod.number().optional(),
+          extra_gb_month: zod.number().optional(),
+          monthly_cost_usd: zod.number().optional(),
+          pending_change: zod.looseObject({}).optional(),
+        }),
+      )
+      .optional(),
+    gateway_log_storage_mode: zod.string().min(1).optional(),
+    gateway_log_storage_modes: zod
+      .array(
+        zod.object({
+          key: zod.string().min(1),
+          display_name: zod.string().min(1).optional(),
+          usd_per_gb: zod.number().optional(),
+        }),
+      )
+      .optional(),
+    gateway_log_storage: zod
+      .object({
+        mode: zod.string().min(1),
+        usd_per_gb: zod.number().optional(),
+        measured: zod.boolean().optional(),
+        gb_month: zod.number().optional(),
+        monthly_cost_usd: zod.number().optional(),
+        mode_of_gateway_config: zod.string().min(1).optional(),
+        mode_from_before: zod.string().min(1).optional(),
+        can_store_as_before: zod.boolean().optional(),
+      })
+      .optional(),
+    paid_gateway_log_storage_available: zod.boolean().optional(),
+    monthly_cost_usd: zod.number().optional(),
+    cost_complete: zod.boolean().optional(),
+    counts_toward_minimum: zod.boolean().optional(),
+    shorten_grace_days: zod.number().optional(),
   }),
 });
 

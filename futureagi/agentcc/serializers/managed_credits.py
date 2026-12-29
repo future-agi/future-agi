@@ -364,6 +364,29 @@ class ManagedCreditGrantRequestSerializer(StaffOrgRequestSerializer):
     amount_usd = UsdField(min_value=Decimal("0.000001"), max_value=MAX_REQUEST_USD)
     note = serializers.CharField(max_length=2000)
     idempotency_key = serializers.CharField(max_length=128)
+    bucket = serializers.ChoiceField(
+        choices=("promo", "commit", "topup"),
+        required=False,
+        default="promo",
+        help_text=(
+            "Wallet bucket to credit: promo (default), commit (contract commit), "
+            "or topup (purchased/prepaid credit)."
+        ),
+    )
+    expires_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="Optional UTC expiry timestamp for promo or commit credit grants.",
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs.get("bucket") == "topup" and attrs.get("expires_at") is not None:
+            raise serializers.ValidationError(
+                {"expires_at": "Top-up credits cannot have an expiry timestamp."}
+            )
+        return attrs
 
 
 class ManagedCreditAdjustRequestSerializer(StaffOrgRequestSerializer):

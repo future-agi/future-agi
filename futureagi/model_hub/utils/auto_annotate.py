@@ -360,7 +360,10 @@ class AutoAnnotation:
                         organization_id=str(org_ref) if org_ref else None,
                         workspace_id=str(ws_ref) if ws_ref else None,
                     )
-                    self.run_model(agent, payload, row)
+                    # No model ran on a row whose cells a person already set or
+                    # verified, so there is nothing to bill.
+                    if not self.run_model(agent, payload, row):
+                        continue
 
                     # Emit cost-based usage event after agent completes
                     try:
@@ -473,10 +476,12 @@ class AutoAnnotation:
                         cell.save()
             logger.error("Error in auto annotation", error=str(e))
 
-    def run_model(self, agent, payload, row):
+    def run_model(self, agent, payload, row) -> bool:
+        """Annotate the row's open cells; returns whether the model was called."""
         if row.dataset_id != self.annotation.dataset_id:
             raise ValueError("Row does not belong to the annotation dataset")
         response = None
+        model_called = False
         column = list(
             Column.objects.filter(
                 source_id=f"{self.annotation.id}-sourceid-{self.annotation_label.id}",
@@ -495,6 +500,7 @@ class AutoAnnotation:
                 cell.save()
 
                 if not response:
+                    model_called = True
                     response = agent.evaluate(payload)
                 cell.value = response["choices"]
                 cell.status = CellStatus.PASS.value
@@ -512,3 +518,4 @@ class AutoAnnotation:
                 logger.error(
                     f"Auto Annotation done for row {row.id} {cell} {cell.value}"
                 )
+        return model_called
