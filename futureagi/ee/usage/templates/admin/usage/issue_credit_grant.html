@@ -1,0 +1,13 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>The credit goes where the next invoice of each organization takes it from. A company on an
+older plan that Stripe bills reads no credit from here, and it is refused.</p>
+<ul>{% for sub in subscriptions %}<li>{{ sub.organization }} ({{ sub.get_plan_display }})</li>{% endfor %}</ul>
+<form method="post">
+  {% csrf_token %}
+  {% for sub in subscriptions %}<input type="hidden" name="{{ action_checkbox_name }}" value="{{ sub.pk }}">{% endfor %}
+  <input type="hidden" name="action" value="action_issue_credit_grant">
+  <fieldset class="module aligned">{{ form.as_p }}</fieldset>
+  <div class="submit-row"><input type="submit" name="issue" value="Issue the credit"></div>
+</form>
+{% endblock %}
