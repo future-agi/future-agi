@@ -584,6 +584,10 @@ def apply_startup_plan_preset(
     monthly_credit_usd: Decimal | int | float | str | None = None,
     eligible_categories: Iterable[str] | None = None,
     duration_months: int | None = None,
+    grant_mode: str = "monthly",
+    end_date: date | None = None,
+    credit_expires_at: datetime | None = None,
+    hard_spend_cap_usd: Decimal | None = None,
     actor=None,
     now: datetime | None = None,
 ) -> dict:
@@ -594,7 +598,15 @@ def apply_startup_plan_preset(
     The amount, the kinds of use and the number of months that the caller does not
     name are those of ``plans.startup.monthly_credit`` in billing.yaml.
     ``duration_months=0`` gives a credit without an end.
+
+    ``grant_mode="once"`` gives the amount one time for the whole programme and not each
+    month. ``end_date`` is the last day of the programme, in place of a number of months.
+    The credit then lasts until ``credit_expires_at``, which can be later: the usage of
+    the last month is billed after it. ``hard_spend_cap_usd`` is the most that the company
+    can choose as its monthly spend limit.
     """
+    if grant_mode not in ("monthly", "once"):
+        raise ValueError(f"grant_mode is monthly or once, not {grant_mode!r}")
     if not scoped_credit_netting_available():
         logger.warning(
             "startup_plan_skipped_cloud_billing_unavailable",
@@ -618,10 +630,20 @@ def apply_startup_plan_preset(
     now = now or timezone.now()
     credit_amount = _to_decimal(monthly_credit_usd).quantize(Decimal("0.01"))
     categories = validate_eligible_categories(list(eligible_categories))
-    end_date = (
-        _add_months_date(now.date(), duration_months) if duration_months else None
-    )
-    expires_at = _add_months_dt(now, duration_months) if duration_months else None
+    total_months: int | None = duration_months
+    if end_date is not None:
+        total_months = None  # the dates end it
+        expires_at = credit_expires_at or datetime.combine(
+            end_date + timedelta(days=1), time(), tzinfo=UTC
+        )
+    else:
+        end_date = (
+            _add_months_date(now.date(), duration_months) if duration_months else None
+        )
+        expires_at = _add_months_dt(now, duration_months) if duration_months else None
+    is_once = grant_mode == "once"
+    if is_once:
+        total_months = None
 
     with transaction.atomic():
         legacy_sub, paid_stripe_sub_id = _lock_legacy_subscription(organization)
@@ -658,10 +680,17 @@ def apply_startup_plan_preset(
                 "allow_self_serve_addons": True,
                 "allow_plan_change": True,
                 "updated_by": actor,
+                **(
+                    {"hard_spend_cap_usd": hard_spend_cap_usd}
+                    if hard_spend_cap_usd is not None
+                    else {}
+                ),
             },
         )
 
-        grant_name = "Startup Plan Monthly Credits"
+        grant_name = (
+            "Startup Plan Credits" if is_once else "Startup Plan Monthly Credits"
+        )
         grant = (
             ScopedCreditGrant.objects.filter(
                 organization=organization,
@@ -677,10 +706,15 @@ def apply_startup_plan_preset(
                 contract=contract,
                 name=grant_name,
                 eligible_categories=categories,
+                grant_cadence=(
+                    ScopedCreditGrantCadenceChoices.ONE_TIME
+                    if is_once
+                    else ScopedCreditGrantCadenceChoices.MONTHLY
+                ),
                 monthly_amount_usd=credit_amount,
                 remaining_balance_usd=Decimal("0.00"),
                 rollover_unused=False,
-                total_months=duration_months,
+                total_months=total_months,
                 starts_at=now,
                 expires_at=expires_at,
                 active=True,
@@ -689,7 +723,7 @@ def apply_startup_plan_preset(
         else:
             grant.eligible_categories = categories
             grant.monthly_amount_usd = credit_amount
-            grant.total_months = duration_months
+            grant.total_months = total_months
             grant.expires_at = expires_at
             grant.active = True
             grant.save(
