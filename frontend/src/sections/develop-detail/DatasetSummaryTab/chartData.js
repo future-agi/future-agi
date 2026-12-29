@@ -184,59 +184,53 @@ export const getPassFailChartData = (values) => {
   return { graphLabels, graphData };
 };
 
+/** An evaluation's total: its choice shares, pass rate or average score. */
+export const getEvalTotal = (item) => {
+  if (item.output_type === "choices") return item.total_choices_avg;
+  if (item.output_type === "Pass/Fail") return item.total_pass_rate;
+  return item.total_avg;
+};
+
+/**
+ * One entry per evaluation, with the results of every compared dataset.
+ * `average` is the mean of the datasets' totals; for choices it is the first
+ * dataset's choice shares. The `total_*` fields stay the first dataset's.
+ */
 export const generateCompareEvalData = (data) => {
   const mergedMap = {};
-  const avgMap = {};
+  const totalsMap = {};
 
   Object.entries(data)?.forEach(([datasetId, items], datasetIndex) => {
     items?.forEach((item) => {
-      const { id, result, totalChoicesAvg, totalPassRate, totalAvg } = item;
-
-      const average = totalPassRate ?? totalAvg ?? null;
+      const { id } = item;
+      const result = (item.result ?? []).map((r) => ({
+        datasetId,
+        datasetIndex,
+        ...r,
+      }));
 
       if (!mergedMap[id]) {
-        avgMap[id] = totalChoicesAvg ? null : average !== null ? [average] : [];
-
-        mergedMap[id] = {
-          ...item,
-          result: result?.map((r) => ({
-            datasetId,
-            datasetIndex,
-            ...r,
-          })),
-        };
+        mergedMap[id] = { ...item, result };
+        totalsMap[id] = [];
       } else {
-        if (average !== null && !totalChoicesAvg) {
-          avgMap[id]?.push(average);
-        }
-
-        mergedMap[id].result.push(
-          ...result.map((r) => ({
-            datasetId,
-            datasetIndex,
-            ...r,
-          })),
-        );
+        mergedMap[id].result.push(...result);
       }
+
+      // A choices total is an object, so it is not a finite number.
+      const total = toFiniteNumber(getEvalTotal(item));
+      if (total !== null) totalsMap[id].push(total);
     });
   });
 
   return Object.values(mergedMap).map((item) => {
-    let averageValue = item.totalChoicesAvg;
-    if (!item.totalChoicesAvg) {
-      const arr = avgMap[item.id];
-      averageValue = arr.length
-        ? arr.reduce((sum, v) => sum + v, 0) / arr.length
-        : null;
+    if (item.output_type === "choices") {
+      return { ...item, average: item.total_choices_avg };
     }
-
+    const totals = totalsMap[item.id];
+    const mean = totals.reduce((sum, v) => sum + v, 0) / totals.length;
     return {
       ...item,
-      [item.outputType === "choices"
-        ? "totalChoicesAvg"
-        : item.outputType === "Pass/Fail"
-          ? "totalPassRate"
-          : "totalAvg"]: averageValue,
+      average: totals.length ? Number(mean.toFixed(2)) : null,
     };
   });
 };
@@ -245,11 +239,11 @@ export const generateComparePromptData = (data, selectedDatasets = []) => {
   const headerData = [];
   const graphData = [];
   Object.entries(data)?.forEach(([datasetId, items], datasetIndex) => {
-    const { avgTokens, avgCost, avgTime, prompts } = items;
+    const { avg_tokens, avg_cost, avg_time, prompts } = items;
     headerData.push({
-      avgTokens,
-      avgCost,
-      avgTime,
+      avg_tokens,
+      avg_cost,
+      avg_time,
       datasetIndex,
       datasetId,
       datasetName: selectedDatasets[datasetIndex],
