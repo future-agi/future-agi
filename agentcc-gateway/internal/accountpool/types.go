@@ -157,32 +157,44 @@ type Account struct {
 }
 
 // QuotaSnapshot captures live rate-limit, spend, prompt-cache, and cooldown telemetry for an account.
+type QuotaWindow struct {
+	Name          string     `json:"name"`
+	UsedPct       float64    `json:"used_pct,omitempty"`
+	RemainingPct  float64    `json:"remaining_pct,omitempty"`
+	Status        string     `json:"status,omitempty"`
+	ResetAt       *time.Time `json:"reset_at,omitempty"`
+	ResetAfterSec int64      `json:"reset_after_seconds,omitempty"`
+	LimitName     string     `json:"limit_name,omitempty"`
+}
 type QuotaSnapshot struct {
-	RPMRemaining             int64      `json:"rpm_remaining,omitempty"`
-	RPMLimit                 int64      `json:"rpm_limit,omitempty"`
-	TPMRemaining             int64      `json:"tpm_remaining,omitempty"`
-	TPMLimit                 int64      `json:"tpm_limit,omitempty"`
-	RPMRemainingPct          float64    `json:"rpm_remaining_pct"`
-	TPMRemainingPct          float64    `json:"tpm_remaining_pct"`
-	HeadroomPct              float64    `json:"headroom_pct"`
-	UtilizationPct           float64    `json:"utilization_pct"`
-	DailyTokensUsed          int64      `json:"daily_tokens_used"`
-	DailyTokenCap            int64      `json:"daily_token_cap,omitempty"`
-	MonthlyUSDUsed           float64    `json:"monthly_usd_used"`
-	MonthlyUSDCap            float64    `json:"monthly_usd_cap,omitempty"`
-	CacheReadTokens          int64      `json:"cache_read_tokens"`
-	CacheWriteTokens         int64      `json:"cache_write_tokens"`
-	TotalPromptTokens        int64      `json:"total_prompt_tokens"`
-	CacheHitRatePct          float64    `json:"cache_hit_rate_pct"`
-	EstimatedCacheSavingsUSD float64    `json:"estimated_cache_savings_usd"`
-	StickySessions           int        `json:"sticky_sessions"`
-	CooldownUntil            *time.Time `json:"cooldown_until,omitempty"`
-	CooldownReason           string     `json:"cooldown_reason,omitempty"`
-	ConsecutiveFailures      int        `json:"consecutive_failures"`
-	TotalRequests            int64      `json:"total_requests"`
-	TotalFailovers           int64      `json:"total_failovers"`
-	LastStatusCode           int        `json:"last_status_code,omitempty"`
-	LastUpdatedAt            *time.Time `json:"last_updated_at,omitempty"`
+	Windows                  []QuotaWindow `json:"windows,omitempty"`
+	DailyResetAt             *time.Time    `json:"daily_reset_at,omitempty"`
+	MonthlyResetAt           *time.Time    `json:"monthly_reset_at,omitempty"`
+	RPMRemaining             int64         `json:"rpm_remaining,omitempty"`
+	RPMLimit                 int64         `json:"rpm_limit,omitempty"`
+	TPMRemaining             int64         `json:"tpm_remaining,omitempty"`
+	TPMLimit                 int64         `json:"tpm_limit,omitempty"`
+	RPMRemainingPct          float64       `json:"rpm_remaining_pct"`
+	TPMRemainingPct          float64       `json:"tpm_remaining_pct"`
+	HeadroomPct              float64       `json:"headroom_pct"`
+	UtilizationPct           float64       `json:"utilization_pct"`
+	DailyTokensUsed          int64         `json:"daily_tokens_used"`
+	DailyTokenCap            int64         `json:"daily_token_cap,omitempty"`
+	MonthlyUSDUsed           float64       `json:"monthly_usd_used"`
+	MonthlyUSDCap            float64       `json:"monthly_usd_cap,omitempty"`
+	CacheReadTokens          int64         `json:"cache_read_tokens"`
+	CacheWriteTokens         int64         `json:"cache_write_tokens"`
+	TotalPromptTokens        int64         `json:"total_prompt_tokens"`
+	CacheHitRatePct          float64       `json:"cache_hit_rate_pct"`
+	EstimatedCacheSavingsUSD float64       `json:"estimated_cache_savings_usd"`
+	StickySessions           int           `json:"sticky_sessions"`
+	CooldownUntil            *time.Time    `json:"cooldown_until,omitempty"`
+	CooldownReason           string        `json:"cooldown_reason,omitempty"`
+	ConsecutiveFailures      int           `json:"consecutive_failures"`
+	TotalRequests            int64         `json:"total_requests"`
+	TotalFailovers           int64         `json:"total_failovers"`
+	LastStatusCode           int           `json:"last_status_code,omitempty"`
+	LastUpdatedAt            *time.Time    `json:"last_updated_at,omitempty"`
 }
 
 // CacheUsage captures token and prompt-cache telemetry for a single upstream completion.
@@ -356,7 +368,8 @@ type CreateAccountRequest struct {
 	MonthlyUSDCap     float64    `json:"monthly_usd_cap,omitempty"`
 	Strategy          Strategy   `json:"strategy,omitempty"`
 	OAuthProvider     string     `json:"oauth_provider,omitempty"`
-	OAuthScopes       []string   `json:"oauth_scopes,omitempty"`
+	Credentials       *CredentialMaterial
+	OAuthScopes       []string `json:"oauth_scopes,omitempty"`
 }
 
 // OAuthClientConfigRequest configures a workspace's OAuth2 app credentials for a provider.
@@ -507,24 +520,6 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 			Category:      "frontier",
 		},
 		{
-			ID:            "devin",
-			Name:          "Devin / Cognition",
-			AuthModes:     []string{"oauth2"},
-			OAuthProvider: "devin-oauth",
-			DefaultBase:   "https://api.devin.ai/v1",
-			Models:        []string{},
-			Category:      "developer",
-		},
-		{
-			ID:            "meta",
-			Name:          "Meta Llama",
-			AuthModes:     []string{"oauth2"},
-			OAuthProvider: "meta-oauth",
-			DefaultBase:   "https://api.llama.com/v1",
-			Models:        []string{"muse-ember", "muse-wonder-1.0", "llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"},
-			Category:      "open-weights",
-		},
-		{
 			ID:          "deepseek",
 			Name:        "DeepSeek",
 			AuthModes:   []string{"oauth2"},
@@ -597,7 +592,7 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 // codexFallbackModels returns the static fallback model list for OpenAI Codex OAuth subscriptions
 // when live provider model discovery is unavailable.
 func codexFallbackModels() []string {
-	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "o4-mini"}
+	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-6.3-astra", "gpt-5.4", "o4-mini"}
 }
 
 // DefaultModelsForProvider returns suggested fallback model IDs when a caller omits models.

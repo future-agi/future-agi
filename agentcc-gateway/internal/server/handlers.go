@@ -312,6 +312,9 @@ func shouldApplyOrgProviderOverride(rc *models.RequestContext) bool {
 	if rc.Metadata["key_type"] == "internal" {
 		return false
 	}
+	if strings.TrimSpace(rc.Metadata["account_pool_id"]) != "" {
+		return false
+	}
 	if rc.Metadata["org_provider"] == "true" {
 		return false
 	}

@@ -120,22 +120,23 @@ type AutoTries struct {
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
-	CallerMetadata map[string]json.RawMessage
-	RequestID      string
-	TraceID        string
-	StartTime      time.Time
-	Model          string
-	ResolvedModel  string
-	Provider       string
-	Request        *ChatCompletionRequest
-	Response       *ChatCompletionResponse
-	IsStream       bool
-	Metadata       map[string]string
-	SessionID      string
-	UserID         string
-	Flags          RequestFlags
-	Timings        map[string]time.Duration
-	Errors         []error
+	CallerMetadata  map[string]json.RawMessage
+	RequestID       string
+	TraceID         string
+	StartTime       time.Time
+	Model           string
+	ResolvedModel   string
+	Provider        string
+	Request         *ChatCompletionRequest
+	Response        *ChatCompletionResponse
+	IsStream        bool
+	Metadata        map[string]string
+	SessionID       string
+	UserID          string
+	Flags           RequestFlags
+	Timings         map[string]time.Duration
+	Errors          []error
+	UpstreamHeaders http.Header `json:"-"`
 
 	// RoutedModel is the model a routing override sent the request to in
 	// place of Model, the model the caller named: a routing.targets entry's
@@ -874,6 +875,8 @@ func (rc *RequestContext) Release() {
 		delete(rc.Timings, k)
 	}
 	rc.Errors = rc.Errors[:0]
+	rc.UpstreamHeaders = nil
+	rc.UpstreamHeaders = nil
 
 	requestContextPool.Put(rc)
 }
@@ -1506,4 +1509,76 @@ func RedactForContext(ctx context.Context, message string, extra ...string) stri
 	all = append(all, ctxSecrets...)
 	all = append(all, extra...)
 	return RedactSecrets(message, all...)
+}
+
+type upstreamHeaderObserverKey struct{}
+
+func CopyRateLimitHeaders(h http.Header) http.Header {
+	if len(h) == 0 {
+		return nil
+	}
+	var out http.Header
+	for k, vals := range h {
+		lk := strings.ToLower(k)
+		if lk != "retry-after" && !strings.HasPrefix(lk, "x-ratelimit-") && !strings.HasPrefix(lk, "anthropic-ratelimit-") && !strings.HasPrefix(lk, "x-codex-") {
+			continue
+		}
+		if len(vals) == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(http.Header)
+		}
+		out[http.CanonicalHeaderKey(k)] = append([]string(nil), vals...)
+	}
+	return out
+}
+func WithUpstreamHeaderObserver(ctx context.Context, fn func(http.Header)) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, upstreamHeaderObserverKey{}, fn)
+}
+func ObserveUpstreamHeaders(ctx context.Context, h http.Header) {
+	if ctx == nil || len(h) == 0 {
+		return
+	}
+	fn, _ := ctx.Value(upstreamHeaderObserverKey{}).(func(http.Header))
+	if fn == nil {
+		return
+	}
+	if filtered := CopyRateLimitHeaders(h); len(filtered) > 0 {
+		fn(filtered)
+	}
+}
+func (rc *RequestContext) RecordUpstreamHeaders(h http.Header) {
+	if rc == nil {
+		return
+	}
+	filtered := CopyRateLimitHeaders(h)
+	if len(filtered) == 0 {
+		return
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if rc.UpstreamHeaders == nil {
+		rc.UpstreamHeaders = make(http.Header)
+	}
+	for k, vals := range filtered {
+		rc.UpstreamHeaders[k] = append([]string(nil), vals...)
+	}
+}
+func (rc *RequestContext) SnapshotUpstreamHeaders() http.Header {
+	if rc == nil {
+		return nil
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if len(rc.UpstreamHeaders) == 0 {
+		return nil
+	}
+	return rc.UpstreamHeaders.Clone()
 }

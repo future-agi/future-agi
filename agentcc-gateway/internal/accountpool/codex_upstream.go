@@ -478,18 +478,36 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 			Message: "Failed to reach OpenAI Codex upstream",
 		}
 	}
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		code := "codex_upstream_error"
+		message := fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", resp.StatusCode)
+		var detail struct {
+			Type     string `json:"type"`
+			Code     string `json:"code"`
+			Message  string `json:"message"`
+			ResetsAt string `json:"resets_at"`
+			ResetsIn int64  `json:"resets_in_seconds"`
+		}
+		if json.Unmarshal(body, &detail) == nil {
+			if detail.Code != "" {
+				code = detail.Code
+			}
+			if detail.Type != "" && code == "codex_upstream_error" {
+				code = detail.Type
+			}
+			if detail.Message != "" {
+				message = detail.Message
+			}
+		}
 		if resp.StatusCode == http.StatusTooManyRequests && codexPlanUsedUp(body, resp.Header) {
 			code = "codex_quota_exceeded"
 		}
 		return nil, payload.Model, &models.APIError{
-			Status:         resp.StatusCode,
-			UpstreamStatus: resp.StatusCode,
-			Code:           code,
-			Message:        fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", resp.StatusCode),
+			Status: resp.StatusCode, UpstreamStatus: resp.StatusCode, ProviderStatus: resp.StatusCode, Code: code, Message: message,
+			UpstreamHeaders: models.CopyRateLimitHeaders(resp.Header), RetryAfter: resp.Header.Get("Retry-After"),
 		}
 	}
 	return resp, payload.Model, nil
@@ -1122,4 +1140,60 @@ func extractMessagePlainText(raw json.RawMessage) string {
 		return b.String()
 	}
 	return ""
+}
+
+func (p *CodexUpstreamProvider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, int, error) {
+	if !isAllowedCodexEndpoint(p.endpointURL) {
+		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_unsafe_endpoint", Message: "Codex upstream endpoint must be pinned"}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpointURL, bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+p.accessToken)
+	if p.chatGPTAccountID != "" {
+		req.Header.Set("ChatGPT-Account-Id", p.chatGPTAccountID)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return nil, 0, &models.APIError{Status: http.StatusBadGateway, Code: "codex_upstream_unreachable", Message: "Failed to reach OpenAI Codex upstream"}
+	}
+	defer resp.Body.Close()
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	if readErr != nil {
+		return nil, resp.StatusCode, readErr
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, resp.StatusCode, &models.APIError{Status: resp.StatusCode, UpstreamStatus: resp.StatusCode, Code: "codex_upstream_error", Message: fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", resp.StatusCode), UpstreamHeaders: models.CopyRateLimitHeaders(resp.Header), RetryAfter: resp.Header.Get("Retry-After")}
+	}
+	return body, resp.StatusCode, nil
+}
+func (p *CodexUpstreamProvider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadCloser, int, error) {
+	if !isAllowedCodexEndpoint(p.endpointURL) {
+		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_unsafe_endpoint", Message: "Codex upstream endpoint must be pinned"}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpointURL, bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+p.accessToken)
+	if p.chatGPTAccountID != "" {
+		req.Header.Set("ChatGPT-Account-Id", p.chatGPTAccountID)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := common.DoStream(p.httpClient, req)
+	if err != nil {
+		return nil, 0, err
+	}
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		return nil, resp.StatusCode, &models.APIError{Status: resp.StatusCode, UpstreamStatus: resp.StatusCode, Code: "codex_upstream_error", Message: fmt.Sprintf("OpenAI Codex upstream returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))), UpstreamHeaders: models.CopyRateLimitHeaders(resp.Header), RetryAfter: resp.Header.Get("Retry-After")}
+	}
+	return resp.Body, resp.StatusCode, nil
 }

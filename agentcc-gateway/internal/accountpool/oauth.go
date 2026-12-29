@@ -33,7 +33,7 @@ const (
 	// Official Anthropic Claude public OAuth2 PKCE S256 client defaults.
 	DefaultAnthropicOAuthClientID    = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 	AnthropicOAuthAuthURL            = "https://claude.ai/oauth/authorize"
-	AnthropicOAuthTokenURL           = "https://console.anthropic.com/v1/oauth/token"
+	AnthropicOAuthTokenURL           = "https://platform.claude.com/v1/oauth/token"
 	AnthropicOAuthDefaultRedirectURI = "https://console.anthropic.com/oauth/code/callback"
 	AnthropicOAuthBetaHeader         = "oauth-2025-04-20"
 
@@ -212,7 +212,7 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 			TokenURL:           AnthropicOAuthTokenURL,
 			DefaultClientID:    AnthropicOAuthClientID(),
 			DefaultRedirectURI: AnthropicOAuthDefaultRedirectURI,
-			DefaultScopes:      []string{"org:create_api_key", "user:profile", "user:inference"},
+			DefaultScopes:      []string{"org:create_api_key", "user:profile", "user:inference", "user:mcp", "user:sessions", "user:files"},
 			SupportsPKCE:       true,
 			SupportsDevice:     false,
 		},
@@ -248,7 +248,7 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 			DeviceAuthURL:   GitHubOAuthDeviceURL,
 			VerificationURI: GitHubOAuthVerificationURI,
 			DefaultClientID: GitHubOAuthClientID(),
-			DefaultScopes:   []string{"read:user"},
+			DefaultScopes:   []string{"read:user", "models:read"},
 			DefaultFlow:     "device_code",
 			SupportsPKCE:    true,
 			SupportsDevice:  true,
@@ -280,26 +280,6 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 			DefaultFlow:     "device_code",
 			SupportsPKCE:    false,
 			SupportsDevice:  true,
-		},
-		"devin-oauth": {
-			ID:             "devin-oauth",
-			DisplayName:    "Devin / Cognition OAuth2",
-			TargetProvider: "devin",
-			AuthURL:        "https://app.devin.ai/oauth/authorize",
-			TokenURL:       "https://app.devin.ai/oauth/token",
-			DefaultScopes:  []string{"openid", "profile", "offline_access"},
-			SupportsPKCE:   true,
-			SupportsDevice: false,
-		},
-		"meta-oauth": {
-			ID:             "meta-oauth",
-			DisplayName:    "Meta Llama OAuth2",
-			TargetProvider: "meta",
-			AuthURL:        "https://llama.developer.meta.com/oauth/authorize",
-			TokenURL:       "https://llama.developer.meta.com/oauth/token",
-			DefaultScopes:  []string{"openid", "offline_access"},
-			SupportsPKCE:   true,
-			SupportsDevice: false,
 		},
 		"openrouter-oauth": {
 			ID:             "openrouter-oauth",
@@ -363,10 +343,6 @@ func NormalizeOAuthProviderID(raw string) string {
 		return "xai-oauth"
 	case "kimi", "moonshot":
 		return "kimi-oauth"
-	case "devin", "cognition":
-		return "devin-oauth"
-	case "meta", "llama":
-		return "meta-oauth"
 	case "openrouter":
 		return "openrouter-oauth"
 	case "azure":

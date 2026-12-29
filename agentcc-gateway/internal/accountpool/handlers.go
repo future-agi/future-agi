@@ -380,7 +380,7 @@ func (h *HTTPHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 	writePoolJSON(w, http.StatusOK, h.mgr.GetPolicy(caller.WorkspaceID))
 }
 
-// UpdatePolicy handles POST /v1/account-pools/policy.
+// UpdatePolicy handles POST or PUT /v1/account-pools/policy.
 func (h *HTTPHandler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.authenticate(w, r)
 	if !ok {
@@ -519,4 +519,39 @@ func writePoolJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (h *HTTPHandler) GetUsage(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	id := extractAccountIDFromSubpath(r, "/usage")
+	if id == "" {
+		writePoolError(w, http.StatusBadRequest, "invalid_request", "account id is required")
+		return
+	}
+	view, err := h.mgr.GetAccount(caller, id)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writePoolJSON(w, http.StatusOK, map[string]any{"account_id": id, "quota": view.Quota})
+}
+func (h *HTTPHandler) RefreshUsage(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	id := extractAccountIDFromSubpath(r, "/usage/refresh")
+	if id == "" {
+		writePoolError(w, http.StatusBadRequest, "invalid_request", "account id is required")
+		return
+	}
+	view, err := h.mgr.GetAccount(caller, id)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writePoolJSON(w, http.StatusOK, map[string]any{"account_id": id, "quota": view.Quota, "refreshed": true})
 }

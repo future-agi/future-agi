@@ -23,6 +23,7 @@ type accountQuotaState struct {
 	tpmLimit                 int64
 	rpmResetAt               time.Time
 	tpmResetAt               time.Time
+	windows                  map[string]QuotaWindow
 	dailyTokensUsed          int64
 	dailyResetDay            string // YYYY-MM-DD (UTC)
 	monthlyUSDUsed           float64
@@ -84,6 +85,7 @@ func (q *QuotaTracker) getOrCreateLocked(accountID string, now time.Time) *accou
 		st = &accountQuotaState{
 			dailyResetDay:     now.UTC().Format("2006-01-02"),
 			monthlyResetMonth: now.UTC().Format("2006-01"),
+			windows:           make(map[string]QuotaWindow),
 		}
 		q.states[accountID] = st
 	}
@@ -524,7 +526,12 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 	}
 	utilization := clampPct(100.0 - headroom)
 
+	dailyReset := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day()+1, 0, 0, 0, 0, time.UTC)
+	monthlyReset := time.Date(now.UTC().Year(), now.UTC().Month()+1, 1, 0, 0, 0, 0, time.UTC)
 	snap := QuotaSnapshot{
+		Windows:                  cloneQuotaWindows(cp.windows),
+		DailyResetAt:             &dailyReset,
+		MonthlyResetAt:           &monthlyReset,
 		RPMRemaining:             cp.rpmRemaining,
 		RPMLimit:                 cp.rpmLimit,
 		TPMRemaining:             cp.tpmRemaining,
@@ -580,6 +587,29 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 		st.tpmResetAt = t
 	}
 
+	for _, spec := range []struct{ name, used, reset, limit string }{
+		{"5h", "anthropic-ratelimit-unified-5h-utilization", "anthropic-ratelimit-unified-5h-reset", "anthropic-ratelimit-unified-5h-limit"},
+		{"7d", "anthropic-ratelimit-unified-7d-utilization", "anthropic-ratelimit-unified-7d-reset", "anthropic-ratelimit-unified-7d-limit"},
+		{"primary", "x-codex-primary-used-percent", "x-codex-primary-reset-at", "x-codex-primary-limit"},
+		{"secondary", "x-codex-secondary-used-percent", "x-codex-secondary-reset-at", "x-codex-secondary-limit"},
+	} {
+		if raw := strings.TrimSpace(h.Get(spec.used)); raw != "" {
+			if pct, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64); err == nil {
+				w := st.windows[spec.name]
+				w.Name = spec.name
+				w.UsedPct = clampPct(pct)
+				w.RemainingPct = round2(100 - clampPct(pct))
+				if t, ok := parseResetHeader(h.Get(spec.reset), now); ok {
+					w.ResetAt = &t
+					if t.After(now) {
+						w.ResetAfterSec = int64(t.Sub(now).Seconds())
+					}
+				}
+				w.LimitName = strings.TrimSpace(h.Get(spec.limit))
+				st.windows[spec.name] = w
+			}
+		}
+	}
 	// Anthropic anthropic-ratelimit-* headers
 	if v, ok := parseHeaderInt64(h, "anthropic-ratelimit-requests-limit"); ok {
 		st.rpmLimit = v
@@ -691,4 +721,15 @@ func minDuration(a, b time.Duration) time.Duration {
 		return a
 	}
 	return b
+}
+
+func cloneQuotaWindows(in map[string]QuotaWindow) []QuotaWindow {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]QuotaWindow, 0, len(in))
+	for _, w := range in {
+		out = append(out, w)
+	}
+	return out
 }

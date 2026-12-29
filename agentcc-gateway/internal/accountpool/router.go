@@ -841,6 +841,23 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		return nil, fmt.Errorf("%w: invalid strategy", ErrInvalidInput)
 	}
 
+	if req.Credentials != nil {
+		if req.AccessToken == "" {
+			req.AccessToken = req.Credentials.AccessToken
+		}
+		if req.RefreshToken == "" {
+			req.RefreshToken = req.Credentials.RefreshToken
+		}
+		if req.OAuthAccessToken == "" {
+			req.OAuthAccessToken = req.Credentials.AccessToken
+		}
+		if req.OAuthRefreshToken == "" {
+			req.OAuthRefreshToken = req.Credentials.RefreshToken
+		}
+		if req.TokenExpiresAt == nil {
+			req.TokenExpiresAt = req.Credentials.ExpiresAt
+		}
+	}
 	accessToken := strings.TrimSpace(req.OAuthAccessToken)
 	if accessToken == "" {
 		accessToken = strings.TrimSpace(req.AccessToken)

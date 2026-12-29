@@ -101,6 +101,14 @@ func (p *Provider) endpoint(path string) string {
 	return config.JoinEndpoint(p.baseURL, config.DefaultAPIPathPrefix, path)
 }
 
+func (p *Provider) oauthEndpoint(path string) string {
+	endpoint := p.endpoint(path)
+	if !p.oauthBearer {
+		return endpoint
+	}
+	return endpoint + "?beta=true"
+}
+
 // acquireSemaphore takes one of the entry's upstream slots. Its error, a
 // provider_busy 503 once the queue wait ends or a gateway timeout when ctx
 // ends first, is the call's answer: nothing was sent upstream.
@@ -146,7 +154,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, models.ErrInternal(fmt.Sprintf("anthropic: marshaling request: %v", err))
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.oauthEndpoint("/v1/messages"), bytes.NewReader(body))
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("anthropic: creating request: %v", err))
 	}
@@ -161,6 +169,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
@@ -222,7 +231,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(body))
+		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.oauthEndpoint("/v1/messages"), bytes.NewReader(body))
 		if err != nil {
 			errs <- models.ErrInternal(fmt.Sprintf("anthropic: creating request: %v", err))
 			return
@@ -241,6 +250,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 		defer resp.Body.Close()
+		models.ObserveUpstreamHeaders(ctx, resp.Header)
 
 		if resp.StatusCode != http.StatusOK {
 			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
@@ -348,7 +358,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	defer p.releaseSemaphore(ctx)
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(withToolSchemas(reqBody)))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.oauthEndpoint("/v1/messages"), bytes.NewReader(withToolSchemas(reqBody)))
 	if err != nil {
 		return nil, 0, nil, models.ErrInternal("anthropic request could not be built")
 	}
@@ -383,7 +393,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 	}
 	defer p.releaseSemaphore(ctx)
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages/count_tokens"), bytes.NewReader(withToolSchemas(reqBody)))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.oauthEndpoint("/v1/messages/count_tokens"), bytes.NewReader(withToolSchemas(reqBody)))
 	if err != nil {
 		return nil, 0, nil, models.ErrInternal("anthropic count_tokens request could not be built")
 	}
@@ -418,7 +428,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	// Semaphore released when caller closes the stream.
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(withToolSchemas(reqBody)))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.oauthEndpoint("/v1/messages"), bytes.NewReader(withToolSchemas(reqBody)))
 	if err != nil {
 		p.releaseSemaphore(ctx)
 		return nil, 0, models.ErrInternal("streaming anthropic request could not be built")
@@ -492,7 +502,7 @@ func (p *Provider) setNativeHeaders(req *http.Request, headers map[string]string
 }
 
 func (p *Provider) applyOAuthBearerHeaders(req *http.Request) {
-	if !p.oauthBearer {
+	if !p.oauthBearer && !strings.HasPrefix(strings.TrimSpace(p.apiKey), "sk-ant-oat") {
 		return
 	}
 	req.Header.Del("x-api-key")
