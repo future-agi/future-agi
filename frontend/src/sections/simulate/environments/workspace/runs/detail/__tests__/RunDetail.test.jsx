@@ -219,7 +219,6 @@ const RERUN_EVAL = { id: "c1", name: "no_misselling", mapping: { a: "b" } };
 function AllEvaluationsDrawerStub({
   open,
   runTestId,
-  executionId,
   canRun,
   grading,
   rerunPending,
@@ -228,7 +227,7 @@ function AllEvaluationsDrawerStub({
 }) {
   return open ? (
     <div>
-      {`all-evals-drawer:${runTestId}:${executionId}:${canRun}:${grading}`}
+      {`all-evals-drawer:${runTestId}:${canRun}:${grading}`}
       <span>{`drawer-rerun-pending:${rerunPending}`}</span>
       <button type="button" onClick={onAddEvaluations}>
         open add flow
@@ -242,7 +241,6 @@ function AllEvaluationsDrawerStub({
 AllEvaluationsDrawerStub.propTypes = {
   open: PropTypes.bool,
   runTestId: PropTypes.string,
-  executionId: PropTypes.string,
   canRun: PropTypes.bool,
   grading: PropTypes.bool,
   rerunPending: PropTypes.bool,
@@ -858,7 +856,7 @@ describe("RunDetail resume", () => {
     await user.click(screen.getByRole("button", { name: "Run again" }));
     await user.click(screen.getByRole("menuitem", { name: /Re-evaluate/ }));
     expect(
-      screen.getByText("all-evals-drawer:rt1:ex1:true:false"),
+      screen.getByText("all-evals-drawer:rt1:true:false"),
     ).toBeInTheDocument();
   });
 });
@@ -1493,7 +1491,7 @@ describe("RunDetail", () => {
     expect(screen.queryByRole("button", { name: "Add evals" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Run evals" }));
     expect(
-      screen.getByText("all-evals-drawer:rt1:ex1:true:false"),
+      screen.getByText("all-evals-drawer:rt1:true:false"),
     ).toBeInTheDocument();
 
     expect(screen.queryByText(/^add-evals-drawer:/)).toBeNull();
@@ -1588,7 +1586,7 @@ describe("RunDetail", () => {
 
     await user.click(screen.getByRole("button", { name: "Run evals" }));
     expect(
-      screen.getByText("all-evals-drawer:rt1:ex1:false:true"),
+      screen.getByText("all-evals-drawer:rt1:false:true"),
     ).toBeInTheDocument();
   });
 
