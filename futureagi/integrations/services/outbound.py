@@ -43,6 +43,30 @@ def private_hosts_allowed() -> bool:
     return os.environ.get(ALLOW_PRIVATE_ENV, "").strip().lower() in ("1", "t", "true")
 
 
+def url_destination_key(
+    url: str,
+) -> tuple[str, str, int | str | None, str, str, str, str]:
+    """Canonical destination identity for comparing outbound URLs.
+
+    Treats trailing slash differences, scheme/hostname case, and explicit
+    default ports (80/443) as equivalent while treating any change to scheme,
+    host, port, userinfo, path, query, or fragment as a destination change.
+    """
+    raw = (url or "").strip()
+    parts = urlsplit(raw)
+    scheme = parts.scheme.lower()
+    hostname = (parts.hostname or "").rstrip(".").lower()
+    try:
+        port: int | str | None = parts.port
+    except ValueError:
+        port = parts.netloc.rsplit(":", 1)[-1]
+    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        port = None
+    userinfo = parts.netloc.rpartition("@")[0] if "@" in parts.netloc else ""
+    path = parts.path.rstrip("/")
+    return (scheme, hostname, port, userinfo, path, parts.query, parts.fragment)
+
+
 def check_host_url(url: str) -> None:
     """Raise ``ValueError`` (``HOST_URL_NOT_ALLOWED``) unless ``url`` may be saved.
 

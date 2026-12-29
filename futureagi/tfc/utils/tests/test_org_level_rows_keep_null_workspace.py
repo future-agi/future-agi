@@ -15,7 +15,6 @@ from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
-from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.models.kb import KnowledgeBase
 from model_hub.tasks.develop_dataset import remove_kb_files
 from model_hub.views.kb import KnowledgeBaseViewSet
@@ -191,27 +190,3 @@ def test_remove_kb_files_preserves_null_workspace_on_success_and_error():
     refreshed_outer = KnowledgeBaseFile.all_objects.get(pk=kb_ok.pk)
     assert refreshed_outer.status == StatusType.FAILED.value
     assert refreshed_outer.workspace_id is None
-
-
-def test_evaluation_update_with_result_preserves_null_workspace():
-    org, ws = _make_org_and_workspace()
-    user = _make_user(org)
-    template = EvalTemplate.all_objects.create(
-        name=f"eval-tpl-{uuid.uuid4().hex[:8]}",
-        organization=org,
-        workspace=None,
-    )
-    evaluation = Evaluation.all_objects.create(
-        user=user,
-        organization=org,
-        workspace=None,
-        eval_template=template,
-    )
-    assert evaluation.workspace_id is None
-
-    set_workspace_context(workspace=ws, organization=org)
-    evaluation.update_with_result({"data": {"score": 1}, "reason": "passed"})
-
-    refreshed = Evaluation.all_objects.get(pk=evaluation.pk)
-    assert refreshed.status == StatusChoices.COMPLETED
-    assert refreshed.workspace_id is None

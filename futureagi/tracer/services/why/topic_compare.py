@@ -91,6 +91,8 @@ def supported(metric: dict) -> bool:
         return metric.get("output") == PASS_FAIL
     if metric["id"] == "thumbs_down_rate":
         return False
+    if measures.votes_key(metric["id"]) is not None:
+        return False
     return kind in (measures.RATE, measures.MEAN)
 
 
@@ -253,14 +255,13 @@ def elsewhere(
         return []
     window = (start, end)
     lens = metric["lens"]
-    own = store._expand_merged(project, lens, [metric["topic_id"]])
     rows = (
         store.with_fact_scope(
             store.assignments(project, lens, window=window, include_other=False),
             project,
             window,
         )
-        .exclude(topic_id__in=own)
+        .exclude(store.in_topics(project, lens, [metric["topic_id"]]))
         .annotate(level=KeyTextTransform(KEYS[kind], "fact__attrs"))
         .annotate(side=side_case(got, other, later))
         .filter(side__isnull=False)

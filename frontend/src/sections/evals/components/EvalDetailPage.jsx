@@ -1582,7 +1582,7 @@ const EvalDetailPage = () => {
                   startIcon={
                     <Iconify icon="solar:bell-bing-linear" width={16} />
                   }
-                  onClick={() => navigate(buildEvalAlertCreateUrl(evalData.name))}
+                  onClick={() => navigate(buildEvalAlertCreateUrl(evalId))}
                 >
                   Create alert
                 </Button>
@@ -2535,7 +2535,10 @@ const EvalDetailPage = () => {
       {/* ═══ Alerts Tab ═══ */}
       {activeTab === "alerts" && (
         <Box sx={{ flex: 1, minHeight: 0 }}>
-          <EvalAlertsTab evalName={evalData?.name || ""} />
+          <EvalAlertsTab
+            evalId={evalId || ""}
+            evalName={evalData?.name || ""}
+          />
         </Box>
       )}
 

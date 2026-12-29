@@ -23,6 +23,12 @@ export function columnNamesById(columns) {
   return out;
 }
 
+/** The names of the columns the dataset marks as its input. */
+export const markedInputNames = (columns) =>
+  (Array.isArray(columns) ? columns : [])
+    .filter((c) => c?.role === "input" && c.name)
+    .map((c) => c.name);
+
 /**
  * `{input name: data type}` for the dataset's media columns, under the names
  * a results row keys them by. The columns are read in the order given (the

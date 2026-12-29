@@ -4072,6 +4072,11 @@
     "height": 24,
     "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-width=\"1.5\"><path d=\"M4 16L13 16\"/><path d=\"M6 11H13\"/><path d=\"M8 6L13 6\"/><path stroke-linejoin=\"round\" d=\"M17 4L17 20L20 16\"/></g>"
   },
+  "solar:sort-horizontal-linear": {
+    "width": 24,
+    "height": 24,
+    "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.5\"><path d=\"M18 8L6 8M10.125 12L6 8L10.125 4\"/><path d=\"M6 16L18 16M13.875 20L18 16L13.875 12\"/></g>"
+  },
   "solar:sort-vertical-linear": {
     "width": 24,
     "height": 24,

@@ -83,8 +83,7 @@ const ViewConfigModal = ({
   const isDuplicateName =
     trimmedName.length > 0 && ownViewNames.includes(trimmedName);
 
-  const supportsDisplayTemplate =
-    Boolean(projectId) && (tabType === "traces" || tabType === "spans");
+  const supportsDisplayTemplate = Boolean(projectId) && tabType === "traces";
 
   const liveSampleTrace =
     sampleTraceProp ??
@@ -152,6 +151,13 @@ const ViewConfigModal = ({
           display_template: null,
         };
       }
+    } else if (
+      mode === "create" &&
+      baseConfig?.display_template !== undefined
+    ) {
+      // The API accepts templates on trace views only.
+      const { display_template: _omit, ...rest } = baseConfig;
+      config = rest;
     }
 
     const basePayload = {

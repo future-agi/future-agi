@@ -7,7 +7,7 @@ import {
   isListCursorContinuationLimitError,
   isListCursorProtocolError,
   loadExactListPage,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 
 /**
  * Build the AG Grid datasource used by annotation trace/span/session pickers.

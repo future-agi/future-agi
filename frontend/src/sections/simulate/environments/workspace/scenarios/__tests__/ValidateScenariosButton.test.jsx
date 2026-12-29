@@ -91,13 +91,17 @@ describe("ValidateScenariosButton", () => {
     renderButton();
     // The tab's own line says it's running, so the button only waits.
     await waitFor(() =>
-      expect(getScenarioValidation).toHaveBeenCalledWith("env-1", "val-9"),
+      expect(getScenarioValidation).toHaveBeenCalledWith("env-1", "val-9", {
+        signal: expect.any(AbortSignal),
+      }),
     );
     expect(
       screen.getByRole("button", { name: "Validate cases not yet proved" }),
     ).toBeDisabled();
     expect(screen.queryByText("Save waits until it finishes.")).toBeNull();
-    expect(getScenarioValidation).toHaveBeenCalledWith("env-1", "val-9");
+    expect(getScenarioValidation).toHaveBeenCalledWith("env-1", "val-9", {
+      signal: expect.any(AbortSignal),
+    });
     expect(validateScenarios).not.toHaveBeenCalled();
   });
 
@@ -113,7 +117,9 @@ describe("ValidateScenariosButton", () => {
     });
     renderButton();
     await waitFor(() =>
-      expect(getScenarioValidation).toHaveBeenCalledWith("env-1", "val-10"),
+      expect(getScenarioValidation).toHaveBeenCalledWith("env-1", "val-10", {
+        signal: expect.any(AbortSignal),
+      }),
     );
     await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledTimes(2));
     // Reached, not proved: a scenario can be checked and still not be proved.

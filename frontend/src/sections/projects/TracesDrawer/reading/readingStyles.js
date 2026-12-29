@@ -80,7 +80,11 @@ const claim = {
     px: "8px",
     "&[aria-pressed='true']": {
       bgcolor: "action.selected",
-      borderColor: (theme) => theme.palette.border.strong,
+      color: "text.primary",
+      borderColor: "text.primary",
+      // As clear as the frame of the focus; the button keeps its size.
+      borderWidth: "2px",
+      px: "7px",
     },
     [COARSE]: { height: 36 },
   },
@@ -108,6 +112,7 @@ const claim = {
   // The way out of the topic stands at its name, at the right end.
   "& .row": { position: "relative", p: 0 },
   "& .row:has(.rm)": { pr: "56px" },
+  "& .row:has(.rm[aria-disabled])": { pr: "76px" },
   "& .press.rm": {
     position: "absolute",
     right: "-6px",
