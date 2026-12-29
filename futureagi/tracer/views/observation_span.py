@@ -39,7 +39,6 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import JSONObject, Round
-from django.http.request import RawPostDataException
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from drf_yasg import openapi
@@ -427,21 +426,6 @@ _ATTEMPT_FAILURE_REASON: dict[str, _SpanListReason] = {
     "clickhouse_shape": "clickhouse_shape",
     "clickhouse_unavailable": "clickhouse_unavailable",
 }
-
-
-def _request_payload_bytes(request) -> int:
-    """Size of the request payload, for usage metering.
-
-    DRF has already read the stream by the time a span is stored, so the raw
-    body is gone; the declared length is what was parsed then.
-    """
-    try:
-        return len(request.body or b"")
-    except RawPostDataException:
-        try:
-            return max(0, int(request.META.get("CONTENT_LENGTH") or 0))
-        except (TypeError, ValueError):
-            return 0
 
 
 class _SpanListFailure(NamedTuple):
@@ -2683,7 +2667,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 is_gateway_log_storage_off,
                 is_gateway_otel_span,
             )
-            from tracer.utils.usage_emit import emit_span_ingestion_usage
+            from tracer.utils.usage_emit import (
+                emit_span_ingestion_usage,
+                request_payload_bytes,
+            )
 
             raw_spans: Any = data_arr
             if isinstance(raw_spans, list):
@@ -2814,7 +2801,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     organization_id=organization_id,
                     num_traces=len(distinct_traces),
                     num_spans=len(created_span_ids),
-                    payload_bytes=_request_payload_bytes(request),
+                    payload_bytes=request_payload_bytes(request),
                     source="create_otel_span",
                 )
             if created_span_ids and request.headers.get("X-Api-Key") is not None:

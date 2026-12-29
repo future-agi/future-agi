@@ -33031,14 +33031,24 @@ export type apiPublicIngestionCreateResponse207 = {
   status: 207;
 };
 
+export type apiPublicIngestionCreateResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type apiPublicIngestionCreateResponse403 = {
   data: ApiDetailErrorResponseApi;
   status: 403;
 };
 
+export type apiPublicIngestionCreateResponse429 = {
+  data: ApiTextErrorResponseApi;
+  status: 429;
+};
+
 export type apiPublicIngestionCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 207 | 403>;
+  status: Exclude<HTTPStatusCodes, 207 | 402 | 403 | 429>;
 };
 
 export type apiPublicIngestionCreateResponseSuccess =
@@ -33046,7 +33056,9 @@ export type apiPublicIngestionCreateResponseSuccess =
     headers: ApiResponseHeaders;
   };
 export type apiPublicIngestionCreateResponseError = (
+  | apiPublicIngestionCreateResponse402
   | apiPublicIngestionCreateResponse403
+  | apiPublicIngestionCreateResponse429
   | apiPublicIngestionCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
