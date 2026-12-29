@@ -187,7 +187,7 @@ class UsageCheck:
 NOT_BILLED = UsageCheck()
 
 
-def jev_credits_per_answer() -> float | None:
+def jev_credits_per_answer(org=None) -> float | None:
     """What Jev charges for one answer, in credits, or None where its
     answers aren't billed: without ee's billing, or off Cloud. On Cloud a
     billing config that fails to load raises, so the caller refuses rather
@@ -199,7 +199,14 @@ def jev_credits_per_answer() -> float | None:
         return None
     if not DeploymentMode.is_cloud():
         return None
-    return float(credits_per_answer())
+    # A few OSS integrations and tests still expose the historical zero-arg
+    # helper. Prefer the organization-aware quote, while retaining that API's
+    # compatibility when the installed metering helper has not been upgraded.
+    try:
+        amount = credits_per_answer(org)
+    except TypeError:
+        amount = credits_per_answer()
+    return float(amount)
 
 
 def jev_key_messages() -> frozenset[str]:
@@ -223,7 +230,18 @@ def check_usage(org_id: str, event_type: str, amount: float):
     except ImportError:
         return NOT_BILLED
     result = _check_usage(org_id, event_type, amount=amount)
-    return with_pause_budgets(org_id, result, amount)
+    return with_pause_budgets(org_id, result, amount, event_type=event_type)
+
+
+def check_ingestion_rate(org_id: str):
+    """Take one unit of the organization's ingestion rate limit: the
+    RateLimitResult, or None where this deployment has no rate limiter.
+    Errors from the limiter propagate to the caller."""
+    try:
+        from ee.usage.services.rate_limiter import RateLimiter
+    except ImportError:
+        return None
+    return RateLimiter.check(org_id, "ingestion")
 
 
 def emit_trace_investigation_usage(event_payload: dict) -> None:

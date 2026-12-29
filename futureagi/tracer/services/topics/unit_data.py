@@ -18,6 +18,13 @@ from typing import Any
 
 import structlog
 
+from simulate.utils.recording_visibility import (
+    EVERY_URL_KEYS,
+    names_recording,
+    recording_urls_in,
+    text_without_recordings,
+    without_recordings,
+)
 from tracer.services.topics import change_dimensions as versions
 from tracer.utils.skill_files_read import (
     reserved_value_key,
@@ -233,11 +240,78 @@ def _cleaned(attrs, keep) -> dict:
     return cleaned
 
 
+_RECORDING_LOCATION_TOKENS = (
+    "url",
+    "uri",
+    "href",
+    "path",
+    "key",
+    "file",
+    "mono",
+    "stereo",
+    "combined",
+    "track",
+)
+_RECORDING_EXTS = (
+    ".wav",
+    ".mp3",
+    ".ogg",
+    ".mp4",
+    ".webm",
+    ".m4a",
+    ".flac",
+    ".opus",
+)
+
+
+def _names_recording_link(key: str, value: str = "") -> bool:
+    """Whether a string attribute is a recording URL or storage path rather
+    than a flag or duration. Drops recording keys whose name indicates a
+    location (``*url*``, ``conversation.recording.mono.*``, ``*.stereo``,
+    ``*.path``/``*.key``/``*.file``) OR any recording key whose string value
+    looks like a URL or storage path (contains ``/`` or ``://`` or a media
+    extension), while keeping non-URL flags like ``conversation.recording.enabled``."""
+    if not names_recording(key):
+        return False
+    name = str(key).lower()
+    if any(tok in name for tok in _RECORDING_LOCATION_TOKENS):
+        return True
+    val = str(value).strip().lower()
+    if not val:
+        return False
+    return "://" in val or "/" in val or val.endswith(_RECORDING_EXTS)
+
+
+def _without_recording_links(strings: dict, attrs) -> dict:
+    """``strings`` without the call recordings that ``attrs``, the map they
+    were read from, links to, under any key or inside a value's text.
+
+    What is kept here is shown as a value to split by and as a session's
+    chip, with no recording gate: whether the run keeps its recordings is not
+    known, so no link to one is kept, and it is never a value to split by. A
+    recording key that holds no link (a flag, a duration) is kept."""
+    kept = {
+        key: value
+        for key, value in strings.items()
+        if not _names_recording_link(key, value)
+    }
+    if without_recordings(kept, EVERY_URL_KEYS) == kept:
+        return kept  # no URL left, so the whole map need not be read for them
+    urls = recording_urls_in(attrs)
+    served = without_recordings(kept, urls)
+    return {
+        key: text
+        for key, value in served.items()
+        if (text := text_without_recordings(value, urls))
+    }
+
+
 def scalar_attrs(span) -> dict:
     """A span's string, number and bool attributes that are values (not the
     conversation): strings up to VALUE_CHARS. A key whose values are never
-    read back (``reserved_value_key``) is never kept, and every value is read
-    without skill file-read evidence (``_cleaned``)."""
+    read back (``reserved_value_key``) is never kept, every value is read
+    without skill file-read evidence (``_cleaned``), and no link to a call
+    recording is kept (``_without_recording_links``)."""
     # Each map is cleaned with only the values its loop below can keep. Text
     # longer than VALUE_CHARS is still cleaned: cleaning can shorten it.
     strings = _cleaned(
@@ -258,6 +332,7 @@ def scalar_attrs(span) -> dict:
             continue
         if value and len(value) <= VALUE_CHARS:
             found[key] = value
+    found = _without_recording_links(found, getattr(span, "attrs_string", None))
     for key, value in numbers.items():
         if _content_key(key) or isinstance(value, bool):
             continue
