@@ -107,6 +107,7 @@ from simulate.selectors.runs import (
 )
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.browser_sites import needs_browser, needs_computer
+from simulate.services.harness_design_contract import column_type, declared_columns
 from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
     _secret_safe,
@@ -3501,6 +3502,31 @@ def _world_section(
     }
 
 
+_COLUMN_NOTES = frozenset(
+    {
+        "type",
+        "title",
+        "description",
+        "items",
+        "enum",
+        "default",
+        "nullable",
+        "required",
+        "unique",
+        "primary_key",
+        "references",
+    }
+)
+
+
+def _field_type(declaration: object) -> str:
+    kind = column_type(declaration)
+    if kind:
+        return kind
+    nested = isinstance(declaration, dict) and set(declaration) - _COLUMN_NOTES
+    return "object" if nested else "unknown"
+
+
 def _world_tables(
     stores: Any, contract: dict[str, Any], rules: ActorRules
 ) -> list[WorldTable]:
@@ -3521,21 +3547,19 @@ def _world_tables(
             name = str(table.get("name") or "") if isinstance(table, dict) else ""
             if not name or harness_table(name, rules):
                 continue
-            fields = schema.get(name)
+            columns = declared_columns(schema.get(name))
+            if not columns and isinstance(table.get("columns"), list):
+                columns = declared_columns({"columns": table["columns"]})
             rows = table.get("rows")
             tables.append(
                 {
                     "name": name,
                     "rows": rows if isinstance(rows, int) else 0,
                     "note": note or None,
-                    "fields": (
-                        [
-                            {"name": str(field), "type": str(kind)}
-                            for field, kind in fields.items()
-                        ]
-                        if isinstance(fields, dict)
-                        else []
-                    ),
+                    "fields": [
+                        {"name": column, "type": _field_type(declaration)}
+                        for column, declaration in columns.items()
+                    ],
                 }
             )
     return tables
