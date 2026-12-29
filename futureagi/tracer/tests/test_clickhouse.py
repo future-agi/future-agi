@@ -3257,7 +3257,7 @@ class TestTimeSeriesQueryBuilder:
             ("total_tokens", "number", 1, True),
             ("name", "text", "root-name", True),
             ("model", "text", "gpt-4", False),
-            ("status", "text", "ok", False),
+            ("status", "text", "ok", True),
             ("span_name", "text", "child-name", False),
         ],
     )
