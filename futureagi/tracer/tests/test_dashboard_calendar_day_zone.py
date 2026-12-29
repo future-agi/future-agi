@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from datetime import datetime, tzinfo
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -67,6 +67,11 @@ LATENCY_METRIC = {
 
 def _utc(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _as_utc(value: datetime | str) -> datetime:
+    parsed = _utc(value) if isinstance(value, str) else value
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 class FrozenDateTime(datetime):
@@ -476,3 +481,52 @@ def test_heavy_zoned_read_hands_old_workers_the_local_day_bounds(
         assert result["query_status"] == "pending"
         assert result["query_refreshing"] is True
         assert result.get("query_refresh_failed") is not True
+
+    # An old worker validates the job with the stored serializer, then
+    # computes the whole LA day from the concrete bounds.
+    identity = job["identity"]
+    serializer = DashboardQuerySerializer(data=identity["query_config"])
+    assert serializer.is_valid(), serializer.errors
+
+    from tracer.tasks.exact_aggregation import _dashboard_payload
+
+    analytics = MagicMock()
+    analytics.execute_ch_query.return_value = MagicMock(
+        data=[{"time_bucket": _utc("2026-01-15T00:00:00Z"), "value": 1.5}]
+    )
+    with patch("tracer.views.dashboard.V2AnalyticsQueryService") as analytics_cls:
+        analytics_cls.return_value = analytics
+        payload = _dashboard_payload(identity)
+
+    # The worker queries ClickHouse over the local day, not only formats it.
+    metric_reads = [
+        call
+        for call in analytics.execute_ch_query.call_args_list
+        if "params" in call.kwargs
+    ]
+    assert metric_reads
+    for call in metric_reads:
+        params = call.kwargs["params"]
+        assert _as_utc(params["start_date"]) == _utc(LA_TODAY_START)
+        assert _as_utc(params["end_date"]) == _utc("2026-01-15T07:59:59.999999Z")
+
+    assert datetime.fromisoformat(payload["time_range"]["start"]) == _utc(
+        LA_TODAY_START
+    )
+    assert datetime.fromisoformat(payload["time_range"]["end"]) == _utc(
+        "2026-01-15T07:59:59.999999Z"
+    )
+    (series,) = payload["metrics"][0]["series"]
+    values = {
+        datetime.fromisoformat(point["timestamp"]): point["value"]
+        for point in series["data"]
+    }
+    # 24 hourly buckets for the local day; the hours after now are present
+    # with no value rather than dropped or zero.
+    assert len(values) == 24
+    assert min(values) == _utc(LA_TODAY_START)
+    assert max(values) == _utc("2026-01-15T07:00:00Z")
+    assert values[_utc("2026-01-15T00:00:00Z")] == 1.5
+    after_now = [value for ts, value in values.items() if ts > _utc(FROZEN_NOW)]
+    assert len(after_now) == 6
+    assert all(value is None for value in after_now)
