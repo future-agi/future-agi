@@ -196,7 +196,7 @@ def trace_summary_from_span_dicts(
     if any(n > 1 for n in Counter(s.get("id") for s in spans).values()):
         return None
     span_map: dict[str, dict[str, Any]] = {
-        s.get("id"): {
+        s["id"]: {
             "observation_span": s,
             "children": [],
             "_parent_id": s.get("parent_span_id") or None,
