@@ -31978,6 +31978,7 @@ export const DatasetImportsCreateBody = zod.object({
           .optional(),
       })
       .optional(),
+    window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
   }),
   target: zod.object({
     dataset_id: zod.guid().optional(),
@@ -32109,6 +32110,8 @@ export const DatasetImportsCreateResponse = zod.object({
               .optional(),
             session_id: zod.string().min(1).optional(),
             trace_id: zod.string().min(1).optional(),
+            source_session_ids: zod.array(zod.string().min(1)).optional(),
+            source_trace_ids: zod.array(zod.string().min(1)).optional(),
           }),
         )
         .optional(),
@@ -36696,6 +36699,7 @@ export const DatasetImportSourcesListResponse = zod.object({
                   .optional(),
               })
               .optional(),
+            window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
           }),
           target: zod.object({
             dataset_id: zod.guid().optional(),
@@ -36957,6 +36961,7 @@ export const DatasetImportSourcesCreateBody = zod.object({
             .optional(),
         })
         .optional(),
+      window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
     }),
     target: zod.object({
       dataset_id: zod.guid().optional(),
@@ -37209,6 +37214,7 @@ export const DatasetImportSourceUpdateResponse = zod.object({
               .optional(),
           })
           .optional(),
+        window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
       }),
       target: zod.object({
         dataset_id: zod.guid().optional(),
@@ -165107,6 +165113,7 @@ export const TracerDatasetPreviewSourcesBody = zod.object({
     )
     .max(tracerDatasetPreviewSourcesBodySessionIdsMax)
     .optional(),
+  window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
 });
 
 export const tracerDatasetPreviewSourcesResponseResultMatchingMin = 0;

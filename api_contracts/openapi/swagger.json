@@ -227938,6 +227938,16 @@
                 },
                 "filters": {
                     "$ref": "#/definitions/TraceFilters"
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "24h",
+                        "7d",
+                        "14d",
+                        "30d"
+                    ]
                 }
             }
         },
@@ -228255,6 +228265,20 @@
                     "title": "Trace id",
                     "type": "string",
                     "minLength": 1
+                },
+                "source_session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "source_trace_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -367902,6 +367926,16 @@
                         "minLength": 1
                     },
                     "maxItems": 200
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "24h",
+                        "7d",
+                        "14d",
+                        "30d"
+                    ]
                 }
             }
         },

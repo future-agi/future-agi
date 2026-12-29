@@ -17279,6 +17279,16 @@ export interface TraceFiltersApi {
   conditions?: TraceConditionApi[];
 }
 
+export type SourceApiWindow =
+  (typeof SourceApiWindow)[keyof typeof SourceApiWindow];
+
+export const SourceApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "14d": "14d",
+  "30d": "30d",
+} as const;
+
 export type SourceApiColumnMap = { [key: string]: string };
 
 export interface SourceApi {
@@ -17311,6 +17321,7 @@ export interface SourceApi {
   column_map?: SourceApiColumnMap;
   project_version?: string;
   filters?: TraceFiltersApi;
+  window?: SourceApiWindow;
 }
 
 export interface NewTargetApi {
@@ -17437,6 +17448,8 @@ export interface DatasetImportPreviewItemApi {
   session_id?: string;
   /** @minLength 1 */
   trace_id?: string;
+  source_session_ids?: string[];
+  source_trace_ids?: string[];
 }
 
 export interface DatasetImportUnmatchedItemsApi {
@@ -73672,6 +73685,16 @@ export type DatasetSourcePreviewApiFiltersItem = {
   filter_config: DatasetSourcePreviewApiFiltersItemFilterConfig;
 };
 
+export type DatasetSourcePreviewApiWindow =
+  (typeof DatasetSourcePreviewApiWindow)[keyof typeof DatasetSourcePreviewApiWindow];
+
+export const DatasetSourcePreviewApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "14d": "14d",
+  "30d": "30d",
+} as const;
+
 export interface DatasetSourcePreviewApi {
   project: string;
   source_kind: DatasetSourcePreviewApiSourceKind;
@@ -73686,6 +73709,7 @@ export interface DatasetSourcePreviewApi {
   span_ids?: string[];
   /** @maxItems 200 */
   session_ids?: string[];
+  window?: DatasetSourcePreviewApiWindow;
 }
 
 export interface DatasetSourceItemApi {
