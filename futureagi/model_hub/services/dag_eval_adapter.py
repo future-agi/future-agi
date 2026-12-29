@@ -92,4 +92,3 @@ class DecisionTreeEvaluator:
             "datapoint_field_annotations": None,
         }
         return BatchRunResult(eval_results=[entry])
-
