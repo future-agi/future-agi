@@ -104,7 +104,12 @@ type pendingWiring struct {
 // from the model database, no model health, and events dropped until the log
 // flusher takes them.
 func (d *wiringDeps) seedInjected(modelDB func() *modeldb.ModelDB) {
-	d.prices = server.ModelDBPriceLookup(modelDB)
+	d.prices = server.ModelDBPriceLookup(modelDB, func(providerID string) string {
+		if d.handlers == nil {
+			return ""
+		}
+		return d.handlers.ConfigPriceTable(providerID)
+	})
 	d.priced = server.ModelDBPriced(modelDB)
 	d.modelHealth = routing.NoModelHealth
 	d.events = models.DiscardEvents

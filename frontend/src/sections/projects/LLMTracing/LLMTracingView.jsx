@@ -2436,28 +2436,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     });
   };
 
-  useEffect(() => {
-    // In user mode the page lives outside the observe shell — its parent
-    // (CrossProjectUserDetailPage) renders its own header.
-    if (isUserMode) return;
-    setHeaderConfig({
-      text: "LLM Tracing",
-      filterTrace: primaryTraceValidatedFilters,
-      filterSpan: primarySpanValidatedFilters,
-      selectedTab: selectedTab,
-      refreshData: refreshAll,
-      resetFilters: resetFilters,
-    });
-  }, [
-    isUserMode,
-    selectedTab,
-    refreshAll,
-    setHeaderConfig,
-    primaryTraceValidatedFilters,
-    primarySpanValidatedFilters,
-    resetFilters,
-  ]);
-
   const setLoadingEnhanced = useCallback(
     (v) => {
       setLoading(v);
@@ -3679,6 +3657,28 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     traceViewSeed.filters,
     bulkExportAttributeKeys,
     bookmarkedOnly,
+  ]);
+
+  useEffect(() => {
+    // In user mode the page lives outside the observe shell — its parent
+    // (CrossProjectUserDetailPage) renders its own header.
+    if (isUserMode) return;
+    setHeaderConfig({
+      text: "LLM Tracing",
+      filterTrace: traceViewSeed.filters,
+      filterSpan: spanViewSeed.filters,
+      selectedTab: selectedTab,
+      refreshData: refreshAll,
+      resetFilters: resetFilters,
+    });
+  }, [
+    isUserMode,
+    selectedTab,
+    refreshAll,
+    setHeaderConfig,
+    traceViewSeed.filters,
+    spanViewSeed.filters,
+    resetFilters,
   ]);
 
   const handleResetView = useCallback(() => {

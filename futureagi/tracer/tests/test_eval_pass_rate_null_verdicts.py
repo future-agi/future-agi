@@ -70,7 +70,7 @@ def _execute(builder, analytics):
     return analytics.execute_ch_query(query, params)
 
 
-def _fetch_graph(config, analytics):
+def _fetch_graph(config, analytics, **selection):
     return fetch_eval_graph_ch(
         analytics=analytics,
         project_id=str(config.project_id),
@@ -86,7 +86,11 @@ def _fetch_graph(config, analytics):
             }
         ],
         interval="hour",
-        req_data_config={"id": str(config.id), "eval_output_type": "PASS_FAIL"},
+        req_data_config={
+            "id": str(config.id),
+            "eval_output_type": "PASS_FAIL",
+            **selection,
+        },
     )
 
 
@@ -196,5 +200,31 @@ def test_public_graph_read_keeps_mixed_unresolved_and_missing_buckets_distinct(
     assert graph["data"] == [
         {"timestamp": _bucket(0), "value": 75.0, "primary_traffic": 6},
         {"timestamp": _bucket(1), "value": None, "primary_traffic": 2},
+        {"timestamp": _bucket(2), "value": None, "primary_traffic": 0},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("selection", "rate"),
+    [
+        ({}, 80.0),
+        ({"value": True}, 80.0),
+        ({"value": False}, 20.0),
+        ({"value": "Failed"}, 20.0),
+    ],
+)
+def test_public_graph_read_plots_the_rate_of_the_selected_verdict(
+    eval_store, custom_eval_config, selection, rate
+):
+    seed, analytics = eval_store
+    seed([True] * 8 + [False] * 2 + [None])
+    seed([None], hour=1)
+
+    graph = _fetch_graph(custom_eval_config, analytics, **selection)
+
+    assert graph["query_complete"] is True
+    assert graph["data"] == [
+        {"timestamp": _bucket(0), "value": rate, "primary_traffic": 11},
+        {"timestamp": _bucket(1), "value": None, "primary_traffic": 1},
         {"timestamp": _bucket(2), "value": None, "primary_traffic": 0},
     ]
