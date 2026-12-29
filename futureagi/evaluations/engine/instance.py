@@ -1103,36 +1103,6 @@ def create_eval_instance(
         config, criteria = apply_version_overrides(config, resolved_version, criteria)
         return eval_class(), criteria
 
-    # DAG templates are executed by the model-hub tree engine, but dataset and
-    # playground callers still arrive through this shared evaluator factory.
-    # Construct the adapter with the resolved tree and tenant scope instead of
-    # trying to instantiate ``DecisionTreeEvaluator`` like an ordinary
-    # fi-evals class (there is no such exported class).
-    if (effective_template.config or {}).get("eval_type_id") == "DecisionTreeEvaluator":
-        from model_hub.services.dag_eval_adapter import DecisionTreeEvaluator
-
-        org_id, workspace_id = _resolve_eval_tenant_ids(
-            effective_template, organization_id, workspace_id
-        )
-        tree_model = effective_template.model or (
-            None if model is _DEFAULT_MODEL else model
-        )
-        return (
-            DecisionTreeEvaluator(
-                dag=(effective_template.config or {}).get("dag") or {},
-                organization_id=org_id,
-                workspace_id=workspace_id,
-                tree_name=getattr(effective_template, "name", "decision-tree"),
-                tree_model=tree_model,
-                pass_threshold=(
-                    effective_template.pass_threshold
-                    if effective_template.pass_threshold is not None
-                    else 0.5
-                ),
-            ),
-            None,
-        )
-
     from tfc.ee_gates import is_jev_model
 
     template_model = (effective_template.config or {}).get("model")

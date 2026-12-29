@@ -35,19 +35,6 @@ def _build_registry():
         else:
             _REGISTRY["JevEvaluator"] = JevEvaluator
 
-        # Decision trees are persisted as model-hub eval templates rather than
-        # as one of the classes exported by ``fi_evals``.  They still need to
-        # resolve through the same registry because dataset and playground
-        # runners use the common evaluator setup path.  The adapter delegates
-        # to the model-hub DAG executor and returns the normal BatchRunResult
-        # contract; it does not make DAGs look like ordinary prompt evaluators.
-        try:
-            from model_hub.services.dag_eval_adapter import DecisionTreeEvaluator
-        except ImportError:
-            pass
-        else:
-            _REGISTRY["DecisionTreeEvaluator"] = DecisionTreeEvaluator
-
         _BUILT = True
         logger.debug("eval_registry_built", count=len(_REGISTRY))
     except ImportError:
