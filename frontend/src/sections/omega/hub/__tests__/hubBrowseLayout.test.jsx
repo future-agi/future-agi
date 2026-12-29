@@ -1045,12 +1045,12 @@ describe("Hub home: loading, errors, pages and width", () => {
     await waitFor(() => expect(address()).toHaveTextContent("page=1"));
   });
 
-  it("lets the Hub page grow to 1400 px, so four columns fit at 1440", async () => {
+  it("fills the page's width, so four columns fit at 1440 and the gutters match the other list pages", async () => {
     serve({ results: [card("a")] });
     openBrowse();
     await screen.findByTestId("hub-entry-card");
     expect(getComputedStyle(screen.getByTestId("hub-browse")).maxWidth).toBe(
-      "1400px",
+      "",
     );
   });
 
