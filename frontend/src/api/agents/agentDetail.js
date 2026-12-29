@@ -8,6 +8,15 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
+import {
+  HARNESS_ENVIRONMENTS_KEY,
+  harnessEnvironmentKey,
+} from "src/api/simulate-environments/environment";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
+import {
+  ENVIRONMENT_VERSIONS_KEY,
+  environmentVersionsKey,
+} from "src/api/simulate-environments/versions";
 import { agentKeys } from "./agentKeys";
 import { refreshAgentLinks } from "./agentLinks";
 import { envStatusFor } from "src/api/simulate-environments/harnessJobToRow";
@@ -544,8 +553,9 @@ export function useAgentEnvironments(agentId, { enabled = true } = {}) {
 /**
  * @param {import("@tanstack/react-query").QueryClient} queryClient
  * @param {AgentId} agentId
+ * @param {{ environmentId?: string | null }} [options]
  */
-const invalidateVersions = (queryClient, agentId) =>
+const invalidateVersions = (queryClient, agentId, { environmentId } = {}) =>
   Promise.all([
     queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
     queryClient.invalidateQueries({ queryKey: agentKeys.versionList(agentId) }),
@@ -555,6 +565,35 @@ const invalidateVersions = (queryClient, agentId) =>
     queryClient.invalidateQueries({
       queryKey: agentKeys.buildPreflights(agentId),
     }),
+    queryClient.invalidateQueries({
+      queryKey: environmentId
+        ? harnessEnvironmentKey(environmentId)
+        : HARNESS_ENVIRONMENTS_KEY,
+    }),
+    queryClient.invalidateQueries({
+      queryKey: environmentId
+        ? environmentVersionsKey(environmentId)
+        : ENVIRONMENT_VERSIONS_KEY,
+    }),
+    queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() }),
+  ]);
+
+/**
+ * Invalidate both Agent Tab and Environment Tab caches after starting an
+ * environment build from the Agent Detail page.
+ *
+ * @param {import("@tanstack/react-query").QueryClient} queryClient
+ * @param {AgentId} agentId
+ */
+export const refreshAfterAgentEnvironmentBuild = (queryClient, agentId) =>
+  Promise.all([
+    queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+    queryClient.invalidateQueries({
+      queryKey: agentKeys.environments(agentId),
+    }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.versionList(agentId) }),
+    queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() }),
   ]);
 
 /** @param {AgentId} agentId */
@@ -915,6 +954,7 @@ export function useSetProduction(agentId) {
         queryClient.invalidateQueries({
           queryKey: agentKeys.environments(agentId),
         }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
       ]),
   });
 }
@@ -972,12 +1012,12 @@ export function useSetEnvironmentPolicy(agentId) {
           ...(versionId ? { version_id: versionId } : {}),
         },
       ),
-    onSuccess: () =>
+    onSuccess: (_data, { environmentId }) =>
       Promise.all([
         queryClient.invalidateQueries({
           queryKey: agentKeys.environments(agentId),
         }),
-        invalidateVersions(queryClient, agentId),
+        invalidateVersions(queryClient, agentId, { environmentId }),
       ]),
   });
 }
