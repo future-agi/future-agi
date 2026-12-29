@@ -1,4 +1,5 @@
 import Dagre from "@dagrejs/dagre";
+import { cleanExtractedPrompt } from "./promptText";
 
 export const FLOW_NODE_WIDTH = 232;
 export const FLOW_NODE_HEIGHT = 76;
@@ -27,8 +28,117 @@ export const unitName = (id, index = 0) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-const textOf = (value) =>
-  typeof value === "string" && value.trim() ? value : null;
+const textOf = (value) => cleanExtractedPrompt(value);
+
+const ENTRY_EXACT_IDS = new Set([
+  "main",
+  "root",
+  "entry",
+  "entrypoint",
+  "entry_point",
+  "start",
+  "supervisor",
+  "coordinator",
+  "orchestrator",
+  "router",
+  "dispatcher",
+  "triage",
+]);
+
+const COORDINATOR_TOKENS = new Set([
+  "supervisor",
+  "coordinator",
+  "orchestrator",
+  "router",
+  "dispatcher",
+]);
+
+const ENTRY_PREFIX_TOKENS = new Set(["main", "root"]);
+
+const tokensOf = (id) =>
+  String(id ?? "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[\s_\-.:]+/)
+    .filter(Boolean);
+
+const isExplicitEntryId = (id) => {
+  const normalized = String(id ?? "").trim().toLowerCase();
+  if (!normalized) return false;
+  if (ENTRY_EXACT_IDS.has(normalized)) return true;
+  const tokens = tokensOf(id);
+  return (
+    tokens.some((token) => COORDINATOR_TOKENS.has(token)) ||
+    (tokens.length > 0 && ENTRY_PREFIX_TOKENS.has(tokens[0]))
+  );
+};
+
+const reachableFrom = (startKey, transitionsByKey) => {
+  const visited = new Set([startKey]);
+  const queue = [startKey];
+  while (queue.length) {
+    const current = queue.shift();
+    for (const next of transitionsByKey.get(current) ?? []) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return visited;
+};
+
+const findEntryKey = (drafts, isChain) => {
+  if (drafts.length === 0) return null;
+  if (drafts.length === 1 || isChain) return drafts[0].key;
+
+  const transitionsByKey = new Map(drafts.map((u) => [u.key, u.transitions]));
+  const inDegree = new Map(drafts.map((u) => [u.key, 0]));
+  drafts.forEach((unit) => {
+    unit.transitions.forEach((target) => {
+      inDegree.set(target, (inDegree.get(target) ?? 0) + 1);
+    });
+  });
+
+  const explicit = drafts.filter((unit) => isExplicitEntryId(unit.id));
+  if (explicit.length === 1) return explicit[0].key;
+  if (explicit.length > 1) {
+    const explicitSpanningSources = explicit.filter(
+      (unit) =>
+        inDegree.get(unit.key) === 0 &&
+        reachableFrom(unit.key, transitionsByKey).size === drafts.length,
+    );
+    if (explicitSpanningSources.length === 1) {
+      return explicitSpanningSources[0].key;
+    }
+    const explicitFullHubs = explicit.filter(
+      (unit) => unit.transitions.length === drafts.length - 1,
+    );
+    if (explicitFullHubs.length === 1) return explicitFullHubs[0].key;
+    const mains = explicit.filter(
+      (unit) => String(unit.id ?? "").trim().toLowerCase() === "main",
+    );
+    if (mains.length === 1) return mains[0].key;
+    return null;
+  }
+
+  // No explicit coordinator/entry name: only promote a node structurally when
+  // it is unambiguously the sole entry source reaching every other agent, or
+  // the sole hub handing off directly to every other agent.
+  const spanningSources = drafts.filter(
+    (unit) =>
+      inDegree.get(unit.key) === 0 &&
+      reachableFrom(unit.key, transitionsByKey).size === drafts.length,
+  );
+  if (spanningSources.length === 1) return spanningSources[0].key;
+
+  const fullHubs = drafts.filter(
+    (unit) => unit.transitions.length === drafts.length - 1,
+  );
+  if (fullHubs.length === 1) return fullHubs[0].key;
+
+  return null;
+};
 
 const listOf = (value) =>
   Array.isArray(value)
@@ -54,9 +164,10 @@ const isChainOf = (units) =>
       : unit.transitions.length === 0;
   });
 
-const roleOf = (index, isChain) => {
+const roleOf = (index, isChain, isEntry, totalUnits) => {
   if (isChain) return `Step ${index + 1}`;
-  return index === 0 ? "Coordinator · starts the conversation" : "Agent";
+  if (isEntry && totalUnits > 1) return "Coordinator · starts the conversation";
+  return "Agent";
 };
 
 export const buildAgentFlow = (behaviour, gaps) => {
@@ -82,15 +193,19 @@ export const buildAgentFlow = (behaviour, gaps) => {
       instructions: textOf(unit.instructions),
       tools: [...new Set(listOf(unit.tools))],
       transitions,
-      isEntry: index === 0,
     };
   });
 
   const isChain = isChainOf(drafts);
-  const units = drafts.map((unit, index) => ({
-    ...unit,
-    role: roleOf(index, isChain),
-  }));
+  const entryKey = findEntryKey(drafts, isChain);
+  const units = drafts.map((unit, index) => {
+    const isEntry = unit.key === entryKey;
+    return {
+      ...unit,
+      isEntry,
+      role: roleOf(index, isChain, isEntry, drafts.length),
+    };
+  });
   const edges = units.flatMap((unit) =>
     unit.transitions.map((target) => ({
       id: `${unit.key}->${target}`,
@@ -100,8 +215,9 @@ export const buildAgentFlow = (behaviour, gaps) => {
   );
   const handoffsMissing =
     units.length > 1 && listOf(gaps).includes(FLOW_NOT_DESCRIBED);
+  const hasEntry = entryKey !== null;
 
-  return { units, edges, isChain, handoffsMissing };
+  return { units, edges, isChain, handoffsMissing, hasEntry };
 };
 
 export const nodeHeightOf = (unit) =>

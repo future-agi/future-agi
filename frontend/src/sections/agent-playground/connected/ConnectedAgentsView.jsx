@@ -39,6 +39,7 @@ import ListToolbar from "src/components/list-toolbar/ListToolbar";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import useCanEditAgent from "../hooks/useCanEditAgent";
+import { sortConnectedAgents } from "./connectedAgentSort";
 
 const DELETE_DENIED = "You don't have permission to delete agents.";
 
@@ -62,7 +63,6 @@ const columns = [
     header: "Agent name",
     meta: { flex: 2 },
     minSize: 200,
-    enableSorting: false,
     cell: ({ row }) => {
       const a = row.original;
       return (
@@ -85,7 +85,6 @@ const columns = [
     accessorKey: "modality",
     header: "Modality",
     size: 140,
-    enableSorting: false,
     cell: ({ row }) => {
       const icon = modalityIcon(row.original);
       return (
@@ -112,7 +111,6 @@ const columns = [
     accessorKey: "source",
     header: "Source",
     size: 105,
-    enableSorting: false,
     cell: ({ row }) => <CellText>{sourceLabel(row.original.source)}</CellText>,
   },
   {
@@ -120,7 +118,6 @@ const columns = [
     accessorKey: "latestLabel",
     header: "Versions",
     size: 115,
-    enableSorting: false,
     cell: ({ row }) => {
       const { version, rest } = versionsParts(row.original);
       return (
@@ -140,7 +137,6 @@ const columns = [
     accessorKey: "observeProject",
     header: "Tracing project",
     size: 170,
-    enableSorting: false,
     cell: ({ row }) => {
       const { text, id, empty } = tracingProjectLabel(row.original);
       if (empty) {
@@ -177,7 +173,6 @@ const columns = [
     header: "Used in",
     meta: { flex: 1 },
     minSize: 160,
-    enableSorting: false,
     cell: ({ row }) => {
       const { text, empty } = usedInLabel(row.original);
       return (
@@ -192,7 +187,6 @@ const columns = [
     accessorKey: "updatedAt",
     header: "Last updated",
     size: 125,
-    enableSorting: false,
     cell: ({ row }) => (
       <CellText>{relativeTime(row.original.updatedAt)}</CellText>
     ),
@@ -202,7 +196,6 @@ const columns = [
     accessorKey: "createdAt",
     header: "Connected on",
     size: 150,
-    enableSorting: false,
     cell: ({ row }) => (
       <CellText>{relativeTime(row.original.createdAt)}</CellText>
     ),
@@ -221,6 +214,7 @@ export default function ConnectedAgentsView({ onConnect }) {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_DEFAULT);
   const [filters, setFilters] = useState(null);
+  const [sorting, setSorting] = useState([]);
   const filterRows = useMemo(() => filtersToRows(filters), [filters]);
   const search = useDebounce(query.trim(), 500);
   const activeFilterCount = filters ? Object.keys(filters).length : 0;
@@ -237,6 +231,10 @@ export default function ConnectedAgentsView({ onConnect }) {
     );
   const { canDelete } = useCanEditAgent();
   const items = useMemo(() => data?.items ?? [], [data]);
+  const sortedItems = useMemo(
+    () => sortConnectedAgents(items, sorting),
+    [items, sorting],
+  );
   const total = data?.total ?? 0;
   // One-line rows: the name only.
   const rowHeight = ROW_HEIGHT.default;
@@ -427,15 +425,19 @@ export default function ConnectedAgentsView({ onConnect }) {
       ) : (
         <DataTable
           columns={columns}
-          data={items}
+          data={sortedItems}
           isLoading={isLoading || refreshing}
           rowCount={total}
+          sorting={sorting}
+          onSortingChange={setSorting}
           getRowId={(r) => r.id}
           rowHeight={rowHeight}
           enableSelection
           rowSelection={rowSelection}
           onRowSelectionChange={(selection) =>
-            setPicked(items.filter((agent) => Boolean(selection[agent.id])))
+            setPicked(
+              sortedItems.filter((agent) => Boolean(selection[agent.id])),
+            )
           }
           onRowClick={(r) => navigate(`${CONNECTED_AGENTS_PATH}/${r.id}`)}
           emptyMessage="No agents match your search or filters"

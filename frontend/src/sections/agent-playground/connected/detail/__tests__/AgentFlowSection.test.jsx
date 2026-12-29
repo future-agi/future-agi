@@ -218,4 +218,86 @@ describe("AgentFlowSection", () => {
       });
     }
   });
+
+  it("renders peer workers without a false Starts here or Coordinator badge and cleans raw Python prompts", () => {
+    render(
+      <AgentFlowSection
+        behaviour={[
+          {
+            id: "billing",
+            instructions:
+              '"You are a senior Billing & Revenue Operations specialist.\\n" + _load_skill("refund-policy") + "\\nAlways check account status and 90-day credit limits before issuing credits."',
+            tools: ["issue_credit"],
+            transitions: [],
+          },
+          {
+            id: "technical",
+            instructions: "Resolve API and SDK incidents.",
+            tools: [],
+            transitions: [],
+          },
+          {
+            id: "account",
+            instructions: "Manage seats and permissions.",
+            tools: [],
+            transitions: [],
+          },
+        ]}
+        gaps={["flow_not_described"]}
+      />,
+    );
+
+    expect(screen.queryByText("Starts here")).toBeNull();
+    expect(screen.queryByText("Coordinator")).toBeNull();
+    expect(nodeButton("Billing")).toHaveAccessibleName("Billing. No hand-offs");
+    expect(detailValue("Name")).toHaveTextContent("Billing");
+    expect(detailValue("Role")).toHaveTextContent("Agent");
+    expect(detailValue("Prompt")).toHaveTextContent(
+      "You are a senior Billing & Revenue Operations specialist.",
+    );
+    expect(detailValue("Prompt")).toHaveTextContent("[Skill: refund-policy]");
+    expect(detailValue("Prompt")).not.toHaveTextContent("_load_skill");
+    expect(screen.getByTestId("agent-flow-note")).toHaveTextContent(
+      "Entry point and hand-offs between these agents weren't found in the code.",
+    );
+  });
+
+  it("selects and badges an explicit supervisor node even when it is not first in behaviour", () => {
+    render(
+      <AgentFlowSection
+        behaviour={[
+          {
+            id: "billing",
+            instructions: "Handle billing.",
+            tools: [],
+            transitions: [],
+          },
+          {
+            id: "supervisor",
+            instructions: null,
+            tools: [],
+            transitions: ["billing", "technical"],
+          },
+          {
+            id: "technical",
+            instructions: "Handle technical support.",
+            tools: [],
+            transitions: [],
+          },
+        ]}
+        gaps={[]}
+      />,
+    );
+
+    expect(nodeButton("Supervisor")).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(nodeButton("Supervisor")).getByText("Starts here"),
+    ).toBeInTheDocument();
+    expect(within(nodeButton("Billing")).queryByText("Starts here")).toBeNull();
+    expect(detailValue("Name")).toHaveTextContent("Supervisor");
+    expect(detailValue("Role")).toHaveTextContent(
+      "Coordinator · starts the conversation",
+    );
+    expect(screen.queryByTestId("agent-flow-note")).toBeNull();
+  });
 });

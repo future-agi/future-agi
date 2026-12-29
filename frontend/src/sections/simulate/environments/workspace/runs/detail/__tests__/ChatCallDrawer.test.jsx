@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const mocks = vi.hoisted(() => ({
   runTraces: vi.fn(() => ({ projectId: null, traces: [], isError: false })),
@@ -57,6 +58,14 @@ const { STATUS_META } = await import("../../runs.constants");
 const { TRIAL_CHANGES_COPY } = await import("../trialChanges.constants");
 
 describe("ChatCallDrawer share", () => {
+  beforeEach(() => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
+  });
+
   it("opens the share dialog for the call execution", async () => {
     const user = userEvent.setup();
     render(
@@ -75,6 +84,29 @@ describe("ChatCallDrawer share", () => {
     expect(dialog).toHaveAttribute("data-resource-id", "call-execution-1");
 
     await user.click(screen.getByRole("button", { name: "close share" }));
+    expect(screen.queryByTestId("share-dialog")).not.toBeInTheDocument();
+  });
+
+  it("locks Share call with ViewerLock and prevents opening ShareDialog for Viewers", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    const user = userEvent.setup();
+    render(
+      <ChatCallDrawer
+        task={{ id: "call-execution-1", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const shareButton = screen.getByRole("button", { name: "Share call" });
+    expect(shareButton).toBeDisabled();
+    await user.hover(shareButton.parentElement);
+    expect(
+      await screen.findByText("You don't have permission to share calls."),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId("share-dialog")).not.toBeInTheDocument();
   });
 });

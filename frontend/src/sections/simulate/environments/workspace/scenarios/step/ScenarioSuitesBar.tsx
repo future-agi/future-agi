@@ -1,6 +1,9 @@
 import { Button } from "@mui/material";
 import { useSnackbar } from "notistack";
-import type { NamedSuite } from "src/api/simulate-environments/namedSuites";
+import {
+  namedSuiteErrorMessage,
+  type NamedSuite,
+} from "src/api/simulate-environments/namedSuites";
 import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
 import GroupsBar from "../GroupsBar";
 import { isArchived } from "../scenarios.constants";
@@ -59,8 +62,10 @@ export default function ScenarioSuitesBar({
 }: ScenarioSuitesBarProps) {
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
 
-  const handleCreateSuiteFromBar = async (suiteName: string) => {
-    if (!envId) return;
+  const handleCreateSuiteFromBar = async (
+    suiteName: string,
+  ): Promise<boolean | string> => {
+    if (!envId) return false;
     let scenarioKeys: string[] = [];
     const fromSelectionOrFilter = sel.count > 0 || hasSearchOrFilters;
     if (sel.count > 0) {
@@ -69,10 +74,9 @@ export default function ScenarioSuitesBar({
           await resolveSelection(pickLiveSuiteScenarioKey)
         ).filter(isKey);
       } catch {
-        enqueueSnackbar("Couldn't read selected scenarios. Try again", {
-          variant: "error",
-        });
-        return;
+        const message = "Couldn't read selected scenarios. Try again";
+        enqueueSnackbar(message, { variant: "error" });
+        return message;
       }
     } else if (hasSearchOrFilters) {
       try {
@@ -85,10 +89,9 @@ export default function ScenarioSuitesBar({
           })
         ).filter(isKey);
       } catch {
-        enqueueSnackbar("Couldn't read matching scenarios. Try again", {
-          variant: "error",
-        });
-        return;
+        const message = "Couldn't read matching scenarios. Try again";
+        enqueueSnackbar(message, { variant: "error" });
+        return message;
       }
     }
     if (fromSelectionOrFilter && scenarioKeys.length === 0) {
@@ -96,40 +99,38 @@ export default function ScenarioSuitesBar({
         "Only saved, non-archived scenarios can be added to a suite.",
         { variant: "info" },
       );
-      return;
+      return true;
     }
-    createNamedSuite.mutate(
-      { name: suiteName, scenario_keys: scenarioKeys },
-      {
-        onSuccess: (created) => {
-          sel.clear();
-          const addedCount = created.scenario_keys.length;
-          enqueueSnackbar(
-            `${addedCount} ${addedCount === 1 ? "scenario" : "scenarios"} added to ${created.name}.`,
-            {
-              variant: "success",
-              action: (snackbarKey) => (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  onClick={() => {
-                    closeSnackbar(snackbarKey);
-                    handleSelectSuite(created.id);
-                  }}
-                >
-                  View suite
-                </Button>
-              ),
-            },
-          );
+    try {
+      const created = await createNamedSuite.mutateAsync({
+        name: suiteName,
+        scenario_keys: scenarioKeys,
+      });
+      sel.clear();
+      const addedCount = created.scenario_keys.length;
+      enqueueSnackbar(
+        `${addedCount} ${addedCount === 1 ? "scenario" : "scenarios"} added to ${created.name}.`,
+        {
+          variant: "success",
+          action: (snackbarKey) => (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => {
+                closeSnackbar(snackbarKey);
+                handleSelectSuite(created.id);
+              }}
+            >
+              View suite
+            </Button>
+          ),
         },
-        onError: () =>
-          enqueueSnackbar("Couldn't create suite. Try again", {
-            variant: "error",
-          }),
-      },
-    );
+      );
+      return true;
+    } catch (err) {
+      return namedSuiteErrorMessage(err, "Couldn't create suite. Try again");
+    }
   };
 
   const handlePinLatestSuite = (suite: NamedSuite, behindKeys: string[]) => {
@@ -141,10 +142,11 @@ export default function ScenarioSuitesBar({
           enqueueSnackbar(`Updated ${suite.name} to latest revisions`, {
             variant: "success",
           }),
-        onError: () =>
-          enqueueSnackbar("Couldn't update suite. Try again", {
-            variant: "error",
-          }),
+        onError: (err) =>
+          enqueueSnackbar(
+            namedSuiteErrorMessage(err, "Couldn't update suite. Try again"),
+            { variant: "error" },
+          ),
       },
     );
   };
@@ -187,7 +189,7 @@ export default function ScenarioSuitesBar({
       totalCount={totalCount}
       activeSuiteId={activeSuiteId}
       onSelect={handleSelectSuite}
-      onCreate={(name) => void handleCreateSuiteFromBar(name)}
+      onCreate={handleCreateSuiteFromBar}
       onPinLatest={handlePinLatestSuite}
       onRunSuite={onStartRun ? handleRunSuite : undefined}
       selectedCount={sel.count}

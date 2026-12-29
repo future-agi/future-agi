@@ -839,7 +839,13 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["ALK_HOSTED_AGENTCC_BASE_URL", "AGENTCC_BASE_URL"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Gateway URL reachable from inside the sandbox, for authoring through the gateway. The first wins."
+    text = "Gateway URL reachable from inside the sandbox, for authoring through the gateway. The first wins. Also used as a fallback default for `AGENTCC_API_KEY` credential preflight probes and default sandbox egress when no explicit `AGENTCC_DEFAULT_BASE_URL*` is set."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_DEFAULT_BASE_URL", "AGENTCC_DEFAULT_BASE_URL_US", "AGENTCC_DEFAULT_BASE_URL_EU", "AGENTCC_DEFAULT_BASE_URL_DEV"]
+    default = "falls back to `ALK_HOSTED_AGENTCC_BASE_URL`, `AGENTCC_GATEWAY_PUBLIC_URL`, `AGENTCC_BASE_URL`, `FUTUREAGI_CLOUD_GATEWAY_URL`, then `https://gateway.futureagi.com`"
+    setups = ["S", "D", "H"]
+    text = "Default AgentCC gateway base URL (or hostname) used for credential preflight probes and default sandbox egress when an agent supplies `AGENTCC_API_KEY` without an explicit `AGENTCC_BASE_URL`. Set `AGENTCC_DEFAULT_BASE_URL_US`, `AGENTCC_DEFAULT_BASE_URL_EU`, and `AGENTCC_DEFAULT_BASE_URL_DEV` to configure US, EU, and dev deployments separately (selected from `CLOUD_DEPLOYMENT` or `REGION`), or `AGENTCC_DEFAULT_BASE_URL` for a single deployment."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_AGENTCC_MODEL"]

@@ -361,3 +361,87 @@ it("keeps a failed adaptation inspectable and links recovery to its composed env
     )[5],
   ).toHaveTextContent("-");
 });
+
+describe("SummaryTable Tokens and Cost columns", () => {
+  const cellsFor = (label) =>
+    within(screen.getByText(label).closest("tr")).getAllByRole("cell");
+
+  it("renders formatted tokens and credit totals matching Run Detail, falling back to - only when null or unavailable", async () => {
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          buildSummaryRow({
+            id: "r3",
+            label: "Run 3",
+            status: "passed",
+            passRate: 100,
+            tokens: 1069,
+            cost: {
+              credits: 0.05,
+              basis: "list_rate",
+              state: "final",
+              reason: null,
+            },
+          }),
+          buildSummaryRow({
+            id: "r2",
+            label: "Run 2",
+            status: "running",
+            passRate: null,
+            tokens: 0,
+            cost: {
+              credits: 1,
+              basis: "list_rate",
+              state: "provisional",
+              reason: null,
+            },
+          }),
+          buildSummaryRow({
+            id: "r1",
+            label: "Run 1",
+            status: "cancelled",
+            passRate: null,
+            tokens: null,
+            cost: {
+              credits: null,
+              basis: "list_rate",
+              state: "final",
+              reason: "billing_off",
+            },
+          }),
+          buildSummaryRow({
+            id: "r0",
+            label: "Run 0",
+            status: "failed",
+            passRate: null,
+            tokens: null,
+            cost: null,
+          }),
+        ]}
+      />,
+    );
+
+    // Without scenario columns: Run(0), Status(1), Scenarios(2), Trials(3), Simulations(4), Pass(5), Duration(6), Tokens(7), Cost(8)
+    const run3 = cellsFor("Run 3");
+    expect(run3[7]).toHaveTextContent("1,069");
+    expect(run3[8]).toHaveTextContent("0.05 credits");
+
+    fireEvent.mouseOver(within(run3[8]).getByText("0.05 credits"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Final · standard rates",
+    );
+
+    const run2 = cellsFor("Run 2");
+    expect(run2[7]).toHaveTextContent("0");
+    expect(run2[8]).toHaveTextContent("1 credit");
+
+    const run1 = cellsFor("Run 1");
+    expect(run1[7]).toHaveTextContent("-");
+    expect(run1[8]).toHaveTextContent("-");
+
+    const run0 = cellsFor("Run 0");
+    expect(run0[7]).toHaveTextContent("-");
+    expect(run0[8]).toHaveTextContent("-");
+  });
+});

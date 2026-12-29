@@ -605,4 +605,70 @@ describe("ConnectedAgentsView", () => {
 
     expect(screen.queryByText("1 selected")).toBeNull();
   });
+
+  it("sorts rows ascending, descending, and back to default when clicking column headers", async () => {
+    const sample = CONNECTED_AGENTS_FIXTURE.slice(0, 5);
+    axios.get.mockImplementation(() =>
+      Promise.resolve({ data: pageOf(sample, { page: 1, limit: 25 }) }),
+    );
+    renderView();
+    await screen.findByText("Clinic receptionist");
+
+    const renderedNames = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) =>
+          row.querySelector('[data-field="name"]')?.textContent?.trim(),
+        );
+
+    const initialOrder = renderedNames();
+    expect(initialOrder).toEqual([
+      "Customer support line",
+      "Uber Voice Agent",
+      "Clinic receptionist",
+      "Page Turner Books",
+      "Billing agent",
+    ]);
+
+    const nameHeader = screen.getByRole("columnheader", { name: "Agent name" });
+    expect(nameHeader).toHaveAttribute("aria-sort", "none");
+
+    // 1st click: ascending
+    fireEvent.click(nameHeader);
+    expect(nameHeader).toHaveAttribute("aria-sort", "ascending");
+    expect(renderedNames()).toEqual([
+      "Billing agent",
+      "Clinic receptionist",
+      "Customer support line",
+      "Page Turner Books",
+      "Uber Voice Agent",
+    ]);
+
+    // 2nd click: descending
+    fireEvent.click(nameHeader);
+    expect(nameHeader).toHaveAttribute("aria-sort", "descending");
+    expect(renderedNames()).toEqual([
+      "Uber Voice Agent",
+      "Page Turner Books",
+      "Customer support line",
+      "Clinic receptionist",
+      "Billing agent",
+    ]);
+
+    // 3rd click: unsorted (original API order)
+    fireEvent.click(nameHeader);
+    expect(nameHeader).toHaveAttribute("aria-sort", "none");
+    expect(renderedNames()).toEqual(initialOrder);
+
+    // Numeric Used in column sorts by environment count
+    const usedInHeader = screen.getByRole("columnheader", { name: "Used in" });
+    fireEvent.click(usedInHeader);
+    expect(usedInHeader).toHaveAttribute("aria-sort", "ascending");
+    expect(renderedNames().at(-1)).toBe("Page Turner Books");
+
+    fireEvent.click(usedInHeader);
+    expect(usedInHeader).toHaveAttribute("aria-sort", "descending");
+    expect(renderedNames()[0]).toBe("Page Turner Books");
+  });
 });

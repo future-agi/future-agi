@@ -4079,3 +4079,221 @@ def test_rejected_value_names_preserves_gemini_model_context_aliases(provider_re
         "POST",
         "https://gateway.example.com/v1beta/models/gemini-3.8-flash:generateContent",
     )
+
+
+_AGENTCC_DEFAULT_ENV_VARS = (
+    "AGENTCC_DEFAULT_BASE_URL",
+    "AGENTCC_DEFAULT_BASE_URL_US",
+    "AGENTCC_DEFAULT_BASE_URL_EU",
+    "AGENTCC_DEFAULT_BASE_URL_DEV",
+    "ALK_HOSTED_AGENTCC_BASE_URL",
+    "AGENTCC_GATEWAY_PUBLIC_URL",
+    "AGENTCC_BASE_URL",
+    "FUTUREAGI_CLOUD_GATEWAY_URL",
+)
+
+
+def _clear_agentcc_default_config(monkeypatch, settings):
+    for name in _AGENTCC_DEFAULT_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.REGION = "us"
+    settings.AGENTCC_BASE_URL = ""
+    settings.FUTUREAGI_CLOUD_GATEWAY_URL = ""
+    for attr in (
+        "AGENTCC_DEFAULT_BASE_URL",
+        "AGENTCC_DEFAULT_BASE_URL_US",
+        "AGENTCC_DEFAULT_BASE_URL_EU",
+        "AGENTCC_DEFAULT_BASE_URL_DEV",
+        "AGENTCC_DEFAULT_BASE_URLS",
+        "ALK_HOSTED_AGENTCC_BASE_URL",
+        "AGENTCC_GATEWAY_PUBLIC_URL",
+    ):
+        setattr(settings, attr, "")
+
+
+@pytest.mark.parametrize(
+    ("cloud_deployment", "expected_host"),
+    [
+        ("US", "gateway.us.futureagi.com"),
+        ("EU", "gateway.eu.futureagi.com"),
+        ("DEV", "gateway.dev.futureagi.com"),
+    ],
+)
+def test_agentcc_probe_resolves_separate_us_eu_dev_defaults(
+    monkeypatch, settings, provider_request, cloud_deployment, expected_host
+):
+    from simulate.services.harness_credential_probes import (
+        default_agentcc_base_url,
+        default_agentcc_host,
+    )
+
+    _clear_agentcc_default_config(monkeypatch, settings)
+    monkeypatch.setenv("AGENTCC_DEFAULT_BASE_URL_US", "https://gateway.us.futureagi.com")
+    monkeypatch.setenv("AGENTCC_DEFAULT_BASE_URL_EU", "https://gateway.eu.futureagi.com")
+    monkeypatch.setenv(
+        "AGENTCC_DEFAULT_BASE_URL_DEV", "https://gateway.dev.futureagi.com"
+    )
+    # Keep REGION="us" to prove CLOUD_DEPLOYMENT=DEV/EU still wins over REGION.
+    settings.REGION = "us"
+    settings.CLOUD_DEPLOYMENT = cloud_deployment
+    provider_request.return_value = Mock(status_code=200)
+
+    result = probe("agentcc", {"AGENTCC_API_KEY": "sk-agentcc-valid"})
+
+    assert result.ok is True
+    assert default_agentcc_base_url() == f"https://{expected_host}"
+    assert default_agentcc_host() == expected_host
+    assert provider_request.call_args.args == (
+        "GET",
+        f"https://{expected_host}/v1/models",
+    )
+
+
+def test_agentcc_probe_uses_region_setting_and_settings_map(
+    monkeypatch, settings, provider_request
+):
+    from simulate.services.harness_credential_probes import default_agentcc_base_url
+
+    _clear_agentcc_default_config(monkeypatch, settings)
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.REGION = "eu"
+    settings.AGENTCC_DEFAULT_BASE_URLS = {
+        "us": "https://gateway.us.example.com",
+        "eu": "https://gateway.eu.example.com",
+        "dev": "https://gateway.dev.example.com",
+    }
+    provider_request.return_value = Mock(status_code=200)
+
+    result = probe("agentcc", {"AGENTCC_API_KEY": "sk-eu-key"})
+
+    assert result.ok is True
+    assert default_agentcc_base_url() == "https://gateway.eu.example.com"
+    assert provider_request.call_args.args == (
+        "GET",
+        "https://gateway.eu.example.com/v1/models",
+    )
+
+
+def test_agentcc_probe_default_fallback_precedence(monkeypatch, settings):
+    from simulate.services.harness_credential_probes import default_agentcc_base_url
+
+    _clear_agentcc_default_config(monkeypatch, settings)
+    settings.CLOUD_DEPLOYMENT = "DEV"
+    assert default_agentcc_base_url() == "https://gateway.futureagi.com"
+
+    settings.FUTUREAGI_CLOUD_GATEWAY_URL = "https://cloud-gw.example.com"
+    assert default_agentcc_base_url() == "https://cloud-gw.example.com"
+
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://env-base.example.com")
+    assert default_agentcc_base_url() == "https://env-base.example.com"
+
+    monkeypatch.setenv("AGENTCC_GATEWAY_PUBLIC_URL", "https://public-gw.example.com")
+    assert default_agentcc_base_url() == "https://public-gw.example.com"
+
+    monkeypatch.setenv("ALK_HOSTED_AGENTCC_BASE_URL", "https://hosted-gw.example.com")
+    assert default_agentcc_base_url() == "https://hosted-gw.example.com"
+
+    monkeypatch.setenv("AGENTCC_DEFAULT_BASE_URL", "https://default-gw.example.com")
+    assert default_agentcc_base_url() == "https://default-gw.example.com"
+
+    monkeypatch.setenv("AGENTCC_DEFAULT_BASE_URL_DEV", "https://dev-gw.example.com")
+    assert default_agentcc_base_url() == "https://dev-gw.example.com"
+
+
+def test_agentcc_probe_normalizes_bare_host_dedups_v1_and_skips_invalid(
+    monkeypatch, settings, provider_request
+):
+    from simulate.services.harness_credential_probes import default_agentcc_base_url
+
+    _clear_agentcc_default_config(monkeypatch, settings)
+    settings.CLOUD_DEPLOYMENT = "DEV"
+    # Invalid / credential-bearing URL is skipped in favor of next valid fallback.
+    monkeypatch.setenv(
+        "AGENTCC_DEFAULT_BASE_URL_DEV", "https://user:secret@bad.example.com"
+    )
+    monkeypatch.setenv("ALK_HOSTED_AGENTCC_BASE_URL", "gateway.dev.futureagi.com/v1/")
+    provider_request.return_value = Mock(status_code=200)
+
+    result = probe("agentcc", {"AGENTCC_API_KEY": "sk-dev-key"})
+
+    assert result.ok is True
+    assert default_agentcc_base_url() == "https://gateway.dev.futureagi.com/v1"
+    assert provider_request.call_args.args == (
+        "GET",
+        "https://gateway.dev.futureagi.com/v1/models",
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_agentcc_probe_explicit_base_url_overrides_deployment_default(
+    monkeypatch, settings, provider_request
+):
+    _clear_agentcc_default_config(monkeypatch, settings)
+    settings.CLOUD_DEPLOYMENT = "DEV"
+    monkeypatch.setenv(
+        "AGENTCC_DEFAULT_BASE_URL_DEV", "https://gateway.dev.futureagi.com"
+    )
+    provider_request.return_value = Mock(status_code=200)
+
+    result = probe(
+        "agentcc",
+        {
+            "AGENTCC_API_KEY": "sk-custom-key",
+            "AGENTCC_BASE_URL": "https://gateway.example.com/v1",
+        },
+    )
+
+    assert result.ok is True
+    assert provider_request.call_args.args == (
+        "GET",
+        "https://gateway.example.com/v1/models",
+    )
+
+
+@pytest.mark.parametrize("status_code", [401, 403])
+def test_agentcc_probe_rejection_names_default_probed_host_and_advises_base_url(
+    monkeypatch, settings, provider_request, status_code
+):
+    _clear_agentcc_default_config(monkeypatch, settings)
+    settings.CLOUD_DEPLOYMENT = "DEV"
+    monkeypatch.setenv(
+        "ALK_HOSTED_AGENTCC_BASE_URL", "https://gateway.dev.futureagi.com"
+    )
+    provider_request.return_value = Mock(status_code=status_code)
+
+    result = probe("agentcc", {"AGENTCC_API_KEY": "sk-secret-value-123"})
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert result.reason_code == "auth_rejected"
+    assert result.aliases == ("AGENTCC_API_KEY",)
+    assert "gateway.dev.futureagi.com" in result.message
+    assert "AGENTCC_BASE_URL" in result.message
+    assert f"HTTP {status_code}" in result.message
+    assert "sk-secret-value-123" not in result.message
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_agentcc_probe_rejection_names_explicit_base_host_and_advises_base_url(
+    monkeypatch, settings, provider_request
+):
+    _clear_agentcc_default_config(monkeypatch, settings)
+    provider_request.return_value = Mock(status_code=401)
+
+    result = probe(
+        "agentcc",
+        {
+            "AGENTCC_API_KEY": "sk-secret-value-456",
+            "AGENTCC_BASE_URL": "https://gateway.example.com/v1",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert result.reason_code == "auth_rejected"
+    assert result.aliases == ("AGENTCC_API_KEY",)
+    assert "gateway.example.com" in result.message
+    assert "AGENTCC_BASE_URL" in result.message
+    assert "HTTP 401" in result.message
+    assert "sk-secret-value-456" not in result.message

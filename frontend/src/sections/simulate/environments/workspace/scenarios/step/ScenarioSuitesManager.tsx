@@ -1,6 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useSnackbar } from "notistack";
-import { useDeleteNamedSuite } from "src/api/simulate-environments/namedSuites";
+import {
+  namedSuiteErrorMessage,
+  useDeleteNamedSuite,
+} from "src/api/simulate-environments/namedSuites";
 import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
 import {
   useChangeScenarioTags,
@@ -40,6 +43,8 @@ export default function ScenarioSuitesManager({
   onShowSuite,
 }: ScenarioSuitesManagerProps) {
   const { enqueueSnackbar } = useSnackbar();
+  const openRef = useRef(open);
+  openRef.current = open;
   const deleteNamedSuite = useDeleteNamedSuite(envId);
   const environmentTagsQuery = useEnvironmentTags(envId, {
     enabled: Boolean(envId && open),
@@ -120,38 +125,49 @@ export default function ScenarioSuitesManager({
         deleteNamedSuite.isPending ||
         changeScenarioTags.isPending
       }
-      onCreateSuite={({ name, description }) =>
-        createNamedSuite
-          .mutateAsync({ name, description, scenario_keys: [] })
-          .then(
-            () => true,
-            () => {
-              enqueueSnackbar("Couldn't create suite. Try again", {
-                variant: "error",
-              });
-              return false;
-            },
-          )
-      }
-      onRenameSuite={(suiteId, name) =>
-        updateNamedSuite.mutate(
-          { suiteId, name },
-          {
-            onError: () =>
-              enqueueSnackbar("Couldn't rename suite. Try again", {
-                variant: "error",
-              }),
-          },
-        )
-      }
+      onCreateSuite={async ({ name, description }) => {
+        try {
+          await createNamedSuite.mutateAsync({
+            name,
+            description,
+            scenario_keys: [],
+          });
+          return true;
+        } catch (err) {
+          const message = namedSuiteErrorMessage(
+            err,
+            "Couldn't create suite. Try again",
+          );
+          if (!openRef.current) {
+            enqueueSnackbar(message, { variant: "error" });
+          }
+          return message;
+        }
+      }}
+      onRenameSuite={async (suiteId, name) => {
+        try {
+          await updateNamedSuite.mutateAsync({ suiteId, name });
+          return true;
+        } catch (err) {
+          const message = namedSuiteErrorMessage(
+            err,
+            "Couldn't rename suite. Try again",
+          );
+          if (!openRef.current) {
+            enqueueSnackbar(message, { variant: "error" });
+          }
+          return message;
+        }
+      }}
       onDeleteSuite={(suiteId) =>
         deleteNamedSuite.mutate(
           { suiteId },
           {
-            onError: () =>
-              enqueueSnackbar("Couldn't delete suite. Try again", {
-                variant: "error",
-              }),
+            onError: (err) =>
+              enqueueSnackbar(
+                namedSuiteErrorMessage(err, "Couldn't delete suite. Try again"),
+                { variant: "error" },
+              ),
           },
         )
       }
@@ -162,10 +178,11 @@ export default function ScenarioSuitesManager({
             pin_latest_keys: behindKeys,
           },
           {
-            onError: () =>
-              enqueueSnackbar("Couldn't update suite. Try again", {
-                variant: "error",
-              }),
+            onError: (err) =>
+              enqueueSnackbar(
+                namedSuiteErrorMessage(err, "Couldn't update suite. Try again"),
+                { variant: "error" },
+              ),
           },
         )
       }

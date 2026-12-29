@@ -21,8 +21,8 @@ import {
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import { useAuthContext } from "src/auth/hooks";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import { paths } from "src/routes/paths";
 import { useDebounce } from "src/hooks/use-debounce";
 import { fToNow } from "src/utils/format-time";
@@ -106,6 +106,8 @@ import {
 } from "../connected/detail/autoTracerCatalog";
 
 const keepAll = (options) => options;
+const VIEWER_CONNECT_LOCK = "You don't have permission to connect agents.";
+const VIEWER_GITHUB_LOCK = "You don't have permission to connect GitHub.";
 
 const requirementNames = (result) => [
   ...new Set(
@@ -226,35 +228,48 @@ function InstallApp({ onInstall, onPaste, canInstall, waiting, requestedAt }) {
               : "Read only. We find the agents in the repositories you choose."}
           </Typography>
         </Box>
-        <CustomTooltip
-          show={!canInstall || requested}
-          title={
-            requested
-              ? "A GitHub organization owner needs to approve the request first."
-              : "You don't have permission to connect GitHub."
-          }
-          placement="top"
-          arrow
-          size="small"
-        >
-          <span>
+        {!canInstall ? (
+          <ViewerLock locked title={VIEWER_GITHUB_LOCK}>
             <Button
               size="small"
               variant="outlined"
               color="inherit"
-              disabled={!canInstall || waiting || requested}
-              onClick={onInstall}
+              disabled
               startIcon={<Iconify icon="simple-icons:github" width={13} />}
               sx={{ flexShrink: 0, borderColor: "divider" }}
             >
               Install GitHub App
             </Button>
-          </span>
-        </CustomTooltip>
+          </ViewerLock>
+        ) : (
+          <CustomTooltip
+            show={requested}
+            title="A GitHub organization owner needs to approve the request first."
+            placement="top"
+            arrow
+            size="small"
+          >
+            <span>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={waiting || requested}
+                onClick={onInstall}
+                startIcon={<Iconify icon="simple-icons:github" width={13} />}
+                sx={{ flexShrink: 0, borderColor: "divider" }}
+              >
+                Install GitHub App
+              </Button>
+            </span>
+          </CustomTooltip>
+        )}
       </Stack>
-      <TextLink onClick={onPaste} sx={{ mt: 0.75 }}>
-        Can&apos;t install the app? Paste the repository link instead
-      </TextLink>
+      {canInstall && (
+        <TextLink onClick={onPaste} sx={{ mt: 0.75 }}>
+          Can&apos;t install the app? Paste the repository link instead
+        </TextLink>
+      )}
     </Box>
   );
 }
@@ -514,21 +529,26 @@ function PasteLink({
   onCommit,
   onPick,
   showPick = true,
+  disabled = false,
 }) {
   const pasted = useRef(null);
   const typed = (field, onValue) => (value) => {
+    if (disabled) return;
     onValue(value);
     if (pasted.current !== field) return;
     pasted.current = null;
     onCommit({ [field]: value });
   };
   const commitOn = (field, value) => ({
+    disabled,
     onPaste: () => {
       pasted.current = field;
     },
-    onBlur: () => onCommit({ [field]: value }),
+    onBlur: () => {
+      if (!disabled) onCommit({ [field]: value });
+    },
     onKeyDown: (event) => {
-      if (event.key !== "Enter") return;
+      if (disabled || event.key !== "Enter") return;
       event.preventDefault();
       onCommit({ [field]: value });
     },
@@ -576,7 +596,7 @@ function PasteLink({
           />
         </Box>
       </Stack>
-      {showPick && (
+      {showPick && !disabled && (
         <TextLink onClick={onPick} sx={{ alignSelf: "flex-start" }}>
           Pick from GitHub instead
         </TextLink>
@@ -592,6 +612,7 @@ PasteLink.propTypes = {
   onCommit: PropTypes.func.isRequired,
   onPick: PropTypes.func.isRequired,
   showPick: PropTypes.bool,
+  disabled: PropTypes.bool,
 };
 
 const NO_REQUIRED = { key: "", names: [] };
@@ -775,12 +796,12 @@ export default function GitHubConnectFlow({
     onFinished: setInstallOutcome,
   });
   const message = GITHUB_INSTALL_OUTCOMES[installOutcome || outcome];
-  const { role } = useAuthContext();
-  const canInstall =
-    !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
-  const canConnect = canInstall;
+  const { canEdit } = useSimulationAccess();
+  const canInstall = canEdit;
+  const canConnect = canEdit;
   const [connectedAtInstall, setConnectedAtInstall] = useState(false);
   const install = () => {
+    if (!canInstall) return;
     setInstallOutcome(null);
     setConnectedAtInstall(connection?.status === "active");
     installWindow.open();
@@ -1005,6 +1026,7 @@ export default function GitHubConnectFlow({
   });
 
   const toDetails = () => {
+    if (!canConnect) return;
     if (onComplete) {
       onComplete({
         source: {
@@ -1039,7 +1061,7 @@ export default function GitHubConnectFlow({
   const readyToConnect = check.ready && connectable;
 
   const connectAgent = (confirmMove = false) => {
-    if (connecting.current) return;
+    if (!canConnect || connecting.current) return;
     connecting.current = true;
     setProjectConflict(null);
     const files = credentialFileRefs(credentials.secretFiles);
@@ -1221,20 +1243,30 @@ export default function GitHubConnectFlow({
               gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
             }}
           >
-            <OptionCard
-              icon="simple-icons:github"
-              label="Connect GitHub"
-              short="Pick from a list · private repositories · fixes as pull requests"
-              selected={mode === "app"}
-              onSelect={() => setMode("app")}
-            />
-            <OptionCard
-              icon="solar:link-linear"
-              label="Paste a repo link"
-              short="Start building now · public repositories"
-              selected={mode === "link"}
-              onSelect={() => setMode("link")}
-            />
+            <ViewerLock locked={!canConnect} title={VIEWER_GITHUB_LOCK}>
+              <OptionCard
+                icon="simple-icons:github"
+                label="Connect GitHub"
+                short="Pick from a list · private repositories · fixes as pull requests"
+                selected={mode === "app"}
+                disabled={!canConnect}
+                onSelect={() => {
+                  if (canConnect) setMode("app");
+                }}
+              />
+            </ViewerLock>
+            <ViewerLock locked={!canConnect} title={VIEWER_CONNECT_LOCK}>
+              <OptionCard
+                icon="solar:link-linear"
+                label="Paste a repo link"
+                short="Start building now · public repositories"
+                selected={mode === "link"}
+                disabled={!canConnect}
+                onSelect={() => {
+                  if (canConnect) setMode("link");
+                }}
+              />
+            </ViewerLock>
           </Box>
         ) : (
           <Alert severity="info">
@@ -1262,6 +1294,7 @@ export default function GitHubConnectFlow({
             onCommit={commitLink}
             onPick={() => setMode("app")}
             showPick={githubAppConfigured}
+            disabled={!canConnect}
           />
         )}
         {found}
@@ -1288,17 +1321,19 @@ export default function GitHubConnectFlow({
         : "Next: name it and add its values";
     }
     action = (
-      <Button
-        size="medium"
-        variant="contained"
-        color="primary"
-        disabled={actionDisabled}
-        onClick={toDetails}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
-        sx={{ ...BTN_SX, ...ACTION_SX }}
-      >
-        Continue
-      </Button>
+      <ViewerLock locked={!canConnect} title={VIEWER_CONNECT_LOCK}>
+        <Button
+          size="medium"
+          variant="contained"
+          color="primary"
+          disabled={actionDisabled}
+          onClick={toDetails}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
+          sx={{ ...BTN_SX, ...ACTION_SX }}
+        >
+          Continue
+        </Button>
+      </ViewerLock>
     );
   } else {
     body = (
@@ -1429,28 +1464,29 @@ export default function GitHubConnectFlow({
       connect.isPending ||
       Boolean(projectConflict?.activePoller);
     actionDisabled = connectDisabled;
-    action = (
+    const connectButton = (
+      <Button
+        size="medium"
+        variant="contained"
+        color="primary"
+        disabled={connectDisabled}
+        onClick={() => connectAgent(false)}
+        startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
+        sx={{ ...BTN_SX, flexShrink: 0 }}
+      >
+        Connect agent
+      </Button>
+    );
+    action = !canConnect ? (
+      <ViewerLock locked title={VIEWER_CONNECT_LOCK}>
+        {connectButton}
+      </ViewerLock>
+    ) : (
       <DisabledReason
         disabled={connectDisabled && !connect.isPending}
-        reason={
-          !canConnect
-            ? "You don't have permission to connect agents"
-            : connectBlocked
-              ? hint
-              : DISABLED_FALLBACK
-        }
+        reason={connectBlocked ? hint : DISABLED_FALLBACK}
       >
-        <Button
-          size="medium"
-          variant="contained"
-          color="primary"
-          disabled={connectDisabled}
-          onClick={() => connectAgent(false)}
-          startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
-          sx={{ ...BTN_SX, flexShrink: 0 }}
-        >
-          Connect agent
-        </Button>
+        {connectButton}
       </DisabledReason>
     );
   }

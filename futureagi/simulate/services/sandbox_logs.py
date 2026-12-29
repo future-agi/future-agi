@@ -164,6 +164,15 @@ _LEVEL_PREFIX_RE = re.compile(
     r"^\[?(?P<level>DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL|FATAL)\]?[:\s]+(?P<rest>.*)$",
     re.IGNORECASE,
 )
+# PostgreSQL log lines (after optional timestamp stripping) use optional
+# ``[TZ] [pid] [user@db]`` followed by an uppercase colon-terminated severity
+# token (e.g. ``UTC [16155] LOG:  background worker ...``). Keeping this
+# case-sensitive and colon-terminated prevents ordinary sentences starting with
+# ``Log ...`` or ``BUILD LOG: ...`` from being misclassified as info.
+_PG_LEVEL_PREFIX_RE = re.compile(
+    r"^(?:(?:(?:[A-Z]{2,5}|[+-]\d{2}:?\d{2})\s+)?\[\d+\]\s+(?:[^\s:]+\s+)?)?"
+    r"(?P<level>DEBUG[1-5]?|INFO|LOG|NOTICE|DETAIL|HINT|WARNING|ERROR|FATAL|PANIC):\s+(?P<rest>.*)$"
+)
 _SOURCE_PREFIX_RE = re.compile(
     r"^\[(?P<source>agent|system|world)\]\s+(?P<rest>.*)$", re.IGNORECASE
 )
@@ -884,13 +893,21 @@ def _format_ts(
 
 def _normalize_level(raw: str | None, message: str = "") -> str:
     token = str(raw or "").strip().lower()
-    if token in {"debug", "trace"}:
+    if not token and message:
+        candidate = message.strip()
+        iso_match = _ISO_TS_PREFIX_RE.match(candidate)
+        if iso_match:
+            candidate = iso_match.group("rest")
+        pg_match = _PG_LEVEL_PREFIX_RE.match(candidate)
+        if pg_match:
+            token = pg_match.group("level").lower()
+    if token in {"debug", "debug1", "debug2", "debug3", "debug4", "debug5", "trace"}:
         return "debug"
-    if token in {"info", "notice"}:
+    if token in {"info", "log", "notice", "detail", "hint"}:
         return "info"
     if token in {"warn", "warning"}:
         return "warn"
-    if token in {"error", "err", "critical", "fatal"}:
+    if token in {"error", "err", "critical", "fatal", "panic"}:
         return "error"
     if _ERROR_LINE_RE.search(message):
         return "error"
@@ -988,6 +1005,11 @@ def _parse_log_line(
     if level_match:
         explicit_level = level_match.group("level")
         rest = level_match.group("rest")
+    else:
+        pg_level_match = _PG_LEVEL_PREFIX_RE.match(rest)
+        if pg_level_match:
+            explicit_level = pg_level_match.group("level")
+            rest = pg_level_match.group("rest")
 
     source = default_source
     source_match = _SOURCE_PREFIX_RE.match(rest)
@@ -3105,18 +3127,24 @@ def _readiness_check_line(
 ) -> tuple[str, str]:
     """One log line (message, level) for a stored readiness check.
 
-    Stored checks carry ``id``/``label``/``status`` (passed, failed or skipped)
-    and closed-set reason codes, never free-text details. A failed check gets
-    the same secret-safe reason the version check shows, so the row says what
-    failed and what to do; a skipped check is not an error.
+    Stored checks carry ``id``/``label``/``status`` (``passed``/``pass``,
+    ``warn``/``warning``, ``failed``/``block``, or ``skipped``) and closed-set
+    reason codes, never free-text details. A failed check gets the same
+    secret-safe reason the version check shows, so the row says what failed
+    and what to do; passed, skipped, and warning checks are not errors.
     """
     from simulate.services.agent_version_steps import preflight_failure_message
 
     legacy_message = str(check.get("message") or "").strip()
-    status = str(check.get("status") or "")
-    passed = check.get("ok") is True or status == "passed"
+    status = str(check.get("status") or "").strip().lower()
+    passed = check.get("ok") is True or status in {"passed", "pass"}
+    warned = not passed and status in {"warn", "warning"}
     if legacy_message:
-        return legacy_message, "info" if passed or status == "skipped" else "error"
+        if passed or status == "skipped":
+            return legacy_message, "info"
+        if warned:
+            return legacy_message, "warn"
+        return legacy_message, "error"
     label = (
         str(check.get("label") or check.get("name") or "").strip()
         or str(check.get("id") or "").replace("_", " ").strip().capitalize()
@@ -3126,6 +3154,15 @@ def _readiness_check_line(
         return f"Check passed: {label}", "info"
     if status == "skipped":
         return f"Check skipped: {label}", "info"
+    if warned:
+        detail = str(check.get("detail") or "").strip()
+        reason_code = str(check.get("reason_code") or "").strip()
+        if detail:
+            return f"Check warning: {label}. {detail}", "warn"
+        if reason_code:
+            readable = reason_code.replace("_", " ").strip()
+            return f"Check warning: {label} ({readable})", "warn"
+        return f"Check warning: {label}", "warn"
     # Report-wide ``error``/``missing`` describe the whole run, not this check:
     # drop them so the reason names this check's own problem.
     scoped = {k: v for k, v in report.items() if k not in ("error", "missing")}

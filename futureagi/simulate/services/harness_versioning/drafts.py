@@ -2202,6 +2202,19 @@ def list_drafts(environment: HostedHarnessJob) -> dict[str, Any]:
     return body
 
 
+def _behavioural_member_content(content: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Scenario content excluding non-behavioural metadata (rename, sources, must_pass)."""
+    from simulate.constants.harness_environment import NON_BEHAVIOURAL_SCENARIO_FIELDS
+
+    if not isinstance(content, Mapping):
+        return {}
+    return {
+        field: value
+        for field, value in content.items()
+        if field not in NON_BEHAVIOURAL_SCENARIO_FIELDS
+    }
+
+
 def draft_rows(environment: HostedHarnessJob):
     """The suite draft's scenarios as list rows, numbered as Save will number them;
     ``None`` without a fresh suite draft or once drafts no longer apply."""
@@ -2218,6 +2231,7 @@ def draft_rows(environment: HostedHarnessJob):
     if draft is None:
         return None
     documents = draft.documents or {}
+    pairs = documents.get("pairs") or []
     by_token = {document_token(one): one for one in documents.get("scenarios") or []}
     rows = {
         str(row.id): row
@@ -2225,8 +2239,24 @@ def draft_rows(environment: HostedHarnessJob):
             job_id=environment.id
         ).select_related("scenario", "call_execution")
     }
+    changed_row_ids = [
+        pair["row_id"]
+        for pair in pairs
+        if pair.get("change") == "changed" and pair.get("row_id")
+    ]
+    saved_contents = (
+        {
+            str(scenario_id): content
+            for scenario_id, content in HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id=head.suite_version_id,
+                scenario_id__in=changed_row_ids,
+            ).values_list("scenario_id", "content")
+        }
+        if changed_row_ids and head.suite_version_id
+        else {}
+    )
     shown = ScenarioRows()
-    for pair in documents.get("pairs") or []:
+    for pair in pairs:
         document = by_token.get(document_token({"scenario_key": pair.get("doc_key")}))
         if document is None:
             continue
@@ -2242,7 +2272,8 @@ def draft_rows(environment: HostedHarnessJob):
                 number=pair["number"],
                 **scenario_fields(document, pair["key"]),
             )
-        one.draft_change = pair.get("change")
+        change = pair.get("change")
+        one.draft_change = change
         # Carry unsaved citations, must-pass, and negative controls onto draft rows before Save.
         one.draft_sources = list(document.get("sources") or [])
         one.draft_must_pass = document.get("must_pass") is True
@@ -2251,6 +2282,24 @@ def draft_rows(environment: HostedHarnessJob):
             for control in document.get("negative_controls") or []
             if isinstance(control, Mapping)
         ]
+        if change == "added":
+            one.draft_behavioural_change = True
+            one.draft_sources_changed = bool(one.draft_sources)
+        elif change == "changed":
+            saved = saved_contents.get(str(pair.get("row_id") or ""))
+            one.draft_behavioural_change = saved is None or (
+                _behavioural_member_content(saved)
+                != _behavioural_member_content(_member_content(document))
+            )
+            saved_sources = (
+                list(saved.get("sources") or []) if isinstance(saved, Mapping) else []
+            )
+            one.draft_sources_changed = saved is None or (
+                saved_sources != one.draft_sources
+            )
+        else:
+            one.draft_behavioural_change = False
+            one.draft_sources_changed = False
         shown.append(one)
     shown.draft = {"id": str(draft.id), "revision": draft.revision}
     return shown

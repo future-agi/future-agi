@@ -24,6 +24,7 @@ from simulate.models.harness_versioning import TaskSplit
 from simulate.serializers.graded_pass import GradedPassFieldsSerializer
 from simulate.serializers.harness_job import (
     CapacityQueueSerializer,
+    RunCostSummarySerializer,
     RunLockedVersionLabelSerializer,
     RunStopSerializer,
     RunVersionLabelSerializer,
@@ -169,6 +170,18 @@ class DefaultBaselineResponseSerializer(serializers.Serializer):
     scenarios_flaky = serializers.IntegerField(read_only=True, allow_null=True)
 
 
+class RunExecutionCostSummarySerializer(RunCostSummarySerializer):
+    """Header-level run cost summary preserving decimal credit limits."""
+
+    max_credits = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        coerce_to_string=False,
+        read_only=True,
+        allow_null=True,
+    )
+
+
 class TestExecutionItemResponseSerializer(
     GradedPassFieldsSerializer,
     TrialPassFieldsSerializer,
@@ -288,6 +301,18 @@ class TestExecutionItemResponseSerializer(
         allow_null=True,
         help_text="Earliest completed, scored run on the same environment and scenario version pin; "
         "null for unpinned runs or pins with no scored candidate.",
+    )
+    total_tokens = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text="Sum of per-call total_tokens across non-deleted calls in the run; "
+        "null when no call recorded tokens.",
+    )
+    cost = RunExecutionCostSummarySerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="Header-level run cost summary at list rates matching Run Detail; "
+        "null when unavailable.",
     )
 
 

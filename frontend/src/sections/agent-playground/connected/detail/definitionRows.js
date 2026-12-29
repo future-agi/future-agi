@@ -7,6 +7,7 @@ import {
   sourceLabel,
 } from "src/sections/common/agents/connectedAgentLabels";
 import { FLOW_NOT_DESCRIBED } from "./agentFlow";
+import { cleanExtractedPrompt } from "./promptText";
 
 export { TOOL_SHAPES_DOCS_HREF };
 
@@ -332,7 +333,10 @@ export const storedAgentRows = (
         }
       : {
           label: "Prompt",
-          value: behaviour[0]?.instructions || null,
+          value:
+            agent.kind === "source"
+              ? cleanExtractedPrompt(behaviour[0]?.instructions)
+              : behaviour[0]?.instructions || null,
           multiline: true,
         },
     toolsRowOf(agent),

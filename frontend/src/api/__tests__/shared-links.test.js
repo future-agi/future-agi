@@ -135,6 +135,46 @@ describe("shared-links error reporting", () => {
     });
   });
 
+  it("does not retry useGetSharedLinks on HTTP 403 so loading settles immediately", async () => {
+    axios.get.mockRejectedValue({ statusCode: 403, message: "Forbidden" });
+    // Default QueryClient without retry:false proves the hook itself disables retries.
+    const queryClient = new QueryClient();
+    const Wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, children);
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const { result } = renderHook(
+      () => useGetSharedLinks("call_execution", "call-403", { mine: true }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.isLoading).toBe(false);
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears createGuard and skips query invalidation on HTTP 403 create error", async () => {
+    const forbiddenError = { statusCode: 403, message: "Forbidden" };
+    axios.post.mockRejectedValueOnce(forbiddenError);
+    const { queryClient, Wrapper } = makeWrapper();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(() => useCreateSharedLink(), {
+      wrapper: Wrapper,
+    });
+    const key = createGuardKey("call_execution", "call-403");
+
+    await expect(
+      result.current.mutateAsync({
+        resource_type: "call_execution",
+        resource_id: "call-403",
+        access_type: "restricted",
+      }),
+    ).rejects.toBe(forbiddenError);
+
+    expect(getUncertainCreate(key)).toBeNull();
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
   it("keeps a create sent by an unmounted dialog guarded until a later read", async () => {
     // An automatic create in a drawer's ShareDialog: the drawer closes and
     // unmounts the dialog with the POST in flight.

@@ -21,6 +21,7 @@ from simulate.services.agent_setup import (
     AgentNotFound,
     AgentStoreError,
     agent_summary,
+    clean_extracted_prompt,
     setup_outcome,
     store_agent,
     store_setup_failure,
@@ -1574,3 +1575,206 @@ def test_the_same_document_again_leaves_the_prompt_alone(version):
 
     assert again == "unchanged"
     assert _version_row(version).description == ""
+
+
+def test_clean_extracted_prompt_unwraps_python_string_concatenation_with_skill_helper():
+    raw = (
+        '"You are a senior Billing & Revenue Operations specialist.\\n"'
+        ' + _load_skill("refund-policy") + '
+        '"\\nAlways check account status and 90-day credit limits before issuing credits."'
+    )
+    assert clean_extracted_prompt(raw) == (
+        "You are a senior Billing & Revenue Operations specialist.\n"
+        "[Skill: refund-policy]\n"
+        "Always check account status and 90-day credit limits before issuing credits."
+    )
+
+
+def test_clean_extracted_prompt_handles_multiline_adjacent_parenthesized_and_join():
+    multiline_without_parens = (
+        '"You are a senior Billing & Revenue Operations specialist.\\n"\n'
+        '    "Handle invoices and refunds.\\n"\n'
+        '    + _load_skill("refund-policy")\n'
+        '    + "\\nAlways check account status."'
+    )
+    assert clean_extracted_prompt(multiline_without_parens) == (
+        "You are a senior Billing & Revenue Operations specialist.\n"
+        "Handle invoices and refunds.\n"
+        "[Skill: refund-policy]\n"
+        "Always check account status."
+    )
+
+    parenthesized = '(\n    "Line 1\\n"\n    "\\t- Rule 2"\n)'
+    assert clean_extracted_prompt(parenthesized) == "Line 1\n\t- Rule 2"
+
+    joined = '"\\n\\n".join(["Intro.", _load_skill("refund-policy"), "Outro."])'
+    assert (
+        clean_extracted_prompt(joined)
+        == "Intro.\n\n[Skill: refund-policy]\n\nOutro."
+    )
+
+    assert clean_extracted_prompt('_load_skill("refund-policy")') == (
+        "[Skill: refund-policy]"
+    )
+
+
+def test_clean_extracted_prompt_handles_long_concat_chain_and_deep_nesting_safely():
+    long_chain = '"a" + ' * 1500 + '"b"'
+    assert clean_extracted_prompt(long_chain) == "a" * 1500 + "b"
+
+    deeply_nested = "(" * 2000 + '"a"' + ")" * 2000
+    assert clean_extracted_prompt(deeply_nested) in ("a", deeply_nested)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        None,
+        "",
+        "   ",
+        "You are a senior Billing specialist.\nAlways check account status.",
+        '# Role\nHandle "refunds" + "credits".\nUse `status == "open"` + check `amount > 0`.',
+        '"Always greet the customer warmly."',
+        '"Refund" and "credit" requests need verification.',
+        'Example: "a" + "b" returns "ab".',
+        '{"role": "system", "content": "You help customers."}',
+        "billing_agent",
+        "1 + 2",
+        "foo + bar",
+        '"Unterminated\\n + _load_skill("refund-policy")',
+    ],
+)
+def test_clean_extracted_prompt_leaves_normal_prompts_untouched(prompt):
+    assert clean_extracted_prompt(prompt) == prompt
+
+
+@pytest.mark.django_db
+def test_stored_agent_answer_and_version_description_clean_raw_python_prompts(version):
+    raw_prompt = (
+        '"You are a senior Billing & Revenue Operations specialist.\\n"'
+        ' + _load_skill("refund-policy") + '
+        '"\\nAlways check account status and 90-day credit limits before issuing credits."'
+    )
+    expected = (
+        "You are a senior Billing & Revenue Operations specialist.\n"
+        "[Skill: refund-policy]\n"
+        "Always check account status and 90-day credit limits before issuing credits."
+    )
+    agent = source_agent()
+    agent["behaviour"][0]["instructions"] = raw_prompt
+
+    assert (
+        store_agent(agent_version_id=version.id, agent=agent, sdk_version="0.4.0")
+        == "stored"
+    )
+
+    # Raw storage round-trips losslessly while the served definition and version prompt are clean.
+    assert stored_agent(version.id)["behaviour"][0]["instructions"] == raw_prompt
+    answer = stored_agent_answer(version)
+    assert answer is not None
+    assert answer.agent["behaviour"][0]["instructions"] == expected
+    assert _version_row(version).description == expected
+    assert _version_row(version).configuration_snapshot["description"] == expected
+
+
+def test_stored_agent_answer_cleans_source_prompts_only_unit(monkeypatch):
+    raw_prompt = (
+        '"You are a senior Billing & Revenue Operations specialist.\\n"'
+        ' + _load_skill("refund-policy") + '
+        '"\\nAlways check account status and 90-day credit limits before issuing credits."'
+    )
+    expected = (
+        "You are a senior Billing & Revenue Operations specialist.\n"
+        "[Skill: refund-policy]\n"
+        "Always check account status and 90-day credit limits before issuing credits."
+    )
+
+    def _run_for(agent_kind: str):
+        fake_setup = types.SimpleNamespace(
+            agent_kind=agent_kind,
+            raw_setup={},
+            sdk_version="0.4.0",
+            created_at=types.SimpleNamespace(),
+            origin="reading",
+            provider="",
+            provider_agent_id="",
+        )
+        fake_qs = types.SimpleNamespace(first=lambda: fake_setup)
+        monkeypatch.setattr(
+            AgentVersionSetup.no_workspace_objects,
+            "filter",
+            lambda **kwargs: fake_qs,
+        )
+        monkeypatch.setattr(
+            service,
+            "_rebuilt_agent",
+            lambda setup, *, with_raw_setup=False: {
+                "behaviour": [{"id": "billing", "instructions": raw_prompt}],
+                "tools": [],
+            },
+        )
+        fake_version = types.SimpleNamespace(
+            agent_definition=types.SimpleNamespace(provider="", assistant_id="")
+        )
+        return stored_agent_answer(fake_version)
+
+    source_answer = _run_for("source")
+    assert source_answer is not None
+    assert source_answer.agent["behaviour"][0]["instructions"] == expected
+
+    hosted_answer = _run_for("hosted")
+    assert hosted_answer is not None
+    assert hosted_answer.agent["behaviour"][0]["instructions"] == raw_prompt
+
+
+def test_fill_version_prompt_cleans_source_prompt_unit(monkeypatch):
+    raw_prompt = (
+        '"You are a senior Billing & Revenue Operations specialist.\\n"'
+        ' + _load_skill("refund-policy") + '
+        '"\\nAlways check account status."'
+    )
+    expected = (
+        "You are a senior Billing & Revenue Operations specialist.\n"
+        "[Skill: refund-policy]\n"
+        "Always check account status."
+    )
+    captured = {}
+
+    class _FakeRuntimeQS:
+        def only(self, *args):
+            return self
+
+        def first(self):
+            return None
+
+    class _FakeVersionQS:
+        def update(self, **kwargs):
+            captured.update(kwargs)
+            return 1
+
+    from simulate.models import HarnessAgentVersionRuntime
+
+    monkeypatch.setattr(
+        HarnessAgentVersionRuntime.no_workspace_objects,
+        "filter",
+        lambda **kwargs: _FakeRuntimeQS(),
+    )
+    monkeypatch.setattr(
+        AgentVersion.no_workspace_objects,
+        "filter",
+        lambda **kwargs: _FakeVersionQS(),
+    )
+    monkeypatch.setattr(
+        service, "merged_snapshot", lambda **kwargs: {"merged": kwargs}
+    )
+
+    fake_version = types.SimpleNamespace(id=uuid.uuid4(), description="")
+    service._fill_version_prompt(
+        fake_version,
+        {
+            "kind": "source",
+            "behaviour": [{"id": "billing", "instructions": raw_prompt}],
+        },
+    )
+    assert captured["description"] == expected
+    assert captured["configuration_snapshot"] == {"merged": {"description": expected}}

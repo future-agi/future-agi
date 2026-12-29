@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { render, screen } from "src/utils/test-utils";
+import { render, screen, waitFor } from "src/utils/test-utils";
 
 import type { NamedSuite } from "src/api/simulate-environments/namedSuites";
 import GroupsBar from "../GroupsBar";
@@ -274,5 +274,59 @@ describe("GroupsBar", () => {
     expect(
       screen.getByRole("button", { name: "Run Refund release gate" }),
     ).toBeDisabled();
+  });
+
+  it("awaits onCreate, keeps the popover open with inline error on failure, and closes only on success", async () => {
+    const user = userEvent.setup();
+    const conflictMessage =
+      "A suite named 'Smoke' already exists in this environment";
+    let resolvePending: (value: string) => void = () => {};
+    const onCreate = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            resolvePending = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(true);
+
+    render(
+      <GroupsBar
+        suites={[SUITE_CURRENT]}
+        totalCount={10}
+        activeSuiteId={null}
+        onSelect={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "New suite" }));
+    const input = screen.getByPlaceholderText("Refund release gate");
+    await user.type(input, "Smoke");
+    await user.click(screen.getByRole("button", { name: "Create suite" }));
+
+    // While pending, popover remains open and actions are disabled.
+    expect(screen.getByRole("button", { name: "Create suite" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+    resolvePending(conflictMessage);
+
+    expect(await screen.findByText(conflictMessage)).toBeInTheDocument();
+    expect(input).toHaveValue("Smoke");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+
+    // Typing clears the inline error.
+    await user.type(input, " v2");
+    expect(screen.queryByText(conflictMessage)).not.toBeInTheDocument();
+
+    // Succeeding closes and clears the popover.
+    await user.click(screen.getByRole("button", { name: "Create suite" }));
+    expect(onCreate).toHaveBeenLastCalledWith("Smoke v2");
+    await waitFor(() =>
+      expect(
+        screen.queryByPlaceholderText("Refund release gate"),
+      ).not.toBeInTheDocument(),
+    );
   });
 });

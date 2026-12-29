@@ -91,6 +91,7 @@ from simulate.selectors.debug_failures import (
     failing_call_count,
     has_debug_failures_analysis,
 )
+from simulate.selectors.run_cost import run_cost_summaries
 from simulate.selectors.run_resume import status_reasons, unfinished_and_status_reasons
 from simulate.selectors.runs import (
     planned_scenario_count,
@@ -263,6 +264,7 @@ from simulate.services.run_reliability_v3 import (
     run_verdict_summaries,
 )
 from simulate.services.run_results_v3 import call_scenario_names
+from simulate.services.run_results_v3_expressions import _safe_json_float
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -7011,6 +7013,9 @@ class RunTestExecutionsView(APIView):
             )
             agent_turn_counts = {}
             chat_duration_map = {}
+            token_totals_map: dict[str, int] = {}
+            hosted_jobs_by_exec: dict[Any, HostedHarnessJob] = {}
+            cost_summaries: dict[Any, dict[str, Any] | None] = {}
             if execution_ids:
                 turn_counts_qs = (
                     ChatMessageModel.objects.filter(
@@ -7025,6 +7030,44 @@ class RunTestExecutionsView(APIView):
                     str(tc["call_execution__test_execution_id"]): tc["count"]
                     for tc in turn_counts_qs
                 }
+
+                token_totals_qs = (
+                    CallExecution.objects.filter(
+                        test_execution_id__in=execution_ids,
+                        deleted=False,
+                    )
+                    .order_by()
+                    .values("test_execution_id")
+                    .annotate(
+                        total_tokens=Sum(
+                            _safe_json_float("conversation_metrics_data", "total_tokens")
+                        )
+                    )
+                )
+                for row in token_totals_qs:
+                    raw_total = row["total_tokens"]
+                    if raw_total is not None:
+                        token_totals_map[str(row["test_execution_id"])] = int(
+                            round(float(raw_total))
+                        )
+
+                hosted_jobs_by_exec = {
+                    job.test_execution_id: job
+                    for job in HostedHarnessJob.no_workspace_objects.filter(
+                        test_execution_id__in=execution_ids,
+                        deleted=False,
+                    ).defer(
+                        "stage_outputs",
+                        "failure",
+                        "capability_snapshot",
+                    )
+                }
+                for te in page_list:
+                    te.run_test = run_test
+                    TestExecution.hosted_harness_job.related.set_cached_value(
+                        te, hosted_jobs_by_exec.get(te.id)
+                    )
+                cost_summaries = run_cost_summaries(page_list)
 
                 # Batch fetch chat duration (first→last message) for prompt-based sims
                 if run_test.source_type == RunTest.SourceTypes.PROMPT:
@@ -7053,35 +7096,29 @@ class RunTestExecutionsView(APIView):
             execution_data = []
             stops = stop_summaries(test_execution.id for test_execution in page_list)
             unfinished, reasons = unfinished_and_status_reasons(page_list)
-            live_exec_ids = [
-                te.id
+            capacity_queues: dict[str, dict] = {}
+            waiting_job_map = {
+                te.id: job.id
                 for te in page_list
                 if te.status
                 in {
                     TestExecution.ExecutionStatus.PENDING,
                     TestExecution.ExecutionStatus.RUNNING,
                 }
-            ]
-            capacity_queues: dict[str, dict] = {}
-            if live_exec_ids:
-                from simulate.models import HostedHarnessJob
+                and (job := hosted_jobs_by_exec.get(te.id)) is not None
+                and job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+            }
+            if waiting_job_map:
                 from simulate.services.sandbox_admission import (
                     batch_capacity_queue_summaries,
                 )
 
-                waiting_job_map = dict(
-                    HostedHarnessJob.no_workspace_objects.filter(
-                        test_execution_id__in=live_exec_ids,
-                        state=HostedHarnessJob.State.WAITING_FOR_CAPACITY,
-                    ).values_list("test_execution_id", "id")
-                )
-                if waiting_job_map:
-                    by_job = batch_capacity_queue_summaries(waiting_job_map.values())
-                    capacity_queues = {
-                        str(te_id): by_job[str(job_id)]
-                        for te_id, job_id in waiting_job_map.items()
-                        if str(job_id) in by_job
-                    }
+                by_job = batch_capacity_queue_summaries(waiting_job_map.values())
+                capacity_queues = {
+                    str(te_id): by_job[str(job_id)]
+                    for te_id, job_id in waiting_job_map.items()
+                    if str(job_id) in by_job
+                }
 
             for test_execution in page_list:
                 # Use annotated values instead of querying
@@ -7275,6 +7312,8 @@ class RunTestExecutionsView(APIView):
                         "capacity_queue": capacity_queues.get(str(test_execution.id)),
                         "run_number": run_numbers.get(test_execution.id),
                         "default_baseline": baselines.get(str(test_execution.id)),
+                        "total_tokens": token_totals_map.get(str(test_execution.id)),
+                        "cost": cost_summaries.get(test_execution.id),
                     }
                 )
 

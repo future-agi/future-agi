@@ -103,6 +103,19 @@ FlowSplitView.propTypes = {
   toolFlags: PropTypes.object,
 };
 
+function flowNoteOf(flow) {
+  if (flow.units.length > 1 && !flow.hasEntry) {
+    if (flow.handoffsMissing) {
+      return "Entry point and hand-offs between these agents weren't found in the code.";
+    }
+    return "No coordinator or entry point was found in the code for these agents.";
+  }
+  if (flow.handoffsMissing) {
+    return "Hand-offs between these agents weren't found in the code.";
+  }
+  return null;
+}
+
 export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
   const flow = useMemo(
     () => buildAgentFlow(behaviour, gaps),
@@ -112,7 +125,10 @@ export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
     () => new Map(flow.units.map((unit) => [unit.key, unit.name])),
     [flow.units],
   );
-  const [selectedKey, setSelectedKey] = useState(flow.units[0]?.key ?? null);
+  const [selectedKey, setSelectedKey] = useState(
+    () =>
+      flow.units.find((unit) => unit.isEntry)?.key ?? flow.units[0]?.key ?? null,
+  );
   const [direction, setDirection] = useState(() => (flow.isChain ? "LR" : "TB"));
   const [fullscreen, setFullscreen] = useState(false);
 
@@ -132,6 +148,7 @@ export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
   const handleToggleDirection = () =>
     setDirection((d) => (d === "TB" ? "LR" : "TB"));
 
+  const flowNote = flowNoteOf(flow);
   const modeLabel = flow.isChain ? "Prompt chain" : "Multi-agent";
   const summary = flow.isChain
     ? `Sequential · ${plural(flow.units.length, "step")}`
@@ -194,7 +211,7 @@ export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
           ) : null
         }
       >
-        {flow.handoffsMissing && (
+        {flowNote && (
           <Stack
             direction="row"
             alignItems="center"
@@ -216,7 +233,7 @@ export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
               sx={{ color: "text.tertiary", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-              Hand-offs between these agents weren&apos;t found in the code.
+              {flowNote}
             </Typography>
           </Stack>
         )}

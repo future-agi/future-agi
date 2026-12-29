@@ -1,9 +1,17 @@
 import { useRef, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  IconButton,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
 import {
   UploadLockContext,
@@ -47,6 +55,10 @@ import {
   uploadTitleFor,
 } from "src/sections/common/agents/uploadKind";
 
+const VIEWER_CONNECT_BANNER =
+  "You have view-only access in this workspace. Ask a member or admin to connect an agent.";
+const VIEWER_CONNECT_NOTE = "You don't have permission to connect agents.";
+
 // The kept drafts, except the one the open drawer is showing.
 const draftRows = (openSource) =>
   [UPLOAD_SOURCE, GITHUB_SOURCE]
@@ -57,6 +69,7 @@ const draftRows = (openSource) =>
 export default function ConnectAgentPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const { canEdit: canConnect } = useSimulationAccess();
   const source = params.get("source");
   const prefillProjectId = params.get("projectId") || null;
   const prefillProjectName = params.get("projectName") || null;
@@ -111,19 +124,26 @@ export default function ConnectAgentPage() {
 
   const { note: readingNote } = useConnectWays();
   const readingAvailable = readingNote === null;
-  const pageItems = readingAvailable
-    ? AGENT_CONNECT_ITEMS
-    : AGENT_CONNECT_ITEMS.map((item) =>
-        LIVE_FRAMEWORK_IDS.has(item.id) || requiresReading(item)
-          ? { ...item, disabled: true, next: readingNote }
-          : item,
-      );
-  const pickSource = (item) =>
+  const pageItems = AGENT_CONNECT_ITEMS.map((item) => {
+    if (!canConnect) {
+      return { ...item, disabled: true, next: VIEWER_CONNECT_NOTE };
+    }
+    if (
+      !readingAvailable &&
+      (LIVE_FRAMEWORK_IDS.has(item.id) || requiresReading(item))
+    ) {
+      return { ...item, disabled: true, next: readingNote };
+    }
+    return item;
+  });
+  const pickSource = (item) => {
+    if (!canConnect) return;
     setParams(
       withPrefill({
         source: LIVE_FRAMEWORK_IDS.has(item.id) ? GITHUB_SOURCE : item.id,
       }),
     );
+  };
 
   return (
     <UploadLockContext.Provider value={reportUpload}>
@@ -150,12 +170,24 @@ export default function ConnectAgentPage() {
           }
         />
         <ReturnToTopicBanner environmentId={CONNECTING_AGENT} />
+        {!canConnect && (
+          <Alert
+            severity="info"
+            data-testid="connect-agent-viewer-banner"
+            sx={{ mb: 2 }}
+          >
+            {VIEWER_CONNECT_BANNER}
+          </Alert>
+        )}
         <DraftStrip
-          disabled={uploading}
+          disabled={uploading || !canConnect}
           sx={{ mb: 2 }}
           rows={draftRows(drawerOpen ? source : null).map((row) => ({
             ...row,
-            onOpen: () => setParams(withPrefill({ source: row.key })),
+            onOpen: () => {
+              if (!canConnect) return;
+              setParams(withPrefill({ source: row.key }));
+            },
             onDiscard: () => setDiscarding({ source: row.key }),
           }))}
         />
@@ -173,13 +205,13 @@ export default function ConnectAgentPage() {
               comingSoonItems={COMING_SOON_FRAMEWORKS}
               onPick={pickSource}
               readingNote={readingNote}
-              disabled={uploading}
+              disabled={uploading || !canConnect}
             />
           }
           uploadSlot={
             <UploadDropZone
               onScanned={openScanned}
-              disabled={drawerOpen || !readingAvailable}
+              disabled={drawerOpen || !readingAvailable || !canConnect}
               unavailableNote={readingNote}
             />
           }

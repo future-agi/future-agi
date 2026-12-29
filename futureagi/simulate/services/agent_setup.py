@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import ast
+import io
 import json
 import re
+import tokenize
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime
@@ -32,6 +35,8 @@ _INT_MAX = 2**31 - 1
 _UNIT_ID = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,127}")
 # The name of an environment setting, as a reading cites the one its model is read from.
 _SETTING_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,254}")
+_SKILL_LOADER_RE = re.compile(r"(?:^|_)load_skills?$", re.IGNORECASE)
+_STRING_PREFIX_RE = re.compile(r"^(?:r|u|f|fr|rf)$", re.IGNORECASE)
 _TYPES = ("voice", "chat", "coding", "cua", "browser", "crawler")
 _KINDS = ("hosted", "source", "endpoint")
 _SHAPES = ("single_prompt", "state", "flow_node", "external")
@@ -247,6 +252,243 @@ def stored_agent(
     return _rebuilt_agent(setup, with_raw_setup=with_raw_setup)
 
 
+def _could_be_python_string_expression(stripped: str) -> bool:
+    if not stripped:
+        return False
+    first = stripped[0]
+    if first in ('"', "'", "("):
+        return True
+    if not (first.isalpha() or first == "_"):
+        return False
+    i = 1
+    while i < len(stripped) and (stripped[i].isalnum() or stripped[i] == "_"):
+        i += 1
+    prefix = stripped[:i]
+    if (
+        i < len(stripped)
+        and stripped[i] in ('"', "'")
+        and _STRING_PREFIX_RE.fullmatch(prefix)
+    ):
+        return True
+    j = i
+    while j < len(stripped) and stripped[j].isspace():
+        j += 1
+    return j < len(stripped) and stripped[j] in ("+", "(", ".", "[")
+
+
+def _callee_path(node: ast.AST) -> list[str] | None:
+    parts: list[str] = []
+    cur: ast.AST = node
+    while True:
+        if isinstance(cur, ast.Name):
+            parts.append(cur.id)
+            parts.reverse()
+            return parts
+        if isinstance(cur, ast.Attribute):
+            parts.append(cur.attr)
+            cur = cur.value
+            continue
+        if isinstance(cur, ast.Subscript):
+            if isinstance(cur.slice, ast.Constant) and isinstance(cur.slice.value, str):
+                parts.append(cur.slice.value)
+            cur = cur.value
+            continue
+        if isinstance(cur, ast.Call):
+            cur = cur.func
+            continue
+        return None
+
+
+def _format_call_placeholder(node: ast.Call) -> tuple[str, bool] | None:
+    path = _callee_path(node.func)
+    if not path:
+        return None
+    string_args: list[str] = []
+    for arg in node.args:
+        if (
+            isinstance(arg, ast.Constant)
+            and isinstance(arg.value, str)
+            and arg.value.strip()
+        ):
+            string_args.append(arg.value.strip())
+    for kw in node.keywords:
+        if (
+            isinstance(kw.value, ast.Constant)
+            and isinstance(kw.value.value, str)
+            and kw.value.value.strip()
+        ):
+            string_args.append(kw.value.value.strip())
+    leaf = path[-1]
+    is_skill_loader = bool(_SKILL_LOADER_RE.search(leaf))
+    if is_skill_loader and string_args:
+        return f"[Skill: {', '.join(string_args)}]", True
+    label = ".".join(path)
+    if string_args:
+        return f"[Dynamic: {label}({', '.join(string_args)})]", is_skill_loader
+    return f"[Dynamic: {label}]", is_skill_loader
+
+
+def _eval_prompt_ast(
+    node: ast.AST,
+) -> tuple[list[tuple[str, str]], bool, bool] | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [("literal", node.value)], True, False
+    if isinstance(node, ast.JoinedStr):
+        chunks: list[str] = []
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                chunks.append(value.value)
+            elif isinstance(value, ast.FormattedValue):
+                chunks.append(f"{{{ast.unparse(value.value)}}}")
+            else:
+                return None
+        return [("literal", "".join(chunks))], True, False
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        parts: list[tuple[str, str]] = []
+        has_literal = False
+        has_skill = False
+        stack: list[ast.AST] = [node]
+        while stack:
+            current = stack.pop()
+            if isinstance(current, ast.BinOp) and isinstance(current.op, ast.Add):
+                stack.append(current.right)
+                stack.append(current.left)
+                continue
+            evaluated = _eval_prompt_ast(current)
+            if evaluated is None:
+                return None
+            parts.extend(evaluated[0])
+            has_literal = has_literal or evaluated[1]
+            has_skill = has_skill or evaluated[2]
+        return parts, has_literal, has_skill
+    if isinstance(node, ast.Call):
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "join"
+            and isinstance(node.func.value, ast.Constant)
+            and isinstance(node.func.value.value, str)
+            and len(node.args) == 1
+            and not node.keywords
+            and isinstance(node.args[0], (ast.List, ast.Tuple))
+        ):
+            sep = node.func.value.value
+            parts: list[tuple[str, str]] = []
+            has_literal = False
+            has_skill = False
+            for index, elt in enumerate(node.args[0].elts):
+                evaluated = _eval_prompt_ast(elt)
+                if evaluated is None:
+                    return None
+                if index > 0 and sep:
+                    parts.append(("literal", sep))
+                parts.extend(evaluated[0])
+                has_literal = has_literal or evaluated[1]
+                has_skill = has_skill or evaluated[2]
+            return parts, has_literal or bool(node.args[0].elts), has_skill
+        formatted = _format_call_placeholder(node)
+        if formatted is None:
+            return None
+        return [("dynamic", formatted[0])], False, formatted[1]
+    if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)):
+        path = _callee_path(node)
+        if not path:
+            return None
+        return [("dynamic", f"[Dynamic: {'.'.join(path)}]")], False, False
+    return None
+
+
+def _join_prompt_parts(parts: list[tuple[str, str]]) -> str:
+    out: list[str] = []
+    prev_kind: str | None = None
+    for kind, text in parts:
+        if not text:
+            continue
+        if out:
+            prev_text = out[-1]
+            needs_gap = (prev_kind == "dynamic" and not text[0].isspace()) or (
+                kind == "dynamic" and not prev_text[-1].isspace()
+            )
+            if needs_gap:
+                out.append(" ")
+        out.append(text)
+        prev_kind = kind
+    return "".join(out)
+
+
+def clean_extracted_prompt(text: str | None) -> str | None:
+    """Unwrap raw Python string-concatenation expressions left by static reading
+    (for example `"You are...\\n" + _load_skill("refund-policy") + "\\nRules."`).
+    Normal prose, markdown, JSON, or malformed snippets are returned untouched."""
+    if not isinstance(text, str) or not text.strip():
+        return text
+    stripped = text.strip()
+    if not _could_be_python_string_expression(stripped):
+        return text
+    try:
+        parsed = ast.parse(f"(\n{stripped}\n)", mode="eval")
+    except (SyntaxError, ValueError, RecursionError):
+        return text
+
+    body = parsed.body
+    if isinstance(body, ast.Constant) and isinstance(body.value, str):
+        try:
+            string_tokens = sum(
+                1
+                for tok in tokenize.generate_tokens(io.StringIO(stripped).readline)
+                if tok.type == tokenize.STRING
+            )
+        except (tokenize.TokenError, IndentationError):
+            return text
+        had_outer_parens = stripped.startswith("(") and stripped.endswith(")")
+        if string_tokens == 1 and not had_outer_parens:
+            has_prefix = stripped[0] not in ('"', "'")
+            is_triple = stripped.startswith(('"""', "'''"))
+            had_escape = body.value != stripped[1:-1]
+            if not (has_prefix or is_triple or had_escape):
+                return text
+        return body.value if body.value.strip() else text
+
+    try:
+        if isinstance(body, ast.JoinedStr):
+            evaluated = _eval_prompt_ast(body)
+            if evaluated is None:
+                return text
+            cleaned = _join_prompt_parts(evaluated[0])
+            return cleaned if cleaned.strip() else text
+
+        if isinstance(body, ast.Call):
+            is_join = (
+                isinstance(body.func, ast.Attribute)
+                and body.func.attr == "join"
+                and isinstance(body.func.value, ast.Constant)
+                and isinstance(body.func.value.value, str)
+            )
+            if is_join:
+                evaluated = _eval_prompt_ast(body)
+                if evaluated is None:
+                    return text
+                cleaned = _join_prompt_parts(evaluated[0])
+                return cleaned if cleaned.strip() else text
+            formatted = _format_call_placeholder(body)
+            if formatted is not None and formatted[1]:
+                return formatted[0]
+            return text
+
+        if isinstance(body, ast.BinOp) and isinstance(body.op, ast.Add):
+            evaluated = _eval_prompt_ast(body)
+            if evaluated is None:
+                return text
+            parts, has_literal, has_skill = evaluated
+            if not (has_literal or has_skill):
+                return text
+            cleaned = _join_prompt_parts(parts)
+            return cleaned if cleaned.strip() else text
+    except RecursionError:
+        return text
+
+    return text
+
+
 def stored_agent_answer(agent_version: AgentVersion) -> StoredAgentAnswer | None:
     setup = AgentVersionSetup.no_workspace_objects.filter(
         agent_version=agent_version, status=AgentVersionSetup.Status.STORED
@@ -254,13 +496,25 @@ def stored_agent_answer(agent_version: AgentVersion) -> StoredAgentAnswer | None
     if setup is None:
         return None
     rebuilt = _rebuilt_agent(setup, with_raw_setup=False)
+    from_code = setup.agent_kind == "source"
+    if from_code:
+        rebuilt = {
+            **rebuilt,
+            "behaviour": [
+                {
+                    **unit,
+                    "instructions": clean_extracted_prompt(unit["instructions"]),
+                }
+                for unit in rebuilt["behaviour"]
+            ],
+        }
     stored_tool_names = frozenset(tool["name"] for tool in rebuilt["tools"])
     return StoredAgentAnswer(
         agent={
             **rebuilt,
             "extension": _shown_extension(
                 setup.raw_setup,
-                from_code=setup.agent_kind == "source",
+                from_code=from_code,
                 stored_tool_names=stored_tool_names,
             ),
         },
@@ -510,7 +764,10 @@ def _fill_version_prompt(version: AgentVersion, agent: dict) -> None:
     from simulate.models import HarnessAgentVersionRuntime
 
     units = agent.get("behaviour") or []
-    prompt = str((units[0] or {}).get("instructions") or "").strip() if units else ""
+    raw_prompt = (units[0] or {}).get("instructions") if units else None
+    if agent.get("kind") == "source":
+        raw_prompt = clean_extracted_prompt(raw_prompt)
+    prompt = str(raw_prompt or "").strip()
     if not prompt:
         return
     runtime = (

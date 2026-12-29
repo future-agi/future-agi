@@ -12,6 +12,7 @@ from model_hub.models.error_localizer_model import (
 from simulate.models import (
     AgentVersion,
     EvidenceImport,
+    EvidenceImportCase,
     HarnessAgentVersionRuntime,
     HarnessBenchmarkImport,
     HarnessNudge,
@@ -97,6 +98,9 @@ _EVIDENCE_IMPORT_NOTIFY_FIELDS = frozenset(
         "check_environment_version",
         "check_environment_version_id",
     }
+)
+_EVIDENCE_IMPORT_CASE_NOTIFY_FIELDS = frozenset(
+    {"status", "reproduction", "reason_code"}
 )
 _BENCHMARK_IMPORT_NOTIFY_FIELDS = frozenset(
     {"status", "locked_at", "parity_matched", "job_failure"}
@@ -306,6 +310,46 @@ def _evidence_import_ws_notify(
         resource=EnvironmentUpdateResource.EVIDENCE_IMPORT,
         environment_id=instance.environment_id,
         import_id=instance.id,
+    )
+
+
+@receiver(
+    post_save,
+    sender=EvidenceImportCase,
+    dispatch_uid="ws_evidence_import_case_saved",
+)
+def _evidence_import_case_ws_notify(
+    sender, instance, created, raw=False, update_fields=None, **kwargs
+):
+    if raw:
+        return
+    if created and instance.status == EvidenceImportCase.Status.PENDING:
+        return
+    if not _should_notify(created, update_fields, _EVIDENCE_IMPORT_CASE_NOTIFY_FIELDS):
+        return
+    evidence_import = instance._state.fields_cache.get("evidence_import")
+    if evidence_import is not None:
+        organization_id = evidence_import.organization_id
+        workspace_id = evidence_import.workspace_id
+        environment_id = evidence_import.environment_id
+    else:
+        meta = (
+            EvidenceImport._base_manager.filter(id=instance.evidence_import_id)
+            .values("organization_id", "workspace_id", "environment_id")
+            .first()
+        )
+        if meta is None:
+            return
+        organization_id = meta["organization_id"]
+        workspace_id = meta["workspace_id"]
+        environment_id = meta["environment_id"]
+    schedule_environment_update(
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        resource=EnvironmentUpdateResource.EVIDENCE_IMPORT,
+        environment_id=environment_id,
+        import_id=instance.evidence_import_id,
+        state=instance.status,
     )
 
 
