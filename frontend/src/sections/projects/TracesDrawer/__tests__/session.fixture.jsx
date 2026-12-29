@@ -44,8 +44,11 @@ vi.mock("src/components/observeComments/ObserveCommentsButton", () => ({
   },
 }));
 vi.mock("src/components/share-dialog", () => ({
-  ShareDialog: ({ resourceType, resourceId }) => (
-    <div data-testid="share-dialog">{`${resourceType}:${resourceId}`}</div>
+  ShareDialog: ({ resourceType, resourceId, projectId }) => (
+    <div
+      data-testid="share-dialog"
+      data-project-id={projectId || ""}
+    >{`${resourceType}:${resourceId}`}</div>
   ),
 }));
 vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({

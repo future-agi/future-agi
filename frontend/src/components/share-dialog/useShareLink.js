@@ -16,6 +16,7 @@ import {
 import {
   describeLinkError,
   isActiveLinkConflict,
+  isHashedResourceType,
   isIssuanceSuperseded,
   isLinkActive,
   readToken,
@@ -45,7 +46,8 @@ export default function useShareLink({
   const autoCreated = useRef(false);
   const loadingSeenGen = useRef(-1);
   const verifiedGen = useRef(-1);
-  const scopedProjectId = resourceType === "trace" ? projectId : undefined;
+  const isHashed = isHashedResourceType(resourceType);
+  const scopedProjectId = isHashed ? projectId : undefined;
   const contextKey = createGuardKey(resourceType, resourceId, scopedProjectId);
   // Bearers live only in this mounted dialog, never in browser storage.
   const [issued, setIssued] = useState(null);
@@ -121,7 +123,7 @@ export default function useShareLink({
       ? createdResult
       : null;
   useEffect(() => {
-    if (resourceType === "trace" && readToken(createdLink)) {
+    if (isHashed && readToken(createdLink)) {
       setIssued((previous) =>
         previous?.contextKey === contextKey && previous.id === createdLink.id
           ? previous
@@ -134,7 +136,7 @@ export default function useShareLink({
             },
       );
     }
-  }, [createdLink, contextKey, resourceType]);
+  }, [createdLink, contextKey, isHashed]);
   const createdSuperseded =
     createdSeenAt !== null &&
     !linksError &&
@@ -257,12 +259,12 @@ export default function useShareLink({
     generation,
   ]);
 
-  // Once a trace has sharing history, an empty reread is not a first share.
-  // In particular, revoked rows disappearing must not turn Recheck into POST.
+  // Once a hashed resource has sharing history, an empty reread is not a first
+  // share. Revoked rows disappearing must not turn Recheck into POST.
   useEffect(() => {
-    if (resourceType === "trace" && Array.isArray(links) && links.length > 0)
+    if (isHashed && Array.isArray(links) && links.length > 0)
       noAutoCreate.current.add(contextKey);
-  }, [resourceType, links, contextKey]);
+  }, [isHashed, links, contextKey]);
 
   // Auto-create a restricted shared link when dialog opens and none exists.
   // Only after a successful empty discovery in this generation; never from
@@ -346,7 +348,7 @@ export default function useShareLink({
     loading || linksError || createError || retryBusy || lifecycleBusy;
   const canCreateFresh = Boolean(
     open &&
-      (resourceType === "trace" || allLinksExpired) &&
+      (isHashed || allLinksExpired) &&
       resourceId &&
       !shareLink &&
       !blocked &&
@@ -360,9 +362,7 @@ export default function useShareLink({
   const lifecycle = async (operation) => {
     if (
       !open ||
-      (operation === "create"
-        ? !canCreateFresh
-        : resourceType !== "trace" || !shareLink) ||
+      (operation === "create" ? !canCreateFresh : !isHashed || !shareLink) ||
       operationRef.current.has(contextKey)
     )
       return;

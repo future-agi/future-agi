@@ -85430,6 +85430,7 @@ export const SharedLinkCreateApiResourceType = {
   project: "project",
   call_execution: "call_execution",
   error_feed_issue: "error_feed_issue",
+  session: "session",
 } as const;
 
 export type SharedLinkCreateApiAccessType =

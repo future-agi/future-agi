@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import useDialogGeneration from "./useDialogGeneration";
 import useShareLink from "./useShareLink";
+import { isHashedResourceType } from "./shareLinkHelpers";
 import {
   createGuardKey,
   markCreatePending,
@@ -55,7 +56,7 @@ function useLink({
     createGuardKey(
       resourceType,
       resourceId,
-      resourceType === "trace" ? projectId : undefined,
+      isHashedResourceType(resourceType) ? projectId : undefined,
     ),
   );
   return useShareLink({
@@ -208,4 +209,50 @@ it("isolates pending creates and resets generation when switching projects for t
   await waitFor(() => expect(posts).toHaveLength(2));
   expect(posts[1].variables.project_id).toBe("proj-c");
   expect(view.result.current.shareLink).toBeNull();
+});
+
+it("sends project_id on session list and auto-create and clears the same guard key", async () => {
+  const view = renderHook(useLink, {
+    initialProps: {
+      resourceType: "session",
+      resourceId: "session-1",
+      projectId: "proj-a",
+    },
+    wrapper: QueryWrapper,
+  });
+
+  expect(mocks.useGetSharedLinks).toHaveBeenCalledWith("session", "session-1", {
+    mine: true,
+    projectId: "proj-a",
+  });
+
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].variables).toEqual({
+    resource_type: "session",
+    resource_id: "session-1",
+    access_type: "restricted",
+    project_id: "proj-a",
+  });
+
+  await act(async () =>
+    posts[0].request.resolve({
+      data: {
+        result: {
+          id: "session-link-a",
+          resource_type: "session",
+          resource_id: "session-1",
+          is_active: true,
+          token: "tok-session-a",
+        },
+      },
+    }),
+  );
+
+  await waitFor(() =>
+    expect(view.result.current.shareLink?.id).toBe("session-link-a"),
+  );
+  expect(view.result.current.tokenUrl).toBe(
+    `${window.location.origin}/shared/tok-session-a`,
+  );
+  expect(view.result.current.notice).toBeNull();
 });

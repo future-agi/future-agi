@@ -395431,7 +395431,8 @@
                         "dashboard",
                         "project",
                         "call_execution",
-                        "error_feed_issue"
+                        "error_feed_issue",
+                        "session"
                     ]
                 },
                 "resource_id": {

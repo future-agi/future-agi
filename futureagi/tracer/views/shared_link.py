@@ -85,7 +85,10 @@ SUPPORTED_SHARED_RESOURCE_TYPES = {
     ResourceType.PROJECT.value,
     ResourceType.CALL_EXECUTION.value,
     ResourceType.ERROR_FEED_ISSUE.value,
+    ResourceType.SESSION.value,
 }
+
+SHARED_SESSION_MAX_TRACES = 200
 
 
 def _user_can_write(user, organization, workspace):
@@ -143,7 +146,7 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             qs = qs.exclude(resource_type=ResourceType.DATASET.value)
         qs = _scope_shared_links_for_caller(qs, self.request)
         raw_project_id = self.request.query_params.get("project_id")
-        if raw_project_id and resource_type == ResourceType.TRACE.value and resource_id:
+        if raw_project_id and resource_type in HASHED_RESOURCE_TYPES and resource_id:
             try:
                 project_id = uuid.UUID(raw_project_id)
                 uuid.UUID(resource_id)
@@ -155,7 +158,11 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
                 models.Q(trace_project_id=project_id)
                 | models.Q(
                     pk__in=_legacy_trace_link_ids(
-                        qs, resource_id, project_id, self.request
+                        qs,
+                        resource_id,
+                        project_id,
+                        self.request,
+                        resource_type=resource_type,
                     )
                 )
             )
@@ -197,10 +204,15 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         workspace = getattr(request, "workspace", None)
 
         trace_project_id = None
-        if data["resource_type"] == ResourceType.TRACE.value:
+        if data["resource_type"] in HASHED_RESOURCE_TYPES:
             if organization is not None and not reads_no_workspace_rows(request):
+                resolver = (
+                    _get_shared_trace_project_id
+                    if data["resource_type"] == ResourceType.TRACE.value
+                    else _get_shared_session_project_id
+                )
                 try:
-                    trace_project_id = _get_shared_trace_project_id(
+                    trace_project_id = resolver(
                         data["resource_id"],
                         organization,
                         workspace,
@@ -586,20 +598,23 @@ def resolve_shared_link(request, token):
     document=False,
 )
 def resolve_shared_issue_trace(request, token, trace_id):
-    """One trace of a shared Error Feed issue, under the issue link's rules.
+    """One trace of a shared Error Feed issue or session, under the link's rules.
 
-    Only traces linked to the shared issue are readable through its token.
+    Only traces linked to the shared issue or belonging to the shared session
+    are readable through its token.
     """
     link, error = _check_shared_link_access(request, token)
     if error is not None:
         return error
-    if link.resource_type != ResourceType.ERROR_FEED_ISSUE.value:
+    if link.resource_type == ResourceType.ERROR_FEED_ISSUE.value:
+        resolver = _resolve_shared_issue_trace
+    elif link.resource_type == ResourceType.SESSION.value:
+        resolver = _resolve_shared_session_trace
+    else:
         return _gm.not_found("Shared trace not found")
 
     try:
-        detail = _in_link_workspace(
-            link, _resolve_shared_issue_trace, request, link, trace_id
-        )
+        detail = _in_link_workspace(link, resolver, request, link, trace_id)
     except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
         # The trace exists; its content cannot be read right now. The global
         # handler answers 503 (Retry-After when retrying can help), as for
@@ -805,6 +820,117 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     return project_shared_trace_detail(detail, str(group.project_id))
 
 
+def _session_has_trace(analytics, project_id, session_group_ids, trace_id, *, deadline):
+    """True when ``trace_id`` has a live span in ``project_id`` for the session."""
+    from tracer.services.clickhouse.v2.query_builders.session_detail import (
+        _FINAL_SETTINGS,
+    )
+
+    if not session_group_ids:
+        return False
+    query = f"""
+        SELECT 1 AS matched
+        FROM spans FINAL
+        PREWHERE project_id = %(project_id)s
+          AND (observation_type, service_name, toStartOfHour(start_time), trace_id, id) IN (
+              SELECT DISTINCT observation_type, service_name,
+                              toStartOfHour(start_time), trace_id, id
+              FROM spans
+              PREWHERE project_id = %(project_id)s
+                AND trace_id = %(trace_id)s
+                AND trace_session_id IN %(session_group_ids)s
+          )
+        WHERE trace_id = %(trace_id)s
+          AND trace_session_id IN %(session_group_ids)s
+          AND is_deleted = 0
+        LIMIT 1
+        {_FINAL_SETTINGS}
+    """
+    result = analytics.execute_ch_query(
+        query,
+        {
+            "project_id": str(project_id),
+            "trace_id": str(trace_id),
+            "session_group_ids": tuple(dict.fromkeys(map(str, session_group_ids))),
+        },
+        timeout_ms=deadline.remaining_ms(5_000),
+    )
+    return bool(result.data)
+
+
+def _resolve_shared_session_trace(request, link, trace_id):
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.query_builders import trace_detail
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TRACE_DETAIL_DEADLINE_MS,
+    )
+    from tracer.views.trace import TraceView
+    from tracer.views.trace_session import _expand_session_group
+
+    try:
+        trace_id_str = str(uuid.UUID(str(trace_id)))
+        session_id_str = str(uuid.UUID(str(link.resource_id)))
+    except (TypeError, ValueError):
+        return None
+
+    session_info = _get_shared_session_info(
+        session_id_str,
+        link.organization,
+        link.workspace,
+        pinned_project_id=getattr(link, "trace_project_id", None),
+    )
+    if session_info is None:
+        return None
+    project, _session_name, _canonical_id = session_info
+    project_id = str(project.id)
+
+    analytics = V2AnalyticsQueryService()
+    read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
+    session_group_ids = _expand_session_group(
+        analytics, session_id_str, deadline=read_deadline
+    )
+    if not _session_has_trace(
+        analytics,
+        project_id,
+        session_group_ids,
+        trace_id_str,
+        deadline=read_deadline,
+    ):
+        return None
+
+    scoped_request = SimpleNamespace(
+        organization=link.organization,
+        workspace=link.workspace,
+        user=link.created_by,
+    )
+    view = TraceView()
+    view.request = request
+    view.format_kwarg = None
+    view.kwargs = {"pk": trace_id_str}
+    detail = trace_detail.retrieve_trace_detail_ch(
+        view,
+        cast(Any, scoped_request),
+        trace_id_str,
+        analytics,
+        project_id=project_id,
+        scope_project_ids=[project_id],
+    )
+    if isinstance(detail, dict):
+        detail.pop("issues", None)
+        detail.pop("active_cluster_id", None)
+        if link.organization is None:
+            from simulate.utils.recording_visibility import withhold_every_url
+
+            withhold_every_url(cast(dict, detail))
+    from tracer.utils.shared_trace_projection import project_shared_trace_detail
+
+    return project_shared_trace_detail(detail, project_id)
+
+
 def _resolve_resource(link):
     """
     Fetch resource data by type and ID.
@@ -982,6 +1108,9 @@ def _resolve_resource(link):
         elif link.resource_type == ResourceType.ERROR_FEED_ISSUE.value:
             return _in_link_workspace(link, _resolve_shared_error_issue, link)
 
+        elif link.resource_type == ResourceType.SESSION.value:
+            return _in_link_workspace(link, _resolve_shared_session, link)
+
         # Extend for other resource types as needed
         return None
 
@@ -993,6 +1122,164 @@ def _resolve_resource(link):
     except Exception:
         logger.exception("Failed to resolve shared resource", link_id=str(link.id))
         return None
+
+
+def _resolve_shared_session(link):
+    from django.db.utils import ProgrammingError
+
+    from simulate.utils.recording_visibility import (
+        without_attachment_references,
+        without_urls,
+    )
+    from tracer.models.trace import Trace
+    from tracer.services import simulation_recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.query_builders.session_detail import (
+        build_session_detail_traces_query,
+    )
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TRACE_DETAIL_DEADLINE_MS,
+    )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        hydrate_span_dicts,
+        read_state_snapshot,
+    )
+    from tracer.utils.helper import format_datetime_to_iso
+    from tracer.utils.shared_trace_projection import project_shared_session_payload
+    from tracer.views.trace_session import _expand_session_group
+
+    session_id = str(uuid.UUID(str(link.resource_id)))
+    pinned_project_id = getattr(link, "trace_project_id", None)
+    session_info = _get_shared_session_info(
+        session_id,
+        link.organization,
+        link.workspace,
+        pinned_project_id=pinned_project_id,
+    )
+    if session_info is None:
+        return None
+    project, session_name, _canonical_id = session_info
+    project_id = str(project.id)
+    if (
+        pinned_project_id is None
+        and isinstance(link, SharedLink)
+        and link.pk is not None
+    ):
+        SharedLink.no_workspace_objects.filter(
+            pk=link.pk, trace_project_id__isnull=True
+        ).update(trace_project_id=project.id)
+
+    analytics = V2AnalyticsQueryService()
+    read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
+    session_group_ids = _expand_session_group(
+        analytics, session_id, deadline=read_deadline
+    )
+    with read_state_snapshot() as read_state:
+        trace_query, trace_params = build_session_detail_traces_query(
+            project_id,
+            session_group_ids,
+            limit=SHARED_SESSION_MAX_TRACES,
+            offset=0,
+            include_trace_name=True,
+        )
+    trace_result = analytics.execute_ch_query(
+        trace_query,
+        trace_params,
+        timeout_ms=read_deadline.remaining_ms(TRACE_DETAIL_DEADLINE_MS),
+    )
+    traces_data = list(trace_result.data or [])[:SHARED_SESSION_MAX_TRACES]
+
+    if traces_data and read_state.projects_pointers:
+        hydrate_span_dicts(
+            traces_data,
+            lambda traj_sql, traj_params: list(
+                analytics.execute_ch_query(
+                    traj_sql,
+                    traj_params,
+                    timeout_ms=read_deadline.remaining_ms(TRACE_DETAIL_DEADLINE_MS),
+                ).data
+                or []
+            ),
+            project_id_fallback=project_id,
+            state=read_state,
+            surface="session_detail",
+        )
+
+    trace_ids = [str(row["trace_id"]) for row in traces_data if row.get("trace_id")]
+    pg_trace_names = {}
+    if trace_ids:
+        try:
+            pg_trace_names = {
+                str(tid): name
+                for tid, name in Trace.no_workspace_objects.filter(
+                    id__in=trace_ids, project_id=project_id
+                ).values_list("id", "name")
+                if name
+            }
+        except ProgrammingError:
+            pg_trace_names = {}
+
+    withheld_trace_ids = set()
+    if traces_data and link.organization is not None:
+        trace_keys = [
+            simulation_recordings.trace_evidence_key(project_id, row["trace_id"])
+            for row in traces_data
+            if row.get("trace_id")
+        ]
+        if trace_keys:
+            try:
+                evidence = simulation_recordings.read_trace_evidence(
+                    trace_keys,
+                    execute=simulation_recordings.evidence_execute,
+                    deadline=read_deadline,
+                    missing="strict",
+                )
+            except simulation_recordings.TraceEvidenceUnavailable as exc:
+                raise TraceDetailReadUnavailable(
+                    "recording_evidence_unavailable"
+                ) from exc
+            gate = simulation_recordings.TracePageRecordingGate(
+                link.organization,
+                [{} for _ in trace_keys],
+                trace_keys,
+                evidence=evidence,
+            )
+            withheld_trace_ids = {
+                key[1]
+                for key in trace_keys
+                if key in evidence.strict or gate.withholds_trace(key)
+            }
+
+    traces = []
+    for row in traces_data:
+        trace_id_str = str(row["trace_id"])
+        raw_input = without_attachment_references(row.get("input"))
+        raw_output = without_attachment_references(row.get("output"))
+        entry = {
+            "trace_id": trace_id_str,
+            "name": pg_trace_names.get(trace_id_str) or row.get("trace_name") or None,
+            "start_time": format_datetime_to_iso(row.get("trace_min_start_time")),
+            "input": None if raw_input == "" else raw_input,
+            "output": None if raw_output == "" else raw_output,
+        }
+        if link.organization is None or trace_id_str in withheld_trace_ids:
+            entry["input"] = without_urls(entry["input"])
+            entry["output"] = without_urls(entry["output"])
+        traces.append(entry)
+
+    return project_shared_session_payload(
+        {
+            "session_id": session_id,
+            "name": session_name,
+            "project": {
+                "id": project_id,
+                "name": project.name,
+            },
+            "traces": traces,
+        },
+        project_id,
+    )
 
 
 def _resolve_shared_call_execution(link):
@@ -1253,6 +1540,11 @@ def _shared_resource_exists(resource_type, resource_id, organization, workspace)
                 _get_shared_error_issue(resource_id, organization, workspace)
                 is not None
             )
+        if resource_type == ResourceType.SESSION.value:
+            return (
+                _get_shared_session_project_id(resource_id, organization, workspace)
+                is not None
+            )
     except (TypeError, ValueError, ValidationError):
         return False
     return False
@@ -1314,8 +1606,138 @@ def _get_shared_trace_project_id(
     return live_projects.pop() if len(live_projects) == 1 else None
 
 
-def _legacy_trace_link_ids(qs, resource_id, project_id, request) -> list:
-    """Null-pinned links for this trace that resolve would bind to project_id."""
+def _is_session_deleted(session_id, project_ids) -> bool:
+    from django.db.utils import ProgrammingError
+
+    from tracer.models.trace_session import TraceSession, TraceSessionOverlay
+
+    if (
+        TraceSessionOverlay._base_manager.using("default")
+        .filter(
+            trace_session_id=session_id,
+            project_id__in=project_ids,
+            deleted=True,
+        )
+        .exists()
+    ):
+        return True
+    try:
+        return (
+            TraceSession._base_manager.using("default")
+            .filter(id=session_id, project_id__in=project_ids, deleted=True)
+            .exists()
+        )
+    except ProgrammingError:
+        return False
+
+
+def _get_shared_session_info(
+    resource_id, organization, workspace, pinned_project_id=None
+):
+    """Return ``(project, session_name, canonical_session_id)`` when the session
+    lives in ``organization`` / ``workspace`` (and ``pinned_project_id`` if
+    given) and has not been deleted; else ``None``.
+    """
+    from django.db.utils import ProgrammingError
+
+    from tracer.models.project import Project
+    from tracer.models.trace_session import TraceSession, TraceSessionOverlay
+    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+        resolve_session_fields,
+    )
+
+    if organization is None:
+        return None
+    session_id = str(uuid.UUID(str(resource_id)))
+    project_qs = Project.no_workspace_objects.filter(
+        organization=organization
+    ).filter(_workspace_scope_q(workspace, "workspace"))
+    if pinned_project_id is not None:
+        pinned_str = str(uuid.UUID(str(pinned_project_id)))
+        project_qs = project_qs.filter(id=pinned_str)
+    project_ids = [
+        str(project_id) for project_id in project_qs.values_list("id", flat=True)
+    ]
+    if not project_ids:
+        return None
+
+    try:
+        pg_session = (
+            TraceSession.no_workspace_objects.filter(
+                id=session_id,
+                project_id__in=project_ids,
+            )
+            .select_related("project")
+            .first()
+        )
+    except ProgrammingError:
+        pg_session = None
+    if pg_session is not None:
+        project_id_str = str(pg_session.project_id)
+        if _is_session_deleted(session_id, [project_id_str]):
+            return None
+        overlay_name = (
+            TraceSessionOverlay.objects.filter(
+                trace_session_id=session_id,
+                project_id=project_id_str,
+            )
+            .values_list("display_name", flat=True)
+            .first()
+        )
+        return pg_session.project, overlay_name or pg_session.name or None, session_id
+
+    if _is_session_deleted(session_id, project_ids):
+        return None
+
+    session_fields = resolve_session_fields(
+        [session_id],
+        project_ids=project_ids,
+        include_canonical_id=True,
+    ).get(session_id)
+    if not session_fields:
+        return None
+    resolved_project_id = str(session_fields.get("project_id") or "")
+    if resolved_project_id not in set(project_ids):
+        return None
+    project = project_qs.filter(id=resolved_project_id).first()
+    if project is None:
+        return None
+    canonical_session_id = str(
+        session_fields.get("canonical_session_id") or session_id
+    )
+    if canonical_session_id != session_id and _is_session_deleted(
+        canonical_session_id, [resolved_project_id]
+    ):
+        return None
+    session_name = (
+        session_fields.get("display_name")
+        or session_fields.get("external_session_id")
+        or None
+    )
+    return project, session_name, canonical_session_id
+
+
+def _get_shared_session_project_id(
+    resource_id, organization, workspace, pinned_project_id=None
+):
+    info = _get_shared_session_info(
+        resource_id,
+        organization,
+        workspace,
+        pinned_project_id=pinned_project_id,
+    )
+    return str(info[0].id) if info is not None else None
+
+
+def _legacy_trace_link_ids(
+    qs,
+    resource_id,
+    project_id,
+    request,
+    *,
+    resource_type=ResourceType.TRACE.value,
+) -> list:
+    """Null-pinned links for this trace/session that resolve would bind to project_id."""
     if reads_no_workspace_rows(request):
         return []
     legacy = list(
@@ -1325,13 +1747,18 @@ def _legacy_trace_link_ids(qs, resource_id, project_id, request) -> list:
     )
     if not legacy:
         return []
+    resolver = (
+        _get_shared_session_project_id
+        if resource_type == ResourceType.SESSION.value
+        else _get_shared_trace_project_id
+    )
     bound = {}
     keep = []
     for link in legacy:
         scope = (link.organization_id, link.workspace_id)
         if scope not in bound:
             try:
-                bound[scope] = _get_shared_trace_project_id(
+                bound[scope] = resolver(
                     resource_id, link.organization, link.workspace
                 )
             except Exception:
@@ -1850,6 +2277,37 @@ def _shared_resource_workspace(
             if not allow_clickhouse:
                 return False, None
             project_id = _get_shared_trace_project_id(trace_id, organization, None)
+            if not project_id:
+                return False, None
+            project = (
+                Project.no_workspace_objects.filter(
+                    id=project_id, organization=organization
+                )
+                .select_related("workspace")
+                .first()
+            )
+            if project is None:
+                return False, None
+            return True, project.workspace
+        if resource_type == ResourceType.SESSION.value:
+            from tracer.models.trace_session import TraceSession
+
+            session_id = str(uuid.UUID(str(resource_id)))
+            try:
+                session = (
+                    TraceSession.no_workspace_objects.filter(
+                        id=session_id, project__organization=organization
+                    )
+                    .select_related("project__workspace")
+                    .first()
+                )
+            except ProgrammingError:
+                session = None
+            if session is not None:
+                return True, session.project.workspace
+            if not allow_clickhouse:
+                return False, None
+            project_id = _get_shared_session_project_id(session_id, organization, None)
             if not project_id:
                 return False, None
             project = (

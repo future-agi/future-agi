@@ -198832,6 +198832,7 @@ export const TracerSharedLinksCreateBody = zod.object({
     "project",
     "call_execution",
     "error_feed_issue",
+    "session",
   ]),
   resource_id: zod
     .string()
