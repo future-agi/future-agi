@@ -221,8 +221,10 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     InvalidTagsError,
     SavedTagsError,
+    TagProjectError,
     clamp_redacted_tag_items,
     normalize_tag_items,
+    parse_tag_project_id,
     span_project_in_scope,
     write_saved_tags,
 )
@@ -1084,14 +1086,25 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     return scope & Q(**{workspace_field: workspace})
 
 
-def _collector_span_project(request, span_id: str) -> Project | None:
-    """The caller's project that holds ``span_id`` in ClickHouse, for a span with
-    no Postgres row; ``None`` when no project the caller can write holds it."""
-    projects = (
+def _caller_projects(request) -> QuerySet[Project]:
+    """The live projects the caller can write, read from the primary."""
+    return (
         getattr(Project, "no_workspace_objects", Project.objects)
         .using("default")
         .filter(_project_workspace_scope_q(request, project_prefix=""), deleted=False)
     )
+
+
+def _collector_span_project(
+    request, span_id: str, requested_project_id: uuid.UUID | None = None
+) -> Project | None:
+    """The caller's project that holds ``span_id`` in ClickHouse, for a span with
+    no Postgres row; ``None`` when no project the caller can write holds it.
+    ``requested_project_id`` narrows the lookup to that project; without it, an
+    id several projects hold raises ``TagProjectError``."""
+    projects = _caller_projects(request)
+    if requested_project_id is not None:
+        projects = projects.filter(id=requested_project_id)
     project_id = span_project_in_scope(span_id, projects.values_list("id", flat=True))
     return projects.filter(id=project_id).first() if project_id else None
 
@@ -3194,7 +3207,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # same rule), and a span that exists only in ClickHouse can be tagged
         # too. The PII-scrubbed tags are saved to the Postgres row first, when
         # there is one, and then to the saved-tags table. A failed saved-tags
-        # write answers 500 and leaves the Postgres edit in place.
+        # write answers 500 and leaves the Postgres edit in place. An optional
+        # ``project_id`` limits the edit to that project's span, and is a 404
+        # when the caller has no such project; a collector-only span id that
+        # several projects hold needs it, and is a 400 without it.
         if not saved_tags_enabled():
             return self._update_tags_postgres_only(request)
         try:
@@ -3204,20 +3220,27 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             raw_tags = request.data.get("tags")
             if raw_tags is None:
                 return self._gm.bad_request("tags field is required")
+            project_id = parse_tag_project_id(request.data.get("project_id"))
+            lookup = {"id": span_id}
+            if project_id is not None:
+                lookup["project_id"] = project_id
             span = (
                 ObservationSpan.objects.using("default")
                 .select_related("project")
                 .filter(
                     _project_workspace_scope_q(request),
-                    id=span_id,
                     project__organization=_get_request_organization(request),
+                    **lookup,
                 )
                 .first()
             )
+            if span is None and project_id is not None:
+                if not _caller_projects(request).filter(id=project_id).exists():
+                    return self._gm.not_found("Project not found")
             project = (
                 span.project
                 if span is not None
-                else _collector_span_project(request, str(span_id))
+                else _collector_span_project(request, str(span_id), project_id)
             )
             if project is None:
                 return self._gm.bad_request("Observation span not found")
@@ -3250,6 +3273,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 updated_by=getattr(request.user, "id", None),
             )
             return self._gm.success_response({"id": str(span_id), "tags": tags})
+        except TagProjectError as exc:
+            return self._gm.bad_request({"project_id": [str(exc)]})
         except SavedTagsError:
             logger.exception("Error saving span tags")
             return self._gm.internal_server_error_response("Error updating tags")
@@ -3266,12 +3291,23 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             span_id = request.data.get("span_id")
             if not span_id:
                 return self._gm.bad_request("span_id is required")
+            project_id = parse_tag_project_id(request.data.get("project_id"))
+            lookup = {"id": span_id}
+            if project_id is not None:
+                lookup["project_id"] = project_id
             spans = ObservationSpan.objects.using("default").select_related("project")
-            span = spans.get(
+            span = spans.filter(
                 _project_workspace_scope_q(request),
-                id=span_id,
                 project__organization=_get_request_organization(request),
-            )
+                **lookup,
+            ).first()
+            if span is None:
+                if (
+                    project_id is not None
+                    and not _caller_projects(request).filter(id=project_id).exists()
+                ):
+                    return self._gm.not_found("Project not found")
+                return self._gm.bad_request("Observation span not found")
             tags = request.data.get("tags")
             if tags is None:
                 return self._gm.bad_request("tags field is required")
@@ -3284,8 +3320,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             span.save(update_fields=["tags", "updated_at"])
             span_writer.mirror_stored_spans_on_commit([span.pk])
             return self._gm.success_response({"id": str(span.id), "tags": span.tags})
-        except ObservationSpan.DoesNotExist:
-            return self._gm.bad_request("Observation span not found")
+        except TagProjectError as exc:
+            return self._gm.bad_request({"project_id": [str(exc)]})
         except (OperationalError, InterfaceError):
             raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
