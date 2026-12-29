@@ -373,40 +373,32 @@ export function useEditAppliedEvaluation() {
 }
 
 // Add one eval with the person's own mapping, exactly as the simulation page
-// does. Refreshing the run test's list moves the new eval out of the picker's
-// list and into its "Added evaluations" box, and refreshing the environment
-// detail updates the Evaluations tab's count and rows right away without
-// waiting on the drawer's close handler.
+// does. Refreshing the run test's list here is what moves the new eval out of
+// the picker's list and into its "Added evaluations" box.
 export function useAddRunTestEval() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (
-      /** @type {{ runTestId: string, body: object, envId?: string }} */ {
-        runTestId,
-        body,
-      },
+      /** @type {{ envId: string, runTestId: string, body: object }} */
+      { runTestId, body },
     ) =>
       axios.post(endpoints.runTests.addEvals(runTestId), {
         evaluations_config: [body],
       }),
-    onSuccess: (_data, { runTestId, envId }) => {
+    onSuccess: (_data, { runTestId }) => {
       queryClient.invalidateQueries({
         queryKey: environmentRunTestKey(runTestId),
       });
-      queryClient.invalidateQueries({
-        queryKey: envId
-          ? harnessEnvironmentKey(envId)
-          : ["harness-environment"],
-      });
+    },
+    onSettled: (_data, _error, { envId }) => {
+      queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
     },
   });
 }
 
 // The run-level add refetches nothing: its 202 is a receipt of grading counts,
-// not the detail, so there is nothing to seed here, and the drawer refetches
-// the environment detail once, when it closes, where a stale read costs
-// nothing.
+// not the detail, so there is nothing to seed here.
 //
 // Add an evaluation from inside a run, by name. Same refusals as the other add
 // paths, but the 202 body is the five grading counts rather than the detail.

@@ -823,11 +823,6 @@ describe("useAddRunEvaluation", () => {
     });
   });
 
-  // The same rule the environment-level add follows, for the same reason:
-  // both adds are pressed from the picker, so neither refetches anything the
-  // open picker is observing. The run path has no body to seed from either —
-  // its receipt is the click's confirmation, and the drawer's close is what
-  // refetches the detail.
   it("does not refetch the detail while the picker that triggered it can still be open", async () => {
     addRunEvaluation.mockResolvedValue({
       queued: 1,
@@ -974,7 +969,11 @@ describe("useAddRunTestEval", () => {
       name: "mine",
       mapping: { output: "call.transcript" },
     };
-    await result.current.mutateAsync({ envId: "env-1", runTestId: "rt-1", body });
+    await result.current.mutateAsync({
+      envId: "env-1",
+      runTestId: "rt-1",
+      body,
+    });
     expect(axios.post).toHaveBeenCalledWith(
       "/simulate/run-tests/rt-1/eval-configs/",
       { evaluations_config: [body] },
@@ -986,7 +985,8 @@ describe("useAddRunTestEval", () => {
       queryKey: ["harness-environment", "env-1"],
     });
     expect(
-      queryClient.getQueryState(["harness-environment", "env-1"])?.isInvalidated,
+      queryClient.getQueryState(["harness-environment", "env-1"])
+        ?.isInvalidated,
     ).toBe(true);
     expect(
       queryClient.getQueryState(["harness-environment", "env-other"])
@@ -994,24 +994,24 @@ describe("useAddRunTestEval", () => {
     ).toBe(false);
   });
 
-  it("falls back to invalidating all harness-environment details when envId is omitted", async () => {
+  it("refreshes the environment detail when the add fails, since the server may have saved it", async () => {
     const axios = (await import("src/utils/axios")).default;
-    axios.post.mockResolvedValue({ data: {} });
+    axios.post.mockRejectedValueOnce({ message: "timeout" });
     const { queryClient, Wrapper } = makeWrapper();
     queryClient.setQueryData(["harness-environment", "env-1"], { id: "env-1" });
-    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     const { result } = renderHook(() => useAddRunTestEval(), {
       wrapper: Wrapper,
     });
-    await result.current.mutateAsync({
-      runTestId: "rt-1",
-      body: { template_id: "t1", name: "mine", mapping: { output: "call.transcript" } },
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["harness-environment"],
-    });
+    await expect(
+      result.current.mutateAsync({
+        envId: "env-1",
+        runTestId: "rt-1",
+        body: {},
+      }),
+    ).rejects.toBeTruthy();
     expect(
-      queryClient.getQueryState(["harness-environment", "env-1"])?.isInvalidated,
+      queryClient.getQueryState(["harness-environment", "env-1"])
+        ?.isInvalidated,
     ).toBe(true);
   });
 

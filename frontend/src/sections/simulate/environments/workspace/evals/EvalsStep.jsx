@@ -84,9 +84,7 @@ export default function EvalsStep({
   // A real backend-backed env drives its applied set from the environment
   // detail (evaluations.selected) — the authoritative list the add and remove
   // endpoints mutate. A forked/template env has no backend counterpart, so it
-  // stays store-driven (fixture-seeded preset). AddEvaluationDrawer invalidates
-  // this same detail cache when it closes, so a pick made in the picker shows
-  // up here without a manual refetch.
+  // stays store-driven (fixture-seeded preset).
   const detailQuery = useQuery(
     harnessEnvironmentQuery(env.id, { enabled: backed }),
   );

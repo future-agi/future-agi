@@ -39,7 +39,12 @@ vi.mock("src/sections/common/EvalPicker", async () => ({
       <div data-testid="eval-picker">
         <button
           type="button"
-          onClick={() => props.onEvalAdded(PICKED).catch(() => {})}
+          onClick={() =>
+            props.onEvalAdded(PICKED).then(
+              () => props.onClose(),
+              () => {},
+            )
+          }
         >
           save picked
         </button>
@@ -205,19 +210,8 @@ describe("AddEvaluationDrawer — Evaluations tab", () => {
     expect(picker.props.excludeModels).toBeUndefined();
   });
 
-  it("adds through the run test's own endpoint with the picker's payload and invalidates environment detail immediately", async () => {
-    const client = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false, retryDelay: 0 },
-        mutations: { retry: false },
-      },
-    });
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    rtlRender(
-      <QueryClientProvider client={client}>
-        <AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />
-      </QueryClientProvider>,
-    );
+  it("adds through the run test's own endpoint with the picker's payload", async () => {
+    render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
     fireEvent.click(await screen.findByText("save picked"));
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -228,15 +222,20 @@ describe("AddEvaluationDrawer — Evaluations tab", () => {
       ),
     );
     await waitFor(() =>
-      expect(invalidate).toHaveBeenCalledWith({
-        queryKey: ["harness-environment", "env-1"],
-      }),
-    );
-    await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith("Evaluation added", {
         variant: "success",
       }),
     );
+  });
+
+  it("reads the environment once more when an add closes the picker", async () => {
+    const onClose = vi.fn();
+    render(<AddEvaluationDrawer open env={ENV} onClose={onClose} />);
+    const save = await screen.findByText("save picked");
+    expect(getHarnessEnvironment).toHaveBeenCalledTimes(1);
+    fireEvent.click(save);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(getHarnessEnvironment).toHaveBeenCalledTimes(2);
   });
 
   it("shows a refusal as returned and keeps the picker on its config step", async () => {
@@ -301,22 +300,6 @@ describe("AddEvaluationDrawer — Evaluations tab", () => {
     render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
     expect(await screen.findByText("boom")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
-  });
-
-  it("refreshes the Evaluations tab's list when it closes", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
-    });
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    rtlRender(
-      <QueryClientProvider client={client}>
-        <AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(await screen.findByText("close picker"));
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["harness-environment", "env-1"],
-    });
   });
 
   it("closes through the host", async () => {
@@ -934,7 +917,7 @@ describe("AddEvaluationDrawer — editing an eval by id", () => {
     expect(onEdited).toHaveBeenCalledWith(CONFIGS[0]);
   });
 
-  it("says so when the eval is gone, and offers a way back", async () => {
+  it("says so when the eval is gone, and refreshes the Evaluations tab's list on the way back", async () => {
     const onClose = vi.fn();
     renderById({ editingEvalId: "gone", onClose });
 
@@ -946,6 +929,7 @@ describe("AddEvaluationDrawer — editing an eval by id", () => {
       screen.getByRole("button", { name: "Back to evaluations" }),
     );
     expect(onClose).toHaveBeenCalled();
+    expect(getHarnessEnvironment).toHaveBeenCalledTimes(2);
   });
 
   it("does not open the form on an eval the server marks not editable", async () => {

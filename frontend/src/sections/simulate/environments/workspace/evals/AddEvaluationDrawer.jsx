@@ -338,7 +338,7 @@ export default function AddEvaluationDrawer({
     return (
       <EvalPickerDrawer
         open
-        onClose={handleClose}
+        onClose={onClose}
         source="simulation"
         sourceId={runTestId}
         sourceColumns={sourceColumns}
