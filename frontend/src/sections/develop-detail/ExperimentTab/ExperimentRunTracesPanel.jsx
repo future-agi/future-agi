@@ -21,6 +21,7 @@ import {
   useExperimentRunHeader,
   useExperimentRunTraces,
 } from "src/api/develop/experiment-run-traces";
+import UploadedRunResults from "./UploadedRunResults";
 
 const PAGE = 50;
 
@@ -56,9 +57,10 @@ const traceHref = (row) =>
     : null;
 
 // The run named by the page's run= parameter (the run's app_url opens this
-// tab with it) and that run's traces, joined by run id: only traces whose root
-// span carries this run's fi.experiment.run_id are listed.
-const ExperimentRunTracesPanel = ({ runId }) => {
+// tab with it): its rows with their outputs and scores, then its traces,
+// joined by run id: only traces whose root span carries this run's
+// fi.experiment.run_id are listed.
+const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
   const theme = useTheme();
   // The page offset belongs to one run: moving to another run's link starts
   // that run at its first page (the call site also keys the panel by run id).
@@ -130,6 +132,10 @@ const ExperimentRunTracesPanel = ({ runId }) => {
           This run or its traces could not be loaded. It may be in another
           workspace, or the trace store may be unavailable; reload to retry.
         </Typography>
+      ) : null}
+
+      {datasetId && !header.isError ? (
+        <UploadedRunResults datasetId={datasetId} runId={runId} />
       ) : null}
 
       {traces.isLoading ? <Skeleton height={64} /> : null}
@@ -238,6 +244,8 @@ const ExperimentRunTracesPanel = ({ runId }) => {
 };
 
 ExperimentRunTracesPanel.propTypes = {
+  // the page's dataset, whose results read holds the run's rows
+  datasetId: PropTypes.string,
   runId: PropTypes.string.isRequired,
 };
 

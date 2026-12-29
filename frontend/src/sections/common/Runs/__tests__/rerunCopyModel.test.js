@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   RERUN_TOOLTIP,
+  experimentLabel,
   leaderboardRerunBody,
   leaderboardRerunFailedBody,
   nextRunLabel,
@@ -64,6 +65,30 @@ describe("W1-1 rerun copy", () => {
     ).toBe(
       "#1A run again on every row (20 rows) as new runs: #1A·2. #1A keeps its results. The other runs keep theirs: Future AGI cannot start them again.",
     );
+  });
+
+  it("never leaves a hole where the server gave no number", () => {
+    // The experiment page of an experiment the server has not numbered.
+    const unnumbered = [{ run_id: "r1", name: "gpt-4o" }];
+    const bodies = [
+      rerunAllBody({ allLine: "3 rows", runs: unnumbered }),
+      rerunSomeBody({ runs: unnumbered }),
+      rerunFailedBody({ runs: unnumbered }),
+      rerunFailedBody({ runs: [a, ...unnumbered] }),
+      rerunChangedBody({ runs: unnumbered }),
+      rerunRunBody(unnumbered[0]),
+    ];
+    bodies.forEach((body) =>
+      expect(body).not.toMatch(/undefined|: \.|, \.|\(\)|^ | {2}|\. keep/),
+    );
+    expect(bodies[0]).toBe(
+      "Every run runs again on every row (3 rows) as a new run. The current runs keep their results.",
+    );
+    expect(experimentLabel({ ordinal: 3, name: "x" })).toBe("experiment #3");
+    expect(experimentLabel({ ordinal: null, name: "Nightly" })).toBe(
+      "“Nightly”",
+    );
+    expect(experimentLabel()).toBe("this experiment");
   });
 
   it("the toasts", () => {

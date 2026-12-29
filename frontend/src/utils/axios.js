@@ -1886,6 +1886,10 @@ export const endpoints = {
         }),
     },
     datasetRuns: {
+      // GET one run by its id: status, item counts, summary (Try on one row,
+      // the `?run=` page)
+      run: (runId) =>
+        apiPath("/model-hub/experiment-runs/{run_id}/", { run_id: runId }),
       // GET R1 runs on a dataset (leaderboard, pickers)
       list: (datasetId) =>
         apiPath("/model-hub/datasets/{dataset_id}/runs/", {
@@ -2096,6 +2100,16 @@ export const endpoints = {
         ),
     },
     experimentRuns: {
+      // GET every run of a dataset, uploaded ones included, newest first
+      list: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/experiment-runs/", {
+          dataset_id: datasetId,
+        }),
+      // GET a run's recorded items, with each one's error
+      items: (runId) =>
+        apiPath("/model-hub/experiment-runs/{run_id}/items/", {
+          run_id: runId,
+        }),
       traces: (runId) =>
         apiPath("/model-hub/experiment-runs/{run_id}/traces/", {
           run_id: runId,
