@@ -14,10 +14,11 @@ type DrawerProps = {
   children: (close: () => void) => ReactNode;
 };
 
-const TypedRunPlanDrawer = RunPlanDrawer as unknown as ComponentType<DrawerProps>;
+const TypedRunPlanDrawer =
+  RunPlanDrawer as unknown as ComponentType<DrawerProps>;
 
 describe("RunPlanFooter", () => {
-  it("anchors Cancel to the left of the footer across Checking and Run label changes", () => {
+  it("keeps both buttons on the right and Run one width across its label changes", () => {
     const onCancel = vi.fn();
     const onRun = vi.fn();
 
@@ -64,9 +65,13 @@ describe("RunPlanFooter", () => {
 
     expect(run).toHaveTextContent("Checking…");
     expect(run).toBeDisabled();
-    expect(getComputedStyle(cancel).marginRight).toBe("auto");
+    expect(getComputedStyle(footer).justifyContent).toBe("flex-end");
+    expect(getComputedStyle(cancel).marginRight).not.toBe("auto");
+    expect(getComputedStyle(run).minWidth).toBe("144px");
     expect(
-      Boolean(cancel.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING),
+      Boolean(
+        cancel.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
     ).toBe(true);
 
     rerender(
@@ -83,7 +88,7 @@ describe("RunPlanFooter", () => {
     expect(cancelAfter).toBe(cancel);
     expect(runAfter).toHaveTextContent("Run 100 scenarios");
     expect(runAfter).toBeEnabled();
-    expect(getComputedStyle(cancelAfter).marginRight).toBe("auto");
+    expect(getComputedStyle(runAfter).minWidth).toBe("144px");
     expect(
       Boolean(
         cancelAfter.compareDocumentPosition(runAfter) &

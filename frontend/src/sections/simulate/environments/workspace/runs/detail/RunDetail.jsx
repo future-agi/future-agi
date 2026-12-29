@@ -166,7 +166,7 @@ export default function RunDetail({
   // it holds placeholders rather than a made-up title ("Run complete") and
   // zero counts that then swap for the real run. A failed load, from either
   // read, ends the wait.
-  const runLoadError = Boolean(runError || callsError);
+  const runLoadError = !identity && Boolean(runError || callsError);
   const runPending = !identity && !runLoadError;
   const callNav = useCallListNavigation({
     executionId,

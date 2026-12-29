@@ -18,6 +18,7 @@ import { RUN_PLAN_COPY as COPY } from "./readiness/readiness.constants";
 const PANEL_WIDTH = "min(640px, calc(100vw - 40px))";
 const OVERLAY_SELECTOR =
   '.MuiModal-root:not(.MuiModal-hidden), [role="dialog"], [role="alertdialog"]';
+const MUI_FOCUS_TRAP_START = "sentinelStart";
 
 const isHiddenByStyle = (el) => {
   const style = window.getComputedStyle(el);
@@ -31,7 +32,7 @@ const isHiddenByStyle = (el) => {
 const isClosingModal = (modal) =>
   Array.from(modal.children).some(
     (child) =>
-      child.getAttribute("data-testid") === "sentinelStart" &&
+      child.getAttribute("data-testid") === MUI_FOCUS_TRAP_START &&
       child.getAttribute("tabindex") === "-1",
   );
 
@@ -41,8 +42,7 @@ const toElement = (node) =>
 const isInsideOverlay = (node, isInside) => {
   const el = toElement(node);
   if (!el || isInside(el)) return false;
-  const overlay = el.closest(OVERLAY_SELECTOR);
-  return Boolean(overlay && !isInside(overlay));
+  return Boolean(el.closest(OVERLAY_SELECTOR));
 };
 
 const isOpenOverlay = (el, isInside) => {
@@ -90,7 +90,9 @@ export default function RunPlanDrawer({
   const [entered, setEntered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const closing = useRef(null);
+  const drawerRef = useRef(null);
   const bodyRef = useRef(null);
+  const lastActionOnPageRef = useRef(false);
   // Another drawer opened over the plan folds it to its tab until that one closes. Collapsed, it leaves the one drawer
   // on screen to the others.
   const folded = useDrawerCovered(open && !collapsed) || collapsed;
@@ -111,6 +113,7 @@ export default function RunPlanDrawer({
   useEffect(() => {
     clearTimeout(closing.current);
     setLeaving(false);
+    lastActionOnPageRef.current = false;
   }, [request]);
   const close = () => {
     const body = bodyRef.current;
@@ -128,6 +131,7 @@ export default function RunPlanDrawer({
     const wasFolded = wasFoldedRef.current;
     wasFoldedRef.current = folded;
     if (!wasFolded || folded || !open || leaving) return undefined;
+    if (lastActionOnPageRef.current) return undefined;
     lastInsideRef.current = true;
     const focusBody = () => {
       if (
@@ -151,14 +155,14 @@ export default function RunPlanDrawer({
         lastInsideRef.current = false;
       }
     };
+    const onAction = (event) => {
+      lastActionOnPageRef.current =
+        !drawerRef.current?.contains(event.target) &&
+        !isInsideOverlay(event.target, isInside);
+    };
     const onKeyDownCapture = (event) => {
       if (event.key !== "Escape") return;
-      const overlay = toElement(event.target)?.closest(OVERLAY_SELECTOR);
-      ownedEscapeEvent =
-        (overlay && isOpenOverlay(overlay, isInside)) ||
-        hasOpenOverlay(isInside)
-          ? event
-          : null;
+      ownedEscapeEvent = hasOpenOverlay(isInside) ? event : null;
     };
     const onKeyDown = (event) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -172,11 +176,15 @@ export default function RunPlanDrawer({
     };
     document.addEventListener("focusin", onReach);
     document.addEventListener("pointerdown", onReach);
+    document.addEventListener("pointerdown", onAction, true);
+    document.addEventListener("keydown", onAction, true);
     document.addEventListener("keydown", onKeyDownCapture, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("focusin", onReach);
       document.removeEventListener("pointerdown", onReach);
+      document.removeEventListener("pointerdown", onAction, true);
+      document.removeEventListener("keydown", onAction, true);
       document.removeEventListener("keydown", onKeyDownCapture, true);
       document.removeEventListener("keydown", onKeyDown);
     };
@@ -188,6 +196,7 @@ export default function RunPlanDrawer({
 
   return (
     <Drawer
+      ref={drawerRef}
       data-scenario-run-dialog=""
       open={open}
       anchor="right"
@@ -352,7 +361,6 @@ export default function RunPlanDrawer({
         <Stack
           direction="row"
           spacing={1}
-          useFlexGap
           justifyContent="flex-end"
           data-testid="run-plan-drawer-footer"
           sx={{

@@ -1726,9 +1726,15 @@ describe("RunTraceTable", () => {
     expect(onLoadErrorChange).toHaveBeenLastCalledWith(null);
   });
 
-  it("renders a Try again button on calls load error and triggers refetch when clicked", async () => {
+  it("asks for the calls again from Try again and shows it is retrying until the answer", async () => {
     const user = userEvent.setup();
-    const refetch = vi.fn();
+    let answer;
+    const refetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
     useRunCalls.mockReturnValue({
       tasks: [],
       columns: [],
@@ -1742,10 +1748,12 @@ describe("RunTraceTable", () => {
     });
     renderTable();
 
-    const retryButton = screen.getByRole("button", { name: "Try again" });
-    expect(retryButton).toBeInTheDocument();
-    await user.click(retryButton);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+
+    await act(async () => answer());
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 
   it("adds no column menu without eval actions", () => {

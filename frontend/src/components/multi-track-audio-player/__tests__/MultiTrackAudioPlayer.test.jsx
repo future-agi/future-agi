@@ -764,18 +764,30 @@ describe("MultiTrackAudioPlayer — end of playback", () => {
     expect(setTime).not.toHaveBeenCalled();
   });
 
-  it("handles AbortError from multitrack play cleanly on rapid play and pause", async () => {
+  it("ignores plays a pause cut short on every track", async () => {
     const user = userEvent.setup();
     const unhandled = vi.fn();
-    globalThis.process?.on?.("unhandledRejection", unhandled);
+    let plays = 0;
+    const elementPrototype = window.HTMLMediaElement.prototype;
+    const realPlay = elementPrototype.play;
+    elementPrototype.play = () => {
+      plays += 1;
+      return Promise.reject(
+        Object.assign(
+          new Error("The play() request was interrupted by a call to pause."),
+          { name: "AbortError" },
+        ),
+      );
+    };
+    globalThis.process.on("unhandledRejection", unhandled);
     try {
       renderPlayer();
       act(() => latest().succeed());
-      const abortError = Object.assign(
-        new Error("The play() request was interrupted by a call to pause."),
-        { name: "AbortError" },
-      );
-      const play = vi.spyOn(latest(), "play").mockRejectedValue(abortError);
+      const multitrack = latest();
+      multitrack.play = () =>
+        multitrack.tracks.forEach(({ options }) => {
+          options.media.play();
+        });
       const button = await screen.findByRole("button", { name: /play-pause/i });
       await waitFor(() => expect(button).toBeEnabled());
 
@@ -784,10 +796,11 @@ describe("MultiTrackAudioPlayer — end of playback", () => {
       await user.click(button);
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      expect(play).toHaveBeenCalledTimes(2);
+      expect(plays).toBe(2 * medias.length);
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
-      globalThis.process?.off?.("unhandledRejection", unhandled);
+      elementPrototype.play = realPlay;
+      globalThis.process.off("unhandledRejection", unhandled);
     }
   });
 

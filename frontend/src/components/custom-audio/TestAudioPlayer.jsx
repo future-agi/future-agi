@@ -20,17 +20,13 @@ import { formatTime } from "./audioHelper";
 import { useAudioPlayback } from "./context-provider/useAudioPlayback";
 import { getRandomId } from "src/utils/utils";
 import logger from "src/utils/logger";
+import { safePlay } from "src/utils/safePlay";
 import { ShowComponent } from "../show";
 import { getCachedValue } from "./common";
 import Iconify from "../iconify";
 import DummyWaveform from "../DummyWaveform";
 
 const ERROR_MESSAGE = "Audio failed to load. Try reloading.";
-
-const safePlay = (player) =>
-  Promise.resolve(player?.play?.()).catch((err) => {
-    if (err?.name !== "AbortError") throw err;
-  });
 
 const TestAudioPlayer = ({
   audioData,

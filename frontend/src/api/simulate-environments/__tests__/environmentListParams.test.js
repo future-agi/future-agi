@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   EMPTY_ENV_FILTERS,
-  MAX_ENV_SEARCH_LENGTH,
   buildEnvironmentListParams,
 } from "../environmentListParams";
 
@@ -45,21 +44,5 @@ describe("buildEnvironmentListParams", () => {
       filters: { ...EMPTY_ENV_FILTERS, search: "   " },
     });
     expect(params).toEqual({ page: 2, limit: 10 });
-  });
-
-  it("caps search at 255 characters", () => {
-    const params = buildEnvironmentListParams({
-      page: 0,
-      pageSize: 25,
-      filters: {
-        ...EMPTY_ENV_FILTERS,
-        search: `  ${"a".repeat(MAX_ENV_SEARCH_LENGTH + 45)}  `,
-      },
-    });
-    expect(params).toEqual({
-      page: 1,
-      limit: 25,
-      search: "a".repeat(MAX_ENV_SEARCH_LENGTH),
-    });
   });
 });

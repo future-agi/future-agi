@@ -11,6 +11,7 @@ import ReactPlayer from "react-player";
 import { Box, IconButton, Typography, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import { Icon } from "@iconify/react";
+import { safePlay } from "src/utils/safePlay";
 import Image from "../image";
 
 const CustomVideoPlayer = ({ videoSrc, thumbnail }) => {
@@ -31,9 +32,7 @@ const CustomVideoPlayer = ({ videoSrc, thumbnail }) => {
     else if (wrapper?.msRequestFullscreen) wrapper.msRequestFullscreen();
 
     playTimeoutRef.current = setTimeout(() => {
-      Promise.resolve(videoRef.current?.play?.()).catch((err) => {
-        if (err?.name !== "AbortError") throw err;
-      });
+      safePlay(videoRef.current);
     }, 200);
   };
 

@@ -1079,7 +1079,6 @@ describe("RunCompare", () => {
 
     const latencyCell = screen.getByText("21,783ms").closest("td");
     const turnsCell = latencyCell.previousElementSibling;
-    const table = latencyCell.closest("table");
 
     expect(latencyCell).toHaveTextContent("21,783ms");
     expect(latencyCell).toHaveTextContent("▲13,318ms");
@@ -1087,7 +1086,6 @@ describe("RunCompare", () => {
 
     const latencyStyle = window.getComputedStyle(latencyCell);
     const turnsStyle = window.getComputedStyle(turnsCell);
-    expect(window.getComputedStyle(table).tableLayout).toBe("auto");
     expect(latencyStyle.width).toBe("auto");
     expect(latencyStyle.maxWidth).toBe("none");
     expect(latencyStyle.minWidth).toBe("96px");

@@ -552,6 +552,16 @@ describe("RlTrainingPage", () => {
     ).toBeGreaterThanOrEqual(56);
   });
 
+  it("draws one line above the pagination", () => {
+    read.current = ok(ROWS, 30);
+    renderPage();
+    const pagination = screen.getByTestId("rl-training-pagination");
+    const pager = pagination.firstElementChild;
+
+    expect(window.getComputedStyle(pagination).borderTopWidth).toBe("1px");
+    expect(window.getComputedStyle(pager).borderTopWidth).toBe("0px");
+  });
+
   it("renders ready runs, routes clicks to ?ready=, and reads title on cold load", async () => {
     const sid = "11111111-2222-3333-4444-5555555555aa";
     read.current = ok([

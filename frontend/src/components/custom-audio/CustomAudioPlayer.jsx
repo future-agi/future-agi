@@ -13,13 +13,9 @@ import { formatTime, trimAudio } from "./audioHelper";
 import { useAudioPlayback } from "./context-provider/useAudioPlayback";
 import { getRandomId } from "src/utils/utils";
 import logger from "src/utils/logger";
+import { safePlay } from "src/utils/safePlay";
 import { ShowComponent } from "../show";
 import { palette } from "src/theme/palette";
-
-const safePlay = (player) =>
-  Promise.resolve(player?.play?.()).catch((err) => {
-    if (err?.name !== "AbortError") throw err;
-  });
 
 const CustomAudioPlayer = ({
   audioData,

@@ -8,6 +8,7 @@ import ListToolbar from "src/components/list-toolbar";
 import SectionCard from "../../../../components/SectionCard";
 import EmptyState from "../../../../components/EmptyState";
 import EvalColumnActions from "../EvalColumnActions";
+import RetryCallsButton from "./RetryCallsButton";
 import TraceTable from "./TraceTable";
 import { TraceColumnsPicker } from "./TracePickers";
 import StatusFilterChips from "./StatusFilterChips";
@@ -311,15 +312,7 @@ export default function RunTraceTable({
           icon="solar:danger-triangle-linear"
           title="Couldn't load calls"
           body="Something went wrong loading this run's calls. Try again."
-          action={
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => refetch?.()}
-            >
-              Try again
-            </Button>
-          }
+          action={<RetryCallsButton onRetry={refetch} />}
         />
       );
     if (tasks.length === 0)

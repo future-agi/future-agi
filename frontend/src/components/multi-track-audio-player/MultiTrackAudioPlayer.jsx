@@ -11,6 +11,7 @@ import MultiTrack from "wavesurfer-multitrack";
 import PropTypes from "prop-types";
 import { alpha, useTheme } from "@mui/material/styles";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
+import { safePlay } from "src/utils/safePlay";
 import { darkenColor } from "src/utils/utils";
 import AudioDownloadButton from "src/sections/test-detail/AudioDownloadButton";
 import RecordingFailure from "./RecordingFailure";
@@ -32,13 +33,6 @@ const MEDIA_ERR_DECODE = 3;
 // The multitrack stops a track itself a frame before its end, so "at the end"
 // has to allow for that gap.
 const END_TOLERANCE_S = 0.25;
-
-const ignoreAbortError = (err) => {
-  if (err?.name !== "AbortError") throw err;
-};
-
-const safePlay = (player) =>
-  Promise.resolve(player?.play?.()).catch(ignoreAbortError);
 
 const MultiTrackAudioPlayer = ({
   trackUrls,
@@ -129,7 +123,7 @@ const MultiTrackAudioPlayer = ({
       media.preload = "metadata";
       if (typeof media.play === "function") {
         const nativePlay = media.play.bind(media);
-        media.play = () => Promise.resolve(nativePlay()).catch(ignoreAbortError);
+        media.play = () => safePlay({ play: nativePlay });
       }
       return media;
     });
@@ -326,7 +320,7 @@ const MultiTrackAudioPlayer = ({
       if (end && mtRef.current.getCurrentTime() >= end - END_TOLERANCE_S) {
         mtRef.current.setTime(0);
       }
-      safePlay(mtRef.current);
+      mtRef.current.play();
       setIsPlaying(true);
     }
   }, [isPlaying, isReady]);

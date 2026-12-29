@@ -361,7 +361,7 @@ export default function RlTrainingPage() {
               borderTop: "1px solid",
               borderColor: "divider",
               pr: 9,
-              "& > *": { borderTop: 0 },
+              "&& > *": { borderTop: 0 },
             }}
           >
             <DataTablePagination

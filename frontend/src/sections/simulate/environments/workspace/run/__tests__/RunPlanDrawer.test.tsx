@@ -3,12 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 import { Modal } from "@mui/material";
 import userEvent from "@testing-library/user-event";
 import SideDrawer from "src/components/side-drawer";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { act, render, screen, waitFor } from "src/utils/test-utils";
 import RunPlanDrawer from "../RunPlanDrawer";
 
 type DrawerProps = {
   open: boolean;
   request?: number;
+  collapsed?: boolean;
   heading?: string;
   title?: string;
   subtitle?: string;
@@ -25,8 +26,7 @@ type SideDrawerProps = {
 
 const TypedRunPlanDrawer =
   RunPlanDrawer as unknown as ComponentType<DrawerProps>;
-const TypedSideDrawer =
-  SideDrawer as unknown as ComponentType<SideDrawerProps>;
+const TypedSideDrawer = SideDrawer as unknown as ComponentType<SideDrawerProps>;
 
 function StackedDrawerHarness({
   onClose,
@@ -115,6 +115,39 @@ function StackedModalHarness({ onClose }: { onClose: () => void }) {
   );
 }
 
+function PlanBesideChat({
+  collapsed,
+  request = 1,
+}: {
+  collapsed: boolean;
+  request?: number;
+}) {
+  return (
+    <>
+      <textarea aria-label="Message the builder" />
+      <button type="button">Run</button>
+      <TypedRunPlanDrawer
+        open
+        request={request}
+        collapsed={collapsed}
+        heading="Run plan"
+        onClose={vi.fn()}
+        footer={() => null}
+      >
+        {() => <p>Plan body</p>}
+      </TypedRunPlanDrawer>
+    </>
+  );
+}
+
+const nextFrame = () =>
+  act(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      }),
+  );
+
 describe("RunPlanDrawer", () => {
   it("closes on second Escape after closing a stacked drawer even when focus leaks behind the drawer", async () => {
     const user = userEvent.setup();
@@ -131,7 +164,9 @@ describe("RunPlanDrawer", () => {
     await user.click(screen.getByRole("button", { name: "Pick evaluation" }));
 
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("button", { name: "Pick evaluation" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Pick evaluation" }),
+    ).toBeNull();
     await waitFor(() =>
       expect(screen.getByRole("complementary")).toContainElement(
         document.activeElement as HTMLElement,
@@ -158,17 +193,43 @@ describe("RunPlanDrawer", () => {
     await user.click(screen.getByRole("button", { name: "Inside modal" }));
 
     await user.keyboard("{Escape}");
-    expect(
-      screen.queryByRole("dialog", { name: "Stacked modal" }),
-    ).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Stacked modal" })).toBeNull();
     expect(document.activeElement).toBe(document.body);
-    expect(
-      screen.getByRole("button", { name: "Open modal" }),
-    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open modal" })).toBeVisible();
     expect(onClose).not.toHaveBeenCalled();
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("leaves the cursor in the chat when the plan unfolds while someone is typing there", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<PlanBesideChat collapsed />);
+    await nextFrame();
+    const chat = screen.getByLabelText("Message the builder");
+    await user.type(chat, "Add a");
+
+    rerender(<PlanBesideChat collapsed={false} />);
+    await nextFrame();
+    expect(screen.getByText("Plan body")).toBeVisible();
+    await user.keyboard(" refund case");
+
+    expect(chat).toHaveFocus();
+    expect(chat).toHaveValue("Add a refund case");
+  });
+
+  it("moves focus into the plan when it is asked for again from the page", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<PlanBesideChat collapsed />);
+    await nextFrame();
+    await user.click(screen.getByRole("button", { name: "Run" }));
+
+    rerender(<PlanBesideChat collapsed={false} request={2} />);
+    await nextFrame();
+
+    expect(screen.getByRole("complementary")).toContainElement(
+      document.activeElement as HTMLElement,
+    );
   });
 
   it("still ignores Escape after clicking outside on the background page", async () => {
@@ -187,9 +248,7 @@ describe("RunPlanDrawer", () => {
     await user.click(screen.getByText("Background text"));
     await user.keyboard("{Escape}");
 
-    expect(
-      screen.getByRole("button", { name: "Open modal" }),
-    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open modal" })).toBeVisible();
     expect(onClose).not.toHaveBeenCalled();
   });
 });
