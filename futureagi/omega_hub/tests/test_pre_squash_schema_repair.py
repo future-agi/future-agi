@@ -85,8 +85,23 @@ def _without_validation(catalog, name):
     return columns, constraints, indexes
 
 
+def _hub_dependents():
+    """Each other app's first migration that builds on omega_hub, with its own-app parent."""
+    graph = MigrationExecutor(connection).loader.graph
+    first = {}
+    for key, node in graph.node_map.items():
+        if key[0] != APP and any(parent.key[0] == APP for parent in node.parents):
+            first[key[0]] = min(first.get(key[0], key), key)
+    return [
+        (key, next(p.key for p in graph.node_map[key].parents if p.key[0] == key[0]))
+        for key in first.values()
+    ]
+
+
 def _drop_hub():
-    """Remove every omega_hub table and migration record (no other app depends on them)."""
+    """Remove every omega_hub table and migration record, first unapplying other apps' dependents."""
+    for _first, parent in _hub_dependents():
+        _migrate(parent)
     with connection.cursor() as cursor:
         tables = [
             t
@@ -104,6 +119,9 @@ def _drop_hub():
 def _restore():
     _drop_hub()
     _migrate(_leaf())
+    loader = MigrationExecutor(connection).loader
+    for (app, _name), _parent in _hub_dependents():
+        _migrate(loader.graph.leaf_nodes(app)[0])
 
 
 def _ddl(queries):
