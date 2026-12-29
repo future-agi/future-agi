@@ -14,7 +14,7 @@ from typing import Any
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import DataError, DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, DataError, IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.models import Organization

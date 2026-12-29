@@ -121,11 +121,11 @@ from agentcc.services import (
     connector_borrowed_sign_in,
     connector_icon,
     connector_k2,
+    connector_oauth_discovery,
     connector_org_app_oauth,
     mcp_oauth_cancellation,
     mcp_safe_fetch,
 )
-from agentcc.services import connector_oauth_discovery
 from agentcc.services import mcp_connect_clients as connect_clients
 from agentcc.services import mcp_shared_oauth as shared_account
 from agentcc.services.connector_oauth_discovery import (
