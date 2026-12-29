@@ -208016,7 +208016,7 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
             model: zod.string().nullish(),
             provider: zod.string().nullish(),
             user_id: zod.string().nullish(),
-            trace_session_id: zod.string().nullish(),
+            session_id: zod.string().nullish(),
             cost: zod.number().nullish(),
             total_tokens: zod.number().nullish(),
             prompt_tokens: zod.number().nullish(),
