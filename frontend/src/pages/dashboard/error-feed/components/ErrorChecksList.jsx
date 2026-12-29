@@ -7,7 +7,8 @@ const ROW_HEIGHT = 24;
 const VISIBLE_ROWS = 14;
 const VERDICT_VALUES = new Set(["passed", "failed"]);
 
-const isFailed = (check) => /^fail/i.test(String(check.result ?? ""));
+// Bucket by the same verdict the row dot shows, so the counts and dots agree.
+const roleOf = (check) => runStatusOf(check.result).role;
 
 const formatScore = (score) => {
   const n = Number(score);
@@ -98,8 +99,18 @@ CheckRow.propTypes = { check: PropTypes.object.isRequired };
 export default function ErrorChecksList({ checks }) {
   const theme = useTheme();
 
-  const failed = checks.filter(isFailed);
-  const passed = checks.filter((c) => !isFailed(c));
+  const failed = checks.filter((c) => roleOf(c) === "danger");
+  const passed = checks.filter((c) => roleOf(c) === "success");
+  // No pass/fail verdict (e.g. a label-only eval): never counted as passed.
+  const unscored = checks.filter(
+    (c) => roleOf(c) !== "danger" && roleOf(c) !== "success",
+  );
+  const rest = [
+    passed.length > 0 && `${passed.length} passed`,
+    unscored.length > 0 && `${unscored.length} unscored`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     // One box holds the heading, the counts, the bar and every check, failed
@@ -137,15 +148,18 @@ export default function ErrorChecksList({ checks }) {
                 <Box component="span" sx={{ color: "status.danger.fg" }}>
                   {failed.length} failed
                 </Box>
-                {passed.length > 0 && ` · ${passed.length} passed`}
+                {rest && ` · ${rest}`}
               </>
-            ) : (
+            ) : unscored.length === 0 ? (
               `All ${passed.length} passed`
+            ) : (
+              rest
             )}
           </Typography>
         </Stack>
         <Box
           aria-hidden="true"
+          data-testid="error-checks-bar"
           sx={{
             display: "flex",
             height: 4,
@@ -155,6 +169,7 @@ export default function ErrorChecksList({ checks }) {
         >
           {failed.length > 0 && (
             <Box
+              data-segment="failed"
               sx={{
                 flex: failed.length,
                 bgcolor: statusColors(theme, "danger").solid,
@@ -163,9 +178,20 @@ export default function ErrorChecksList({ checks }) {
           )}
           {passed.length > 0 && (
             <Box
+              data-segment="passed"
               sx={{
                 flex: passed.length,
                 bgcolor: statusColors(theme, "success").solid,
+                opacity: 0.35,
+              }}
+            />
+          )}
+          {unscored.length > 0 && (
+            <Box
+              data-segment="unscored"
+              sx={{
+                flex: unscored.length,
+                bgcolor: statusColors(theme, "neutral").solid,
                 opacity: 0.35,
               }}
             />
@@ -185,7 +211,7 @@ export default function ErrorChecksList({ checks }) {
           py: 0.5,
         }}
       >
-        {[...failed, ...passed].map((check) => (
+        {[...failed, ...passed, ...unscored].map((check) => (
           <CheckRow key={check.label} check={check} />
         ))}
       </Box>

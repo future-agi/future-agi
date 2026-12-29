@@ -27,12 +27,20 @@ from rest_framework.response import Response
 
 from tfc.utils.api_contracts import _validate_serializer
 from tracer.serializers.topics_assignments import (
+    TraceExportTopicQuerySerializer,
     TraceListTopicQuerySerializer,
     TraceObserveListTopicQuerySerializer,
+    TraceSessionExportTopicQuerySerializer,
     TraceSessionListTopicQuerySerializer,
 )
-from tracer.serializers.trace import TraceObserveListQuerySerializer
-from tracer.serializers.trace_session import TraceSessionListQuerySerializer
+from tracer.serializers.trace import (
+    TraceExportQuerySerializer,
+    TraceObserveListQuerySerializer,
+)
+from tracer.serializers.trace_session import (
+    TraceSessionExportQuerySerializer,
+    TraceSessionListQuerySerializer,
+)
 from tracer.services import exact_aggregation_cache
 from tracer.services.topics import observe_filter, store
 from tracer.tests import _topics
@@ -55,6 +63,8 @@ def _query(**values):
         (TraceSessionListTopicQuerySerializer, {"project_id": PROJECT}),
         (TraceObserveListTopicQuerySerializer, {"project_id": PROJECT}),
         (TraceListTopicQuerySerializer, {"project_version_id": PROJECT}),
+        (TraceSessionExportTopicQuerySerializer, {"project_id": PROJECT}),
+        (TraceExportTopicQuerySerializer, {"project_id": PROJECT}),
     ],
 )
 @pytest.mark.parametrize("read_post", [False, True])
@@ -81,6 +91,8 @@ def test_each_list_takes_a_topic_and_still_refuses_other_fields(
     [
         (TraceSessionListQuerySerializer, {"project_id": PROJECT}),
         (TraceObserveListQuerySerializer, {"project_id": PROJECT}),
+        (TraceSessionExportQuerySerializer, {"project_id": PROJECT}),
+        (TraceExportQuerySerializer, {"project_id": PROJECT}),
     ],
 )
 def test_the_base_serializers_refuse_a_topic(base, extra):
@@ -149,7 +161,7 @@ def _session_list(observe_project, *, topics_on=True):
 
     projects = mock.MagicMock()
     projects.get.return_value = SimpleNamespace(
-        id=str(observe_project.id), source="observe"
+        id=str(observe_project.id), source="observe", name=observe_project.name
     )
     view = view_module.TraceSessionView.__new__(view_module.TraceSessionView)
     with (
@@ -238,6 +250,236 @@ def test_the_session_list_filters_to_the_topic_and_says_so(observe_project, post
     assert id_filter["filter_config"]["filter_value"] == ["s0", "s1"]
     meta = response.data["result"]["metadata"]["topic_filter"]
     assert meta["name"] == "Refunds" and meta["matched"] == 2
+
+
+# ─── The CSV exports over the lists (ClickHouse stubbed) ────────────────────
+def _export_request(observe_project, **values):
+    return _request(
+        observe_project,
+        post=False,
+        project_id=str(observe_project.id),
+        filters="[]",
+        **values,
+    )
+
+
+def _session_export(observe_project, request, *, topics_on=True):
+    from tracer.views.trace_session import TraceSessionView
+
+    with _session_list(observe_project, topics_on=topics_on) as (view, captured):
+        view.request = request
+        response = TraceSessionView.get_trace_session_export_data(view, request)
+    return response, captured
+
+
+@contextmanager
+def _trace_export(project, *, voice, topics_on=True):
+    """The Trace tab's export over its trace list (or its voice call list)
+    with the ClickHouse page read stubbed."""
+    from tracer.tests.test_topics_topic_page_2_voice_topic import _call_list
+    from tracer.views import trace as trace_view
+
+    text_captured: dict = {}
+
+    def read_traces(view, request, project_id, validated_data, *args, **kwargs):
+        text_captured["filters"] = list(validated_data.get("filters") or [])
+        text_captured["data"] = dict(validated_data)
+        return Response(
+            {"status": True, "result": {"metadata": {}, "table": [], "config": []}}
+        )
+
+    @contextmanager
+    def no_pg_bound(_deadline, **_kwargs):
+        yield
+
+    projects = SimpleNamespace(
+        filter=lambda **_kwargs: SimpleNamespace(first=lambda: project)
+    )
+    # The voice call list's own stubs; topics_enabled below overrides its own.
+    pages = (
+        _call_list(project)
+        if voice
+        else mock.patch.object(
+            trace_view.TraceView, "_list_traces_of_session_clickhouse", read_traces
+        )
+    )
+    with (
+        pages as listed,
+        mock.patch.object(
+            trace_view, "_project_queryset_for_request", lambda _r, **_k: projects
+        ),
+        mock.patch.object(
+            trace_view, "_has_configured_voice_agent", return_value=voice
+        ),
+        mock.patch.object(
+            trace_view, "_has_voice_conversation_roots", return_value=False
+        ),
+        mock.patch.object(trace_view, "V2AnalyticsQueryService", mock.MagicMock),
+        mock.patch(
+            "tracer.services.clickhouse.list_request_deadline."
+            "bounded_list_postgres_reads",
+            no_pg_bound,
+        ),
+        mock.patch(
+            "tracer.services.topics.gate.topics_enabled", return_value=topics_on
+        ),
+        mock.patch("tracer.views.topics._common.scoped_project", return_value=project),
+    ):
+        captured = listed[1] if voice else text_captured
+        yield trace_view.TraceView(), captured
+
+
+def _traces_exported(project, request, *, voice, topics_on=True):
+    context = _trace_export(project, voice=voice, topics_on=topics_on)
+    with context as (view, captured):
+        view.request = request
+        response = type(view).get_trace_export_data(view, request)
+    return response, captured
+
+
+def _is_csv(response):
+    content_type = response.get("Content-Type", "")
+    return response.status_code == 200 and content_type.startswith("text/csv")
+
+
+@pytest.mark.django_db
+def test_the_session_export_holds_only_the_topics_sessions(observe_project):
+    refunds = _sorted(observe_project, 2)
+    request = _export_request(observe_project, topic=f"want:{refunds.id}")
+
+    response, captured = _session_export(observe_project, request)
+
+    assert _is_csv(response), getattr(response, "data", None)
+    # The list took the topic from the export's own query, and dropped it.
+    assert "topic" not in captured["data"]
+    id_filter = captured["filters"][-1]
+    assert id_filter["column_id"] == "session_id"
+    assert id_filter["filter_config"]["filter_op"] == "in"
+    assert id_filter["filter_config"]["filter_value"] == ["s0", "s1"]
+
+
+@pytest.mark.django_db
+def test_the_trace_export_holds_only_the_topics_traces(observe_project):
+    refunds = _sorted(observe_project, 2)
+    request = _export_request(observe_project, topic=f"want:{refunds.id}")
+
+    response, captured = _traces_exported(observe_project, request, voice=False)
+
+    assert _is_csv(response), getattr(response, "data", None)
+    assert "topic" not in captured["data"]
+    id_filter = captured["filters"][-1]
+    assert id_filter["column_id"] == "session_id"
+    assert id_filter["filter_config"]["filter_op"] == "in"
+    assert id_filter["filter_config"]["filter_value"] == ["s0", "s1"]
+
+
+@pytest.mark.django_db
+def test_the_voice_call_export_holds_only_the_topics_calls(observe_project):
+    from tracer.tests.test_topics_topic_page_2_voice_topic import _calls
+
+    reschedule = _calls(observe_project, 2)
+    request = _export_request(observe_project, topic=f"want:{reschedule.id}")
+
+    response, captured = _traces_exported(observe_project, request, voice=True)
+
+    assert _is_csv(response), getattr(response, "data", None)
+    assert "topic" not in captured["data"]
+    id_filter = captured["filters"][-1]
+    assert id_filter["column_id"] == "trace_id"
+    assert id_filter["filter_config"]["filter_op"] == "in"
+    assert id_filter["filter_config"]["filter_value"] == ["call-0", "call-1"]
+
+
+def _export(kind, observe_project, request, *, topics_on=True):
+    if kind == "sessions":
+        return _session_export(observe_project, request, topics_on=topics_on)
+    return _traces_exported(
+        observe_project, request, voice=kind == "voice", topics_on=topics_on
+    )
+
+
+EXPORTS = pytest.mark.parametrize("kind", ["sessions", "traces", "voice"])
+FAILURES = pytest.mark.parametrize("failure", ["topics off", "topic read failed"])
+
+
+def _failed_export(kind, observe_project, request, failure):
+    """The export with its list's topic failing open as ``failure`` says."""
+    broken = (
+        mock.patch.object(observe_filter, "_apply", side_effect=RuntimeError("down"))
+        if failure == "topic read failed"
+        else nullcontext()
+    )
+    with broken:
+        return _export(
+            kind, observe_project, request, topics_on=failure != "topics off"
+        )
+
+
+@pytest.mark.django_db
+@EXPORTS
+@FAILURES
+def test_an_export_refuses_a_topic_it_could_not_apply(observe_project, kind, failure):
+    """The list shows every row when its topic fails open; a CSV of them
+    would be read as the topic's, so the export refuses instead."""
+    refunds = _sorted(observe_project, 2)
+    request = _export_request(observe_project, topic=f"want:{refunds.id}")
+
+    response, _ = _failed_export(kind, observe_project, request, failure)
+
+    assert response.status_code == 400
+    assert response.data["message"] == observe_filter.TOPIC_NOT_APPLIED_MESSAGE
+    assert "Content-Disposition" not in response
+
+
+@pytest.mark.django_db
+@EXPORTS
+@FAILURES
+def test_an_export_without_a_topic_reads_as_before(observe_project, kind, failure):
+    _sorted(observe_project, 2)
+    request = _export_request(observe_project)
+
+    response, captured = _failed_export(kind, observe_project, request, failure)
+
+    assert _is_csv(response), getattr(response, "data", None)
+    assert captured["filters"] == []
+
+
+@pytest.mark.parametrize(
+    "param, response, refused",
+    [
+        (None, SimpleNamespace(status_code=200, data={"result": {}}), False),
+        ("  ", SimpleNamespace(status_code=200, data={"result": {}}), False),
+        (f"want:{TOPIC}", SimpleNamespace(status_code=400, data={}), False),
+        (
+            f"want:{TOPIC}",
+            SimpleNamespace(
+                status_code=200,
+                data={"result": {"metadata": {"topic_filter": {"name": "R"}}}},
+            ),
+            False,
+        ),
+        (
+            f"want:{TOPIC}",
+            SimpleNamespace(
+                status_code=200,
+                data={"results": [], "metadata": {"topic_filter": {"name": "R"}}},
+            ),
+            False,
+        ),
+        (
+            f"want:{TOPIC}",
+            SimpleNamespace(status_code=200, data={"result": {"metadata": {}}}),
+            True,
+        ),
+        (
+            f"want:{TOPIC}",
+            SimpleNamespace(status_code=200, data={"results": []}),
+            True,
+        ),
+    ],
+)
+def test_a_topic_is_applied_only_when_its_page_names_it(param, response, refused):
+    assert observe_filter.topic_not_applied(param, response) is refused
 
 
 # ─── The chart over the session list ─────────────────────────────────────────

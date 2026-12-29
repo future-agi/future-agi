@@ -29,6 +29,8 @@ from tracer.models.project import Project
 
 # A report over more calls than this is refused, with the count.
 MAX_CALLS = 500
+# A default preview looks through at most this many finished calls.
+PREVIEW_CANDIDATES = 30
 NOT_FINISHED = "This run hasn't finished. Run a report once it has."
 NO_CALLS = "This run has no finished calls to report on."
 NO_AGENT = "This run has no agent, so a report can't be kept for it."
