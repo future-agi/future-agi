@@ -1727,3 +1727,192 @@ def test_diagnostic_field_checks_preserve_parity_across_call_outcome_sql_scan_an
     assert rollup["graded_measured"] == 4
     assert rollup["trial_pass"]["trials_passed"] == 2
     assert rollup["trial_pass"]["trials_evaluated"] == 4
+
+
+@pytest.mark.django_db
+def test_skipped_and_input_missing_primary_checks_preserve_inconclusive_parity_over_diagnostics(
+    run, organization
+):
+    """Skipped or input_missing primary checks must NOT fall back to field:* diagnostics on any read path."""
+    from simulate.services.run_results_v3 import call_outcome
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+    from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
+
+    execution, scenario = run
+    opt_eval = _config(
+        execution,
+        organization,
+        "opt-primary",
+        output_type_normalized="pass_fail",
+        binding={"required": False},
+    )
+    configs = {
+        str(config.id): config
+        for config in SimulateEvalConfig.objects.filter(
+            run_test=execution.run_test, deleted=False
+        ).select_related("eval_template")
+    }
+    cases = [
+        # Native primary check skipped + passing diagnostic -> inconclusive (never rubber-stamped passed)
+        (
+            None,
+            {
+                "primary": {
+                    "kind": "checkpoint",
+                    "name": "document_fields.v1",
+                    "output": None,
+                    "status": "skipped",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+                "field_pass": {
+                    "kind": "checkpoint",
+                    "name": "field:invoice_number",
+                    "output": "Passed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "inconclusive",
+        ),
+        # Native primary check skipped + failing diagnostic -> inconclusive (not failed)
+        (
+            None,
+            {
+                "primary": {
+                    "kind": "checkpoint",
+                    "name": "document_fields.v1",
+                    "output": None,
+                    "status": "skipped",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+                "field_fail": {
+                    "kind": "checkpoint",
+                    "name": "field:bank_name",
+                    "output": "Failed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "inconclusive",
+        ),
+        # Configured non-required primary eval skipped + passing diagnostic -> inconclusive
+        (
+            None,
+            {
+                opt_eval: {"status": "skipped", "output": None},
+                "field_pass": {
+                    "kind": "checkpoint",
+                    "name": "field:invoice_number",
+                    "output": "Passed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "inconclusive",
+        ),
+        # Native primary check with reason_code=input_missing (even with Failed output) + passing diagnostic -> inconclusive
+        (
+            None,
+            {
+                "primary": {
+                    "kind": "checkpoint",
+                    "name": "document_fields.v1",
+                    "output": "Failed",
+                    "status": "completed",
+                    "reason_code": REASON_INPUT_MISSING,
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+                "field_pass": {
+                    "kind": "checkpoint",
+                    "name": "field:invoice_number",
+                    "output": "Passed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "inconclusive",
+        ),
+        # Native primary check with reason_code=input_missing + failing diagnostic -> inconclusive
+        (
+            None,
+            {
+                "primary": {
+                    "kind": "checkpoint",
+                    "name": "document_fields.v1",
+                    "output": None,
+                    "status": "skipped",
+                    "reason_code": REASON_INPUT_MISSING,
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+                "field_fail": {
+                    "kind": "checkpoint",
+                    "name": "field:bank_name",
+                    "output": "Failed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "inconclusive",
+        ),
+        # Configured non-required eval with reason_code=input_missing + passing diagnostic -> inconclusive
+        (
+            None,
+            {
+                opt_eval: {
+                    "status": "completed",
+                    "output": None,
+                    "reason_code": REASON_INPUT_MISSING,
+                },
+                "field_pass": {
+                    "kind": "checkpoint",
+                    "name": "field:invoice_number",
+                    "output": "Passed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "inconclusive",
+        ),
+    ]
+    started = timezone.now()
+    created = []
+    for index, (harness_status, eval_outputs, expected_outcome) in enumerate(cases):
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            started_at=started - timedelta(seconds=index),
+            call_metadata=(
+                {"harness_outcome_status": harness_status}
+                if harness_status is not None
+                else {}
+            ),
+            eval_outputs=eval_outputs,
+        )
+        assert call_outcome(call, configs) == expected_outcome
+        created.append((str(call.id), expected_outcome))
+
+    columns = [{"id": opt_eval}]
+    _assert_parity(execution, columns)
+
+    by_id = {
+        row["id"]: row["result_outcome"]
+        for row in scan_call_values(execution, columns, "-started_at")
+    }
+    for call_id, expected_outcome in created:
+        assert by_id[call_id] == expected_outcome
+
+    rollup = scan_run_verdicts([execution])[execution.id]
+    assert rollup["graded_passed"] == 0
+    assert rollup["graded_measured"] == 0
+    assert rollup["trial_pass"]["trials_inconclusive"] == len(cases)

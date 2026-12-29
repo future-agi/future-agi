@@ -928,16 +928,26 @@ class _NativeHarnessVerdict(Func):
             else f"AND NOT ({diagnostic_match}) "
         )
         if self.verdict == "error":
-            condition = f"{status_sql} IN ({_sql_texts(ERRORED_EVAL_STATUSES)})"
-            verdict_params = []
+            condition = (
+                f"({status_sql} IN ({_sql_texts(ERRORED_EVAL_STATUSES)}) "
+                "OR COALESCE(check_result.value->>'reason_code', '') = %s)"
+            )
+            verdict_params = [REASON_INPUT_MISSING]
+        elif self.verdict == "skipped":
+            condition = (
+                f"{status_sql} IN ({_sql_texts(SKIPPED_EVAL_STATUSES)}) "
+                "AND COALESCE(check_result.value->>'reason_code', '') <> %s"
+            )
+            verdict_params = [REASON_INPUT_MISSING]
         else:
             tokens = list(NATIVE_PASSED if self.verdict == "passed" else NATIVE_FAILED)
             condition = (
                 f"{status_sql} NOT IN ({_sql_texts(UNMEASURED_EVAL_STATUSES)}) "
+                "AND COALESCE(check_result.value->>'reason_code', '') <> %s "
                 "AND jsonb_typeof(check_result.value->'output') IN ('string', 'boolean') "
                 "AND lower(btrim(check_result.value->>'output')) = ANY(%s)"
             )
-            verdict_params = [tokens]
+            verdict_params = [REASON_INPUT_MISSING, tokens]
         sql = (
             "EXISTS (SELECT 1 FROM jsonb_each("
             f"CASE WHEN jsonb_typeof({source_sql}) = 'object' "
@@ -1057,6 +1067,7 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q, Q]:
     failed_required_eval = Q(pk__in=[])
     errored_required_eval = Q(pk__in=[])
     skipped_required_eval = Q(pk__in=[])
+    skipped_primary = Q(pk__in=[])
     required_ids = live_evals.required_ids()
     for eval_id, live in live_evals.items():
         _, passed_q, failed_q = _configured_eval_verdict(
@@ -1064,13 +1075,15 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q, Q]:
         )
         # An eval whose input was empty never ran: the call is not scored without it.
         errored_q = _eval_errored_q(eval_id) | _eval_input_missing_q(eval_id)
+        skipped_q = _eval_skipped_q(eval_id)
         failed_eval |= failed_q
         if eval_id in required_ids:
             failed_required_eval |= failed_q
             errored_required_eval |= errored_q
-            skipped_required_eval |= _eval_skipped_q(eval_id)
+            skipped_required_eval |= skipped_q
         passed_eval |= passed_q
         errored_eval |= errored_q
+        skipped_primary |= skipped_q
 
     configured_ids = list(live_evals)
     failed_primary = failed_eval | Q(
@@ -1082,6 +1095,9 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q, Q]:
     errored_primary = errored_eval | Q(
         _NativeHarnessVerdict(configured_ids, "error", diagnostic=False)
     )
+    skipped_primary |= Q(
+        _NativeHarnessVerdict(configured_ids, "skipped", diagnostic=False)
+    )
     # Per-field diagnostic breakdowns (`field:*` / `entity:*`) only decide a call
     # when neither a primary/configured eval nor a harness outcome decided it.
     has_primary_or_harness = Case(
@@ -1089,6 +1105,7 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q, Q]:
             failed_primary
             | passed_primary
             | errored_primary
+            | skipped_primary
             | Q(
                 call_metadata__harness_outcome_status__in=list(DECIDED_HARNESS_STATUSES)
             ),

@@ -19223,12 +19223,10 @@ def _index_authoring_scenario_media(
             base_sk, _, page_str = raw_sk.rpartition("#page:")
             if base_sk and page_str.isdigit():
                 existing_pages_by_key[(base_sk, int(page_str))] = row
-        elif raw_sk.endswith("#pdf"):
-            base_sk = raw_sk[: -len("#pdf")]
+        elif row.get("kind") == "scenario_pdf":
+            base_sk = raw_sk[: -len("#pdf")] if raw_sk.endswith("#pdf") else raw_sk
             if base_sk:
                 existing_pdf_by_key.setdefault(base_sk, row)
-        elif row.get("kind") == "scenario_pdf":
-            existing_pdf_by_key.setdefault(raw_sk, row)
         else:
             existing_by_key.setdefault(raw_sk, row)
 

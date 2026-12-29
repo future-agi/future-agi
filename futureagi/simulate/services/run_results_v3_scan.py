@@ -489,23 +489,29 @@ _NATIVE_PASSED = frozenset(NATIVE_PASSED)
 _NATIVE_FAILED = frozenset(NATIVE_FAILED)
 
 
-def _native_verdicts(entry: Any) -> tuple[bool, bool, bool, bool]:
-    """``_NativeHarnessVerdict`` for one unconfigured entry: (failed, errored, passed, is_diagnostic)."""
+def _native_verdicts(entry: Any) -> tuple[bool, bool, bool, bool, bool]:
+    """``_NativeHarnessVerdict`` for one unconfigured entry:
+    (failed, errored, passed, skipped, is_diagnostic)."""
     if not isinstance(entry, dict) or _text(entry.get("source", MISSING)) != "harness":
-        return False, False, False, False
+        return False, False, False, False, False
     name = _normalized(_text(entry.get("name", MISSING))) or ""
     is_diagnostic = any(
         name.startswith(prefix) for prefix in DIAGNOSTIC_HARNESS_NAME_PREFIXES
     )
     # lower() as in _normalized: equal to SQL's for ASCII only.
     status = (_text(entry.get("status", MISSING)) or "").strip(" ").lower()
-    if status in _STATUS_ERRORED:
-        return False, True, False, is_diagnostic
+    if (
+        status in _STATUS_ERRORED
+        or _text(entry.get("reason_code", MISSING)) == REASON_INPUT_MISSING
+    ):
+        return False, True, False, False, is_diagnostic
+    if status in _STATUS_SKIPPED:
+        return False, False, False, True, is_diagnostic
     output = entry.get("output", MISSING)
     if status in _STATUS_UNMEASURED or _type(output) not in {"string", "boolean"}:
-        return False, False, False, is_diagnostic
+        return False, False, False, False, is_diagnostic
     token = _normalized(_text(output))
-    return token in _NATIVE_FAILED, False, token in _NATIVE_PASSED, is_diagnostic
+    return token in _NATIVE_FAILED, False, token in _NATIVE_PASSED, False, is_diagnostic
 
 
 _HARNESS_ERROR = frozenset(HARNESS_ERROR)
@@ -703,7 +709,7 @@ class _Judge:
             )
         return self._scores[key]
 
-    def _native(self, text: str) -> tuple[bool, bool, bool, bool]:
+    def _native(self, text: str) -> tuple[bool, bool, bool, bool, bool]:
         if (judged := self._natives.get(text)) is None:
             judged = self._natives.remember(
                 text, text, _native_verdicts(self._entry(text))
@@ -734,27 +740,32 @@ class _Judge:
         }
         primary_failed = _or(
             *(verdict[2] for verdict, _, _ in judged.values()),
-            any(n[0] for n in natives if not n[3]),
+            any(n[0] for n in natives if not n[4]),
         )
         primary_errored = _or(
             *(errored for _, errored, _ in judged.values()),
-            any(n[1] for n in natives if not n[3]),
+            any(n[1] for n in natives if not n[4]),
         )
         primary_passed = _or(
             *(verdict[1] for verdict, _, _ in judged.values()),
-            any(n[2] for n in natives if not n[3]),
+            any(n[2] for n in natives if not n[4]),
+        )
+        primary_skipped = _or(
+            *(skipped for _, _, skipped in judged.values()),
+            any(n[3] for n in natives if not n[4]),
         )
         if (
             primary_failed is True
             or primary_errored is True
             or primary_passed is True
+            or primary_skipped is True
             or has_harness_verdict
         ):
             failed, errored, passed = primary_failed, primary_errored, primary_passed
         else:
-            failed = _or(primary_failed, any(n[0] for n in natives if n[3]))
-            errored = _or(primary_errored, any(n[1] for n in natives if n[3]))
-            passed = _or(primary_passed, any(n[2] for n in natives if n[3]))
+            failed = _or(primary_failed, any(n[0] for n in natives if n[4]))
+            errored = _or(primary_errored, any(n[1] for n in natives if n[4]))
+            passed = _or(primary_passed, any(n[2] for n in natives if n[4]))
         return (
             scores,
             failed,

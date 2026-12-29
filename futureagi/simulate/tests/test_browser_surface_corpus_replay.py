@@ -1469,3 +1469,121 @@ def test_build_visual_evidence_resolves_scenario_pdf_in_same_batch_query_and_san
     assert "pdf_url" not in unsafe_pdf_ep
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("non_media_kind", ["other", "result"])
+def test_non_media_pdf_artifact_is_never_presigned_as_pdf_url_or_media_url(
+    monkeypatch, organization, non_media_kind
+):
+    """Security (P1-2): harness-uploaded kind='other'/'result' artifacts with application/pdf must NEVER be presigned."""
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from simulate.models.hosted_harness import (
+        HostedHarnessArtifact,
+        HostedHarnessJob,
+    )
+    from simulate.services import browser_surface
+
+    env_job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        run_id=uuid4(),
+        idempotency_key=f"pdf-sec-env-{uuid4().hex}",
+        request_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        schema_version="futureagi.harness-job.v1",
+        payload={"metadata": {}},
+        seed=42,
+        scenario_count=1,
+        artifact_level="traces-and-recordings",
+        max_artifact_bytes=10 * 1024 * 1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+    )
+    run_job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        environment=env_job,
+        run_id=uuid4(),
+        idempotency_key=f"pdf-sec-run-{uuid4().hex}",
+        request_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        schema_version="futureagi.harness-job.v1",
+        payload={"metadata": {}},
+        seed=42,
+        scenario_count=1,
+        artifact_level="traces-and-recordings",
+        max_artifact_bytes=10 * 1024 * 1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+    )
+
+    p1_sha = "44" * 32
+    evil_pdf_sha = "55" * 32
+    p1_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{p1_sha}.png"
+    evil_key = f"harness-trial-media/{organization.id}/scenarios/{run_job.id}/{evil_pdf_sha}.pdf"
+
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=env_job,
+        sha256=p1_sha,
+        kind="scenario_image",
+        size=512,
+        content_type="image/png",
+        object_key=p1_key,
+        scenario_key="scenario_sec_pdf",
+    )
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=run_job,
+        sha256=evil_pdf_sha,
+        kind=non_media_kind,
+        size=2048,
+        content_type="application/pdf",
+        object_key=evil_key,
+        scenario_key="scenario_sec_pdf",
+    )
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_ingestion.artifact_read_url",
+        lambda key: f"https://signed.example.com/{key}",
+    )
+
+    # Case 1: scenario-key fallback MUST ignore kind="other"/"result" even with content_type="application/pdf"
+    call_fallback = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "scenario_sec_pdf",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{p1_sha}",
+                    "score": 0.95,
+                    "passed": True,
+                }
+            },
+        },
+    )
+    ev1 = browser_surface.build_visual_evidence(call_fallback)
+    assert ev1 is not None
+    assert ev1["corpus_episode"]["media_url"] == f"https://signed.example.com/{p1_key}"
+    assert "pdf_url" not in ev1["corpus_episode"]
+
+    # Case 2: explicit pdf_artifact_id or media_artifact_id pointing to kind="other"/"result" MUST NOT presign
+    call_explicit = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "scenario_sec_pdf",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{evil_pdf_sha}",
+                    "pdf_artifact_id": f"sha256:{evil_pdf_sha}",
+                    "score": 0.95,
+                    "passed": True,
+                }
+            },
+        },
+    )
+    ev2 = browser_surface.build_visual_evidence(call_explicit)
+    assert ev2 is not None
+    assert ev2["corpus_episode"]["media_url"] is None
+    assert "pdf_url" not in ev2["corpus_episode"]
+
+

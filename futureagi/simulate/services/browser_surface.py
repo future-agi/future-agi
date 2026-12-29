@@ -2803,9 +2803,10 @@ def _enrich_corpus_episode_media(
     pdf_scenario_keys: tuple[str, ...] = ()
     if need_pdf_by_scenario and call_scenario_key:
         pdf_scenario_keys = (f"{call_scenario_key}#pdf", call_scenario_key)
-        artifact_filter |= (
-            Q(kind="scenario_pdf") | Q(content_type__iexact="application/pdf")
-        ) & Q(scenario_key__in=pdf_scenario_keys)
+        artifact_filter |= Q(
+            kind="scenario_pdf",
+            scenario_key__in=pdf_scenario_keys,
+        )
     qs = HostedHarnessArtifact.no_workspace_objects.filter(
         artifact_filter,
         job_id__in=candidate_job_ids,
@@ -2837,10 +2838,18 @@ def _enrich_corpus_episode_media(
         qs.only("job_id", "sha256", "object_key", "kind", "content_type", "scenario_key")
     )
 
-    def _pick_artifact(digest: str | None):
+    def _is_pdf_artifact(artifact_obj) -> bool:
+        return str(artifact_obj.kind or "").strip().lower() == "scenario_pdf"
+
+    def _pick_artifact(digest: str | None, *, pdf_only: bool = False):
         if not digest:
             return None
-        matches = [a for a in artifacts if a.sha256 == digest]
+        matches = [
+            a
+            for a in artifacts
+            if a.sha256 == digest
+            and (_is_pdf_artifact(a) if pdf_only else not _is_pdf_artifact(a))
+        ]
         if not matches:
             return None
         if call_scenario_key:
@@ -2953,16 +2962,9 @@ def _enrich_corpus_episode_media(
                 if not _non_empty_text(enriched.get("media_kind")):
                     enriched["media_kind"] = "image"
 
-    def _is_pdf_artifact(artifact_obj) -> bool:
-        art_kind = str(artifact_obj.kind or "").strip().lower()
-        art_ct = str(artifact_obj.content_type or "").strip().lower()
-        return art_kind == "scenario_pdf" or art_ct == "application/pdf"
-
     pdf_artifact = None
     if need_pdf and pdf_hex:
-        candidate_pdf = _pick_artifact(pdf_hex)
-        if candidate_pdf is not None and _is_pdf_artifact(candidate_pdf):
-            pdf_artifact = candidate_pdf
+        pdf_artifact = _pick_artifact(pdf_hex, pdf_only=True)
     elif need_pdf_by_scenario and pdf_scenario_keys:
         pdf_matches = [
             a

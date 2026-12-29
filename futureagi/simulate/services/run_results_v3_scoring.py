@@ -52,7 +52,7 @@ def is_diagnostic_harness_name(name: str | None) -> bool:
     """Whether a check name is a per-item diagnostic breakdown (``field:*`` / ``entity:*``)."""
     if not isinstance(name, str):
         return False
-    normalized = name.strip().lower()
+    normalized = name.strip(" ").lower()
     return any(
         normalized.startswith(prefix) for prefix in DIAGNOSTIC_HARNESS_NAME_PREFIXES
     )
@@ -62,9 +62,11 @@ def is_diagnostic_harness_check(eval_data: Any) -> bool:
     """Whether an unconfigured native harness eval output is a per-item diagnostic breakdown."""
     if not isinstance(eval_data, dict):
         return False
-    if str(eval_data.get("source") or "").strip().lower() != "harness":
+    if str(eval_data.get("source") or "").strip(" ").lower() != "harness":
         return False
     return is_diagnostic_harness_name(eval_data.get("name"))
+
+
 WITHHELD_UNMEASURED_HARNESS_STATUSES = (
     *HARNESS_PASSED,
     *HARNESS_NO_SCORE,
