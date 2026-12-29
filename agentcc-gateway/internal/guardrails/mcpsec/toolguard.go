@@ -31,11 +31,16 @@ type ToolGuard struct {
 	validateInputs   bool
 	validateOutputs  bool
 	customPatterns   []*regexp.Regexp
+	invalidPatterns  bool           // a custom_patterns entry does not compile
 	toolRateLimits   map[string]int // tool name → max calls per minute
 	toolRateCounters sync.Map       // tool name → *toolGuardRateCounter
 }
 
 var _ mcp.VerdictGuard = (*ToolGuard)(nil)
+
+// invalidPatternsReason is sent to the caller, so it does not quote the
+// pattern; the log line of NewToolGuard does.
+const invalidPatternsReason = "custom_patterns has an entry that is not a valid regular expression"
 
 // ToolGuardConfig holds typed configuration for the ToolGuard.
 type ToolGuardConfig struct {
@@ -72,7 +77,8 @@ func NewToolGuard(cfg map[string]interface{}) *ToolGuard {
 	for _, raw := range extractStringSlice(cfg, "custom_patterns") {
 		re, err := regexp.Compile(raw)
 		if err != nil {
-			slog.Warn("mcpsec toolguard: invalid custom pattern, skipping", "pattern", raw, "error", err)
+			slog.Error("mcpsec toolguard: invalid custom pattern, tool calls are refused while validation is on", "pattern", raw, "error", err)
+			g.invalidPatterns = true
 			continue
 		}
 		g.customPatterns = append(g.customPatterns, re)
@@ -161,6 +167,13 @@ func (g *ToolGuard) JudgePre(toolName, serverID string, arguments map[string]int
 		}
 	}
 
+	// Refuse when a custom pattern cannot be checked. Output validation counts
+	// too: a call whose result would be refused must not run.
+	if g.invalidPatterns && (g.validateInputs || g.validateOutputs) {
+		checked = append(checked, mcp.CheckCustomPatterns)
+		return blocked(mcp.CheckCustomPatterns, invalidPatternsReason)
+	}
+
 	// Check per-tool rate limit.
 	if !g.checkToolRateLimit(toolName) {
 		return mcp.GuardVerdict{Checked: checked, Reason: fmt.Sprintf("rate limit exceeded for tool %q", toolName)}
@@ -199,6 +212,10 @@ func (g *ToolGuard) CheckPost(toolName, serverID string, result *mcp.ToolCallRes
 func (g *ToolGuard) JudgePost(toolName, _ string, result *mcp.ToolCallResult) mcp.GuardVerdict {
 	if !g.validateOutputs || result == nil {
 		return mcp.GuardVerdict{}
+	}
+	if g.invalidPatterns {
+		return mcp.GuardVerdict{Checked: []string{mcp.CheckCustomPatterns}, Blocked: mcp.CheckCustomPatterns,
+			Reason: invalidPatternsReason}
 	}
 	checked := []string{mcp.CheckValidateOutputs}
 
