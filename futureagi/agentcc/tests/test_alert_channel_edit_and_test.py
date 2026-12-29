@@ -133,6 +133,28 @@ def test_replacing_url_and_header_saves_new_values():
 
 
 @pytest.mark.unit
+def test_teams_channel_keeps_its_masked_url():
+    stored = _alerting()
+    stored["channels"][0] = {
+        "name": "teams",
+        "type": "teams",
+        "url": TEAMS_URL,
+    }
+    shown = _shown(stored)
+    assert shown["url"] != TEAMS_URL
+    edited = edit_alert_channel(
+        stored,
+        "teams",
+        {"name": "teams", "type": "teams", "url": shown["url"]},
+    )
+    assert edited["channels"][0] == {
+        "name": "teams",
+        "type": "teams",
+        "url": TEAMS_URL,
+    }
+
+
+@pytest.mark.unit
 def test_removing_every_header_drops_them():
     shown = _shown(_alerting())
     edited = edit_alert_channel(
@@ -208,7 +230,7 @@ def test_log_channel_stores_no_url_or_headers():
     [
         ({"name": "audit-log", "type": "webhook", "url": NEW_TEAMS_URL}, "already has"),
         ({"name": " ", "type": "webhook", "url": NEW_TEAMS_URL}, "name is required"),
-        ({"name": "teams", "type": "teams", "url": NEW_TEAMS_URL}, "type must be"),
+        ({"name": "teams", "type": "email", "url": NEW_TEAMS_URL}, "type must be"),
         ({"name": "teams", "type": "webhook", "url": ""}, "url is required"),
         (
             {

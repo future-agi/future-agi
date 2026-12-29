@@ -1074,7 +1074,7 @@ type AlertRuleFilter struct {
 // AlertChannelConfig configures an alert notification channel.
 type AlertChannelConfig struct {
 	Name    string            `json:"name"`
-	Type    string            `json:"type"` // "webhook", "slack", "log"
+	Type    string            `json:"type"` // "webhook", "slack", "teams", "log"
 	URL     string            `json:"url,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 }

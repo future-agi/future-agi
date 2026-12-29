@@ -425,32 +425,25 @@ def test_async_denial_survives_polling(
     ],
 )
 def test_poll_failed_evaluation_preserves_metadata_shapes(
-    sdk_client, user, eval_template, metadata
+    sdk_client, user, organization, workspace, eval_template, metadata
 ):
-    from sdk.utils.evaluations import _create_evaluation
+    from model_hub.models.evaluation import Evaluation, StatusChoices
 
     # CustomPromptEvaluator uses JSON-string metadata for ordinary Fail verdicts.
     # The JSONField also accepts other shapes; only dictionaries carry denials.
-    evaluation = _create_evaluation(
-        eval_template=eval_template,
-        inputs={"input": "hello", "output": "world"},
+    evaluation = Evaluation.objects.create(
         user=user,
-        eval_config={},
-        result={
-            "failure": True,
-            "data": {"result": "Fail"},
-            "value": "Fail",
-            "output": "choices",
-            "reason": "Fail verdict",
-            "metadata": metadata,
-        },
-        error_localizer_enabled=False,
-        trace_eval=False,
-        custom_eval_name=None,
-        span_id=None,
+        organization=organization,
+        workspace=workspace,
+        eval_template=eval_template,
+        input_data={"input": "hello", "output": "world"},
+        status=StatusChoices.FAILED,
+        metadata=metadata,
+        value="Fail",
+        reason="Fail verdict",
+        error_message="boom",
     )
     evaluation.refresh_from_db()
-    assert evaluation.status == "failed"
     assert evaluation.metadata == metadata
     response = sdk_client.get("/sdk/api/v1/new-eval/", {"eval_id": str(evaluation.id)})
     assert response.status_code == 200, response.data
@@ -458,7 +451,124 @@ def test_poll_failed_evaluation_preserves_metadata_shapes(
     result = response.data["result"]["result"]
     assert result["value"] == "Fail"
     assert result["reason"] == "Fail verdict"
+    assert result["error_message"] == "boom"
     assert "denial" not in result
+    assert "error_code" not in result
+
+
+def _sync_evaluation(eval_template, user, workspace, result):
+    from sdk.utils.evaluations import _create_evaluation
+
+    return _create_evaluation(
+        eval_template=eval_template,
+        inputs={"input": "hello", "output": "world"},
+        user=user,
+        eval_config={},
+        result=result,
+        error_localizer_enabled=False,
+        trace_eval=False,
+        custom_eval_name=None,
+        span_id=None,
+        workspace=workspace,
+    )
+
+
+@pytest.mark.django_db
+def test_sync_fail_verdict_is_a_completed_run(
+    sdk_client, user, workspace, eval_template
+):
+    evaluation = _sync_evaluation(
+        eval_template,
+        user,
+        workspace,
+        {
+            "failure": True,
+            "data": {"result": "Fail"},
+            "value": "Fail",
+            "output": "choices",
+            "reason": "Fail verdict",
+        },
+    )
+    evaluation.refresh_from_db()
+    assert evaluation.status == "completed"
+    assert evaluation.error_message is None
+    response = sdk_client.get("/sdk/api/v1/new-eval/", {"eval_id": str(evaluation.id)})
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["eval_status"] == "completed"
+    result = response.data["result"]["result"]
+    assert result["value"] == "Fail"
+    assert "error_message" not in result
+
+
+COMPOSITE_ALL_FAILED_RESULT = {
+    "failure": True,
+    "execution_error": True,
+    "data": {"children": []},
+    "value": "",
+    "output": "text",
+    "reason": "",
+    "runtime": 5,
+}
+
+
+@pytest.mark.parametrize(
+    "result, failed",
+    [
+        (COMPOSITE_ALL_FAILED_RESULT, True),
+        ({"failure": True, "value": "Fail", "output": "choices"}, False),
+        ({"failure": True, "execution_error": False, "value": "Fail"}, False),
+        ({"value": "Pass"}, False),
+    ],
+)
+def test_evaluation_status_for_result_maps_only_execution_error_to_failed(
+    result, failed
+):
+    from model_hub.models.evaluation import StatusChoices
+    from sdk.utils.evaluations import (
+        COMPOSITE_ALL_CHILDREN_FAILED,
+        evaluation_status_for_result,
+    )
+
+    expected = (
+        (StatusChoices.FAILED, COMPOSITE_ALL_CHILDREN_FAILED)
+        if failed
+        else (StatusChoices.COMPLETED, None)
+    )
+    assert evaluation_status_for_result(result) == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("path", ["sync", "async"])
+def test_composite_with_every_child_failed_is_a_failed_run_on_both_paths(
+    user, organization, workspace, eval_template, path
+):
+    from model_hub.models.evaluation import Evaluation
+    from sdk.utils.evaluations import COMPOSITE_ALL_CHILDREN_FAILED
+    from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
+
+    if path == "sync":
+        evaluation = _sync_evaluation(
+            eval_template, user, workspace, COMPOSITE_ALL_FAILED_RESULT
+        )
+    else:
+        evaluation = Evaluation.objects.create(
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            eval_template=eval_template,
+            input_data={"input": "hello"},
+        )
+        with (
+            patch("tfc.temporal.evaluations.activities.close_old_connections"),
+            patch(
+                "sdk.utils.evaluations._run_eval",
+                return_value=COMPOSITE_ALL_FAILED_RESULT,
+            ),
+        ):
+            _run_single_evaluation_sync(str(evaluation.id))
+    evaluation.refresh_from_db()
+    assert evaluation.status == "failed"
+    assert evaluation.error_message == COMPOSITE_ALL_CHILDREN_FAILED
 
 
 @pytest.mark.parametrize(

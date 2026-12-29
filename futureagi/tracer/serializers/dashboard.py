@@ -467,6 +467,12 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         if "query_config" in data:
             data["query_config"] = stored_dashboard_query_for_read(data["query_config"])
+        shown = self.context.get("sql_widgets") or {}
+        if str(instance.id) not in shown:
+            from tracer.sql_workbench.service import live_sql_widget_presentation
+
+            shown = live_sql_widget_presentation([instance])
+        data["name"], data["chart_config"] = shown[str(instance.id)]
         return data
 
     def validate_width(self, value):
@@ -575,8 +581,16 @@ class DashboardDetailSerializer(serializers.ModelSerializer):
         ]
 
     def get_widgets(self, obj):
-        widgets = obj.widgets.filter(deleted=False).order_by("position", "created_at")
-        return DashboardWidgetSerializer(widgets, many=True).data
+        from tracer.sql_workbench.service import live_sql_widget_presentation
+
+        widgets = list(
+            obj.widgets.filter(deleted=False).order_by("position", "created_at")
+        )
+        context = {
+            **self.context,
+            "sql_widgets": live_sql_widget_presentation(widgets),
+        }
+        return DashboardWidgetSerializer(widgets, many=True, context=context).data
 
 
 class DashboardCreateUpdateSerializer(serializers.ModelSerializer):
@@ -948,10 +962,12 @@ class DashboardQueryMetricResultSerializer(serializers.Serializer):
     derived_context = DerivedMetricDashboardContextSerializer(
         read_only=True, required=False
     )
-    # Absent only on a payload an older build wrote to the exact-snapshot
-    # cache; every response this build formats carries both.
+    # The formatters set series_total and series_truncated (absent only on a
+    # snapshot an older build cached); _execute_ch_query_config sets
+    # series_shown on every metric that has series_total, cache hits included.
     series_total = serializers.IntegerField(min_value=0, required=False)
     series_truncated = serializers.BooleanField(required=False)
+    series_shown = serializers.IntegerField(min_value=0, required=False)
     # Distribution only: rows from the same filters that carry no numeric score.
     unscored_count = serializers.IntegerField(min_value=0, required=False)
     query_complete = serializers.BooleanField(required=False)
@@ -1255,6 +1271,8 @@ class DashboardMetricsCatalogQuerySerializer(StrictInputSerializer):
         allow_blank=True,
         default="",
     )
+    # Cursor mode only: serve only sources DASHBOARD_METRIC_SOURCES accepts.
+    dashboard_query = serializers.BooleanField(required=False, default=False)
     source = serializers.ChoiceField(
         choices=("", *PROPERTY_CATALOG_METRIC_SOURCES),
         required=False,

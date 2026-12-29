@@ -303,8 +303,8 @@ def test_a_pair_whose_trace_is_deleted_while_it_is_saved_is_never_served(
     module = explanations._behaviour()
     read = module.summarise
 
-    def summarise(project, start, end, candidate, run=None):
-        found = read(project, start, end, candidate, run)
+    def summarise(project, start, end, candidate, run=None, *, outcome=None):
+        found = read(project, start, end, candidate, run, outcome=outcome)
         pair = unquoted
         if project.id == observe_project.id:
             pair = quoting
