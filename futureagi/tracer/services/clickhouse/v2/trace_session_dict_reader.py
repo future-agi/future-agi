@@ -121,12 +121,6 @@ _MAX_BOUND_PROJECT_IDS = 4096
 
 _client = None
 _client_lock = threading.Lock()
-# Per-thread cached client for non-empty settings contexts. Thread-local (not a
-# module global) so a concurrent caller with a different settings key can never
-# ``.close()`` a client another thread is mid-query on — ``_get_client`` returns
-# the cached handle and the caller queries it outside ``_client_lock``, so a
-# shared module-global client was a cross-thread close race. At most one live
-# settings-client per thread; replaced (old closed) when that thread's key changes.
 _settings_tls = threading.local()
 
 
@@ -135,92 +129,72 @@ def _get_client():
     ``end_user_dict_reader._get_client``; kept separate so a reset here can't
     disturb the enduser reader's or writer's cached handle).
 
-    When ``ch_query_settings`` is active, returns a thread-local client keyed by
-    the merged settings dict. Reuses it while this thread's key matches; closes
-    and replaces this thread's cached client when the key changes. Thread-local,
-    so a settings-client is never shared across threads and a concurrent caller
-    with a different key cannot close a client this thread is mid-query on. The
-    empty-settings path is unchanged."""
+    The server-enforced native client is shared process-wide so its pool
+    semaphore remains global. HTTP clients are cached per thread and keyed by
+    connection identity plus settings."""
+    global _client
     cfg = get_v2_config()
     if cfg["server_enforced_readonly"]:
-        global _client
-        if _client is not None:
-            return _client
-        with _client_lock:
-            if _client is None:
-                from tracer.services.clickhouse.server_readonly import (
-                    ServerEnforcedReadOnlyNativeClient,
-                )
+        if _client is None:
+            with _client_lock:
+                if _client is None:
+                    from tracer.services.clickhouse.server_readonly import (
+                        ServerEnforcedReadOnlyNativeClient,
+                    )
 
-                _client = ServerEnforcedReadOnlyNativeClient(
-                    host=cfg["host"],
-                    port=cfg["tcp_port"],
-                    username=cfg["user"],
-                    password=cfg["password"] or "",
-                    database=cfg["database"],
-                    application_read=True,
-                )
+                    _client = ServerEnforcedReadOnlyNativeClient(
+                        host=cfg["host"],
+                        port=cfg["tcp_port"],
+                        username=cfg["user"],
+                        password=cfg["password"] or "",
+                        database=cfg["database"],
+                        application_read=True,
+                    )
         return _client
 
     overrides = current_settings()
-    if overrides:
-        key = tuple(sorted(overrides.items()))
-        client = getattr(_settings_tls, "client", None)
-        if client is not None and getattr(_settings_tls, "key", None) == key:
-            return client
-        # Key changed or first use on this thread: close this thread's old
-        # client and build a new one. Only ever touches this thread's client,
-        # so no other thread's in-flight query can be closed out from under it.
-        if client is not None:
-            try:
-                client.close()
-            except Exception:
-                pass
-        from tracer.services.clickhouse.application_read_transport import (
-            create_application_read_http_client,
-        )
-
-        client = create_application_read_http_client(
-            host=cfg["host"],
-            port=cfg["http_port"],
-            username=cfg["user"],
-            password=cfg["password"] or "",
-            database=cfg["database"],
-            send_receive_timeout=9.5,
-            settings=overrides,
-        )
-        _settings_tls.client = client
-        _settings_tls.key = key
+    key = (
+        cfg["host"],
+        cfg["http_port"],
+        cfg["user"],
+        cfg["database"],
+        tuple(sorted(overrides.items())),
+    )
+    client = getattr(_settings_tls, "client", None)
+    if client is not None and getattr(_settings_tls, "key", None) == key:
         return client
-    if _client is not None:
-        return _client
-    with _client_lock:
-        if _client is None:
-            from tracer.services.clickhouse.application_read_transport import (
-                create_application_read_http_client,
-            )
+    if client is not None:
+        try:
+            client.close()
+        except Exception:
+            pass
+    from tracer.services.clickhouse.application_read_transport import (
+        create_application_read_http_client,
+    )
 
-            _client = create_application_read_http_client(
-                host=cfg["host"],
-                port=cfg["http_port"],
-                username=cfg["user"],
-                password=cfg["password"] or "",
-                database=cfg["database"],
-                send_receive_timeout=9.5,
-            )
-    return _client
+    client = create_application_read_http_client(
+        host=cfg["host"],
+        port=cfg["http_port"],
+        username=cfg["user"],
+        password=cfg["password"] or "",
+        database=cfg["database"],
+        send_receive_timeout=9.5,
+        **({"settings": overrides} if overrides else {}),
+    )
+    _settings_tls.client = client
+    _settings_tls.key = key
+    return client
 
 
 def _reset_client() -> None:
     global _client
     with _client_lock:
-        try:
-            if _client is not None:
+        if _client is not None:
+            try:
                 _client.close()
-        except Exception:
-            pass
-        _client = None
-    # Settings-clients are thread-local; only the calling thread's is reachable.
+            except Exception:
+                pass
+            _client = None
     client = getattr(_settings_tls, "client", None)
     if client is not None:
         try:
