@@ -256,13 +256,42 @@ func TestLineMetrics(t *testing.T) {
 	}
 }
 
+// One organization has many large streams, the other one, which came last. They take turns, and
+// each lets its oldest request go first.
+func TestOrganizationsTakeTurns(t *testing.T) {
+	l, now := lineWithoutUsher(), time.Now()
+	join := func(org string, since int) {
+		of := Stream{Org: org, Since: now.Add(time.Duration(since) * time.Second)}
+		l.join(placeOf(&turn{kind: largeStream, came: now, from: now, of: of}))
+	}
+	for since := range 5 {
+		join("a", since)
+	}
+	join("b", 9)
+	var got []string
+	for range 8 {
+		now = now.Add(time.Millisecond)
+		x := l.take(now)
+		got = append(got, fmt.Sprint(x.of.Org, x.of.Since.Sub(now.Truncate(0)).Round(time.Second)))
+		l.join(placeOf(x))
+	}
+	if want := "a0s b9s a0s b9s a0s b9s a0s b9s"; strings.Join(got, " ") != want {
+		t.Errorf("got  %s\nwant %s", strings.Join(got, " "), want)
+	}
+	for l.take(now) != nil {
+	}
+	if len(l.orgs) != 0 {
+		t.Errorf("the line is over and still knows %d organizations", len(l.orgs))
+	}
+}
+
 func BenchmarkTurn(b *testing.B) {
 	for _, count := range []int{300, 1024} {
 		b.Run(fmt.Sprint(count), func(b *testing.B) {
 			l, now := lineWithoutUsher(), time.Now()
 			for i := range count {
 				since := now.Add(time.Duration(i*7919%count) * time.Millisecond)
-				l.join(placeOf(&turn{kind: largeStream, came: now, from: now, of: Stream{Since: since, Done: make(chan struct{})}}))
+				l.join(placeOf(&turn{kind: largeStream, came: now, from: now, of: Stream{Since: since, Org: fmt.Sprint(i % 7), Done: make(chan struct{})}}))
 			}
 			for b.Loop() {
 				now = now.Add(time.Millisecond / 2)

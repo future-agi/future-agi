@@ -13,6 +13,7 @@ import (
 // Stream is what the line knows of a stream (line).
 type Stream struct {
 	Since time.Time       // its request began then
+	Org   string          // the organization that it belongs to
 	Done  <-chan struct{} // closed when nobody needs more of it: it only has to end
 	Held  func() bool     // whether its client gets nothing for now; nil when it never waits
 }
@@ -30,12 +31,14 @@ type line struct {
 	wake  chan struct{}
 
 	mu     sync.Mutex
-	busy   bool    // the usher lets other work go on, or a stream waits
-	all    []place // in no order
-	held   int     // of all, those that are held
-	row    int     // turns in a row of held streams, or of open ones
-	ofHeld bool    // which
-	looked int64   // when the usher last looked for streams that have ended
+	busy   bool             // the usher lets other work go on, or a stream waits
+	all    []place          // in no order
+	held   int              // of all, those that are held
+	row    int              // turns in a row of held streams, or of open ones
+	ofHeld bool             // which
+	looked int64            // when the usher last looked for streams that have ended
+	orgs   map[string]int32 // where in last an organization is, that has large streams; empty when nobody waits
+	last   []int64          // the last turn of its large streams
 
 	turns [len(turnNames)]atomic.Int64
 }
@@ -73,6 +76,7 @@ type place struct {
 	ended bool
 	from  int64
 	key   int64 // of its place among the streams of its kind
+	org   int32 // in line.orgs, of a large stream
 	turn  *turn
 }
 
@@ -82,7 +86,7 @@ const (
 	overdueRank        // it is held, and has waited too long
 	openRank           // in the order in which they came
 	smallRank          // held; as they came
-	largeRank          // held; the oldest request first, so its memory is soon free
+	largeRank          // held; the organization with the oldest turn first, and of it the oldest request, so its memory is soon free
 )
 
 var turnNames = [...]string{"ended", "overdue", "open", "held"} // by rank; the last is for both small and large
@@ -93,7 +97,7 @@ var (
 )
 
 func newLine() *line {
-	return &line{wake: make(chan struct{}, 1), looked: math.MinInt64 / 2}
+	return &line{wake: make(chan struct{}, 1), looked: math.MinInt64 / 2, orgs: map[string]int32{}}
 }
 
 func placeOf(t *turn) place {
@@ -114,6 +118,7 @@ func (p *place) look() {
 }
 
 // rank is where the stream is in the line: the lower rank goes first, then the lower key.
+// Between large streams, the last turn of their organization comes before the key.
 func (p *place) rank(now int64) (rank int, key int64) {
 	switch {
 	case p.ended:
@@ -150,6 +155,15 @@ func (l *line) join(p place) {
 	if p.kind != openStream {
 		l.held++
 	}
+	if p.kind == largeStream {
+		org, known := l.orgs[p.turn.of.Org]
+		if !known {
+			org = int32(len(l.last))
+			l.orgs[p.turn.of.Org] = org
+			l.last = append(l.last, math.MinInt64)
+		}
+		p.org = org
+	}
 	l.all = append(l.all, p)
 }
 
@@ -173,6 +187,8 @@ func (l *line) take(at time.Time) *turn {
 	defer l.mu.Unlock()
 	if len(l.all) == 0 {
 		l.busy = false
+		clear(l.orgs)
+		l.last = l.last[:0]
 		return nil
 	}
 	if now-l.looked >= int64(lookEvery) {
@@ -182,19 +198,27 @@ func (l *line) take(at time.Time) *turn {
 		}
 	}
 	others := l.row >= inARow && 0 < l.held && l.held < len(l.all)
-	first, rank, key := -1, 0, int64(0)
+	first, rank, last, key := -1, largeRank+1, int64(0), int64(0)
 	for i := range l.all {
 		p := &l.all[i]
 		if others && (p.kind != openStream) == l.ofHeld {
 			continue
 		}
-		if r, k := p.rank(now); first < 0 || r < rank || r == rank && k < key {
-			first, rank, key = i, r, k
+		r, k := p.rank(now)
+		if r > rank {
+			continue
+		}
+		at := int64(0)
+		if r == largeRank {
+			at = l.last[p.org]
+		}
+		if r < rank || at < last || at == last && k < key {
+			first, rank, last, key = i, r, at, k
 		}
 	}
-	p, last := l.all[first], len(l.all)-1
-	l.all[first], l.all[last] = l.all[last], place{}
-	l.all = l.all[:last]
+	p, end := l.all[first], len(l.all)-1
+	l.all[first], l.all[end] = l.all[end], place{}
+	l.all = l.all[:end]
 	held := p.kind != openStream
 	if held {
 		l.held--
@@ -203,6 +227,9 @@ func (l *line) take(at time.Time) *turn {
 		l.row, l.ofHeld = 0, held
 	}
 	l.row++
+	if p.kind == largeStream {
+		l.last[p.org] = now
+	}
 	l.count(rank)
 	return p.turn
 }

@@ -92,7 +92,7 @@ func (s *heldStream) holds() bool { return s != nil && s.holding }
 // inLine is what the line of the streams knows of rc's stream. held is nil when it is not
 // held, and ctx is that of the call to the provider: it ends with the request at the latest.
 func inLine(ctx context.Context, rc *models.RequestContext, held *heldStream) streaming.Stream {
-	return streaming.Stream{Since: rc.StartTime, Done: ctx.Done(), Held: held.holds}
+	return streaming.Stream{Since: rc.StartTime, Org: rc.Metadata["org_id"], Done: ctx.Done(), Held: held.holds}
 }
 
 func (s *heldStream) Header() http.Header { return s.w.Header() }
