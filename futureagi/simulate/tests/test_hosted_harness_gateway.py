@@ -16971,6 +16971,7 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
 
     from accounts.models.organization import Organization
     from simulate.services import sandbox_admission
+    from simulate.services.hosted_harness_gateway import _remember_attempt_credentials
     from simulate.services.sandbox_ephemeral_key import (
         _ACTIVE_KEY_IDS,
         _remember_key_id,
@@ -17051,7 +17052,11 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
     admin = _FakeEphemeralGatewayAdminClient()
     _ACTIVE_KEY_IDS.clear()
     cache.clear()
+    # What the stale attempt's own launch recorded when it minted the key.
     _remember_key_id(f"job-{job.id}", "key-stale-1", 3600)
+    _remember_attempt_credentials(
+        stale_attempt.id, key_id="key-stale-1", reading_token=None
+    )
 
     try:
         dec = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
