@@ -243,6 +243,14 @@ export function currentHostedTargetId(
   return (agent.assistantId || version?.config?.assistant_id || "").trim();
 }
 
+export function currentEndpointMaskedKey(
+  agent: ConnectionAgent,
+  version?: ConnectionVersion | null,
+): string | null {
+  const key = version?.apiKey || agent.apiKey || null;
+  return key && key.trim() ? key.trim() : null;
+}
+
 export function currentHostedMaskedKey(
   agent: ConnectionAgent,
   version?: ConnectionVersion | null,
@@ -252,16 +260,7 @@ export function currentHostedMaskedKey(
     const lk = agent.livekitApiKey || version?.config?.livekit_api_key || null;
     return lk && lk.trim() ? lk.trim() : null;
   }
-  const key = version?.apiKey || agent.apiKey || null;
-  return key && key.trim() ? key.trim() : null;
-}
-
-export function currentEndpointMaskedKey(
-  agent: ConnectionAgent,
-  version?: ConnectionVersion | null,
-): string | null {
-  const key = version?.apiKey || agent.apiKey || null;
-  return key && key.trim() ? key.trim() : null;
+  return currentEndpointMaskedKey(agent, version);
 }
 
 const DEFAULT_ENDPOINT_PORTS: Record<string, string> = {
@@ -309,15 +308,12 @@ export function isEndpointKeyReentryError(error: unknown): boolean {
   return /enter the api key again/i.test(errorMessage(error, ""));
 }
 
-export function isValidEndpointUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
+export function endpointTransportOf(
+  currentUrl?: string | null,
+): "http" | "websocket" {
+  return /^wss?:\/\//i.test(String(currentUrl || "").trim())
+    ? "websocket"
+    : "http";
 }
 
 export function moveSecretValues(

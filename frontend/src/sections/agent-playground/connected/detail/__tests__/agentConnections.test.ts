@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   currentEndpointMaskedKey,
+  endpointTransportOf,
   isEndpointKeyReentryError,
   isSameEndpointOrigin,
 } from "../agentConnections";
@@ -102,5 +103,16 @@ describe("isEndpointKeyReentryError", () => {
         message: "Enter a valid URL.",
       }),
     ).toBe(false);
+  });
+});
+
+describe("endpointTransportOf", () => {
+  it("reads WebSocket from a ws or wss URL and HTTP from anything else", () => {
+    expect(endpointTransportOf(" WSS://agent.example.com/s ")).toBe(
+      "websocket",
+    );
+    expect(endpointTransportOf("ws://agent.example.com/s")).toBe("websocket");
+    expect(endpointTransportOf("https://agent.example.com/s")).toBe("http");
+    expect(endpointTransportOf(null)).toBe("http");
   });
 });

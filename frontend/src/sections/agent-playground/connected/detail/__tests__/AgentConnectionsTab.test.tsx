@@ -460,7 +460,6 @@ describe("AgentConnectionsTab", () => {
     fireEvent.click(screen.getByTestId("connections-endpoint-edit"));
     const urlInput = screen.getByTestId("connections-endpoint-input");
 
-    // Same-origin path change does not ask for the API key
     fireEvent.change(urlInput, {
       target: { value: "https://orders.example.com/v2/chat" },
     });
@@ -468,7 +467,6 @@ describe("AgentConnectionsTab", () => {
       screen.queryByTestId("connections-endpoint-api-key-input"),
     ).toBeNull();
 
-    // Changing host reveals the API key input
     fireEvent.change(urlInput, {
       target: { value: "https://api.example.com/v1/chat/completions" },
     });
@@ -477,7 +475,6 @@ describe("AgentConnectionsTab", () => {
     );
     expect(apiKeyInput).toBeInTheDocument();
 
-    // Saving without entering the API key shows an inline error and does not call PUT
     fireEvent.click(screen.getByTestId("connections-endpoint-save"));
     expect(
       await screen.findByText(
@@ -486,7 +483,6 @@ describe("AgentConnectionsTab", () => {
     ).toBeInTheDocument();
     expect(axios.put).not.toHaveBeenCalled();
 
-    // Entering the API key submits both websocket_url and api_key
     fireEvent.change(apiKeyInput, {
       target: { value: "sk-fresh-endpoint-key" },
     });
@@ -592,7 +588,6 @@ describe("AgentConnectionsTab", () => {
 
     fireEvent.click(screen.getByTestId("connections-endpoint-save"));
 
-    // Inline error appears and global MutationCache toast is suppressed
     expect(
       await screen.findByTestId("connections-endpoint-error"),
     ).toHaveTextContent(
@@ -600,7 +595,6 @@ describe("AgentConnectionsTab", () => {
     );
     expect(enqueueSnackbar).not.toHaveBeenCalled();
 
-    // API key input appears so the user can recover without leaving the screen
     const apiKeyInput = screen.getByTestId(
       "connections-endpoint-api-key-input",
     );
@@ -662,6 +656,90 @@ describe("AgentConnectionsTab", () => {
     expect(
       screen.queryByTestId("connections-endpoint-api-key-input"),
     ).toBeNull();
+  });
+
+  it("keeps ws and wss for an agent connected over WebSocket and refuses http", async () => {
+    const endpointAgent = {
+      ...HOSTED_AGENT_DETAIL,
+      id: "endpoint-socket",
+      agent_type: "text",
+      agent_kind: "endpoint",
+      provider: "others",
+      source: null,
+      assistant_id: null,
+      contact_number: null,
+      api_key: "",
+      websocket_url: "wss://orders.example.com/v1/socket",
+    };
+    serveAgent(endpointAgent);
+    (axios.put as ReturnType<typeof vi.fn>).mockResolvedValue({ data: {} });
+
+    renderTab(endpointAgent.id);
+
+    await screen.findByTestId("connections-reach-row");
+    fireEvent.click(screen.getByTestId("connections-endpoint-edit"));
+    const input = screen.getByTestId("connections-endpoint-input");
+    fireEvent.change(input, {
+      target: { value: "https://orders.example.com/v2/socket" },
+    });
+    fireEvent.click(screen.getByTestId("connections-endpoint-save"));
+    expect(
+      await screen.findByText("Enter a valid ws:// or wss:// endpoint URL."),
+    ).toBeInTheDocument();
+    expect(axios.put).not.toHaveBeenCalled();
+
+    fireEvent.change(input, {
+      target: { value: "wss://orders.example.com/v2/socket" },
+    });
+    fireEvent.click(screen.getByTestId("connections-endpoint-save"));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${endpointAgent.id}/edit/`,
+        { websocket_url: "wss://orders.example.com/v2/socket" },
+      ),
+    );
+  });
+
+  it("toasts a save that fails after the editor has closed", async () => {
+    const endpointAgent = {
+      ...HOSTED_AGENT_DETAIL,
+      id: "endpoint-left",
+      agent_type: "text",
+      agent_kind: "endpoint",
+      provider: "others",
+      source: null,
+      assistant_id: null,
+      contact_number: null,
+      api_key: "",
+      websocket_url: "https://orders.example.com/v1/chat",
+    };
+    serveAgent(endpointAgent);
+    let fail: (reason: unknown) => void = () => {};
+    (axios.put as ReturnType<typeof vi.fn>).mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+
+    const view = renderTab(endpointAgent.id);
+
+    await screen.findByTestId("connections-reach-row");
+    fireEvent.click(screen.getByTestId("connections-endpoint-edit"));
+    fireEvent.change(screen.getByTestId("connections-endpoint-input"), {
+      target: { value: "https://orders.example.com/v2/chat" },
+    });
+    fireEvent.click(screen.getByTestId("connections-endpoint-save"));
+    await waitFor(() => expect(axios.put).toHaveBeenCalled());
+
+    view.unmount();
+    fail({ statusCode: 400, result: "Endpoint refused." });
+
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Endpoint refused.", {
+        variant: "error",
+      }),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
   });
 
   it("locks the endpoint URL edit for an endpoint agent an environment manages", async () => {
