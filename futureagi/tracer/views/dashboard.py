@@ -7077,8 +7077,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             # project and trace id, so v2 snapshots are not served.
             # v4: Month on windows over 90 days is no longer coarsened to
             # weekly buckets, so v3 snapshots are not served.
+            # v5: series carry the whole-window aggregate_value and group-by
+            # series rank with Other last, so v4 snapshots are not served.
             cache_identity["trace_snapshot_semantics"] = (
-                "physical-latest-complete-series-v4"
+                "physical-latest-complete-series-v5"
             )
 
         semantics = eval_snapshot_semantics(query_config)
@@ -7200,6 +7202,14 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             for index, result in zip(indices_by_source[source], results, strict=True):
                 results_by_index[index] = result
 
+        # One decision picks the trace-only formatter, which alone reads the
+        # whole-window rows; the trace statements add them only for it.
+        trace_only_format = (
+            bool(trace_metrics)
+            and not dataset_metrics
+            and not simulation_metrics
+            and query_config.get("query_mode") != DISTRIBUTION_QUERY_MODE
+        )
         trace_analytics = None
         trace_builder = None
         trace_prepared = ()
@@ -7244,12 +7254,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             trace_builder = DashboardQueryBuilderV2(trace_config)
             trace_builder._latest_state_spans_required = True
-            # Only the trace-only formatter publishes the whole-window row.
-            trace_builder.include_period_aggregate = (
-                not dataset_metrics
-                and not simulation_metrics
-                and query_config.get("query_mode") != DISTRIBUTION_QUERY_MODE
-            )
+            trace_builder.include_period_aggregate = trace_only_format
             if project_ids:
                 trace_prepared = DashboardViewSet._prepare_metric_queries(trace_builder)
                 trace_query_groups = trace_builder.group_prepared_metric_queries(
@@ -7537,7 +7542,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         if query_config.get("query_mode") == DISTRIBUTION_QUERY_MODE:
             dist_builder = DashboardQueryBuilderV2(query_config)
             formatted = dist_builder.format_distribution_results(metric_results)
-        elif trace_metrics and not dataset_metrics and not simulation_metrics:
+        elif trace_only_format:
             project_ids = query_config.get("project_ids", [])
             project_names = dict(
                 Project.objects.filter(

@@ -36,13 +36,15 @@ TRACES_PER_DAY = (2, 2, 3)
 ROOT_LATENCIES = ((100, 900), (200, 250), (300, 350, 5000))
 MODELS = ("gpt", "claude")
 TEMPLATE = "55555555-5555-4555-8555-555555555555"
-# One eval per trace. Daily pass rates 1/2, 2/2, 1/3: their mean (0.61) is not
-# the window pass rate (4/7).
+# One eval per trace, plus a re-evaluation of the first trace on day 1 that
+# fails. Daily pass rates 1/2, 2/3, 1/3. The window keeps only the latest eval
+# per trace (3/7); the per-bucket evals together would give 4/8.
 EVAL_OUTPUTS = (
     ("passed", "failed"),
     ("passed", "passed"),
     ("failed", "failed", "passed"),
 )
+RE_EVAL_DELAY = timedelta(days=1, hours=6)
 
 
 @pytest.fixture(autouse=True)
@@ -120,6 +122,24 @@ def ch_rows():
                         1,
                     )
                 )
+        first_trace = traces[0][0]
+        re_eval = {
+            "trace_id": first_trace,
+            "project_id": PROJECT,
+            "output": {"output": "failed"},
+        }
+        evals.append(
+            (
+                len(evals),
+                TEMPLATE,
+                ORG,
+                WORKSPACE,
+                "success",
+                DAY0 + RE_EVAL_DELAY,
+                json.dumps(json.dumps(re_eval)),
+                1,
+            )
+        )
         client.execute("INSERT INTO traces (id, project_id, _version) VALUES", traces)
         client.execute(
             "INSERT INTO spans (id, trace_id, project_id, start_time, "
@@ -206,7 +226,7 @@ def test_window_value_matches_a_single_bucket_read(ch_rows, name, aggregation):
     assert "aggregate_value" not in plain["series"][0]
 
 
-def test_eval_pass_rate_window_value_matches_a_single_bucket_read(ch_rows):
+def test_eval_pass_rate_publishes_no_window_value_over_bucket_elections(ch_rows):
     metric = {
         "id": "quality",
         "name": TEMPLATE,
@@ -222,9 +242,11 @@ def test_eval_pass_rate_window_value_matches_a_single_bucket_read(ch_rows):
 
     (series,) = daily["series"]
     (window_value,) = _bucket_values(whole_buckets)
-    assert window_value == pytest.approx(4 / 7)
-    assert series["aggregate_value"] == pytest.approx(window_value, abs=1e-6)
-    assert _bucket_values(daily_buckets) == pytest.approx([1 / 2, 1.0, 1 / 3])
+    # The re-evaluated trace counts once over the window, with its latest eval.
+    assert window_value == pytest.approx(3 / 7)
+    assert _bucket_values(daily_buckets) == pytest.approx([1 / 2, 2 / 3, 1 / 3])
+    # A window set over per-bucket elections would say 4/8, so none is sent.
+    assert "aggregate_value" not in series
     assert daily_buckets == plain_buckets
 
 

@@ -2577,7 +2577,10 @@ class DashboardQueryBuilder:
                 )
             agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
 
-        select_parts = [self._time_bucket_select(bucket_fn, "e.created_at")]
+        # No whole-window row: evals are elected once per bucket (LIMIT 1 BY
+        # bucket), so a grouping set over them is not the window value.
+        # TODO: elect evals over the whole window to publish aggregate_value.
+        select_parts = [f"{bucket_fn}(e.created_at) AS time_bucket"]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
         select_parts.append(f"{agg_expr} AS value")
@@ -3073,7 +3076,7 @@ class DashboardQueryBuilder:
         query = (
             f"{with_clause}SELECT {', '.join(select_parts)}\n"
             f"{body}"
-            f"{self._group_by(group_parts)}\n"
+            f"GROUP BY {', '.join(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
         return query, params

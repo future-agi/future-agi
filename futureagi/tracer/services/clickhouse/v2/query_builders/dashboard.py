@@ -1533,7 +1533,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             rewrite_v1_sql_to_v2(sql),
             # Grouping sets do not use in-order aggregation.
             aggregation_in_order=(
-                not self.include_period_aggregate
+                "is_period_aggregate" not in sql
                 and _EXACT_REPLAY_CANDIDATE_CTE not in sql
             ),
         )

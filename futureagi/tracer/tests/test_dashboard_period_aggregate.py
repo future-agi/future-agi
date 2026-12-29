@@ -144,9 +144,11 @@ class TestPeriodAggregateSql:
         "output_type,aggregation",
         [("SCORE", "avg"), ("PASS_FAIL", "pass_rate")],
     )
-    def test_eval_metric_adds_the_window_grouping_set(
+    def test_eval_metric_keeps_the_bucket_fallback(
         self, monkeypatch, output_type, aggregation
     ):
+        # Evals are elected once per bucket, so a window set over them would
+        # count a trace re-evaluated in two buckets twice.
         # Template metadata lives in PostgreSQL, not in this SQL-only check.
         monkeypatch.setattr(
             DashboardQueryBuilderV2,
@@ -162,15 +164,9 @@ class TestPeriodAggregateSql:
             "aggregation": aggregation,
         }
         sql, _ = _builder(_config([metric])).build_metric_query(metric)
-        compact = _compact(sql)
-        assert "GROUPING(time_bucket) AS is_period_aggregate" in compact
-        assert "GROUP BY GROUPING SETS ((time_bucket), ())" in compact
-
-        plain, _ = _builder(_config([metric]), period=False).build_metric_query(
-            metric
-        )
-        assert "is_period_aggregate" not in plain
-        assert "GROUPING(time_bucket)" not in plain
+        assert "is_period_aggregate" not in sql
+        assert "GROUPING SETS" not in sql
+        assert "optimize_aggregation_in_order = 1" in sql
 
     def test_annotation_metric_adds_the_window_grouping_set(self):
         metric = {
