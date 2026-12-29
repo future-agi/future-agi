@@ -24,12 +24,16 @@ BILLING_V2_OPERATOR_COMMANDS = frozenset(
     {
         "backfill_usage_summary",
         "create_stripe_products",
+        "enable_custom_v2_dimensions",
         "generate_invoices",
         "grandfather_autoreload_consent",
         "ledger_legacy_backfill_repair",
+        "mark_internal_billing_exempt",
+        "notify_expiring_contracts",
         "older_wallet_payments",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
+        "requeue_set_aside_usage_events",
         "retie_month_invoices",
         "rights_without_security_pack",
         "run_contract_invoicing",
@@ -40,9 +44,12 @@ BILLING_V2_OPERATOR_COMMANDS = frozenset(
 )
 
 
-def test_check_billing_v2_env_is_startup_safe():
-    assert "check_billing_v2_env" in STARTUP_SAFE_MANAGEMENT_COMMANDS
-    assert "check_billing_v2_env" not in OPERATOR_STARTUP_MUTATION_COMMANDS
+@pytest.mark.parametrize(
+    "command", ["check_billing_v2_env", "audit_custom_pricing_integrity"]
+)
+def test_read_only_billing_checks_are_startup_safe(command):
+    assert command in STARTUP_SAFE_MANAGEMENT_COMMANDS
+    assert command not in OPERATOR_STARTUP_MUTATION_COMMANDS
 
 
 def test_billing_v2_operator_commands_are_allowlisted(monkeypatch):
