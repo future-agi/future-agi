@@ -51,6 +51,7 @@ import { LogoMark } from "../components/frame";
 import GatewayEmptyState from "../components/GatewayEmptyState";
 import AccountPoolRow from "./AccountPoolRow";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
+import ConnectedAccountTestDialog from "./ConnectedAccountTestDialog";
 import {
   FEATURED_OAUTH_PROVIDERS,
   MORE_OAUTH_PROVIDERS,
@@ -60,6 +61,7 @@ import {
   providerBrandSrc,
 } from "./providerBrands";
 import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
+import { modelsForAccount } from "./hooks/useConnectedAccountModels";
 import {
   ACCOUNT_POOL_HEALTH_QUERY_KEY,
   ACCOUNT_POOL_MODELS_QUERY_KEY,
@@ -84,6 +86,7 @@ import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 // whereas the gateway routes only GET/POST on dev (405 Method Not Allowed).
 // Codex workspace sharing (allow_shared_codex_subscriptions) is persisted by Django and stays enabled.
 const POOL_POLICY_PUT_AVAILABLE = false;
+const POLICY_SWITCH_SX = { m: 0, ml: "-7px", minHeight: 28 };
 const POOL_POLICY_UNAVAILABLE_TOOLTIP =
   "Unavailable until backend gateway supports PUT /account-pools/policy";
 
@@ -462,7 +465,7 @@ export default function AccountPoolsPanel({
   hideHeader = false,
   onViewUsage,
 }) {
-  const mobile = useMediaQuery("(max-width:639.95px)");
+  const mobile = useMediaQuery("(max-width:1023.95px)");
   const [addOpen, setAddOpen] = useState(false);
   const [connectPrefill, setConnectPrefill] = useState({
     provider: null,
@@ -472,6 +475,8 @@ export default function AccountPoolsPanel({
   const [clientDialogOpen, setClientDialogOpen] = useState(false);
   const [busyIds, setBusyIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
+  const [testOpen, setTestOpen] = useState(false);
+  const [testAccount, setTestAccount] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
   const [limits, setLimits] = useState({
     daily_token_cap: "",
@@ -664,6 +669,11 @@ export default function AccountPoolsPanel({
     );
   };
 
+  const openTest = (account) => {
+    setTestAccount({ ...account, label: accountDisplayLabel(account) });
+    setTestOpen(true);
+  };
+
   const openLimits = (acc) => {
     setLimitsFor(acc);
     setLimits({
@@ -702,7 +712,7 @@ export default function AccountPoolsPanel({
     await run(
       target.id,
       () => deleteAccount.mutateAsync(target.id),
-      "Subscription disconnected and OAuth tokens revoked",
+      "Subscription disconnected. Its stored sign-in was removed here.",
     );
   };
 
@@ -764,16 +774,15 @@ export default function AccountPoolsPanel({
       >
         <Stack
           direction={{ xs: "column", lg: "row" }}
-          alignItems={{ xs: "flex-start", lg: "center" }}
+          alignItems={{ xs: "flex-start", lg: "flex-end" }}
           justifyContent="space-between"
           spacing={1.5}
         >
           <Stack
             direction={{ xs: "column", sm: "row" }}
-            alignItems={{ xs: "flex-start", sm: "center" }}
-            spacing={1.5}
+            alignItems={{ xs: "flex-start", sm: "flex-end" }}
             flexWrap="wrap"
-            useFlexGap
+            sx={{ rowGap: 1.5, columnGap: 2.5 }}
           >
             <Stack direction="row" spacing={1} alignItems="center">
               <Tooltip
@@ -825,7 +834,7 @@ export default function AccountPoolsPanel({
             >
               <Box component="span" sx={{ display: "inline-flex" }}>
                 <FormControlLabel
-                  sx={{ m: 0 }}
+                  sx={POLICY_SWITCH_SX}
                   control={
                     <Switch
                       size="small"
@@ -861,7 +870,7 @@ export default function AccountPoolsPanel({
             </Tooltip>
 
             <FormControlLabel
-              sx={{ m: 0 }}
+              sx={POLICY_SWITCH_SX}
               control={
                 <Switch
                   size="small"
@@ -1023,6 +1032,7 @@ export default function AccountPoolsPanel({
                         onTogglePause={handleTogglePause}
                         onRemove={handleRemove}
                         onViewUsage={onViewUsage}
+                        onTest={openTest}
                         onEditLimits={openLimits}
                         onRefreshOAuth={handleRefreshOAuth}
                         onReconnect={handleReconnect}
@@ -1041,7 +1051,9 @@ export default function AccountPoolsPanel({
                           <TableCell align="right">Actions</TableCell>
                         </TableRow>
                       </TableHead>
-                      <TableBody>
+                      <TableBody
+                        sx={{ "& > tr:last-of-type > td": { borderBottom: 0 } }}
+                      >
                         {group.accounts.map((account) => (
                           <AccountPoolRow
                             key={account.id}
@@ -1053,6 +1065,7 @@ export default function AccountPoolsPanel({
                             onTogglePause={handleTogglePause}
                             onRemove={handleRemove}
                             onViewUsage={onViewUsage}
+                            onTest={openTest}
                             onEditLimits={openLimits}
                             onRefreshOAuth={handleRefreshOAuth}
                             onReconnect={handleReconnect}
@@ -1237,6 +1250,13 @@ export default function AccountPoolsPanel({
         models={models}
       />
 
+      <ConnectedAccountTestDialog
+        open={testOpen}
+        onClose={() => setTestOpen(false)}
+        account={testAccount}
+        models={modelsForAccount(testAccount)}
+      />
+
       <ClosableDialog
         open={Boolean(limitsFor)}
         onClose={() => setLimitsFor(null)}
@@ -1293,7 +1313,7 @@ export default function AccountPoolsPanel({
         title="Disconnect subscription"
         content={
           removeTarget
-            ? `Disconnect "${removeTarget.label || removeTarget.provider}"? Stored OAuth tokens will be permanently revoked.`
+            ? `Disconnect "${removeTarget.label || removeTarget.provider}"? Its stored sign-in is removed here. To end it at the provider too, remove this app's access in your account settings there.`
             : ""
         }
         action={

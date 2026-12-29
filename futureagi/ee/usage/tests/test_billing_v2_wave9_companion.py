@@ -106,6 +106,9 @@ class _FakeContractQuerySet:
     def __iter__(self):
         return iter(self._rows)
 
+    def select_related(self, *fields: str):
+        return self
+
     def values_list(self, field_name: str, flat: bool = False):
         vals = [getattr(r, field_name) for r in self._rows]
         return SimpleNamespace(distinct=lambda: list(dict.fromkeys(vals)))
@@ -153,10 +156,16 @@ class TestOME1608AdminBulkContractSync:
             "ee.cloud.billing.entitlements_v2",
             {"bulk_update_contracts_and_sync": fake_bulk_update_contracts_and_sync},
         )
+        _install_fake_cloud_module(
+            monkeypatch,
+            "ee.cloud.billing.existing_companies",
+            {"count_contract": None, "contract_is_undecided": lambda org_id: False},
+        )
 
         contract = SimpleNamespace(
             pk="c-1",
             organization_id="org-1",
+            organization=SimpleNamespace(pk="org-1", name="One"),
             status=ContractStatusChoices.PENDING_PAYMENT,
             observe_retention_days=365,
         )
@@ -193,11 +202,13 @@ class TestOME1608AdminBulkContractSync:
         c1 = SimpleNamespace(
             pk="c-1",
             organization_id="org-a",
+            organization=SimpleNamespace(pk="org-a", name="A"),
             status=ContractStatusChoices.PENDING_PAYMENT,
         )
         c2 = SimpleNamespace(
             pk="c-2",
             organization_id="org-b",
+            organization=SimpleNamespace(pk="org-b", name="B"),
             status=ContractStatusChoices.PENDING_PAYMENT,
         )
         qs = _FakeContractQuerySet([c1, c2])
@@ -648,6 +659,7 @@ class TestOME1595MeteringV2AdmissionAndZeroAllowance:
         with (
             patch.object(metering.BillingConfig, "get", return_value=cfg),
             patch.object(metering, "get_cached_plan", return_value="free"),
+            patch.object(metering, "_get_cached_billing_status", return_value="active"),
             patch.object(
                 metering,
                 "publish_quota",
@@ -658,6 +670,36 @@ class TestOME1595MeteringV2AdmissionAndZeroAllowance:
 
         assert published["ai_credits"] == 0.0
         assert published["eval_judge_runs"] == -1.0
+
+    @pytest.mark.parametrize(
+        ("status", "limit"), [("active", -1.0), ("past_due", -1.0), ("unpaid", 0.0)]
+    )
+    def test_publish_quotas_for_org_sends_no_limit_for_included_usage(
+        self, monkeypatch: pytest.MonkeyPatch, status: str, limit: float
+    ) -> None:
+        cfg = self._build_billing_config(
+            {"free_ai_credits": {"free": 0}, "free_eval_judge_runs": {"free": 0}}
+        )
+        _install_fake_cloud_module(
+            monkeypatch,
+            "ee.cloud.billing.pricing_v2",
+            {"V2_INFORMATIONAL_DIMENSIONS": frozenset({"eval_judge_runs"})},
+        )
+        published: dict[str, float] = {}
+
+        with (
+            patch.object(metering.BillingConfig, "get", return_value=cfg),
+            patch.object(metering, "get_cached_plan", return_value="free"),
+            patch.object(metering, "_get_cached_billing_status", return_value=status),
+            patch.object(
+                metering,
+                "publish_quota",
+                side_effect=lambda _org, dim, lim: published.__setitem__(dim, lim),
+            ),
+        ):
+            metering.publish_quotas_for_org("org-free")
+
+        assert published == {"ai_credits": 0.0, "eval_judge_runs": limit}
 
     def test_check_quota_lua_enforces_zero_cap_and_allows_negative_unlimited(
         self,

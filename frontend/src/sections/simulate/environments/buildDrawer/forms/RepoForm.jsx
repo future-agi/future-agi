@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, Stack } from "@mui/material";
-import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
+import { parseGitHubInput } from "src/utils/githubRepository";
 import {
   isValidSubfolder,
   normalizeSubfolder,

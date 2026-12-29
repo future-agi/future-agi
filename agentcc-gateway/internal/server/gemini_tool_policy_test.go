@@ -15,6 +15,7 @@ func TestGeminiToolPolicyHTTP(t *testing.T) {
 	const parallel = `,"tools":[{` + tool + `}],"parallel_tool_calls":false`
 	const callers = `,"tools":[{` + tool + `,"allowed_callers":["code_execution_20250825"]}]`
 	const direct = `,"tools":[{` + tool + `,"allowed_callers":["direct"]}],"parallel_tool_calls":true`
+	const mixedStrict = `,"tool_choice":"auto","tools":[{"type":"function","function":{"name":"lookup","strict":true,"parameters":{"type":"object","properties":{"q":{"type":"string"}},"required":["q"],"additionalProperties":false}}},{"type":"function","function":{"name":"extra","strict":false,"parameters":{"type":"object"}}}]`
 	const anthropic = `,"max_tokens":32,"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"tool_choice":{"type":"auto","disable_parallel_tool_use":true}`
 	for _, tc := range []struct {
 		name, path, settings, drop string
@@ -24,6 +25,7 @@ func TestGeminiToolPolicyHTTP(t *testing.T) {
 		{"parallel", "/v1/chat/completions", parallel, "", http.StatusBadRequest, "unsupported_tool_policy"},
 		{"callers", "/v1/chat/completions", callers, "allowed_callers_unsupported", http.StatusOK, ""},
 		{"direct", "/v1/chat/completions", direct, "", http.StatusOK, ""},
+		{"mixed_strict_auto", "/v1/chat/completions", mixedStrict, "strict_unsupported", http.StatusOK, ""},
 		{"anthropic", "/v1/messages", anthropic, "", http.StatusBadRequest, "unsupported_tool_policy"},
 	} {
 		for _, stream := range []bool{false, true} {

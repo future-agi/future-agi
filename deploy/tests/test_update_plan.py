@@ -3210,7 +3210,12 @@ class RealInstallationTests(PlanTestCase):
     def installation(
         self, docker: FakeDocker, *, env: str, production: bool = False
     ) -> Installation:
-        self.write("deploy/.env.production" if production else ".env", env)
+        if production:
+            # Production Compose calls take an owner-only env file with the admin token.
+            env += "AGENTCC_ADMIN_TOKEN=installed-admin-fixture\n"
+            self.write("deploy/.env.production", env).chmod(0o600)
+        else:
+            self.write(".env", env)
         installation = Installation(
             self.root,
             production=production,

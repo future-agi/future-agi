@@ -53,7 +53,9 @@ production `up` command for both services.
 If an overlap is in progress with `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the
 repository-root `.env`, move it into `deploy/.env.production` before you
 upgrade: the helper's backend env file overrides the root `.env` and sets the
-previous token empty.
+previous token empty. Then delete the `AGENTCC_ADMIN_TOKEN_PREVIOUS` line from
+the root `.env`, also when its overlap has already ended: a production install
+takes the previous token only from `deploy/.env.production`.
 The helper requires a non-empty `AGENTCC_ADMIN_TOKEN` and an env file that
 only its owner can open (mode `600`, as setup writes it). It names the setting
 or the file and stops before Compose runs; the production overlay also stops
@@ -528,7 +530,9 @@ cannot decrypt credentials stored with the old one. A retained file without
 `AGENTCC_WEBHOOK_SECRET` records no gateway request logs: add the line with a
 new value (it is safe to set at any time), then run the production `up -d`
 command again so `backend` and `agentcc-gateway` are recreated with it. Only those
-two containers read `AGENTCC_WEBHOOK_SECRET`. Setup clears ambient secret variables,
+two containers read `AGENTCC_WEBHOOK_SECRET`. A retained file without
+`GATEWAY_POOL_MASTER_KEY` gets one from `deploy/setup.sh` or `./bin/update apply`;
+accounts connected in the LLM gateway before that may have to be connected again. Setup clears ambient secret variables,
 so a value exported in the shell is not used: put it in the env file. Also supply
 `PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD` matching
 the separately provisioned `observed_catalog_reader`/`observed_catalog_writer`.
@@ -1131,6 +1135,10 @@ server to a new install or to one that runs already, Standalone or Distributed.
    OMEGA_EE_ARGS=--backend openai --model <model>
    OPENAI_API_KEY=<your key>
    ```
+
+   The model has to be one your Omega EE build knows. With another one its
+   server stops at the start with `invalid_agent_loop` in its log, and the
+   installer says that `omega-ee` keeps stopping.
 3. **Address.** If people open Future AGI on anything but
    `http://localhost:3000`, set `OMEGA_ALLOWED_ORIGINS` to that address, for
    example `https://futureagi.example.com`. For a plain `http` address of this
@@ -1148,17 +1156,24 @@ stops; `.env` and a running install stay as they were. Then it makes the key
 files ([Required settings](#required-settings-env)), generates
 `OMEGA_OS_API_KEY` and `OMEGA_EE_INTERNAL_TOKEN`, and records the overlay and
 its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
-`docker compose` commands include Omega from then on. It ends once the gateway
-answers `{"ready":true}` on `/omega/api/readyz`, or names the service that does
-not run and exits with 1; Future AGI keeps running.
+`docker compose` commands include Omega from then on. Before anything starts,
+Compose reads the whole stack, your own Compose files included. If it cannot,
+the installer says why, puts `.env` back and stops. With `--no-up` nothing
+starts, so a value that you still have to fill in is only named. It ends once the gateway answers `{"ready":true}` on `/omega/api/readyz`, or
+names the service that does not run and exits with 1; Future AGI keeps running.
 
-- **Your own Omega EE elsewhere:** set `OMEGA_REMOTE_BASE_URL` to its address
-  before step 4. The installer then adds the gateway and the Console only.
+- **Your own Omega EE on another machine:** first do steps 1 to 4 of
+  [Connect Omega to Future AGI](CONNECT-OMEGA.md). With `OMEGA_REMOTE_BASE_URL`
+  set, the installer adds the gateway and the Console only.
 - **`docker-compose.override.yml`:** Compose does not load it by itself once
   `COMPOSE_FILE` is set. When `.env` has no such setting yet, the installer
   adds a file that is there, as the last one. If you make the file later, or
   your own setting leaves it out, add `:docker-compose.override.yml` to
   `COMPOSE_FILE` yourself; until then the installer says that it is not used.
+- **What the installer leaves off:** sandboxes, and their internet access
+  ([Sandboxes on Omega EE](../INSTALLATION.md#sandboxes-on-omega-ee-optional)),
+  and on Standalone the approval of tool calls
+  ([Tool approvals on Standalone](../INSTALLATION.md#tool-approvals-on-standalone)).
 - **Take Omega out:** remove the Omega overlay from `COMPOSE_FILE` and the
   `omega`, `omega-console-bundle` and `omega-ee` entries from
   `COMPOSE_PROFILES`, then run the Compose command `up -d --remove-orphans`.
@@ -1242,7 +1257,7 @@ Compose refuses to start the overlay until the first three are set:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it, by its whole name (default `selfhost-1`). |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it, by its whole name (default `selfhost-1`). Future AGI takes the same key unless `OMEGA_HOST_EVENTS_KEY_ID` names another one. When the file has no key of that name, Omega runs but is not told who was removed ([where that shows](#when-omega-is-not-told-who-was-removed)). |
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the public keys (JWKS) people's Omega sessions are checked with. |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file; `services/omega-gateway/config/selfhost-route-policy.json` is the default one. |
 | `OMEGA_ISSUER_PRIVATE_KEY_PATH` | Host path of the private key Future AGI signs those sessions with. It has to be the other half of a key in the file above, named `OMEGA_SQUAD_DELEGATION_KEY_ID` there (default `selfhost-1`). Without it nobody can open Omega. |
@@ -1273,12 +1288,24 @@ Future AGI tells the same address when a person is removed; those messages are
 signed, not encrypted, so give an Omega EE on another machine an `https://`
 address.
 
+#### When Omega is not told who was removed
+
+Omega also runs when Future AGI cannot send those messages, because
+`OMEGA_HOST_EVENTS_KEY_ID` names no key in the secrets file or the secret has a
+space at its start or end. They wait, and go out once that is put right. The
+installer says so at the end of its run. At any later time, and after you change
+these settings without the installer, look at two logs: the last line of
+`omega-keys-init` names what to put right, and `app` (Standalone) or
+`worker-tasks-s` (Distributed) repeats `omega_host_events_channel_misconfigured`
+until it is.
+
 No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
 Compose builds the gateway from this checkout's `services/omega-gateway` and
 tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
 an update). The Compose `pull` command leaves an Omega image that is on this
 machine as it is; until the gateway is built once, pass it
-`--ignore-buildable`. Set
+`--ignore-buildable`. When a tag has moved to a newer image, add `--policy always` and
+the service's name to fetch it. Set
 `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if pulling that tag
 fails, standard Compose `image` + `build` behaviour builds from
 `services/omega-gateway` under that tag).

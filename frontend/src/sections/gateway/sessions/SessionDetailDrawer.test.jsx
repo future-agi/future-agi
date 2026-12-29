@@ -135,7 +135,20 @@ describe("SessionDetailDrawer", () => {
     ).getAllByRole("listitem");
     expect(managed).toHaveTextContent("· Future AGI");
     expect(managed).not.toHaveTextContent("openrouter");
-    expect(own).toHaveTextContent("· openrouter");
+    expect(own).toHaveTextContent("· OpenRouter");
+  });
+
+  it.each([
+    [true, "Cost not known yet"],
+    [undefined, "No price found"],
+  ])("names why a cost is unknown (cost_pending %s)", (cost_pending, text) => {
+    const [request] = queries.requests.data;
+    const metadata = { cost_source: "unpriced", cost_pending };
+    queries.requests.data = [{ ...request, cost: "0.000000", metadata }];
+    renderDrawer();
+    expect(
+      screen.getByRole("list", { name: "Requests in this session" }),
+    ).toHaveTextContent(`42 tokens · ${text}`);
   });
 
   it.each([400, 401, 403, 500, 503, 504, undefined])(

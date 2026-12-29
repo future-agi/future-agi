@@ -273,19 +273,36 @@ async def test_simulation_runner_workflow_releases_slot_when_cancelled_while_wai
             workflow_runner=UnsandboxedWorkflowRunner(),
             max_cached_workflows=0,
         ):
-            handle = await env.client.start_workflow(
-                SimulationRunnerWorkflow.run,
-                SimulationRunnerInput(
-                    test_execution_id="exec-cancel",
-                    run_test_id="rt-cancel",
-                    org_id="org-fair",
-                    mode="chat",
-                ),
-                id=f"hosted-sdk-slot-cancel-{uuid.uuid4()}",
-                task_queue=QUEUE_RUNNER,
-            )
-            await asyncio.wait_for(first_busy.wait(), timeout=10)
-            await handle.cancel()
+            with env.auto_time_skipping_disabled():
+                handle = await env.client.start_workflow(
+                    SimulationRunnerWorkflow.run,
+                    SimulationRunnerInput(
+                        test_execution_id="exec-cancel",
+                        run_test_id="rt-cancel",
+                        org_id="org-fair",
+                        mode="chat",
+                    ),
+                    id=f"hosted-sdk-slot-cancel-{uuid.uuid4()}",
+                    task_queue=QUEUE_RUNNER,
+                )
+                await asyncio.wait_for(first_busy.wait(), timeout=10)
+                # Wait until Temporal has recorded the busy activity's result
+                # and started the backoff timer before cancelling, so cancel
+                # arrives during workflow.sleep rather than racing with
+                # activity completion on the test server.
+                for _ in range(100):
+                    history = await handle.fetch_history()
+                    if any(
+                        e.HasField("timer_started_event_attributes")
+                        for e in history.events
+                    ):
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    raise AssertionError(
+                        "workflow never entered busy backoff timer before cancel"
+                    )
+                await handle.cancel()
             result = await asyncio.wait_for(handle.result(), timeout=30)
 
     assert result.status == "CANCELLED"

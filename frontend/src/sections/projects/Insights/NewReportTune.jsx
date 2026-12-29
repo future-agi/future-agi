@@ -14,7 +14,11 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { MAX_ATTRIBUTES, attributeError } from "./insightsLenses";
+import {
+  MAX_ATTRIBUTE_KEY_LENGTH,
+  MAX_ATTRIBUTES,
+  attributeError,
+} from "./insightsLenses";
 
 const TYPES = [
   { value: "boolean", label: "Yes / no" },
@@ -65,7 +69,9 @@ export function AttributesEditor({ attributes, onChange, disabled, compact }) {
               value={attribute.key}
               onChange={(event) =>
                 update(index, {
-                  key: event.target.value.slice(0, 60).replace(/\s+/g, "_"),
+                  key: event.target.value
+                    .replace(/\s+/g, "_")
+                    .slice(0, MAX_ATTRIBUTE_KEY_LENGTH),
                 })
               }
               error={Boolean(error)}

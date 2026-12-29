@@ -1,0 +1,22 @@
+case_key: pydantic_ai_docs_assistant
+name: PydanticAI docs assistant
+tiers:
+- full
+source:
+  kind: github
+  repository: Kelet-ai/docs-ai
+  commit_sha: 59381cab99b57e2032292c41a4d084e1f083909d
+agent:
+  connector: auto
+  credentials:
+  - anthropic-agentcc
+  env_preset: agentcc-anthropic
+  env:
+    DOCS_AI_MODEL: anthropic:claude-haiku-4-5-20251001
+    DOCS_LLMS_URLS: https://docs.futureagi.com/llms.txt
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14908
+  reason: agent_crash_on_start_pydantic_ai_docs

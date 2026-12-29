@@ -55,15 +55,14 @@ func nativeNonToolPart(part *nativeNode, protocol models.NativeProtocol) bool {
 }
 
 // Reasoning is self-contained model content, unlike item_reference or an
-// ID-only function result. Summary/content lists cannot hide tool envelopes.
+// ID-only function result. Summary/content lists cannot hide tool envelopes. SDKs
+// send a field that the answer left empty as null.
 func nativeReasoningItem(item *nativeNode) bool {
-	if !nativeOptionalStrings(item, "id", "status", "encrypted_content") || !nativeTextParts(item.field("summary"), "summary_text") {
+	if !nativeNullableStrings(item, "id", "status", "encrypted_content") || !nativeTextParts(item.field("summary"), "summary_text") {
 		return false
 	}
-	if content := item.field("content"); content != nil && !nativeTextParts(content, "reasoning_text") {
-		return false
-	}
-	return true
+	content := item.field("content")
+	return !nativeSet(content) || nativeTextParts(content, "reasoning_text")
 }
 
 func nativeTextParts(n *nativeNode, typ string) bool {
@@ -127,9 +126,11 @@ func nativeStrings(n *nativeNode, keys ...string) bool {
 
 // The Messages reader treats missing/null document title and context as absent.
 // Keep this separate from source validation and other optional field contracts.
-func nativeDocumentMetadata(n *nativeNode) bool {
-	for _, key := range []string{"title", "context"} {
-		if value := n.field(key); value != nil && value.kind != 'n' && value.kind != '"' {
+func nativeDocumentMetadata(n *nativeNode) bool { return nativeNullableStrings(n, "title", "context") }
+
+func nativeNullableStrings(n *nativeNode, keys ...string) bool {
+	for _, key := range keys {
+		if value := n.field(key); nativeSet(value) && value.kind != '"' {
 			return false
 		}
 	}

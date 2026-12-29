@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,8 @@ import (
 // the start-up probe of Redis: no eviction, memory or persistence setting. Nor
 // does it show the text of an account pool error. The admin's /-/health has both.
 func TestReadyz_ShowsNoSettingsAndNoErrorText(t *testing.T) {
+	// The count covers the whole process, so it can come from another test.
+	saturated := regexp.MustCompile(`"saturated_provider_entries":\d+,`)
 	report := &redisstate.DurabilityReport{
 		Status:                  redisstate.DurabilitySnapshotOnly,
 		Reason:                  "rdb_only_without_aof",
@@ -66,7 +69,7 @@ func TestReadyz_ShowsNoSettingsAndNoErrorText(t *testing.T) {
 			for _, r := range []*redisstate.DurabilityReport{nil, report} {
 				srv.SetStateStoreDurability(r)
 				w := holdServe(srv, http.MethodGet, "/readyz", "")
-				if got := strings.TrimSpace(w.Body.String()); w.Code != tc.code || got != tc.body {
+				if got := saturated.ReplaceAllString(strings.TrimSpace(w.Body.String()), ""); w.Code != tc.code || got != tc.body {
 					t.Errorf("/readyz (Redis probed: %v) = %d %s, want %d %s", r != nil, w.Code, got, tc.code, tc.body)
 				}
 			}

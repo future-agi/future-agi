@@ -86,27 +86,40 @@ const ApiKeysLandingPage = () => {
         const pageNumber = Math.floor(request.startRow / pageSize);
 
         try {
+          const { colId, sort } = request?.sortModel?.[0] ?? {};
           const apiParams = {
             search: debouncedSearchQuery?.length ? debouncedSearchQuery : null,
             current_page_index: pageNumber,
             page_size: pageSize,
+            type: "user",
+            ...(colId && sort ? { sort_field: colId, sort_order: sort } : {}),
           };
 
           const { data } = await axios.get(endpoints.keys.getKeys, {
             params: apiParams,
           });
 
+          if (!data?.status) {
+            params.fail();
+            return;
+          }
+
           // Each row keeps the masked hints the list answer sent, so an Owner
           // can tell keys apart.
-          const rows = personalKeyRows(
-            (data?.status ? data?.result?.table : []) ?? [],
-          );
-          if (rows.length === 0 && !debouncedSearchQuery) {
+          const rawTable = data?.result?.table ?? [];
+          const rows = personalKeyRows(rawTable);
+          const totalRows =
+            data?.result?.metadata?.total_rows ??
+            data?.result?.metadata?.totalRows;
+          if (pageNumber === 0 && rows.length === 0 && !debouncedSearchQuery) {
             setHasData(false);
           }
 
           params.success({
             rowData: rows,
+            ...(Number.isFinite(totalRows) && rawTable.length === rows.length
+              ? { rowCount: totalRows }
+              : {}),
           });
         } catch (error) {
           params.fail();
@@ -132,6 +145,7 @@ const ApiKeysLandingPage = () => {
         field: "api_key",
         flex: 1,
         minWidth: MIN_KEY_HINT_WIDTH,
+        sortable: false,
         cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
       },
       {
@@ -139,6 +153,7 @@ const ApiKeysLandingPage = () => {
         field: "secret_key",
         flex: 1,
         minWidth: MIN_KEY_HINT_WIDTH,
+        sortable: false,
         cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
       },
       {
@@ -164,8 +179,7 @@ const ApiKeysLandingPage = () => {
         headerName: "Expires",
         field: "expires_at",
         flex: 1,
-        // The data source sends no sort order, so a sort arrow here would
-        // not reorder the keys.
+        // Expiry sorting is not enabled in this grid.
         sortable: false,
         cellRenderer: CellRenderer,
       },
@@ -309,6 +323,7 @@ const ApiKeysLandingPage = () => {
             cacheBlockSize={10}
             maxBlocksInCache={10}
             suppressRowClickSelection={true}
+            suppressMultiSort={true}
             rowModelType="serverSide"
             serverSideDatasource={dataSource}
             onModelUpdated={resizeNameColumn}

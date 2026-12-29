@@ -14,10 +14,10 @@ import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
-import { EvidenceQuote } from "./Citation";
+import { CitedLine, EvidenceQuote } from "./Citation";
 import SideDrawer from "src/components/side-drawer";
 import { useCitedImage, useRunUnit } from "./insightsApi";
-import { citedInCategory, citedLine, refForUnit } from "./insightsCitations";
+import { citedInCategory, refForUnit } from "./insightsCitations";
 import { categoriesFor } from "./insightsDistribution";
 import {
   evidenceRanges,
@@ -354,12 +354,17 @@ CitedImage.propTypes = {
  * One analysed unit: what the model concluded, its facets and numbers, and
  * the unit's own content with the evidence for those conclusions marked.
  */
-export default function ExamplePanel({ open, unitId, onClose }) {
+export default function ExamplePanel({ open, unitId: openedId, onClose }) {
   const navigate = useNavigate();
   const report = useReport();
   const { inHub } = useInsightsHub();
-  const query = useRunUnit(report.runId, open ? unitId : null, {
+  // The example stays in the panel while it slides shut, with no id by then.
+  const last = useRef(openedId);
+  if (openedId) last.current = openedId;
+  const unitId = last.current;
+  const query = useRunUnit(report.runId, unitId, {
     content: true,
+    enabled: open,
   });
   const data = query.data;
   const unit = report.unit;
@@ -574,6 +579,18 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                   <Typography variant="body2" sx={{ typography: "m3" }}>
                     {data.lens_answer}
                   </Typography>
+                  {/* Only what a finding or a highlight says is checked
+                      against the whole text. */}
+                  {report.readOnce && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: "block", mt: 0.5 }}
+                    >
+                      One AI reading, not checked again: read the {noun} before
+                      you act on it.
+                    </Typography>
+                  )}
                 </Box>
               )}
 
@@ -644,6 +661,16 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                       </Typography>
                     )}
                   </Stack>
+                  {/* As the analysis read it: code looks unindented here
+                      however the agent wrote it. */}
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: "block", mb: 0.75 }}
+                  >
+                    Each message is shown on one line, without its line breaks
+                    and indentation.
+                  </Typography>
                   <HighlightedContent
                     content={content}
                     evidence={quotes}
@@ -725,7 +752,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                           component="span"
                           sx={{ minWidth: 0, overflowWrap: "anywhere" }}
                         >
-                          {citedLine(report.previews, other.unitId)}
+                          <CitedLine unitId={other.unitId} />
                         </Typography>
                       </ButtonBase>
                     ))}

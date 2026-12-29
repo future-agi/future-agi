@@ -1,10 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { runsFixture } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/runs";
 import { compareBody } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/support";
+import { rlTrainingKeys } from "src/api/rl-training/keys";
 import { compareFromApi, runsFromApi } from "src/api/rl-training/trainingRuns";
 
 const reads = vi.hoisted(() => ({ compare: null }));
@@ -32,15 +34,18 @@ const comparingIn = (mode, ...ks) => ({
 const comparing = (...ks) => comparingIn("full", ...ks);
 const theme = createTheme({ palette: palette("light") });
 const onChangeRuns = vi.fn();
+const queryClient = new QueryClient();
 const view = (runIds) => (
-  <ThemeProvider theme={theme}>
-    <RlCompareView
-      env={{ id: "env-1" }}
-      runIds={runIds}
-      onBack={vi.fn()}
-      onChangeRuns={onChangeRuns}
-    />
-  </ThemeProvider>
+  <QueryClientProvider client={queryClient}>
+    <ThemeProvider theme={theme}>
+      <RlCompareView
+        env={{ id: "env-1" }}
+        runIds={runIds}
+        onBack={vi.fn()}
+        onChangeRuns={onChangeRuns}
+      />
+    </ThemeProvider>
+  </QueryClientProvider>
 );
 const idsOf = (...ks) => ks.map((k) => runK(k).run_ref);
 const renderView = (runIds = ["a", "b"]) => render(view(runIds));
@@ -55,8 +60,27 @@ const scoreRow = (label) => {
 };
 
 beforeEach(() => onChangeRuns.mockReset());
+afterEach(() => vi.useRealTimers());
 
 describe("RlCompareView", () => {
+  it.each([
+    ["running", true],
+    ["finished", false],
+  ])("re-reads the comparison while a compared run is %s: %s", (state, on) => {
+    vi.useFakeTimers();
+    const ids = runsFixture.full.results
+      .slice(0, 10)
+      .filter((run) => run.state === state && run.held_out?.state !== "running")
+      .slice(0, 2)
+      .map((run) => run.run_ref);
+    const key = rlTrainingKeys.compare("env-1", ids);
+    queryClient.setQueryData(key, {});
+    reads.compare = comparing(4, 2);
+    renderView(ids);
+    act(() => vi.advanceTimersByTime(30000));
+    expect(queryClient.getQueryState(key).isInvalidated).toBe(on);
+  });
+
   it("puts compare/'s headline change on the held-out row when both ends have a score", () => {
     // ppo-4 (baseline, held-out 75%) to run 2 (90%).
     reads.compare = comparing(4, 2);
@@ -72,7 +96,7 @@ describe("RlCompareView", () => {
     });
     // The training row has its own call: 4 pts is not enough.
     expect(scoreRow("Training score")).toBe(
-      "Training score | 51% → 55% | not enough to tell",
+      "Training score | 51% → 55% | too small to tell",
     );
   });
 
@@ -92,6 +116,65 @@ describe("RlCompareView", () => {
     expect(screen.getByText("+16 pts")).toHaveStyle({
       color: theme.palette.status.success.fg,
     });
+  });
+
+  it.each([
+    [
+      "held_out",
+      "change_too_small",
+      "Held-out score change is too small to tell",
+    ],
+    ["held_out", "too_few_scored", "Not enough held-out scores to tell"],
+    ["training", "too_few_scored", "Not enough training scores to tell"],
+  ])("says why there is no call on %s: %s", (basis, verdictReason, line) => {
+    const { data, ...read } = comparing(4, 2);
+    const uncalled = {
+      delta: 0.3,
+      verdict: "not enough to tell",
+      verdictReason,
+    };
+    const headline = {
+      ...data.headline,
+      ...(basis === "held_out" && uncalled),
+      basis,
+      training: basis === "training" ? uncalled : data.headline.training,
+    };
+    reads.compare = { ...read, data: { ...data, headline } };
+    renderView();
+    expect(screen.getByText(line)).toBeInTheDocument();
+  });
+
+  it("holds back only the side whose reward versions differ", () => {
+    const differ = { verdict: null, verdict_reason: "reward_versions_differ" };
+    const improved = { delta: 0.16, verdict: "improved", verdict_reason: null };
+    const body = compareBody([4, 2].map(runK), "full");
+    const compareWith = (headline) => {
+      reads.compare = {
+        ...comparing(4, 2),
+        data: compareFromApi({
+          ...body,
+          reward_versions_differ: true,
+          headline: { ...body.headline, ...headline },
+        }),
+      };
+      return renderView();
+    };
+
+    const { unmount } = compareWith({ ...differ, training: improved });
+    expect(
+      screen.getByText("Held-out scores can't be compared"),
+    ).toBeInTheDocument();
+    expect(scoreRow("Held-out score")).toMatch(/not comparable$/);
+    expect(scoreRow("Training score")).toMatch(/\+16 pts$/);
+    expect(screen.getByText(/^\d+ changed vs/)).toBeInTheDocument();
+    unmount();
+
+    compareWith({ training: { delta: 0.16, ...differ } });
+    expect(
+      screen.getByText("Better on held-out scenarios"),
+    ).toBeInTheDocument();
+    expect(scoreRow("Training score")).toMatch(/not comparable$/);
+    expect(screen.queryByText(/changed vs/)).toBeNull();
   });
 
   it("colours a worse held-out change red", () => {
@@ -125,6 +208,34 @@ describe("RlCompareView", () => {
     // Oldest first, so the baseline and the latest run stay the ends.
     expect(onChangeRuns).toHaveBeenLastCalledWith(idsOf(7, 5, 4, 2));
   });
+
+  it.each([
+    [true, [/%baseline · reward v1, v2$/, /% · reward v1$/, /%$/]],
+    [false, [/%baseline$/, /%$/, /%$/]],
+  ])(
+    "names each run's reward versions only when compare/ says they differ: %s",
+    (differ, shown) => {
+      const sent = [["v1", "v2"], ["v1"], []];
+      const body = compareBody([7, 4, 2].map(runK), "full");
+      reads.compare = {
+        ...comparing(7, 4, 2),
+        data: compareFromApi({
+          ...body,
+          reward_versions_differ: differ,
+          runs: body.runs.map((run, index) => ({
+            ...run,
+            reward_versions: sent[index].map((v) => `futureagi.reward.${v}`),
+          })),
+        }),
+      };
+      renderView(idsOf(7, 4, 2));
+      expect(
+        screen
+          .getAllByTestId("rl-compare-chip")
+          .map((chip) => chip.textContent),
+      ).toEqual(shown.map((text) => expect.stringMatching(text)));
+    },
+  );
 
   it("keeps both of two adds made while the first one loads", async () => {
     reads.compare = comparing(7, 4);
@@ -171,5 +282,13 @@ describe("RlCompareView", () => {
     expect(retry).toHaveLength(1);
     await userEvent.click(retry[0]);
     expect(reads.compare.refetch).toHaveBeenCalled();
+  });
+
+  it("says the limit, with no Try again, for a link with too many runs", () => {
+    reads.compare = { data: undefined, isError: false, refetch: vi.fn() };
+    renderView(["a", "b", "c", "d", "e", "f"]);
+    expect(screen.getByText("You can compare 2 to 5 runs")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByTestId("rl-compare-table-skeleton")).toBeNull();
   });
 });

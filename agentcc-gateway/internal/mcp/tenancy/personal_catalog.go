@@ -36,8 +36,8 @@ func (t *timeoutClient) personalLists(ctx context.Context) (*personalCatalog, er
 	if err := t.finish(ctx, nil); err != nil {
 		return nil, err
 	}
-	ttl := time.Duration(e.spec().cacheTTLSeconds) * time.Second
-	if cached := uc.catalog; cached != nil && (ttl <= 0 || e.pool.m.now().Before(cached.refreshedAt.Add(ttl))) {
+	ttl := e.spec().cacheTTL()
+	if cached := uc.catalog; cached != nil && !uc.listsRead.Swap(false) && (ttl <= 0 || e.pool.m.now().Before(cached.refreshedAt.Add(ttl))) {
 		return cached, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.pool.m.opts.ListTimeout)

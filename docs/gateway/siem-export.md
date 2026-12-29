@@ -25,11 +25,19 @@ cannot turn it on.
 In the Console, Settings > General includes a **SIEM export** card that reads
 `mcp-status` `features.siem_export` and displays **Checking...**, **On**,
 **Off**, or **Could not be checked** (naming `AGENTCC_SIEM_EXPORT_ENABLED=true`
-on self-hosted deployments when Off). The **SIEM export** button under
-Connectors & MCP > Analytics & tool calls does not read this flag: it is always
-there. With the switch off, its drawer cannot load.
+on self-hosted deployments when Off, and the delivery command when On). The
+**SIEM export** button under Connectors & MCP > Analytics & tool calls is always
+there. With the switch off, its drawer says so and points to the card. With the
+switch on, it names the delivery command while a delivery is pending.
 
 With the switch on, each new MCP tool call is queued for the enabled
 destinations of its organization. No schedule sends the queue: setting
 `AGENTCC_SIEM_EXPORT_ENABLED=true` alone delivers nothing until the operator
-runs `python manage.py agentcc_siem_deliver` regularly.
+runs `python manage.py agentcc_siem_deliver` regularly. It writes the state of
+each delivery, so it needs the operator settings. With Docker Compose (`app` is
+`backend` on Distributed):
+
+```bash
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_siem_deliver
+```

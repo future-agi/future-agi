@@ -31,11 +31,19 @@ import {
   ROUTING_STRATEGY_CHOICES,
   routingStrategyChoice,
 } from "../fallbacks/fallbackSwitches";
+import { RETRY_DEFAULTS } from "../fallbacks/retryDefaults";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { storedRoutingOnly } from "./routingNotApplied";
+import { isModelTimeout, lowerTimeoutLimits } from "./modelTimeoutLimits";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
+import {
+  fallbackField,
+  statusCode,
+  useOfferedModels,
+  useTyped,
+} from "./typedEntries";
 
 // ---------- Section wrapper for collapsible cards ----------
 // The header is a button that says whether the section is open; Enter or
@@ -109,10 +117,30 @@ const ConfigSection = ({
   );
 };
 
+// The text of a status code field. Not a number field: a browser reports what
+// is no number there as empty, so it would go without a word.
+const statusCodeProps = (value, example) => {
+  const wrong = value.trim() !== "" && statusCode(value) === null;
+  return {
+    error: wrong,
+    helperText: wrong ? "Use 100 to 599" : example,
+    inputProps: { inputMode: "numeric" },
+  };
+};
+
 // ---------- Main component ----------
 // `managedOffered` false: the deployment offers no managed models, so no
-// fallback can go to one.
-const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
+// fallback can go to one. `gatewayConfig` is the gateway's config read, for
+// the limits that stand above a model timeout.
+const RoutingConfigTab = ({
+  routing,
+  onChange,
+  managedOffered = true,
+  gatewayConfig,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
+}) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const config = routing || {};
@@ -175,6 +203,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
     const updated = { ...fallbacks };
     delete updated[primary];
     onChange({ ...config, model_fallbacks: updated });
+    type({ [fallbackField(primary)]: "" });
   };
 
   const fallbackEntries = Object.entries(fallbacks);
@@ -221,10 +250,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
   const providerLock = config.provider_lock || config.providerLock || {};
 
   // ---------- Provider lock list handlers ----------
-  const [newAllowed, setNewAllowed] = useState("");
-  const [newDenied, setNewDenied] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newAllowed = typed.allowedProvider ?? "";
+  const newDenied = typed.deniedProvider ?? "";
 
-  const handleAddToList = (listField, value, setter) => {
+  const handleAddToList = (listField, value, field) => {
     if (!value.trim()) return;
     const current = providerLock[listField] || [];
     if (!current.includes(value.trim())) {
@@ -233,7 +263,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         value.trim(),
       ]);
     }
-    setter("");
+    type({ [field]: "" });
   };
 
   const handleRemoveFromList = (listField, idx) => {
@@ -249,11 +279,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
 
   // Circuit breaker config
   const circuitBreaker = config.circuit_breaker || config.circuitBreaker || {};
-  const [newCBStatusCode, setNewCBStatusCode] = useState("");
+  const newCBStatusCode = typed.breakerCode ?? "";
 
   const handleAddCBStatusCode = () => {
-    const code = Number(newCBStatusCode);
-    if (!code || code < 100 || code > 599) return;
+    const code = statusCode(newCBStatusCode);
+    if (code === null) return;
     const current =
       circuitBreaker.on_status_codes || circuitBreaker.onStatusCodes || [];
     if (!current.includes(code)) {
@@ -262,7 +292,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         code,
       ]);
     }
-    setNewCBStatusCode("");
+    type({ breakerCode: "" });
   };
 
   const handleRemoveCBStatusCode = (idx) => {
@@ -282,17 +312,17 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
 
   // Retry config
   const retryConfig = config.retry || {};
-  const [newRetryStatusCode, setNewRetryStatusCode] = useState("");
+  const newRetryStatusCode = typed.retryCode ?? "";
 
   const handleAddRetryStatusCode = () => {
-    const code = Number(newRetryStatusCode);
-    if (!code || code < 100 || code > 599) return;
+    const code = statusCode(newRetryStatusCode);
+    if (code === null) return;
     const current =
       retryConfig.on_status_codes || retryConfig.onStatusCodes || [];
     if (!current.includes(code)) {
       handleNestedChange("retry", "on_status_codes", [...current, code]);
     }
-    setNewRetryStatusCode("");
+    type({ retryCode: "" });
   };
 
   const handleRemoveRetryStatusCode = (idx) => {
@@ -310,18 +340,22 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
 
   // Model timeouts config
   const modelTimeouts = config.model_timeouts || config.modelTimeouts || {};
-  const [newTimeoutModel, setNewTimeoutModel] = useState("");
-  const [newTimeoutValue, setNewTimeoutValue] = useState("");
+  const newTimeoutModel = typed.timeoutModel ?? "";
+  const timeoutModels = useOfferedModels(availableModels, newTimeoutModel, () =>
+    type({ timeoutModel: "" }),
+  );
+  const newTimeoutValue = typed.timeout ?? "";
+  const timeoutUnreadable =
+    newTimeoutValue.trim() !== "" && !isModelTimeout(newTimeoutValue);
 
   const handleAddModelTimeout = () => {
-    if (!newTimeoutModel.trim() || !newTimeoutValue.trim()) return;
+    if (!newTimeoutModel.trim() || !isModelTimeout(newTimeoutValue)) return;
     const updated = {
       ...modelTimeouts,
       [newTimeoutModel.trim()]: newTimeoutValue.trim(),
     };
     handleChange("model_timeouts", updated);
-    setNewTimeoutModel("");
-    setNewTimeoutValue("");
+    type({ timeoutModel: "", timeout: "" });
   };
 
   const handleRemoveModelTimeout = (model) => {
@@ -417,8 +451,8 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         </Typography>
       ) : (
         <Typography typography="s1" color="text.secondary">
-          Choose a model, then select Add fallback to append it. Only added
-          models are saved.
+          Choose a model as New fallback. It is saved at the end of its chain;
+          select Add fallback to choose one more.
         </Typography>
       )}
 
@@ -433,6 +467,8 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
             handleFallbackChange(newPrimary, newFbs, primary)
           }
           onRemoveChain={() => handleRemoveChain(primary)}
+          typed={editorTyped}
+          onTypedChange={onTypedChange}
         />
       ))}
 
@@ -799,14 +835,14 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   size="small"
                   label="Provider name"
                   value={newAllowed}
-                  onChange={(e) => setNewAllowed(e.target.value)}
+                  onChange={(e) => type({ allowedProvider: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       handleAddToList(
                         "allowed_providers",
                         newAllowed,
-                        setNewAllowed,
+                        "allowedProvider",
                       );
                     }
                   }}
@@ -819,7 +855,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     handleAddToList(
                       "allowed_providers",
                       newAllowed,
-                      setNewAllowed,
+                      "allowedProvider",
                     )
                   }
                 >
@@ -861,14 +897,14 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   size="small"
                   label="Provider name"
                   value={newDenied}
-                  onChange={(e) => setNewDenied(e.target.value)}
+                  onChange={(e) => type({ deniedProvider: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       handleAddToList(
                         "deny_providers",
                         newDenied,
-                        setNewDenied,
+                        "deniedProvider",
                       );
                     }
                   }}
@@ -878,7 +914,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   size="small"
                   variant="outlined"
                   onClick={() =>
-                    handleAddToList("deny_providers", newDenied, setNewDenied)
+                    handleAddToList(
+                      "deny_providers",
+                      newDenied,
+                      "deniedProvider",
+                    )
                   }
                 >
                   Add
@@ -1006,11 +1046,10 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               >
                 <TextField
                   size="small"
-                  type="number"
                   label="Status code"
-                  helperText="e.g. 429"
+                  {...statusCodeProps(newCBStatusCode, "e.g. 429")}
                   value={newCBStatusCode}
-                  onChange={(e) => setNewCBStatusCode(e.target.value)}
+                  onChange={(e) => type({ breakerCode: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -1061,7 +1100,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   size="small"
                   type="number"
                   label="Max retries"
-                  value={retryConfig.max_retries ?? retryConfig.maxRetries ?? 3}
+                  value={
+                    retryConfig.max_retries ??
+                    retryConfig.maxRetries ??
+                    RETRY_DEFAULTS.maxRetries
+                  }
                   onChange={(e) =>
                     handleNestedChange(
                       "retry",
@@ -1078,7 +1121,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   value={
                     retryConfig.initial_delay ??
                     retryConfig.initialDelay ??
-                    "500ms"
+                    RETRY_DEFAULTS.initialDelay
                   }
                   onChange={(e) =>
                     handleNestedChange("retry", "initial_delay", e.target.value)
@@ -1089,7 +1132,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                 <TextField
                   size="small"
                   label="Max delay"
-                  value={retryConfig.max_delay ?? retryConfig.maxDelay ?? "30s"}
+                  value={
+                    retryConfig.max_delay ??
+                    retryConfig.maxDelay ??
+                    RETRY_DEFAULTS.maxDelay
+                  }
                   onChange={(e) =>
                     handleNestedChange("retry", "max_delay", e.target.value)
                   }
@@ -1100,7 +1147,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   size="small"
                   type="number"
                   label="Multiplier"
-                  value={retryConfig.multiplier ?? 2.0}
+                  value={retryConfig.multiplier ?? RETRY_DEFAULTS.multiplier}
                   onChange={(e) =>
                     handleNestedChange(
                       "retry",
@@ -1159,11 +1206,10 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               >
                 <TextField
                   size="small"
-                  type="number"
                   label="Status code"
-                  helperText="e.g. 429, 500"
+                  {...statusCodeProps(newRetryStatusCode, "e.g. 429, 500")}
                   value={newRetryStatusCode}
-                  onChange={(e) => setNewRetryStatusCode(e.target.value)}
+                  onChange={(e) => type({ retryCode: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -1196,7 +1242,9 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         <Stack spacing={2}>
           <Typography typography="s1" color="text.secondary">
             Override the request timeout for models that need longer, such as
-            vision or code generation.
+            vision or code generation. The shortest limit wins: a
+            provider&apos;s own timeout and this gateway&apos;s maximum still
+            apply.
           </Typography>
 
           {Object.keys(modelTimeouts).length === 0 && (
@@ -1206,27 +1254,29 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
           )}
 
           {Object.entries(modelTimeouts).map(([model, timeout]) => (
-            <Stack
-              key={model}
-              direction="row"
-              spacing={1.5}
-              alignItems="center"
-            >
-              <Chip label={model} size="small" variant="outlined" />
-              <Typography variant="body2" color="text.secondary">
-                {timeout}
-              </Typography>
-              <IconButton
-                size="small"
-                aria-label={`Remove model timeout ${model}`}
-                onClick={() => handleRemoveModelTimeout(model)}
-              >
-                <Iconify
-                  icon="solar:trash-bin-trash-linear"
-                  width={16}
-                  color="text.secondary"
-                />
-              </IconButton>
+            <Stack key={model} spacing={0.5}>
+              <Stack direction="row" spacing={1.5} alignItems="center">
+                <Chip label={model} size="small" variant="outlined" />
+                <Typography variant="body2" color="text.secondary">
+                  {timeout}
+                </Typography>
+                <IconButton
+                  size="small"
+                  aria-label={`Remove model timeout ${model}`}
+                  onClick={() => handleRemoveModelTimeout(model)}
+                >
+                  <Iconify
+                    icon="solar:trash-bin-trash-linear"
+                    width={16}
+                    color="text.secondary"
+                  />
+                </IconButton>
+              </Stack>
+              {lowerTimeoutLimits(model, timeout, gatewayConfig).map((text) => (
+                <Typography key={text} typography="s2" color="warning.dark">
+                  {text}
+                </Typography>
+              ))}
             </Stack>
           ))}
 
@@ -1235,11 +1285,14 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               select
               size="small"
               label="Model"
-              value={newTimeoutModel}
-              onChange={(e) => setNewTimeoutModel(e.target.value)}
+              value={
+                timeoutModels.includes(newTimeoutModel) ? newTimeoutModel : ""
+              }
+              onChange={(e) => type({ timeoutModel: e.target.value })}
               sx={{ minWidth: 200 }}
             >
-              {availableModels.map((m) => (
+              <MenuItem value="">None</MenuItem>
+              {timeoutModels.map((m) => (
                 <MenuItem key={m} value={m}>
                   {m}
                 </MenuItem>
@@ -1248,9 +1301,10 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
             <TextField
               size="small"
               label="Timeout"
-              helperText="e.g. 60s, 2m"
+              error={timeoutUnreadable}
+              helperText={timeoutUnreadable ? "Use 60s or 2m" : "e.g. 60s, 2m"}
               value={newTimeoutValue}
-              onChange={(e) => setNewTimeoutValue(e.target.value)}
+              onChange={(e) => type({ timeout: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();

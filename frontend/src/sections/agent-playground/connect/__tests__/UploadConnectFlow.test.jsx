@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
-import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
+import { keyGate } from "src/sections/common/agents/keyGate";
 import UploadConnectFlow from "../UploadConnectFlow";
 
 const mockConnect = vi.fn();

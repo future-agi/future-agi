@@ -19,7 +19,8 @@ type StreamUsageScanner struct {
 // Write feeds a relayed chunk, a whole event, to the scanner.
 func (s *StreamUsageScanner) Write(chunk []byte) {
 	s.media = s.media || holdsMedia(chunk)
-	s.tail = append(s.tail, chunk...)
+	// The rest of a large event would stay in the memory behind the tail.
+	s.tail = append(s.tail, chunk[max(len(chunk)-maxUsageScanBytes, 0):]...)
 	if len(s.tail) > maxUsageScanBytes {
 		s.tail = s.tail[len(s.tail)-maxUsageScanBytes:]
 	}

@@ -106,4 +106,22 @@ describe("a Sessions column's menu", () => {
       screen.getByRole("menuitem", { name: "Clear sort" }),
     ).toHaveAttribute("aria-disabled", "true");
   });
+
+  it("routes Hide column through context.onHideColumn when provided", () => {
+    const onHideColumn = vi.fn();
+    render(
+      <ThemeProvider theme={theme}>
+        <CustomHeader
+          displayName="Duration"
+          column={column}
+          api={api}
+          context={{ onHideColumn }}
+        />
+      </ThemeProvider>,
+    );
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide column" }));
+    expect(onHideColumn).toHaveBeenCalledWith("duration");
+    expect(api.setColumnsVisible).not.toHaveBeenCalled();
+  });
 });

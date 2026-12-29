@@ -8,6 +8,15 @@ export const READING_MODELS = [
   { id: "balanced", label: "Balanced", note: "Better with long conversations" },
   { id: "thorough", label: "Thorough", note: "Best names for subtle topics" },
 ];
+/** What the agent does, as a save sends it: only for a model that reads it,
+    and only when it was changed. */
+export const describedBody = (config, value, basic) => {
+  const said = value.trim();
+  return basic || said === (config.agent_description ?? "")
+    ? {}
+    : { agent_description: said };
+};
+
 // "" lets the names follow the language most conversations are in.
 export const LANGUAGES = [
   { id: "", label: "Same as most conversations" },
@@ -193,7 +202,7 @@ export function alertsText(alerts, many) {
     );
   if (on("volume_jump"))
     parts.push(
-      `a topic grows more than ${Math.round(kinds.volume_jump.threshold ?? 0)}% in a day`,
+      `${many} grow more than ${Math.round(kinds.volume_jump.threshold ?? 0)}% in a day`,
     );
   if (!parts.length)
     return `No Topics alerts are on. Turn them on in Settings to hear when your ${many} change.`;

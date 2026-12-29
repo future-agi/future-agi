@@ -4,12 +4,14 @@ import { Box, Stack, Typography } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
 import {
   SUB_GOAL_TOOLTIP_COPY,
-  SUB_GOAL_VERDICT,
   formatSubGoalEvidence,
   formatSubGoalVerdictLabel,
-  resolveSubGoalVerdict,
   subGoalTooltipBodyText,
 } from "./subGoalTooltip.constants";
+import {
+  SUB_GOAL_VERDICT,
+  resolveSubGoalVerdict,
+} from "src/api/simulate-environments/subGoals";
 
 export function SubGoalTooltipContent({
   name,

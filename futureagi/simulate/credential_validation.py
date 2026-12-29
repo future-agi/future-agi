@@ -354,3 +354,26 @@ def check_credential_values(
     if not_text:
         problems.append(f"values must be strings: {', '.join(not_text)}")
     return problems
+
+
+_GOOGLE_SERVICE_ACCOUNT_FIELDS = frozenset(
+    {"type", "project_id", "client_email", "private_key"}
+)
+
+
+def validate_google_service_account(document: object) -> str | None:
+    """Validate a parsed Google service-account JSON document.
+
+    Returns an error message when invalid, or ``None`` when valid.
+    """
+    if not isinstance(document, dict):
+        return "Google credential JSON must contain an object"
+    missing_fields = [
+        field for field in _GOOGLE_SERVICE_ACCOUNT_FIELDS if not document.get(field)
+    ]
+    if document.get("type") != "service_account" or missing_fields:
+        return (
+            "Google credential file must be service-account JSON containing "
+            "type, project_id, client_email, and private_key"
+        )
+    return None

@@ -11,13 +11,14 @@ package systemone
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -79,14 +80,14 @@ func NewForDialect(id string, cfg config.ProviderConfig, dialect Dialect) (*Prov
 		models:   append([]string(nil), cfg.Models...),
 		timeout:  timeout,
 		httpClient: &http.Client{
-			Transport: &http.Transport{
+			Transport: answer.Transport(&http.Transport{
 				MaxIdleConns:        poolSize,
 				MaxIdleConnsPerHost: poolSize,
 				IdleConnTimeout:     90 * time.Second,
 				ForceAttemptHTTP2:   true,
 				DialContext:         cfg.DialContext,
 				Proxy:               cfg.Proxy,
-			},
+			}),
 			// A redirect must not carry the key or the request content anywhere
 			// the provider was not configured to send them.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -206,8 +207,11 @@ func (p *Provider) SystemOne(ctx context.Context, req *models.DecisionRequest) (
 		return nil, models.DecisionTransportError(ctx, err, vendor)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, models.MaxDecisionResponseBytes+1))
+	data, err := answer.Read(ctx, resp, models.MaxDecisionResponseBytes+1)
 	if err != nil {
+		if errors.Is(err, answer.ErrTooManyEntries) {
+			return nil, models.DecisionInvalidResponse(vendor)
+		}
 		return nil, models.DecisionTransportError(ctx, err, vendor)
 	}
 
@@ -218,7 +222,9 @@ func (p *Provider) SystemOne(ctx context.Context, req *models.DecisionRequest) (
 	if len(data) > models.MaxDecisionResponseBytes {
 		return nil, models.DecisionInvalidResponse(vendor)
 	}
-	parsed, ok := models.ParseDecisionResponse(data)
+	var parsed *models.DecisionResponse
+	var ok bool
+	answer.InTurn(ctx, len(data), func() { parsed, ok = models.ParseDecisionResponse(data) })
 	if !ok {
 		return nil, models.DecisionInvalidResponse(vendor)
 	}

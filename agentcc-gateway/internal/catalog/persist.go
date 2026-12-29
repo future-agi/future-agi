@@ -97,7 +97,7 @@ func (p *persister) snapshotPath(id string) string {
 // Private disk envelope; the public snapshot response remains Catalog JSON.
 // Older parsers discarded unsupported dimensions, so their normalized prices
 // cannot safely become active after an upgrade without a fresh source read.
-const persistedPricingSchema = 1
+const persistedPricingSchema = 2
 
 type persistedSnapshot struct {
 	PricingSchema int      `json:"pricing_schema"`

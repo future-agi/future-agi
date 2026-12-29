@@ -31,11 +31,7 @@ import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { seriesColor } from "src/theme/data-colors";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { askLink } from "src/sections/projects/observeHandoff";
-import { actionErrorMessage } from "src/sections/projects/requestErrors";
-import {
-  WEEKLY_REVIEW,
-  addTopicsWidget,
-} from "src/sections/insights-hub/dashboardWidgetApi";
+import useAddTopicsWidget from "src/sections/insights-hub/useAddTopicsWidget";
 import {
   formatCount,
   formatPercent,
@@ -55,13 +51,19 @@ import { Choice } from "../TopicsScope";
 import {
   anchorText,
   compactUsd,
+  daySpan,
   shortDay,
+  signedChange,
   stepText,
+  stepsTakeSides,
   waterfall,
 } from "../exploreModel";
+import { UNTESTED_CHANGE } from "../measures";
 import { topicsKeys } from "../api/topicsKeys";
 import { evalsSince } from "../topic/topicPageModel";
+import { simulateTip } from "../topic/loop/loopModel";
 import { useSimulateReady } from "../topic/loop/useLoopSteps";
+import { ITEM_SX } from "../track/TrackAsTopicMenuItems";
 import { useLiveRead } from "./liveApi";
 import {
   chartMarks,
@@ -77,7 +79,8 @@ import {
   compactCount,
   errorFeedRange,
   featureRequest,
-  simulateTip,
+  filterRefusal,
+  mayRetry,
 } from "./liveModel";
 
 const row = {
@@ -94,12 +97,13 @@ const SIGNALS = [
   { id: "left_mid", label: "Left mid-conversation" },
   { id: "asked_human", label: "Asked for a human" },
 ];
+const MOVED_SHARE =
+  "Each bar is one topic's share of the change, from the number before to the number now.";
 // How to read each view: the title's tooltip, with its scope and week.
 const VIEW_HOW = {
-  moved:
-    "Each bar is one topic's share of the change, from the number before to the number now. Red was served worse, green better, grey is more or fewer asking.",
+  moved: `${MOVED_SHARE} Red was served worse, green better, grey is more or fewer asking.`,
   trends:
-    "One small chart per topic: 14 days of volume, last week in grey and this week in colour.",
+    "One small chart per topic: 14 days of volume, last week in grey and this week in colour. Growing or fading: more or fewer than last week, by 30% or more compared with the other sessions.",
   hurt: "Each row is one group of a topic against the rest of that topic: the bar is the group, the tick everyone else. Only clear gaps are listed.",
   evals: "Each topic: what your eval says against what users got.",
   fixfirst:
@@ -109,8 +113,18 @@ const VIEW_HOW = {
   spend:
     "Each topic's share of spend against its share of sessions; the darker part was spent on sessions left unresolved.",
 };
-// The topic folded into "+N more" while steady.
-const QUIET_TRENDS = new Set(["steady"]);
+// What moved for money, time or a score, whose steps are all grey, with a
+// compare and with none.
+const MOVED_GREY = "Grey: not tested, so it may be chance.";
+const movedHow = ({ step_unit: unit, mode }) => {
+  if (!unit || stepsTakeSides(unit)) return VIEW_HOW.moved;
+  return mode === "pull"
+    ? `Each bar is how far one topic pulls the number from the average. ${MOVED_GREY}`
+    : `${MOVED_SHARE} ${MOVED_GREY}`;
+};
+// The topics folded into "+N more": steady, or with too few sessions last
+// week to say.
+const QUIET_TRENDS = new Set(["steady", "few"]);
 // The most attributes one "Who is hit hardest" request may name.
 const MAX_ATTRIBUTES = 12;
 const CHART_HEIGHT = 168;
@@ -192,12 +206,13 @@ const rowDivider = {
   color: "text.secondary",
 };
 
-// Hovering one row (or bar) of a list fades the others, so the one under the
-// pointer stands out; focus does the same for the keyboard.
+// Hovering one row (or bar) of a list fades the others a little, so the one
+// under the pointer stands out and the others can still be read; focus does
+// the same for the keyboard.
 const fadeOthers = {
   "& > *": { transition: "opacity 120ms" },
   "&:hover > *:not(:hover), &:focus-within > *:not(:focus-within)": {
-    opacity: 0.45,
+    opacity: 0.75,
   },
 };
 // A topic where handing over is expected: faded, as the design fades it in
@@ -210,7 +225,8 @@ const handoffFaded = {
 
 /**
  * A row's tooltip: what it holds, line by line, and last where a click goes
- * ("Click to open Refund status").
+ * ("Click to open Refund status"). It opens under the row's end, clear of the
+ * names and the heading, and lets the pointer through to the row beneath.
  */
 function RowTip({ lines, go, children }) {
   const shown = (lines ?? []).filter(Boolean);
@@ -218,7 +234,8 @@ function RowTip({ lines, go, children }) {
     <Tooltip
       arrow
       describeChild
-      placement="top"
+      disableInteractive
+      placement="bottom-end"
       title={
         <Box sx={{ typography: "s1" }}>
           {shown.map((line, i) => (
@@ -632,9 +649,15 @@ WaterfallColumn.propTypes = {
   unfilteredUnits: PropTypes.string,
 };
 
+// A step opens only when it has a topic behind it ("No problem found" has none).
+const stepOpens = (column) =>
+  column.kind === "step" && Boolean(column.item?.topic_id);
+
 // A step's tooltip: its change split into how the topic was served and how
-// many asked, then where a click goes.
-function stepTip(column, unit, mode) {
+// many asked, then where a click goes. With `some`, only some sessions have a
+// value of the measure (a vote): the second part is the topic's share of those,
+// which is not how many asked.
+function stepTip(column, unit, mode, some) {
   const item = column.item ?? {};
   if (column.kind === "others") {
     const names = item.childNames ?? [];
@@ -655,14 +678,24 @@ function stepTip(column, unit, mode) {
       column.value < 0 ? "Pulls the number down" : "Pulls the number up",
     );
   else if (item.is_new) lines.push("A new kind of request");
+  // There before, or there is too little before to say: only without a number
+  // in the period compared with (null, a count 0), for want of sessions or of
+  // a reading of the measure.
+  else if (item.before === null || (mode === "count" && item.before === 0))
+    lines.push("Nothing to compare with in the period before");
   else if (parts) {
+    const fewer = (parts.volume ?? 0) < 0;
     lines.push(`Got worse or better: ${stepText(parts.rate, unit)}`);
     lines.push(
-      `${(parts.volume ?? 0) < 0 ? "Fewer" : "More"} people asked: ${stepText(parts.volume, unit)}`,
+      `${
+        some
+          ? `${fewer ? "Smaller" : "Larger"} share of the sessions with a value`
+          : `${fewer ? "Fewer" : "More"} people asked`
+      }: ${stepText(parts.volume, unit)}`,
     );
   }
   if (item.expected_handoff) lines.push("Handing over is expected here");
-  return { lines, go: openGo(column.name) };
+  return { lines, go: stepOpens(column) ? openGo(column.name) : null };
 }
 
 // What the anchor columns compare: clicking one picks another compare.
@@ -761,11 +794,18 @@ function MovedView({ data, open, compare, filtered = false, units = null }) {
                 ? "Happens less"
                 : "The topic was served better",
           },
-          tones.has("volume") && {
-            color: colors.volume,
-            label: "Volume",
-            tip: "More or fewer people asked about the topic",
-          },
+          // A step of more or fewer asking is grey too: one word for them all.
+          stepsTakeSides(model.unit)
+            ? tones.has("volume") && {
+                color: colors.volume,
+                label: "Volume",
+                tip: "More or fewer people asked about the topic",
+              }
+            : {
+                color: colors.neutral,
+                label: "Not tested",
+                tip: UNTESTED_CHANGE,
+              },
         ]}
       />
       <Typography variant="s1" color="text.secondary" display="block">
@@ -784,7 +824,7 @@ function MovedView({ data, open, compare, filtered = false, units = null }) {
         {model.columns.map((column) => {
           const anchorColumn = column.kind === "start" || column.kind === "end";
           const onClick =
-            column.kind === "step"
+            stepOpens(column)
               ? () => open(column.item)
               : column.kind === "others" && smaller.length
                 ? toggle
@@ -836,7 +876,12 @@ function MovedView({ data, open, compare, filtered = false, units = null }) {
                         go: "Click to pick what to compare with",
                       }
                     : undefined
-                  : stepTip(shown, model.unit, model.mode)
+                  : stepTip(
+                      shown,
+                      model.unit,
+                      model.mode,
+                      data.extra?.measured < data.extra?.sessions,
+                    )
               }
             />
           );
@@ -877,20 +922,31 @@ const KIND_WORDS = {
   grow: "Growing",
   fade: "Fading",
   steady: "Steady",
+  few: "Too few to judge",
 };
+// A topic is steady against the others. One whose own count changed by this
+// much or more (where the server names what all sessions did) isn't called so
+// beside that change.
+const OWN_CHANGE = 0.1;
 
-function TrendTile({ item, days, now, before, short, onOpen }) {
+function TrendTile({ item, days, startsAt, now, before, short, onOpen }) {
   const daily = Array.isArray(item.daily) ? item.daily : [];
   const peak = Math.max(1, ...daily);
   const change = item.is_new ? null : item.pct_change;
-  const badge = Number.isFinite(change)
+  const amount = Number.isFinite(change)
     ? `${change < 0 ? "↓" : "↑"} ${Math.round(Math.abs(change) * 100) || "<1"}%`
     : null;
-  const kind = KIND_WORDS[item.kind];
+  // An arrow only where the change is one: a steady topic's takes a sign, and
+  // of a few sessions the count says more than a percentage ("+300%" of 1).
+  const moving = ["grow", "fade"].includes(item.kind);
+  let badge = amount && !moving ? signedChange(amount) : amount;
+  if (item.kind === "few") badge = `${formatCount(item.last_week)} last week`;
+  const changed = item.kind === "steady" && Math.abs(change) >= OWN_CHANGE;
+  const kind = changed ? null : KIND_WORDS[item.kind];
   const bar = (n, j, color) => (
     <Box
       key={j}
-      title={`${days[j] ? `${shortDay(days[j])}: ` : ""}${formatCount(n)}`}
+      title={`${days[j] ? `${daySpan(days, startsAt, j)}: ` : ""}${formatCount(n)}`}
       sx={{
         flex: 1,
         height: n ? `${Math.max(4, (100 * n) / peak)}%` : "1px",
@@ -960,7 +1016,9 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
           {formatCount(item.this_week)}
         </Typography>
         {badge && (
-          <Pill tone={short && change > 0 ? "bad" : "neutral"}>{badge}</Pill>
+          <Pill tone={short && moving && change > 0 ? "bad" : "neutral"}>
+            {badge}
+          </Pill>
         )}
       </Stack>
     </ButtonBase>
@@ -982,6 +1040,8 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
 TrendTile.propTypes = {
   item: PropTypes.object.isRequired,
   days: PropTypes.array.isRequired,
+  // When the first day begins (null: at midnight).
+  startsAt: PropTypes.string,
   now: PropTypes.string.isRequired,
   before: PropTypes.string.isRequired,
   short: PropTypes.bool,
@@ -998,8 +1058,11 @@ function TrendsView({ data, items, open }) {
   // Steady topics fold into "+N more · Show all"; what moved leads.
   const moved = items.filter((item) => !QUIET_TRENDS.has(item.kind));
   const steady = items.filter((item) => QUIET_TRENDS.has(item.kind));
+  const few = steady.some((item) => item.kind === "few");
+  const held = steady.some((item) => item.kind !== "few");
   const shown = all || !moved.length ? items : moved;
   const hidden = items.length - shown.length;
+  const rest = [held && "steady", few && "too few to judge"].filter(Boolean);
   return (
     <>
       <Legend
@@ -1012,7 +1075,7 @@ function TrendsView({ data, items, open }) {
           {
             color: calm,
             label: "Steady",
-            tip: "This week, on a steady or fading topic",
+            tip: `This week, on a ${few ? "steady or fading topic, or one too small to judge" : "steady or fading topic"}`,
           },
           { color: before, label: "Before", tip: "Last week" },
         ]}
@@ -1029,6 +1092,7 @@ function TrendsView({ data, items, open }) {
             key={item.topic_id}
             item={item}
             days={days}
+            startsAt={data.extra?.starts_at ?? null}
             now={item.kind === "new" || item.kind === "grow" ? moving : calm}
             before={before}
             short={short}
@@ -1040,7 +1104,7 @@ function TrendsView({ data, items, open }) {
         <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 1 }}>
           {hidden > 0 && (
             <Typography variant="s1" color="text.secondary">
-              {`+${formatCount(hidden)} more · steady`}
+              {`+${formatCount(hidden)} more · ${rest.join(" or ")}`}
             </Typography>
           )}
           <Button size="small" color="inherit" onClick={() => setAll(!all)}>
@@ -1313,7 +1377,7 @@ function PairsGrid({ grid, open, onCell, linkOf }) {
       ? `${topic.name} · ${column.key_label} · ${column.label}: too few ${cell?.sessions ? `(${formatCount(cell.sessions)})` : ""} to compare`
       : [
           `${topic.name} · ${column.key_label} · ${column.label}`,
-          `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest) : formatPercent(cell.rest)} for the rest`,
+          `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest_rate) : formatPercent(cell.rest)} for the rest`,
           `${formatCount(cell.sessions)} sessions`,
           cellGo(topic, column),
         ].join(" · ");
@@ -1517,6 +1581,8 @@ function hurtLines(item, short) {
   return [
     `${item.name} · ${groupOf(item)}`,
     Number.isFinite(n) ? `${formatCount(n)} sessions${share}` : null,
+    // The rates below are over these, where only some have a value.
+    item.measured < n ? `${formatCount(item.measured)} with a value` : null,
     Number.isFinite(lo) && Number.isFinite(hi)
       ? `95% range: ${fmt(lo)}–${fmt(hi)}`
       : null,
@@ -1694,10 +1760,10 @@ function HurtView({ data, items, open, pairs, explain, sessionsOf, units }) {
                       color="inherit"
                       className="row-action"
                       onClick={() => explain(item, group)}
-                      aria-label={`Explain in Reports: why is ${item.name} worse on ${group}`}
+                      aria-label={`Explain in Insights: why is ${item.name} worse on ${group}`}
                       sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                     >
-                      Explain in Reports
+                      Explain in Insights
                     </Button>
                   )}
                 </Box>
@@ -1860,8 +1926,8 @@ FixAction.propTypes = {
 const FIX_WHY = {
   new: "First seen in this period",
   no_tool: "Users ask for it, but the agent has no tool that can do it",
-  got_worse: "Its number dropped 5 points or more, or it grew 1.5x",
-  always_low: "Below the project average every week: not a new drop",
+  got_worse: "Its measure got worse than in the period before",
+  always_low: "Worse than the project average in this period",
   high_volume: "Served about as well as average; it is here because it is big",
 };
 
@@ -1889,7 +1955,7 @@ function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
       <RowTip
         lines={[
           item.name,
-          `${formatCount(item.lost)} not served of ${formatCount(item.sessions)}${item.no_tool_escalated ? ` (${formatCount(item.no_tool_escalated)} escalated with no tool)` : ""}`,
+          `${formatCount(item.lost)} of ${formatCount(item.sessions)} unresolved${item.no_tool_escalated ? `, ${formatCount(item.no_tool_escalated)} of them escalated with no tool` : ""}`,
           kind ? FIX_WHY[kind] : null,
         ]}
         go={unresolved ? fixListGo(item, units) : openGo(item.name)}
@@ -1965,10 +2031,11 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
   const ranked = items.filter((item) => item.ranked !== false);
   const notRanked =
     extra.not_ranked ?? items.filter((item) => item.ranked === false);
-  // Hidden topics' lost sessions add up in one "Others (N)" row.
-  const hiddenLost = Number(extra.hidden_lost ?? 0);
-  const hiddenCount = Number(extra.hidden_count ?? 0);
-  const peak = Math.max(1, hiddenLost, ...ranked.map((item) => item.lost ?? 0));
+  // The unresolved sessions in none of these topics add up in one row, Other,
+  // so the shares are of everything unresolved.
+  const otherLost = Number(extra.other_lost ?? 0);
+  const many = units?.many ?? "sessions";
+  const peak = Math.max(1, otherLost, ...ranked.map((item) => item.lost ?? 0));
   const worse = (item) => (item.chips ?? []).includes("got_worse");
   const shown = ranked;
   // The dashed rule sits under the rows the answer adds up: the top 2 on
@@ -2035,12 +2102,12 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
             )}
           </React.Fragment>
         ))}
-        {hiddenLost > 0 && (
+        {otherLost > 0 && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <RowTip
               lines={[
-                `Others (${formatCount(hiddenCount)})`,
-                `${formatCount(hiddenLost)} unresolved, added up across hidden topics`,
+                "Other",
+                `${formatCount(otherLost)} unresolved ${many} in none of the topics: not like enough to any of them, or in a hidden one`,
               ]}
               go={
                 onSort
@@ -2051,10 +2118,10 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
               <ButtonBase
                 onClick={onSort}
                 disabled={!onSort}
-                aria-label={`Others (${formatCount(hiddenCount)}): ${formatCount(hiddenLost)} unresolved in hidden topics`}
+                aria-label={`Other: ${formatCount(otherLost)} unresolved in none of the topics`}
                 sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
               >
-                <NameCell name={`Others (${formatCount(hiddenCount)})`} />
+                <NameCell name="Other" />
                 <Box
                   sx={{
                     ...trackCell,
@@ -2068,14 +2135,15 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
                       flexShrink: 0,
                       height: 10,
                       minWidth: 2,
-                      width: `${(80 * hiddenLost) / peak}%`,
+                      width: `${(80 * otherLost) / peak}%`,
                       borderRadius: "2px",
+                      bgcolor: "action.selected",
                       border: "1px dashed",
-                      borderColor: "border.strong",
+                      borderColor: "text.disabled",
                     }}
                   />
                   <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                    {compactCount(hiddenLost)}
+                    {compactCount(otherLost)}
                   </Box>
                 </Box>
                 <Box sx={{ textAlign: "right", color: "text.secondary" }}>
@@ -2126,7 +2194,7 @@ FixFirstView.propTypes = {
   open: PropTypes.func.isRequired,
   // Ask these sessions for a topic, or null (filters are applied).
   ask: PropTypes.func,
-  // Opens the Outcome bars by most unresolved (the Others row).
+  // Opens the Outcome bars by most unresolved (the Other row).
   onSort: PropTypes.func,
   sessionsOf: PropTypes.func,
   units: PropTypes.object,
@@ -2192,8 +2260,9 @@ function spendChips(item, mostEscalated) {
   return chips.slice(0, 2);
 }
 
-function SpendView({ data, items, open }) {
+function SpendView({ data, items, open, units }) {
   const extra = data.extra ?? {};
+  const { other } = extra;
   const voice = Boolean(extra.voice);
   const spendOf = (item) => (voice ? item.call_hours : item.spend_usd);
   const unservedOf = (item) =>
@@ -2356,6 +2425,18 @@ function SpendView({ data, items, open }) {
           );
         })}
       </Box>
+      {/* The sessions the rows leave out, so the shares add up. */}
+      {other?.sessions > 0 && (
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          display="block"
+          data-testid="spend-other"
+          sx={{ mt: 1 }}
+        >
+          {`${extra.row_lens === "short" ? "No problem, or in no topic" : "Other"}: ${formatPercent(other.spend_share)} of ${what} for ${formatPercent(other.session_share)} of ${units?.many ?? "sessions"}`}
+        </Typography>
+      )}
     </>
   );
 }
@@ -2363,6 +2444,7 @@ SpendView.propTypes = {
   data: PropTypes.object.isRequired,
   items: PropTypes.array.isRequired,
   open: PropTypes.func.isRequired,
+  units: PropTypes.object,
 };
 
 // ---- Struggles with no error: errors to the left, the signal to the right
@@ -3530,48 +3612,13 @@ const VIEWS = {
 // the map card's and a topic's Explore fold's buttons do. Picking a tile
 // already opens a view full width, so the ⋯ has no Open full width.
 function ExploreMore({ view, scope, measureId, title }) {
-  const navigate = useNavigate();
   const [anchor, setAnchor] = useState(null);
-  const [pending, setPending] = useState(false);
-  const add = async () => {
-    setAnchor(null);
-    if (pending) return;
-    setPending(true);
-    try {
-      const added = await addTopicsWidget({
-        view: `explore:${view}`,
-        projectId: scope.project_id,
-        params: { lens: scope.lens, measure: measureId },
-      });
-      const where = `Dashboards › ${added?.dashboard_name || WEEKLY_REVIEW}`;
-      enqueueSnackbar(
-        title ? `Added to ${where}: “${title}”` : `Added to ${where}`,
-        {
-          variant: "success",
-          action: added?.url
-            ? () => (
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={() => navigate(added.url)}
-                >
-                  Open Dashboards
-                </Button>
-              )
-            : undefined,
-        },
-      );
-    } catch (error) {
-      enqueueSnackbar(
-        actionErrorMessage(error, {
-          fallback: "Couldn't add this view to a dashboard.",
-        }),
-        { variant: "error" },
-      );
-    } finally {
-      setPending(false);
-    }
-  };
+  const { add, pending, canAdd, reason } = useAddTopicsWidget({
+    view: `explore:${view}`,
+    projectId: scope.project_id,
+    params: { lens: scope.lens, measure: measureId },
+    title,
+  });
   return (
     <>
       <Tooltip title="More actions" arrow>
@@ -3592,12 +3639,21 @@ function ExploreMore({ view, scope, measureId, title }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        <MenuItem onClick={add} disabled={pending}>
-          <ListItemIcon>
-            <Iconify icon="solar:add-square-linear" width={14} />
-          </ListItemIcon>
-          <ListItemText>Add to dashboard</ListItemText>
-        </MenuItem>
+        <Tooltip title={reason} describeChild>
+          <MenuItem
+            onClick={() => {
+              setAnchor(null);
+              add();
+            }}
+            disabled={pending || !canAdd}
+            sx={ITEM_SX}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:add-square-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>Add to dashboard</ListItemText>
+          </MenuItem>
+        </Tooltip>
       </Menu>
     </>
   );
@@ -3691,7 +3747,11 @@ export default function LiveInsights({
         DIAGNOSTICS.find((d) => d.id === view)?.label;
   // The title's tooltip: how to read the card, its scope and its week.
   const week = `${shortDay(scope.start)} – ${shortDay(scope.end)}`;
-  const how = [VIEW_HOW[view], data?.scope_tag, week]
+  const how = [
+    view === "moved" ? movedHow(extra) : VIEW_HOW[view],
+    data?.scope_tag,
+    week,
+  ]
     .filter(Boolean)
     .join(" · ");
   // A report asking why a topic is worse for one group, from its row.
@@ -3700,10 +3760,13 @@ export default function LiveInsights({
       question: `Why is “${item.name}” worse on ${group}?`,
     });
   const retry = <Button onClick={() => query.refetch()}>Retry</Button>;
+  // Why the server can't read the page's filters: no other part of the page
+  // says so while a view shows.
+  const refusal = filterRefusal(query.error);
   // A view draws its rows; Fix first also draws when every lost unit is in
-  // hidden topics, as their Others row.
+  // no topic, as their Other row.
   const drawn =
-    rows.length > 0 || (view === "fixfirst" && Number(extra.hidden_lost) > 0);
+    rows.length > 0 || (view === "fixfirst" && Number(extra.other_lost) > 0);
   return (
     <Box sx={panel}>
       <Stack
@@ -3807,8 +3870,8 @@ export default function LiveInsights({
         )}
       </Stack>
       {query.isError ? (
-        <Alert severity="warning" action={retry}>
-          Could not load this view.
+        <Alert severity="warning" action={mayRetry(refusal) ? retry : null}>
+          {refusal ?? "Could not load this view."}
         </Alert>
       ) : query.isLoading ? (
         <Skeleton height={240} variant="rounded" />

@@ -24,11 +24,15 @@ import json
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+from simulate.tests.test_run_results_v3_scan import (  # noqa: F401 - run-page fixtures
+    _config,
+    run,
+)
 from tfc.settings.xdist_isolation import worker_scoped_name
 
 # ---------------------------------------------------------------------------
@@ -732,6 +736,347 @@ class TestSimulationQueryBuilderIntegration:
             if "UNKNOWN_TABLE" in str(e) or "doesn't exist" in str(e):
                 pytest.skip(f"Simulation tables not in test schema: {e}")
             raise
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestSimulationEvalMetricParity:
+    """Pin SimulationQueryBuilder eval metrics against run_results_v3 analytics."""
+
+    def test_eval_metrics_match_run_results_analytics(
+        self,
+        ch_schema,
+        run,  # noqa: F811
+        organization,
+        workspace,
+    ):
+        import clickhouse_connect
+
+        from simulate.models import CallExecution
+        from simulate.services.run_results_v3_expressions import MAX_SCORE_TEXT_LENGTH
+        from simulate.services.run_results_v3_queries import build_run_analytics
+        from tracer.services.clickhouse.query_builders.simulation_dashboard import (
+            SimulationQueryBuilder,
+        )
+
+        execution, scenario = run
+        client = clickhouse_connect.get_client(
+            host=os.environ.get("CH_TEST_HOST", "localhost"),
+            port=int(os.environ.get("CH_TEST_PORT", "18123")),
+            database=_TEST_DATABASE,
+        )
+        # The end bound is sent as whole seconds; seed before the current one.
+        now = datetime.now(UTC) - timedelta(seconds=5)
+        now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+        agent_version_id = str(uuid.uuid4())
+        agent_def_id = str(uuid.uuid4())
+
+        pf_id = _config(
+            execution,
+            organization,
+            "plain pass fail",
+            output_type_normalized="pass_fail",
+        )
+        pf_num_id = _config(
+            execution,
+            organization,
+            "numeric pass fail",
+            output_type_normalized="pass_fail",
+            pass_threshold=0.5,
+        )
+        rev_pct_id = _config(
+            execution,
+            organization,
+            "reversed percentage",
+            output_type_normalized="percentage",
+            pass_threshold=0.5,
+            binding={"reverse_output": True},
+        )
+        configless_key = "harness-empathy"
+        choice_key = "choice-eval"
+
+        pf_entries = [
+            {"status": "completed", "output": "Passed"},
+            {"status": "completed", "output": " Passed "},
+            {"status": "completed", "output": "Failed"},
+            {"status": "completed", "output": "success"},
+            {"status": "completed", "output": "failure"},
+            {"status": "completed", "output": True},
+            {"status": "completed", "output": "Not applicable"},
+            {"status": "completed", "output": None},
+            {"status": "failed", "output": "Passed"},
+            {"status": "pending", "output": "Passed"},
+            {"status": "completed", "output": {"failure": False}},
+            {"status": "completed", "output": {"failure": True}},
+        ]
+        score_entries = [
+            {"status": "completed", "output": 0.8},
+            {"status": "completed", "output": "0.6"},
+            {"status": "completed", "output": 80},
+            {"status": "completed", "output": {"score": 0.4}},
+            {"status": "completed", "output": "1e-400"},
+            {"status": "completed", "output": "1" * (MAX_SCORE_TEXT_LENGTH + 5)},
+            {"status": "failed", "output": 0.9},
+        ]
+        choice_entries = [
+            {"status": "completed", "output": "Yes"},
+            {"status": "completed", "output": " Yes "},
+            {"status": "completed", "output": {"choice": "No"}},
+            {"status": "completed", "output": ["Yes", "Maybe"]},
+            {"status": "completed", "output": {"choices": ["No"]}},
+            {"status": "completed", "output": 1},
+            {"status": "completed", "output": True},
+            {"status": "pending", "output": "Other"},
+        ]
+        configless_entries = [{**entry, "source": "harness"} for entry in pf_entries]
+
+        row_count = max(
+            len(pf_entries),
+            len(score_entries),
+            len(choice_entries),
+        )
+
+        client.command(
+            f"""
+            INSERT INTO {_TEST_DATABASE}.simulate_scenarios
+                (id, name, scenario_type, organization_id, workspace_id,
+                 created_at, updated_at, deleted, _peerdb_is_deleted, _peerdb_version)
+            VALUES
+                ('{scenario.id}', 'Parity Scenario', 'script',
+                 '{organization.id}', '{workspace.id}',
+                 '{now_str}', '{now_str}', 0, 0, 1)
+            """
+        )
+        client.command(
+            f"""
+            INSERT INTO {_TEST_DATABASE}.simulate_agent_version
+                (id, version_number, agent_definition_id, organization_id,
+                 workspace_id, created_at, updated_at, deleted,
+                 _peerdb_is_deleted, _peerdb_version)
+            VALUES
+                ('{agent_version_id}', 1, '{agent_def_id}', '{organization.id}',
+                 '{workspace.id}', '{now_str}', '{now_str}', 0, 0, 1)
+            """
+        )
+
+        try:
+            for idx in range(row_count):
+                eval_outputs: dict = {}
+                if idx < len(pf_entries):
+                    eval_outputs[pf_id] = pf_entries[idx]
+                    eval_outputs[configless_key] = configless_entries[idx]
+                if idx < len(score_entries):
+                    eval_outputs[pf_num_id] = score_entries[idx]
+                    eval_outputs[rev_pct_id] = score_entries[idx]
+                if idx < len(choice_entries):
+                    eval_outputs[choice_key] = choice_entries[idx]
+
+                call = CallExecution.objects.create(
+                    test_execution=execution,
+                    scenario=scenario,
+                    status=CallExecution.CallStatus.COMPLETED,
+                    eval_outputs=eval_outputs,
+                )
+                client.insert(
+                    f"{_TEST_DATABASE}.simulate_call_execution",
+                    [
+                        [
+                            str(call.id),
+                            str(execution.id),
+                            str(scenario.id),
+                            agent_version_id,
+                            "voice",
+                            "completed",
+                            json.dumps(eval_outputs),
+                            now,
+                            0,
+                            idx + 1,
+                        ]
+                    ],
+                    column_names=[
+                        "id",
+                        "test_execution_id",
+                        "scenario_id",
+                        "agent_version_id",
+                        "simulation_call_type",
+                        "status",
+                        "eval_outputs",
+                        "created_at",
+                        "_peerdb_is_deleted",
+                        "_peerdb_version",
+                    ],
+                )
+
+            analytics_by_id = {
+                entry["id"]: entry
+                for entry in build_run_analytics(execution)["evaluations"]
+            }
+
+            def _run_metric(
+                metric: dict,
+                *,
+                exact: bool,
+                with_breakdown: bool = False,
+            ):
+                config: dict = {
+                    "source": "simulation",
+                    "organization_id": str(organization.id),
+                    "granularity": "day",
+                    "time_range": {"preset": "7D"},
+                    "metrics": [metric],
+                    "filters": (
+                        [
+                            {
+                                "metric_type": "system_metric",
+                                "metric_name": "call_type",
+                                "operator": "equal_to",
+                                "value": "voice",
+                            }
+                        ]
+                        if exact
+                        else []
+                    ),
+                    "breakdowns": (
+                        [{"type": "system_metric", "name": "agent_version"}]
+                        if with_breakdown
+                        else []
+                    ),
+                    "exact_snapshot_dimensions": exact,
+                }
+                if exact:
+                    config["workspace_id"] = str(workspace.id)
+                builder = SimulationQueryBuilder(config)
+                sql, params = builder.build_metric_query(metric)
+                rows = client.query(sql, parameters=params).result_rows
+                assert len(rows) == 1
+                return rows[0][-1]
+
+            for exact in (True, False):
+                # 1. Plain pass_fail config: pinned literals + run-page parity.
+                pf_metric_base = {
+                    "id": pf_id,
+                    "type": "eval_metric",
+                    "property_id": f"eval_config:{pf_id}",
+                    "output_type": "PASS_FAIL",
+                }
+                pass_count = _run_metric(
+                    {**pf_metric_base, "aggregation": "pass_count"},
+                    exact=exact,
+                    with_breakdown=exact,
+                )
+                fail_count = _run_metric(
+                    {**pf_metric_base, "aggregation": "fail_count"}, exact=exact
+                )
+                pass_rate = _run_metric(
+                    {**pf_metric_base, "aggregation": "pass_rate"}, exact=exact
+                )
+                fail_rate = _run_metric(
+                    {**pf_metric_base, "aggregation": "fail_rate"}, exact=exact
+                )
+                assert pass_count == 5
+                assert fail_count == 3
+                assert round(pass_rate, 2) == 62.5
+                assert round(fail_rate, 2) == 37.5
+                pf_row = analytics_by_id[pf_id]
+                assert pass_count == pf_row["passed"]
+                assert fail_count == pf_row["failed"]
+                assert round(pass_rate, 2) == round(pf_row["pass_rate"], 2)
+                assert round(fail_rate, 2) == round(100.0 - pf_row["pass_rate"], 2)
+
+                # 2. Numeric pass_fail config + SCORE avg parity.
+                pf_num_row = analytics_by_id[pf_num_id]
+                for agg, expected in (
+                    ("pass_count", pf_num_row["passed"]),
+                    ("fail_count", pf_num_row["failed"]),
+                    ("pass_rate", pf_num_row["pass_rate"]),
+                    ("fail_rate", 100.0 - pf_num_row["pass_rate"]),
+                ):
+                    got = _run_metric(
+                        {
+                            "id": pf_num_id,
+                            "type": "eval_metric",
+                            "property_id": f"eval_config:{pf_num_id}",
+                            "output_type": "PASS_FAIL",
+                            "aggregation": agg,
+                        },
+                        exact=exact,
+                    )
+                    assert round(got, 2) == round(expected, 2)
+
+                # 3. Reversed percentage config: both property_id and eval_key paths.
+                rev_row = analytics_by_id[rev_pct_id]
+                for selector in (
+                    {"property_id": f"eval_config:{rev_pct_id}"},
+                    {"eval_key": rev_pct_id},
+                ):
+                    rev_avg = _run_metric(
+                        {
+                            "id": rev_pct_id,
+                            "type": "eval_metric",
+                            "output_type": "SCORE",
+                            "aggregation": "avg",
+                            **selector,
+                        },
+                        exact=exact,
+                    )
+                    rev_pr = _run_metric(
+                        {
+                            "id": rev_pct_id,
+                            "type": "eval_metric",
+                            "output_type": "PASS_FAIL",
+                            "aggregation": "pass_rate",
+                            **selector,
+                        },
+                        exact=exact,
+                    )
+                    assert round(rev_avg, 2) == round(rev_row["average_score"], 2)
+                    assert round(rev_pr, 2) == round(rev_row["pass_rate"], 2)
+
+                # 4. Config-less harness key parity.
+                cl_row = analytics_by_id[configless_key]
+                cl_pr = _run_metric(
+                    {
+                        "id": configless_key,
+                        "type": "eval_metric",
+                        "eval_key": configless_key,
+                        "output_type": "PASS_FAIL",
+                        "aggregation": "pass_rate",
+                    },
+                    exact=exact,
+                )
+                assert round(cl_pr, 2) == round(cl_row["pass_rate"], 2)
+
+                # 5. CHOICE count_distinct and measured count literals.
+                choice_distinct = _run_metric(
+                    {
+                        "id": choice_key,
+                        "type": "eval_metric",
+                        "eval_key": choice_key,
+                        "output_type": "CHOICE",
+                        "aggregation": "count_distinct",
+                    },
+                    exact=exact,
+                )
+                choice_count = _run_metric(
+                    {
+                        "id": choice_key,
+                        "type": "eval_metric",
+                        "eval_key": choice_key,
+                        "output_type": "CHOICE",
+                        "aggregation": "count",
+                    },
+                    exact=exact,
+                )
+                assert choice_distinct == 3
+                assert choice_count == 7
+        finally:
+            for tbl in (
+                "simulate_call_execution",
+                "simulate_scenarios",
+                "simulate_agent_version",
+            ):
+                client.command(f"TRUNCATE TABLE {_TEST_DATABASE}.{tbl}")
+            client.close()
 
 
 # ===========================================================================

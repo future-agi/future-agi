@@ -76,6 +76,8 @@ const CreateChannelDialog = ({
   );
   const urlKept = Boolean(savedUrl) && !url.trim();
   const hasUrl = Boolean(url.trim()) || urlKept;
+  const teamsUrlInvalid =
+    type === "teams" && hasUrl && !urlKept && !/^https:\/\//i.test(url.trim());
   const urlChanged =
     editing &&
     (savedUrl ? !urlKept : url.trim() !== (channel.url || "").trim());
@@ -107,6 +109,7 @@ const CreateChannelDialog = ({
     !headersRenamedWithoutValue &&
     !blankNewHeader &&
     !typeChangedWithSavedUrl &&
+    !teamsUrlInvalid &&
     !pending;
 
   const resetForm = () => {
@@ -162,11 +165,7 @@ const CreateChannelDialog = ({
           reportAlertingSaved(result, `Channel "${trimmedName}" created`);
           handleClose();
         },
-        onError: () => {
-          enqueueSnackbar("The channel could not be created", {
-            variant: "error",
-          });
-        },
+        // useUpdateConfig toasts a failed save with the server's reason.
       },
     );
   };
@@ -270,17 +269,22 @@ const CreateChannelDialog = ({
               required={!savedUrl}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
+              error={teamsUrlInvalid}
               placeholder={
                 savedUrl
                   ? "Saved URL kept"
                   : type === "slack"
                     ? "https://hooks.slack.com/..."
-                    : "Endpoint URL"
+                    : type === "teams"
+                      ? "https://..."
+                      : "Endpoint URL"
               }
               helperText={
-                savedUrl
-                  ? `Saved URL (${maskUrl(savedUrl)}) is kept. Enter a new URL to replace it.`
-                  : undefined
+                teamsUrlInvalid
+                  ? "Microsoft Teams webhook URLs must use https."
+                  : savedUrl
+                    ? `Saved URL (${maskUrl(savedUrl)}) is kept. Enter a new URL to replace it.`
+                    : undefined
               }
             />
           )}

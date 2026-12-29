@@ -56,14 +56,14 @@ func TestMetadataEnforcementRoutes(t *testing.T) {
 		{"/v1/embeddings", `{"model":"text-embedding-3-small","input":"hello"}`},
 		{"/v1/audio/speech", `{"model":"tts-1","input":"hello","voice":"alloy"}`},
 	}
-	for _, prefix := range []string{"", "google_fixture/"} {
+	for _, model := range []string{"gemini-3.8-flash", "google_fixture/gemini-3.8-flash", "google_fixture/team/gemini-3.8-flash:next"} {
 		for _, action := range []string{"generateContent", "streamGenerateContent", "embedContent"} {
 			body := `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
 			if action == "embedContent" {
 				body = `{"content":{"parts":[{"text":"hello"}]}}`
 			}
 			routes = append(routes, struct{ path, body string }{
-				"/v1beta/models/" + prefix + "gemini-3.8-flash:" + action,
+				"/v1beta/models/" + model + ":" + action,
 				body,
 			})
 		}

@@ -116,6 +116,33 @@ def enqueue_severity(
     cluster.save(update_fields=["severity_assessment_status", "updated_at"])
 
 
+def reconcile_severity_after_deprojection(
+    *, issue: TraceGroupingIssueState, now=None
+) -> None:
+    """Keep severity assessment progressing after deprojection bumps revision."""
+    now = now or timezone.now()
+    open_jobs = list(
+        TraceGroupingSeverityJob.no_workspace_objects.select_related("source_attempt")
+        .filter(issue=issue, state__in=["pending", "running"])
+        .order_by("-created_at")
+    )
+    if not open_jobs:
+        return
+    TraceGroupingSeverityJob.no_workspace_objects.filter(
+        id__in=[job.id for job in open_jobs]
+    ).update(state="superseded", updated_at=now)
+    cluster = issue.cluster
+    if issue.retired or issue.dirty or cluster.severity_source == "manual":
+        if (
+            cluster.severity_source != "manual"
+            and cluster.severity_assessment_status in {"pending", "running"}
+        ):
+            cluster.severity_assessment_status = "superseded"
+            cluster.save(update_fields=["severity_assessment_status", "updated_at"])
+        return
+    enqueue_severity(issue=issue, attempt=open_jobs[0].source_attempt)
+
+
 def _snapshot(
     issue: TraceGroupingIssueState, *, policy_version: str = SEVERITY_POLICY_VERSION
 ) -> dict:
@@ -197,20 +224,24 @@ def _snapshot(
     return value
 
 
-def _current(job: TraceGroupingSeverityJob) -> bool:
-    issue = job.issue
+def _issue_eligible_for_severity(issue: TraceGroupingIssueState) -> bool:
     return (
         not issue.retired
         and not issue.dirty
         and not issue.deleted
         and not issue.cluster.deleted
         and not issue.scope.deleted
-        and issue.revision == job.issue_revision
         and issue.cluster.severity_source != "manual"
         and _eligible_project(
             issue.scope.project_id,
             simulation=issue.cluster.target_type == "simulation",
         )
+    )
+
+
+def _current(job: TraceGroupingSeverityJob) -> bool:
+    return job.issue.revision == job.issue_revision and _issue_eligible_for_severity(
+        job.issue
     )
 
 
@@ -250,6 +281,23 @@ def claim_severity(*, worker_id: str, limit: int) -> dict:
                 continue
             if not _current(job):
                 job.state = "superseded"
+                job.save()
+                if (
+                    job.issue.revision != job.issue_revision
+                    and _issue_eligible_for_severity(job.issue)
+                ):
+                    enqueue_severity(issue=job.issue, attempt=job.source_attempt)
+                elif (
+                    job.issue.retired
+                    and job.issue.cluster.severity_source != "manual"
+                    and job.issue.cluster.severity_assessment_status
+                    in {"pending", "running"}
+                ):
+                    TraceErrorGroup.no_workspace_objects.filter(
+                        pk=job.issue.cluster_id,
+                        severity_source__in=["default", "llm"],
+                    ).update(severity_assessment_status="superseded")
+                continue
             elif job.attempt_number >= MAX_ATTEMPTS:
                 job.state = "failed"
                 job.failure_code = "attempts_exhausted_or_unresolved_receipt"

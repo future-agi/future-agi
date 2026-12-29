@@ -1977,3 +1977,180 @@ class TestContinuousPassLogMaterialized:
         assert result.skipped == 1
         _assert_one_pass_line(logs, task, candidates=2, matched=2, created=1, skipped=1)
         assert _live(task, observation_span_id=missing).count() == 0
+
+
+@pytest.mark.django_db
+class TestContinuousDeltaScope:
+    """Continuous delta passes scope requeue/drop reads to candidate rows and
+    retire removed-eval pending rows through the indexed pending queryset."""
+
+    def _ready_continuous_task(
+        self, project, evals, *, row_type=RowType.SPANS, cursor_offset_minutes=5
+    ):
+        now = timezone.now()
+        task = _task(
+            project,
+            evals=evals,
+            run_type=RunType.CONTINUOUS,
+            row_type=row_type,
+        )
+        EvalTask.objects.filter(id=task.id).update(
+            start_time=now - timedelta(hours=1),
+            continuous_cursor=now - timedelta(minutes=cursor_offset_minutes),
+            reclassified_evals_revision=_evals_revision(task),
+        )
+        task.refresh_from_db()
+        return task
+
+    def _run_idle_delta_queries(self, monkeypatch, project, custom_eval_config, count):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from tracer.services.eval_tasks.config_hash import resolved_config_hash
+
+        task = self._ready_continuous_task(project, [custom_eval_config])
+        cfg_hash = resolved_config_hash(custom_eval_config)
+        EvalLogger.objects.bulk_create(
+            [
+                EvalLogger(
+                    eval_task_id=str(task.id),
+                    custom_eval_config=custom_eval_config,
+                    observation_span_id=uuid.uuid4().hex,
+                    trace_id=uuid.uuid4(),
+                    status=EvalEntryStatus.COMPLETED,
+                    config_hash=cfg_hash,
+                )
+                for _ in range(count)
+            ]
+        )
+        _resolve_to(monkeypatch, ResolvedRowSet((), (), False))
+
+        with CaptureQueriesContext(connection) as ctx:
+            result = reconcile(task, require_running=True)
+
+        assert (result.created, result.requeued, result.dropped) == (0, 0, 0)
+        logger_selects = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if q["sql"].lstrip().upper().startswith("SELECT")
+            and "tracer_eval_logger" in q["sql"]
+        ]
+        for sql in logger_selects:
+            lowered = sql.lower()
+            is_count = "count(" in lowered
+            has_status = '"status"' in lowered or ".status" in lowered
+            has_identity_in = " in (" in lowered
+            assert is_count or has_status or has_identity_in, sql
+        return len(logger_selects)
+
+    def test_idle_delta_does_not_scan_task_history(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        small_queries = self._run_idle_delta_queries(
+            monkeypatch, project, custom_eval_config, count=1
+        )
+        large_queries = self._run_idle_delta_queries(
+            monkeypatch, project, custom_eval_config, count=200
+        )
+        assert small_queries == large_queries
+
+    def test_delta_scopes_requeue_to_candidates(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        from tracer.services.eval_tasks.config_hash import resolved_config_hash
+
+        task = self._ready_continuous_task(project, [custom_eval_config])
+        cfg_hash = resolved_config_hash(custom_eval_config)
+        span_a = uuid.uuid4().hex
+        span_b = uuid.uuid4().hex
+        old_stamp = task.continuous_cursor - timedelta(minutes=10)
+        for span_id in (span_a, span_b):
+            entry = EvalLogger.objects.create(
+                eval_task_id=str(task.id),
+                custom_eval_config=custom_eval_config,
+                observation_span_id=span_id,
+                trace_id=uuid.uuid4(),
+                status=EvalEntryStatus.ERRORED,
+                config_hash=cfg_hash,
+            )
+            EvalLogger.objects.filter(id=entry.id).update(updated_at=old_stamp)
+
+        _resolve_to(monkeypatch, ResolvedRowSet((span_a,), (span_a,), False))
+        monkeypatch.setattr(reconciler_module, "materialize_pending", _no_materialize)
+
+        result = reconcile(task, require_running=True)
+
+        assert result.requeued == 1
+        assert (
+            _live(task, observation_span_id=span_a).get().status
+            == EvalEntryStatus.PENDING
+        )
+        assert (
+            _live(task, observation_span_id=span_b).get().status
+            == EvalEntryStatus.ERRORED
+        )
+
+    def test_delta_still_drops_pending_of_removed_eval(
+        self, monkeypatch, project, eval_template, custom_eval_config
+    ):
+        removed_cfg = _config(project, eval_template, "removed-eval")
+        task = self._ready_continuous_task(project, [custom_eval_config])
+        EvalLogger.objects.create(
+            eval_task_id=str(task.id),
+            custom_eval_config=removed_cfg,
+            observation_span_id=uuid.uuid4().hex,
+            trace_id=uuid.uuid4(),
+            status=EvalEntryStatus.PENDING,
+        )
+        seen_cursors = []
+
+        def _fake_resolve(resolved_task, *, ceiling):
+            seen_cursors.append(resolved_task.continuous_cursor)
+            return ResolvedRowSet((), (), False)
+
+        monkeypatch.setattr(reconciler_module, "resolve_desired_rows", _fake_resolve)
+        monkeypatch.setattr(reconciler_module, "materialize_pending", _no_materialize)
+
+        result = reconcile(task, require_running=True)
+
+        assert seen_cursors and seen_cursors[0] is not None
+        assert result.dropped == 1
+        assert _live(task, custom_eval_config=removed_cfg).count() == 0
+
+    def test_voice_calls_delta_scoped_by_span(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        from tracer.services.eval_tasks.config_hash import resolved_config_hash
+
+        task = self._ready_continuous_task(
+            project, [custom_eval_config], row_type=RowType.VOICE_CALLS
+        )
+        cfg_hash = resolved_config_hash(custom_eval_config)
+        span_a = uuid.uuid4().hex
+        span_b = uuid.uuid4().hex
+        old_stamp = task.continuous_cursor - timedelta(minutes=10)
+        for span_id in (span_a, span_b):
+            entry = EvalLogger.objects.create(
+                eval_task_id=str(task.id),
+                custom_eval_config=custom_eval_config,
+                observation_span_id=span_id,
+                trace_id=uuid.uuid4(),
+                status=EvalEntryStatus.ERRORED,
+                config_hash=cfg_hash,
+            )
+            EvalLogger.objects.filter(id=entry.id).update(updated_at=old_stamp)
+
+        _resolve_to(monkeypatch, ResolvedRowSet((span_a,), (span_a,), False))
+        monkeypatch.setattr(reconciler_module, "materialize_pending", _no_materialize)
+
+        result = reconcile(task, require_running=True)
+
+        assert result.requeued == 1
+        assert (
+            _live(task, observation_span_id=span_a).get().status
+            == EvalEntryStatus.PENDING
+        )
+        assert (
+            _live(task, observation_span_id=span_b).get().status
+            == EvalEntryStatus.ERRORED
+        )

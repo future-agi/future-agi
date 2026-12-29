@@ -699,19 +699,20 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         builder = SimulationQueryBuilder(self._make_config())
         queries = builder.build_all_queries()
         sql, params, _ = queries[0]
-        self.assertIn("Nullable(Float64)", sql)
+        self.assertIn("toFloat64OrNull", sql)
+        self.assertIn("JSONExtractRaw(c.eval_outputs", sql)
         self.assertNotIn("JSONExtractFloat(c.eval_outputs", sql)
         self.assertIn("eval-123", sql)
-        self.assertIn("JSONHas", sql)
+        self.assertIn("entry != ''", sql)
 
     def test_pass_fail_eval_metric(self):
         builder = SimulationQueryBuilder(self._make_config(output_type="PASS_FAIL"))
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("JSONExtractString", sql)
-        # pass_rate aggregation: countIf(lower(...) IN ('true','pass',...)) / nullIf(count(), 0)
+        self.assertIn("JSONExtractRaw(c.eval_outputs", sql)
         self.assertIn("countIf", sql)
-        self.assertIn("nullIf(count(), 0)", sql)
+        self.assertIn("nullIf(countIf(", sql)
+        self.assertNotIn("nullIf(count(), 0)", sql)
 
     def test_choice_eval_metric(self):
         builder = SimulationQueryBuilder(
@@ -720,24 +721,41 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
         self.assertIn("count()", sql)
+        self.assertIn("entry != ''", sql)
+
+    def test_choice_count_distinct_eval_metric(self):
+        builder = SimulationQueryBuilder(
+            self._make_config(output_type="CHOICE", aggregation="count_distinct")
+        )
+        queries = builder.build_all_queries()
+        sql, _, _ = queries[0]
+        self.assertIn("groupUniqArrayArray", sql)
+        self.assertIn("JSONExtract(out, 'Array(String)')", sql)
+        self.assertIn("JSONExtract(out, 'choices', 'Array(String)')", sql)
 
     def test_eval_config_registry_id_resolves_mapping_by_config_id(self):
+        from types import SimpleNamespace
+
         config_id = "11111111-1111-4111-8111-111111111111"
 
         class _ConfigQuery:
             def __init__(self):
                 self.filters = []
 
+            def select_related(self, *_args):
+                return self
+
             def filter(self, **kwargs):
                 self.filters.append(kwargs)
                 return self
 
-            def values(self, *_args):
+            def __getitem__(self, _item):
                 return [
-                    {
-                        "id": config_id,
-                        "mapping": {"key": "quality-eval"},
-                    }
+                    SimpleNamespace(
+                        id=config_id,
+                        mapping={"key": "quality-eval"},
+                        eval_template=None,
+                    )
                 ]
 
         query = _ConfigQuery()
@@ -746,9 +764,54 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         with patch("simulate.models.eval_config.SimulateEvalConfig.objects", query):
             sql, params, _ = SimulationQueryBuilder(config).build_all_queries()[0]
 
-        self.assertEqual(params["eval_config_id"], "quality-eval")
-        self.assertIn("quality-eval", sql)
+        self.assertEqual(params["eval_config_id"], config_id)
+        self.assertIn(config_id, sql)
+        self.assertNotIn("quality-eval", sql)
         self.assertTrue(any(row.get("id") == config_id for row in query.filters))
+
+    def test_explicit_uuid_eval_key_applies_configured_spec(self):
+        from types import SimpleNamespace
+
+        config_id = "22222222-2222-4222-8222-222222222222"
+        template = SimpleNamespace(
+            output_type_normalized="percentage",
+            config={"output": "percentage", "reverse_output": True},
+            choice_scores={},
+            pass_threshold=0.5,
+            eval_type="llm",
+        )
+        cfg = SimpleNamespace(
+            id=config_id,
+            config={},
+            eval_template=template,
+        )
+
+        class _ConfigQuery:
+            def select_related(self, *_args):
+                return self
+
+            def filter(self, **_kwargs):
+                return self
+
+            def first(self):
+                return cfg
+
+        config = self._make_config(
+            config_id="",
+            output_type="PASS_FAIL",
+            aggregation="pass_rate",
+        )
+        config["metrics"][0]["eval_key"] = config_id
+        with patch(
+            "simulate.models.eval_config.SimulateEvalConfig.objects",
+            _ConfigQuery(),
+        ):
+            sql, params, _ = SimulationQueryBuilder(config).build_all_queries()[0]
+
+        self.assertEqual(params["eval_config_id"], config_id)
+        self.assertIn(config_id, sql)
+        self.assertIn("JSONExtractRaw(out, 'failure')", sql)
+        self.assertIn("0.5", sql)
 
 
 class TestSimulationQueryBuilderTimeRange(unittest.TestCase):

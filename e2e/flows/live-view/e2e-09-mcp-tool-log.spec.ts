@@ -82,7 +82,8 @@ test(
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.MCP_TOOL_LOG,
         speed: 0.08,
-        preTerminalDelaySeconds: 12,
+        // The clicks on the live page come after the last trial, while the run is still active.
+        preTerminalDelaySeconds: 45,
       });
       environmentId = seeded.environmentId;
       const created = await submitEnvironmentRun(actor.api, seeded);
@@ -150,7 +151,7 @@ test(
           actor.api,
           testExecutionId,
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
-          60_000,
+          120_000,
         );
         assertSnapshotInvariants(terminalSnapshot, 'mcp-tool-log-terminal');
         expect(terminalSnapshot.run.agent.type_stage).toBe(LiveStageType.TOOL_LOG);

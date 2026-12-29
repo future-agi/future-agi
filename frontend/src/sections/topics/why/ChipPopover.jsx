@@ -43,6 +43,7 @@ import {
   landedAt,
   laneLabelFor,
   lowerIsWorse,
+  metricNotComparable,
   onsetTime,
   originText,
   partDigits,
@@ -488,6 +489,8 @@ BalanceNote.propTypes = {
 const CHECK_IT_TIP = "A same-day check from here is not available yet.";
 const CHECK_MARKED_TIP =
   "A change marked by hand is not in the traces, so it can't be compared on the same days.";
+const CHECK_METRIC_TIP =
+  "This number is not an average of its traces or sessions, so a change can't be compared on the same days.";
 const checkItRunTip = (noun) =>
   `Compares ${noun} with this change and without it on the same days.`;
 
@@ -513,7 +516,13 @@ function CheckIt({ explanation, event, noun = "traces" }) {
       <Box>
         {/* Focusable, so the reason shows from the keyboard too. */}
         <Tooltip
-          title={isMarkedChange(event) ? CHECK_MARKED_TIP : CHECK_IT_TIP}
+          title={
+            isMarkedChange(event)
+              ? CHECK_MARKED_TIP
+              : metricNotComparable(explanation)
+                ? CHECK_METRIC_TIP
+                : CHECK_IT_TIP
+          }
           arrow
         >
           <span tabIndex={0} data-testid="why-check-it">
@@ -841,7 +850,9 @@ export default function ChipPopover({
           <Typography variant="s3" sx={{ color: "text.tertiary" }}>
             {unconnected
               ? "No data source is connected for this yet."
-              : [source.word, origin].filter(Boolean).join(" · ")}
+              : [source.word, source.lane !== "tool" && source.reason, origin]
+                  .filter(Boolean)
+                  .join(" · ")}
           </Typography>
           {unconnected && (
             <Connect

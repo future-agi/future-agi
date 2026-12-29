@@ -180,6 +180,9 @@ PREBUILD_SKIP_DIRS = frozenset(
         "site-packages",
     }
 )
+# Skipped names that can still hold an agent's own source: on their own they never
+# make a source empty, and the sandbox decides instead.
+_SOURCE_LIKE_SKIP_DIRS = frozenset({"target", "site-packages"})
 
 _ENV_TEMPLATE_NAMES = frozenset(
     {".env.example", ".env.sample", ".env.template", ".env.dist"}
@@ -622,8 +625,23 @@ def _normalize_subfolder(subfolder: str | None) -> tuple[str, bool]:
     return "/".join(parts), True
 
 
-def _is_ignored_parts(parts: Sequence[str]) -> bool:
-    return any(part in PREBUILD_SKIP_DIRS for part in parts)
+def _parts_below(
+    parts: Sequence[str], sub_parts: Sequence[str]
+) -> tuple[str, ...] | None:
+    """The path below the chosen subfolder, or None when it lies outside it."""
+    for root in ((), ("source",)):
+        lead = (*root, *sub_parts)
+        if tuple(parts[: len(lead)]) == lead:
+            return tuple(parts[len(lead) :])
+    return None
+
+
+def _is_ignored_parts(parts: Sequence[str], sub_parts: Sequence[str] = ()) -> bool:
+    """The chosen subfolder is source, whatever the folders on its path are called."""
+    below = _parts_below(parts, sub_parts)
+    return any(
+        part in PREBUILD_SKIP_DIRS for part in (parts if below is None else below)
+    )
 
 
 def _is_raw_env_file(filename: str) -> bool:
@@ -640,6 +658,31 @@ def _is_code_or_config(filename: str) -> bool:
     if low.startswith("requirements") and low.endswith(".txt"):
         return True
     return PurePosixPath(low).suffix in _CODE_AND_CONFIG_SUFFIXES
+
+
+def holds_set_aside_source(data: bytes, subfolder: str | None = None) -> bool:
+    """Whether code was skipped only for a folder name that can hold an agent's source."""
+    sub_parts = tuple(subfolder.split("/")) if subfolder else ()
+    if _is_zip_bytes(data):
+        with ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+    else:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
+            names = [member.name for member in tf if member.isfile()]
+    for name in names:
+        parts, _valid = _safe_rel_parts(name)
+        if (
+            not parts
+            or _is_raw_env_file(parts[-1])
+            or not _is_code_or_config(parts[-1])
+        ):
+            continue
+        skipped_for = PREBUILD_SKIP_DIRS.intersection(
+            _parts_below(parts, sub_parts) or ()
+        )
+        if skipped_for and skipped_for <= _SOURCE_LIKE_SKIP_DIRS:
+            return True
+    return False
 
 
 def _make_issue(
@@ -768,8 +811,10 @@ def _blocked_result(
     }
 
 
-def _unreadable_archive_result(*, t0: float, subfolder: str = "") -> PrebuildGateResult:
-    warning = _make_issue(
+def _unreadable_archive_result(
+    *, t0: float, subfolder: str = "", warning: PrebuildGateIssue | None = None
+) -> PrebuildGateResult:
+    warning = warning or _make_issue(
         "archive_not_inspected",
         "Source archive format could not be unpacked for in-process pre-build inspection.",
         "Continue with sandbox scan or re-upload a standard tar.gz or zip archive.",
@@ -1052,6 +1097,7 @@ def _extract_zip_to_dir(
     try:
         with ZipFile(io.BytesIO(data)) as zf:
             infos = zf.infolist()
+            sub_parts = tuple(subfolder.split("/")) if subfolder else ()
             parsed: list[tuple[Any, tuple[str, ...]]] = []
             for info in infos:
                 parts, valid = _safe_rel_parts(info.orig_filename)
@@ -1070,7 +1116,7 @@ def _extract_zip_to_dir(
                 if info.is_dir():
                     continue
                 if (
-                    _is_ignored_parts(parts)
+                    _is_ignored_parts(parts, sub_parts)
                     or _is_raw_env_file(parts[-1])
                     or parts[-1].lower() == ".ds_store"
                 ):
@@ -1107,7 +1153,6 @@ def _extract_zip_to_dir(
             if strip_source:
                 parsed = [(info, parts[1:]) for info, parts in parsed]
 
-            sub_parts = tuple(subfolder.split("/")) if subfolder else ()
             accounted_files = 0
             accounted_bytes = 0
             total_files = 0
@@ -1317,7 +1362,7 @@ def _extract_tar_to_dir(
                     if member.isdir():
                         continue
                     if (
-                        _is_ignored_parts(parts)
+                        _is_ignored_parts(parts, sub_parts)
                         or _is_raw_env_file(parts[-1])
                         or parts[-1].lower() == ".ds_store"
                     ):
@@ -5156,6 +5201,18 @@ def evaluate_prebuild_gate(
                 )
             if stats is None:
                 return _unreadable_archive_result(t0=t0, subfolder=clean_subfolder)
+            if not stats["code_or_config_files"] and holds_set_aside_source(
+                raw_bytes, clean_subfolder
+            ):
+                return _unreadable_archive_result(
+                    t0=t0,
+                    subfolder=clean_subfolder,
+                    warning=_make_issue(
+                        "archive_not_inspected",
+                        "All code of this source is in a `target` or `site-packages` folder, which the pre-build check does not read.",
+                        "Continue: the sandbox reads the whole source.",
+                    ),
+                )
 
             target_dir = tmp_root / clean_subfolder if clean_subfolder else tmp_root
             if clean_subfolder and not target_dir.is_dir():
