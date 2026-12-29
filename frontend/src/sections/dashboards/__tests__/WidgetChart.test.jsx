@@ -141,9 +141,9 @@ describe("WidgetChart — empty time-range state", () => {
     ]);
   });
 
-  it("shows the top series by whole-window value by default, not by summed buckets", () => {
-    // 11 series, one more than the chart shows. "narrow" has the highest
-    // whole-window value but the lowest bucket sum; summing buckets hides it.
+  it("shows the API's first series by default, not re-ranked by summed buckets", () => {
+    // 11 series, one more than the chart shows, in the API's ranked order.
+    // "narrow" ranks first but has the lowest bucket sum; summing hides it.
     const response = queryResult([]);
     response.data.result.metrics[0].series = [
       {

@@ -2440,7 +2440,8 @@ describe("buildHorizontalBarRows", () => {
     );
     expect(bucketMeans).toEqual([2, 1]);
 
-    // Metric card, editor preview card and table sort.
+    // The helper the cards and sorts call (their render sites are covered in
+    // WidgetChart.test.jsx and WidgetEditorAggregateValue.test.jsx).
     expect(
       series.map((s) =>
         getSeriesScalar(s.data, s.aggregation, s.aggregateValue),
@@ -2466,30 +2467,23 @@ describe("buildHorizontalBarRows", () => {
     ]);
   });
 
-  it("picks the default visible series by whole-window value, not summed buckets", () => {
-    // Series 0 spans many buckets (sum 30) but its window value is 3; series 1
-    // has one bucket at 9 and a window value of 9.
-    const wide = {
+  it("picks the default visible series in the API's ranked order, without re-ranking", () => {
+    // The API sent each metric's series largest first. Later series carry
+    // larger values and sums, which a frontend re-rank would promote.
+    const at = (metricIndex, value) => ({
+      metricIndex,
       aggregation: "count_distinct",
-      data: Array.from({ length: 10 }, (_, x) => ({ x, y: 3 })),
-      aggregateValue: 3,
-    };
-    const narrow = {
-      aggregation: "count_distinct",
-      data: [{ x: 0, y: 9 }],
-      aggregateValue: 9,
-    };
-    expect([...getTopSeriesIndices([wide, narrow], 1)]).toEqual([1]);
-    // Without a window value the summed points still rank (dataset reads).
-    expect([
-      ...getTopSeriesIndices(
-        [
-          { ...wide, aggregateValue: undefined },
-          { ...narrow, aggregateValue: undefined },
-        ],
-        1,
-      ),
-    ]).toEqual([0]);
+      data: [{ x: 0, y: value }],
+      aggregateValue: value,
+    });
+    const series = [at(0, 1), at(0, 50), at(0, 90), at(1, 2), at(1, 80)];
+    // Each metric's next series in turn: metric 0 #1, metric 1 #1, metric 0 #2.
+    expect([...getTopSeriesIndices(series, 3)]).toEqual([0, 3, 1]);
+    // A single metric keeps plain response order (dataset reads too).
+    const single = [at(0, 1), at(0, 50), at(0, 90)].map(
+      ({ metricIndex: _m, ...s }) => ({ ...s, aggregateValue: undefined }),
+    );
+    expect([...getTopSeriesIndices(single, 2)]).toEqual([0, 1]);
   });
 
   it("stacks multiple ungrouped metrics into a single part-to-whole Total row", () => {
