@@ -609,13 +609,26 @@ class TestCatalogueUpstreamScaleAndTiers:
     ):
         from simulate.serializers.harness_job import HarnessJobCreateSerializer
 
-        # Composition of certified multi-thousand-task upstream releases (up to 5,000) is allowed.
-        comp_ser = HarnessJobCreateSerializer(
-            data={"scenario_count": 5000},
-            context={"composition": True},
-        )
-        comp_ser.is_valid()
-        assert "scenario_count" not in comp_ser.errors
+        # Composition and adaptation of certified multi-thousand-task releases allow up to 5,000,
+        # and reject 5,001 cleanly.
+        for ctx in (
+            {"composition": True},
+            {"adaptation": True},
+            {"scenario_ceiling": 5000},
+        ):
+            ok_ser = HarnessJobCreateSerializer(
+                data={"scenario_count": 5000},
+                context=ctx,
+            )
+            ok_ser.is_valid()
+            assert "scenario_count" not in ok_ser.errors, (ctx, ok_ser.errors)
+
+            over_ser = HarnessJobCreateSerializer(
+                data={"scenario_count": 5001},
+                context=ctx,
+            )
+            over_ser.is_valid()
+            assert "scenario_count" in over_ser.errors, (ctx, over_ser.errors)
 
         # Regular user-generated build requests remain capped at ALK_MAX_SCENARIOS_PER_REQUEST (1000).
         regular_ser = HarnessJobCreateSerializer(
@@ -623,4 +636,56 @@ class TestCatalogueUpstreamScaleAndTiers:
         )
         regular_ser.is_valid()
         assert "scenario_count" in regular_ser.errors
+
+    def test_upstream_hub_and_release_entries_never_infer_commercial_use_without_catalog_meta(
+        self, organization, workspace, settings
+    ):
+        settings.ENV_HUB_PRIVATE_PUBLISH = True
+        settings.ENV_HUB_PUBLIC_PUBLISH = True
+
+        publisher = ensure_upstream_publisher()
+        _create_upstream_entry(
+            publisher=publisher,
+            name="tier1-mit-no-catalog-meta",
+            title="Tier 1 MIT Without Legal Catalog Meta",
+            ecosystem=UpstreamEcosystem.VERIFIERS,
+            source_kind=UpstreamSourceKind.HF_DATASET,
+            repo="org/mit-env",
+            tier=UpstreamStorageTier.FEATURED,
+            state=UpstreamPinState.SEALED,
+            license_spdx="MIT",
+            byo_only=False,
+            commercial_safe=True,
+            with_sealed_release=True,
+        )
+        _create_upstream_entry(
+            publisher=publisher,
+            name="tier2-apache-no-catalog-meta",
+            title="Tier 2 Apache Pointer Without Legal Catalog Meta",
+            ecosystem=UpstreamEcosystem.NEMO_GYM,
+            source_kind=UpstreamSourceKind.HF_DATASET,
+            repo="org/apache-pointer",
+            tier=UpstreamStorageTier.LONG_TAIL,
+            state=UpstreamPinState.POINTER,
+            license_spdx="Apache-2.0",
+            byo_only=False,
+            commercial_safe=True,
+            with_sealed_release=False,
+        )
+
+        result = harness_catalogue.list_catalogue(
+            organization,
+            workspace,
+            None,
+            page=1,
+            page_size=100,
+        )
+        by_hub_name = {
+            item.get("hub_name"): item
+            for item in result["results"]
+            if item.get("hub_name")
+        }
+        assert by_hub_name["tier1-mit-no-catalog-meta"]["commercial_use"] is None
+        assert by_hub_name["tier2-apache-no-catalog-meta"]["commercial_use"] is None
+
 

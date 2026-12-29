@@ -486,7 +486,10 @@ export default function CatalogueEntryDrawer({
               />
             ) : (
               <Stack spacing={2}>
-                {!(entry.can_prepare || entry.byo_only) && (
+                {!(
+                  (entry.can_prepare && entry.hub_handle && entry.hub_name) ||
+                  entry.byo_only
+                ) && (
                   <Alert severity="info" sx={{ ...T12 }}>
                     {statusNote}
                   </Alert>
@@ -622,7 +625,10 @@ export default function CatalogueEntryDrawer({
                       <Iconify icon="solar:arrow-right-up-linear" width={12} />
                     </Link>
                   )}
-                  {!(entry.can_prepare || entry.byo_only) && (
+                  {!(
+                    (entry.can_prepare && entry.hub_handle && entry.hub_name) ||
+                    entry.byo_only
+                  ) && (
                     <InterestAction
                       entryKey={entry.entry_key}
                       userRequested={Boolean(entry.user_requested)}

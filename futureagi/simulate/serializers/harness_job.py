@@ -9,6 +9,7 @@ from typing import Any, get_args
 from urllib.parse import urlsplit
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator
 from drf_yasg import openapi
 from rest_framework import serializers
 
@@ -1095,19 +1096,23 @@ class HarnessJobCreateSerializer(serializers.Serializer):
     )
 
     def __init__(self, *args, **kwargs):
-        from django.core.validators import MaxValueValidator
-
         super().__init__(*args, **kwargs)
-        if self.context.get("composition"):
+        ceiling = self.context.get("scenario_ceiling")
+        if ceiling is None and (
+            self.context.get("composition") or self.context.get("adaptation")
+        ):
+            ceiling = MAX_SCENARIOS_PER_JOB
+        if ceiling is not None:
+            effective = min(int(ceiling), MAX_SCENARIOS_PER_JOB)
             field = self.fields.get("scenario_count")
-            if field is not None:
-                field.max_value = MAX_SCENARIOS_PER_JOB
+            if field is not None and effective > 0:
+                field.max_value = effective
                 field.validators = [
                     v
                     for v in field.validators
                     if not isinstance(v, MaxValueValidator)
                 ]
-                field.validators.append(MaxValueValidator(MAX_SCENARIOS_PER_JOB))
+                field.validators.append(MaxValueValidator(effective))
 
     def validate_required_env_names(self, value):
         usable = [
@@ -1304,7 +1309,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         # UIs and direct API clients cannot reintroduce that failure mode.
         if attrs["scenario_count"] > 10:
             runtime["max_duration_seconds"] = max(
-                runtime["max_duration_seconds"], attrs["scenario_count"] * 360
+                runtime["max_duration_seconds"],
+                min(attrs["scenario_count"] * 360, 86400),
             )
         self._apply_sandbox_runtime_limits(runtime)
         connector = agent["connector"]

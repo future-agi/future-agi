@@ -3998,13 +3998,31 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             trials = int((benchmark_meta or {}).get("repeats") or 1)
             require_harness_call_usage(environment)
             public_base_url()
+            scorable_keys = [
+                entry["key"]
+                for entry in suite.manifest["scenarios"]
+                if entry["key"] not in unscorable
+            ]
+            from simulate.services.hosted_harness import max_executions_per_run
+
+            max_exec = max_executions_per_run()
+            max_scenarios = max(1, max_exec // max(1, trials))
+            if len(scorable_keys) > max_scenarios:
+                # For large multi-thousand-task certified suites (e.g. 4,000 train + 1,000 test),
+                # prefer the locked held-out split so auto-run evaluates held-out tasks cleanly
+                # within HARNESS_MAX_EXECUTIONS_PER_RUN rather than failing with run_too_large.
+                splits_map = suite.manifest.get("splits") or {}
+                held_out_keys = [
+                    key
+                    for key in scorable_keys
+                    if isinstance(splits_map, dict)
+                    and splits_map.get(key) not in (None, "", "train")
+                ]
+                selected = held_out_keys if held_out_keys else scorable_keys
+                scorable_keys = selected[:max_scenarios]
             run, _created = create_selected_harness_run(
                 environment,
-                scenario_keys=[
-                    entry["key"]
-                    for entry in suite.manifest["scenarios"]
-                    if entry["key"] not in unscorable
-                ],
+                scenario_keys=scorable_keys,
                 trials=trials,
                 idempotency_key=key,
                 apply_policy=False,
