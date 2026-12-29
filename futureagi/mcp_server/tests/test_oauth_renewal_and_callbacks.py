@@ -1,5 +1,6 @@
 """Tests for atomic OAuth registration renewal, rollback, and callback queries."""
 
+import json
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -25,12 +26,19 @@ from mcp_server.oauth_provider import (
     CLIENT_TTL,
     CODE_PREFIX,
     REFRESH_PREFIX,
+    REFRESH_TTL,
+    USER_GRANTS_INDEX_PREFIX,
     FutureAGIAccessToken,
     FutureAGIAuthorizationCode,
     FutureAGIOAuthProvider,
     FutureAGIRefreshToken,
 )
-from mcp_server.oauth_utils import hash_client_secret, is_allowed_redirect_uri
+from mcp_server.oauth_utils import (
+    generate_refresh_token,
+    hash_client_secret,
+    is_allowed_redirect_uri,
+)
+from mcp_server.provider_refresh_grants import GrantUnavailableError
 from mcp_server.views.oauth import _consent_redirect
 
 HTTPS_CALLBACK = "https://client.example.com/callback"
@@ -190,6 +198,7 @@ async def test_one_shot_renewal_failure_keeps_refresh_token_usable(
         }
 
 
+@pytest.mark.usefixtures("memory_grants")
 @pytest.mark.parametrize(
     ("fail_method", "key_prefix"),
     [
@@ -243,6 +252,7 @@ async def test_one_shot_renewal_failure_keeps_authorization_code_usable(
     assert cache.get(code_key) is None
 
 
+@pytest.mark.usefixtures("memory_grants")
 async def test_atomic_renewal_at_expiry_boundary_preserves_attribution(monkeypatch):
     """If the clock crosses expiry mid-renewal, credentials and owner renew together."""
     monkeypatch.setattr(
@@ -321,6 +331,7 @@ async def test_atomic_renewal_at_expiry_boundary_preserves_attribution(monkeypat
     assert meta["owner_organization_id"] == "first-org"
 
 
+@pytest.mark.usefixtures("memory_grants")
 async def test_legacy_record_renewal_preserves_first_account_attribution(monkeypatch):
     """Legacy clients without an owner key preserve metadata owner on refresh."""
     monkeypatch.setattr(
@@ -380,6 +391,7 @@ async def test_legacy_record_renewal_preserves_first_account_attribution(monkeyp
     assert meta["source"] == "legacy-source"
 
 
+@pytest.mark.usefixtures("memory_grants")
 async def test_renewal_restores_missing_meta_from_surviving_owner(monkeypatch):
     """If metadata is absent while owner survives, renewal restores metadata."""
     monkeypatch.setattr(
@@ -618,8 +630,9 @@ def test_consent_redirect_emits_single_value_per_oauth_parameter():
         (b"ok", None),
         (b"client_expired", "invalid_grant"),
         (b"grant_missing", "invalid_grant"),
+        (b"grant_revoked", "invalid_grant"),
     ],
-    ids=["ok", "client-expired", "grant-missing"],
+    ids=["ok", "client-expired", "grant-missing", "grant-revoked"],
 )
 def test_redis_backend_commits_token_exchange_via_single_lua_script(
     script_outcome, expected_error
@@ -728,3 +741,147 @@ def test_redis_backend_retries_when_owner_appears_without_meta():
     assert script_mock.call_count == 2
     assert second_args[8] == "1"
     assert decoded_meta == winning_owner
+
+
+@pytest.mark.parametrize(
+    ("script_outcomes", "expected_error"),
+    [
+        ([b"grant_missing", b"ok"], None),
+        ([b"grant_missing"] * 3, oauth_provider.AccountCheckUnavailable),
+        ([b"grant_revoked"], TokenError),
+        ([b"client_expired"], TokenError),
+    ],
+    ids=["evicted-once", "evicted-every-time", "revoked", "client-expired"],
+)
+def test_redis_backend_puts_an_entry_back_that_the_script_did_not_find(
+    script_outcomes, expected_error
+):
+    """A recorded token's entry can be evicted between the check that it is cached
+    and the script. The renewal puts it back and runs the script again. Only a
+    revocation or an expired registration refuses the token."""
+    previous, refresh = (
+        FutureAGIRefreshToken(
+            token=token,
+            client_id="redis-client",
+            scopes=["evaluations"],
+            user_id="user-1",
+            organization_id="org-1",
+        )
+        for token in ("old-refresh", "new-refresh")
+    )
+    access = FutureAGIAccessToken(
+        token="new-access",
+        client_id="redis-client",
+        scopes=["evaluations"],
+        expires_at=int(time.time()) + 3600,
+        user_id="user-1",
+        organization_id="org-1",
+    )
+    grant_key = f"{REFRESH_PREFIX}{previous.token}"
+    cached = {grant_key: previous.model_dump(mode="json")}
+    outcomes = list(script_outcomes)
+
+    def run_script(**kwargs):
+        outcome = outcomes.pop(0)
+        if outcome == b"grant_missing":
+            del cached[grant_key]
+        return outcome
+
+    redis_conn = MagicMock()
+    redis_conn.register_script.return_value = run_script
+    redis_conn.get.return_value = None
+
+    def publish():
+        oauth_provider._publish_rotation(
+            previous=previous, recorded=True, access=access, refresh=refresh
+        )
+
+    with (
+        override_settings(CACHES=REDIS_CACHES),
+        patch("django_redis.get_redis_connection", return_value=redis_conn),
+        patch.multiple(
+            "django_redis.cache.RedisCache",
+            get=lambda self, key: cached.get(key),
+            set=lambda self, key, value, timeout: cached.update({key: value}),
+        ),
+    ):
+        if expected_error is None:
+            publish()
+        else:
+            with pytest.raises(expected_error):
+                publish()
+
+    assert outcomes == []
+
+
+@pytest.mark.parametrize(
+    ("indexed", "seconds_ago", "expected_error"),
+    [
+        (True, 120, GrantUnavailableError),
+        (False, 5, oauth_provider.AccountCheckUnavailable),
+        (False, 120, None),
+    ],
+    ids=["renewed-there", "may-still-be-renewed-there", "not-renewed-there"],
+)
+def test_redis_backend_reads_what_an_earlier_release_left(
+    indexed, seconds_ago, expected_error
+):
+    """The entry of a recorded token is gone and a pod of an earlier release wrote a
+    spent record. The index of the user's grants and the age of the record, both read
+    from Redis, say whether the token is still unused."""
+
+    def mint(**claims):
+        return generate_refresh_token(
+            "user-1", "org-1", "redis-client", ["evaluations"], **claims
+        )
+
+    fields = {
+        "client_id": "redis-client",
+        "scopes": ["evaluations"],
+        "user_id": "user-1",
+        "organization_id": "org-1",
+        "grant_id": "grant-1",
+    }
+    previous = FutureAGIRefreshToken(token=mint(grant_id="grant-1"), **fields)
+    refresh = FutureAGIRefreshToken(token=mint(grant_id="grant-1"), **fields)
+    access = FutureAGIAccessToken(
+        token="new-access", expires_at=int(time.time()) + 3600, **fields
+    )
+    spent_key = oauth_provider._spent_refresh_key(previous.token)
+    cached = {spent_key: previous.model_dump(mode="json", exclude={"token"})}
+    issued_there = {"grant_id": "grant-1", "refresh_key": f"{REFRESH_PREFIX}{mint()}"}
+    index = MagicMock()
+    index.smembers.return_value = (
+        {json.dumps(issued_there).encode()} if indexed else set()
+    )
+    redis_conn = MagicMock()
+    redis_conn.register_script.return_value = MagicMock(return_value=b"ok")
+    redis_conn.get.return_value = None
+
+    def publish():
+        oauth_provider._publish_rotation(
+            previous=previous, recorded=True, access=access, refresh=refresh
+        )
+
+    with (
+        override_settings(CACHES=REDIS_CACHES),
+        patch("django_redis.get_redis_connection", return_value=redis_conn),
+        patch.object(oauth_provider, "_raw_redis_client", return_value=index),
+        patch.multiple(
+            "django_redis.cache.RedisCache",
+            get=lambda self, key: cached.get(key),
+            set=lambda self, key, value, timeout: cached.update({key: value}),
+            ttl=lambda self, key: REFRESH_TTL - seconds_ago if key == spent_key else 0,
+        ),
+    ):
+        if expected_error is None:
+            publish()
+        else:
+            with pytest.raises(expected_error):
+                publish()
+        index.smembers.assert_called_once_with(
+            cache.make_key(f"{USER_GRANTS_INDEX_PREFIX}user-1")
+        )
+
+    published = redis_conn.register_script.return_value.called
+    assert published is (expected_error is None)

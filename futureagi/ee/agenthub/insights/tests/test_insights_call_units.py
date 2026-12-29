@@ -154,4 +154,4 @@ class TestLoadUnits:
             with patch.object(units, "load_calls", return_value={}) as calls:
                 load_units("calls", "", ["a"], test_execution_id="run")
         traces.assert_not_called()
-        calls.assert_called_once_with("run", ["a"])
+        calls.assert_called_once_with("run", ["a"], shared=None)

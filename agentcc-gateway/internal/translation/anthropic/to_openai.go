@@ -840,6 +840,28 @@ func Gemini4ThinkingLevel(thinking *ThinkingConfig, outputConfig *OutputConfig) 
 	}
 }
 
+// MessagesEffort returns a normalized effort or thinking marker from a raw
+// Anthropic Messages request body when the caller supplied output_config.effort
+// or thinking settings, or "" when neither was set.
+func MessagesEffort(body []byte) string {
+	var parsed struct {
+		Thinking     *ThinkingConfig `json:"thinking,omitempty"`
+		OutputConfig *OutputConfig   `json:"output_config,omitempty"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return ""
+	}
+	if parsed.OutputConfig != nil {
+		if effort := strings.ToLower(strings.TrimSpace(parsed.OutputConfig.Effort)); effort != "" {
+			return effort
+		}
+	}
+	if level, ok := Gemini4ThinkingLevel(parsed.Thinking, nil); ok {
+		return level
+	}
+	return ""
+}
+
 // SettleMessagesThinking reconciles Anthropic thinking and output_config.effort
 // against targetModel after routing/alias resolution, returning updated drops
 // and the caller intent needed to re-settle on later attempts.

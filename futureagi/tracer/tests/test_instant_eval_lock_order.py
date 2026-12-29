@@ -24,7 +24,7 @@ def test_session_tree_delete_retires_instant_runs_before_locking_eval_logger():
 
     mock_project_qs = MagicMock()
     mock_project_qs.filter.return_value.order_by.return_value.values_list.return_value = [
-        project_id
+        (project_id, uuid.uuid4())
     ]
     mock_session_qs = MagicMock()
     mock_session_qs.filter.return_value.order_by.return_value = [session]
@@ -94,6 +94,7 @@ def test_session_tree_delete_retires_instant_runs_before_locking_eval_logger():
             "tracer.services.analysis_retention.retire_analysis_sources",
             side_effect=_record_retire,
         ),
+        patch.object(trace_session_views, "_retire_session_scores"),
         patch.object(
             trace_session_views,
             "soft_delete_eval_results",

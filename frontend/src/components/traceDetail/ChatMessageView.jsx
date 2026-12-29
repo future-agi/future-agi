@@ -162,7 +162,7 @@ function normalizeMessage(msg) {
     if (Array.isArray(msg.content)) {
       return {
         ...message,
-        content: msg.content.map(messageBlockText),
+        content: msg.content.map(nativePartText),
       };
     }
     return { ...message, content: [serializeMessageValue(msg.content)] };
@@ -293,7 +293,11 @@ const MessageCard = ({ message, position }) => {
             lineHeight: "inherit",
           },
           "& p": { m: 0 },
-          "& pre": { whiteSpace: "pre-wrap", fontSize: 11 },
+          "& pre": {
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            fontSize: 11,
+          },
         }}
       >
         {textContent ? (
