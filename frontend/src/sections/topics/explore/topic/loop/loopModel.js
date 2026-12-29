@@ -417,6 +417,30 @@ export const datasetColumns = (unit) => [
 ];
 
 /**
+ * Why Undo leaves a dataset alone, or null where it is as the step made it, as
+ * far as can be told. `seen` is the dataset as this page first read it, `now`
+ * as the topic has it (null: none), `columns` the names of its columns. The
+ * server does not say how many rows it was built with: rows that somebody
+ * added before the page read it are not noticed, so Undo says how many go.
+ */
+export function datasetKept({ seen, now, columns = [], unit }) {
+  if (!now) return "Not undone: the topic has no dataset any more.";
+  if (now.id !== seen.id)
+    return "Not undone: the topic has another dataset by now. Open Build tests to see it.";
+  if (now.filling)
+    return "Not undone: its rows are still coming in. Try again once they are there.";
+  const byHand = "Delete it in Datasets if nobody needs it.";
+  const had = seen.filling ? seen.expected_rows : seen.rows;
+  if (now.rows !== had)
+    return `Not undone: it had ${formatCount(had)} rows and has ${formatCount(now.rows)} by now, so somebody may be working with it. ${byHand}`;
+  const own = new Set(datasetColumns(unit).map(({ col_name: name }) => name));
+  const added = columns.filter((name) => !own.has(name));
+  if (added.length)
+    return `Not undone: it has columns that were added since it was built (${added.slice(0, 3).join(", ")}${added.length > 3 ? ", …" : ""}). ${byHand}`;
+  return null;
+}
+
+/**
  * "<topic> · cases from Dec 14": named for the day the window ends, and
  * for a filter that was on.
  */

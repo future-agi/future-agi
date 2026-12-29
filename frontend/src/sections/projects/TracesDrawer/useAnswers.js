@@ -74,8 +74,8 @@ function useLabels(projectId, wanted) {
 
 /**
  * `ready`: the words are drawn; nothing is asked for before. `resting`: nor
- * are the next one's on their way. `wanted`: the label form is open, which
- * does not wait for those.
+ * are the next one's on their way, and nobody only goes by. `wanted`: the
+ * label form is open, which does not wait for those.
  *
  * `state` is "loading" until the stored answers are here, or "failed" where
  * they can't be read (`readAgain`): until it is "ready" no answer is taken, for
