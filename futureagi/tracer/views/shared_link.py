@@ -1649,9 +1649,9 @@ def _get_shared_session_info(
     if organization is None:
         return None
     session_id = str(uuid.UUID(str(resource_id)))
-    project_qs = Project.no_workspace_objects.filter(
-        organization=organization
-    ).filter(_workspace_scope_q(workspace, "workspace"))
+    project_qs = Project.no_workspace_objects.filter(organization=organization).filter(
+        _workspace_scope_q(workspace, "workspace")
+    )
     if pinned_project_id is not None:
         pinned_str = str(uuid.UUID(str(pinned_project_id)))
         project_qs = project_qs.filter(id=pinned_str)
@@ -1702,9 +1702,7 @@ def _get_shared_session_info(
     project = project_qs.filter(id=resolved_project_id).first()
     if project is None:
         return None
-    canonical_session_id = str(
-        session_fields.get("canonical_session_id") or session_id
-    )
+    canonical_session_id = str(session_fields.get("canonical_session_id") or session_id)
     if canonical_session_id != session_id and _is_session_deleted(
         canonical_session_id, [resolved_project_id]
     ):
@@ -1758,9 +1756,7 @@ def _legacy_trace_link_ids(
         scope = (link.organization_id, link.workspace_id)
         if scope not in bound:
             try:
-                bound[scope] = resolver(
-                    resource_id, link.organization, link.workspace
-                )
+                bound[scope] = resolver(resource_id, link.organization, link.workspace)
             except Exception:
                 logger.warning("shared_link_legacy_lookup_failed", exc_info=True)
                 bound[scope] = None

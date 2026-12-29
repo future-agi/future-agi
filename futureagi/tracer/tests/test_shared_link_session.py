@@ -312,27 +312,29 @@ def test_collector_ch_only_session_can_be_shared_and_resolved(
         ]
     )
     ch_seed(
-        {
-            "id": f"span_{uuid.uuid4().hex[:16]}",
-            "trace_id": ch_trace_id,
-            "project_id": str(observe_project.id),
-            "org_id": str(observe_project.organization_id),
-            "parent_span_id": None,
-            "name": "collector-root",
-            "observation_type": "llm",
-            "status": "OK",
-            "start_time": now - timedelta(seconds=15),
-            "end_time": now - timedelta(seconds=14),
-            "latency_ms": 1000,
-            "input": "hello from collector",
-            "output": "reply from collector",
-            "trace_session_id": str(ch_session_id),
-            "span_attributes": {},
-            "resource_attributes": {},
-            "metadata": {},
-            "tags": [],
-            "span_events": [],
-        }
+        [
+            {
+                "id": f"span_{uuid.uuid4().hex[:16]}",
+                "trace_id": ch_trace_id,
+                "project_id": str(observe_project.id),
+                "org_id": str(observe_project.organization_id),
+                "parent_span_id": None,
+                "name": "collector-root",
+                "observation_type": "llm",
+                "status": "OK",
+                "start_time": now - timedelta(seconds=15),
+                "end_time": now - timedelta(seconds=14),
+                "latency_ms": 1000,
+                "input": "hello from collector",
+                "output": "reply from collector",
+                "trace_session_id": str(ch_session_id),
+                "span_attributes": {},
+                "resource_attributes": {},
+                "metadata": {},
+                "tags": [],
+                "span_events": [],
+            }
+        ]
     )
 
     create_resp = auth_client.post(
@@ -433,27 +435,29 @@ def test_deleted_pg_and_ch_sessions_fail_closed_on_create_and_resolve(
         ]
     )
     ch_seed(
-        {
-            "id": f"span_{uuid.uuid4().hex[:16]}",
-            "trace_id": ch_trace_id,
-            "project_id": str(observe_project.id),
-            "org_id": str(observe_project.organization_id),
-            "parent_span_id": None,
-            "name": "ch-deleted-root",
-            "observation_type": "llm",
-            "status": "OK",
-            "start_time": now - timedelta(seconds=10),
-            "end_time": now - timedelta(seconds=9),
-            "latency_ms": 500,
-            "input": "hello",
-            "output": "world",
-            "trace_session_id": str(ch_session_id),
-            "span_attributes": {},
-            "resource_attributes": {},
-            "metadata": {},
-            "tags": [],
-            "span_events": [],
-        }
+        [
+            {
+                "id": f"span_{uuid.uuid4().hex[:16]}",
+                "trace_id": ch_trace_id,
+                "project_id": str(observe_project.id),
+                "org_id": str(observe_project.organization_id),
+                "parent_span_id": None,
+                "name": "ch-deleted-root",
+                "observation_type": "llm",
+                "status": "OK",
+                "start_time": now - timedelta(seconds=10),
+                "end_time": now - timedelta(seconds=9),
+                "latency_ms": 500,
+                "input": "hello",
+                "output": "world",
+                "trace_session_id": str(ch_session_id),
+                "span_attributes": {},
+                "resource_attributes": {},
+                "metadata": {},
+                "tags": [],
+                "span_events": [],
+            }
+        ]
     )
     ch_resp = auth_client.post(
         LINKS_URL,
