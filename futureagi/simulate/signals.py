@@ -62,6 +62,7 @@ _HARNESS_JOB_NOTIFY_FIELDS = frozenset(
         "suite_version",
         "suite_version_id",
         "name",
+        "deleted",
     }
 )
 _CONVERSATION_NOTIFY_FIELDS = frozenset(

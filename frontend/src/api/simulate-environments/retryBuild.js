@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
+import { agentKeys } from "src/api/agents/agentKeys";
 import { myEnvironmentsListKey } from "./environments";
 import { environmentVersionsKey } from "./versions";
 
@@ -34,6 +35,9 @@ export const invalidateBuildQueries = (queryClient, envId) =>
     }),
     queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() }),
     queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.details }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
   ]);
 
 export function useRetryBuild(envId) {

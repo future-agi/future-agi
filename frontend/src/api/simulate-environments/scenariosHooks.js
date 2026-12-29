@@ -23,10 +23,12 @@ import {
   readDesignAnswers,
 } from "src/api/simulate-environments/designDrafts";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import {
   environmentVersionsKey,
   refreshDrafts,
 } from "src/api/simulate-environments/versions";
+import { agentKeys } from "src/api/agents/agentKeys";
 import {
   ENVIRONMENT_LIST_STALE_TIME_MS,
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -234,6 +236,9 @@ export function useAmendScenarios(jobId) {
         queryKey: environmentVersionsKey(jobId),
         exact: true,
       });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      queryClient.invalidateQueries({ queryKey: agentKeys.details });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
       // With versioning on, the edit lands in the unsaved changes.
       refreshDrafts(queryClient, jobId);
     },
@@ -381,6 +386,9 @@ export function useArchiveScenario(envId) {
         queryKey: harnessScenariosListKey(envId),
       });
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      queryClient.invalidateQueries({ queryKey: agentKeys.details });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
       // A restore that isn't live lands in the unsaved changes.
       if (data?.live === false) refreshDrafts(queryClient, envId);
     },
@@ -400,6 +408,9 @@ export function useBulkArchiveScenarios(envId) {
         queryKey: harnessScenariosListKey(envId),
       });
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      queryClient.invalidateQueries({ queryKey: agentKeys.details });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
     },
   });
 }

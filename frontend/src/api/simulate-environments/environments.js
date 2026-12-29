@@ -25,7 +25,9 @@ import {
   addRunEvaluation,
 } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
+import { agentKeys } from "src/api/agents/agentKeys";
 import { harnessEnvToRow } from "src/api/simulate-environments/harnessJobToRow";
 import {
   AWAITING_APPROVAL_STAGE,
@@ -205,9 +207,20 @@ export function useListedEnvironmentsTotal() {
   return listed;
 }
 
-export const refreshAfterEnvironmentDelete = (queryClient) => {
+export const refreshAfterEnvironmentDelete = (queryClient, deletedIds = []) => {
+  const ids = Array.isArray(deletedIds)
+    ? deletedIds.filter(Boolean)
+    : [deletedIds].filter(Boolean);
+  ids.forEach((id) => {
+    queryClient.removeQueries({ queryKey: harnessEnvironmentKey(id) });
+    queryClient.removeQueries({ queryKey: harnessJobKeys.detail(id) });
+  });
   queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-  queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+  queryClient.invalidateQueries({ queryKey: agentKeys.connected });
+  queryClient.invalidateQueries({ queryKey: agentKeys.details });
+  queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
+  queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
+  queryClient.invalidateQueries({ queryKey: agentKeys.allVersionLists });
 };
 
 export function useDeleteEnvironment() {
@@ -218,7 +231,7 @@ export function useDeleteEnvironment() {
     mutationFn: (/** @type {string} */ id) => deleteHarnessEnvironment(id),
     // Refetch the visible page (its rows shift up from later pages), rather than
     // filtering one page in place — which server pagination can't do correctly.
-    onSuccess: () => refreshAfterEnvironmentDelete(queryClient),
+    onSuccess: (_data, id) => refreshAfterEnvironmentDelete(queryClient, [id]),
   });
 }
 
@@ -242,7 +255,11 @@ export function useDeleteEnvironments() {
       });
       return { deleted, failed };
     },
-    onSettled: () => refreshAfterEnvironmentDelete(queryClient),
+    onSettled: (result) =>
+      refreshAfterEnvironmentDelete(
+        queryClient,
+        (result?.deleted ?? []).map((env) => env.id),
+      ),
   });
 }
 
@@ -259,6 +276,9 @@ export function useRenameEnvironment() {
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
+      queryClient.invalidateQueries({ queryKey: agentKeys.details });
     },
   });
 }
@@ -303,6 +323,9 @@ export function useRemoveAppliedEvaluation() {
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
     },
   });
 }
@@ -469,6 +492,9 @@ export function useBuildEnvironment() {
       // nothing, so it leaves the list alone.
       if (!result.skipped) {
         queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected });
+        queryClient.invalidateQueries({ queryKey: agentKeys.details });
+        queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
       }
     },
   });
@@ -549,6 +575,12 @@ export function useSetEvaluationRequirement() {
     ) => setEvaluationRequirement(id, evalConfigId, body),
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+      queryClient.invalidateQueries({
+        queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
+      });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
     },
   });
 }

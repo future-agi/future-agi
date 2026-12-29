@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { cancelHarnessJob } from "src/api/harness/harness";
 import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
+import { agentKeys } from "src/api/agents/agentKeys";
 import { myEnvironmentsListKey } from "./environments";
 
 /**
@@ -32,6 +33,9 @@ export function useCancelHarnessJob(envId) {
           queryKey: ["harness-environment", envId],
         }),
         queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.details }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
       ]),
   });
 }
