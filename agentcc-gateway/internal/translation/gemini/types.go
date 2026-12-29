@@ -40,6 +40,7 @@ type geminiContent struct {
 // The Proto* fields are read from requests only; responses never set them.
 type geminiPart struct {
 	Text                     string                     `json:"text,omitempty"`
+	Thought                  bool                       `json:"thought,omitempty"`
 	InlineData               *geminiInlineData          `json:"inlineData,omitempty"`
 	ProtoInlineData          *geminiInlineData          `json:"inline_data,omitempty"`
 	FileData                 *geminiFileData            `json:"fileData,omitempty"`
@@ -439,16 +440,19 @@ type geminiUsageMetadata struct {
 	PromptTokenCount        int `json:"promptTokenCount"`
 	CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
 	CandidatesTokenCount    int `json:"candidatesTokenCount"`
+	ThoughtsTokenCount      int `json:"thoughtsTokenCount,omitempty"`
 	TotalTokenCount         int `json:"totalTokenCount"`
 }
 
 // usageMetadata tells a Gemini client what the answer used. As in Gemini's own
 // answers, the prompt count includes what came from the provider's cache.
 func usageMetadata(u *models.Usage) *geminiUsageMetadata {
+	u.ParseDetails()
 	return &geminiUsageMetadata{
 		PromptTokenCount:        u.PromptTokens,
 		CachedContentTokenCount: max(u.CachedTokens(), u.PromptDetails.CachedTokens),
 		CandidatesTokenCount:    u.CompletionTokens,
+		ThoughtsTokenCount:      u.CompletionDetails.ReasoningTokens,
 		TotalTokenCount:         u.TotalTokens,
 	}
 }

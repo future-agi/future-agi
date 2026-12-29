@@ -25,11 +25,33 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 
 		var parts []geminiPart
 
-		// Text content → single text part at the front.
-		if len(msg.Content) > 0 {
-			var textStr string
-			if err := json.Unmarshal(msg.Content, &textStr); err == nil && textStr != "" {
-				parts = append(parts, geminiPart{Text: textStr})
+		ex := models.ExtractContentParts(msg.Content)
+
+		// Thought summary part (from ReasoningContent, Groq Reasoning, or extracted thinking blocks).
+		thought := msg.ReasoningContent
+		if thought == "" {
+			thought = msg.Reasoning
+		}
+		if thought == "" {
+			thought = ex.Reasoning
+		}
+		if thought != "" {
+			parts = append(parts, geminiPart{Thought: true, Text: thought})
+		}
+
+		// Visible text part (handles plain string, multipart array content, and refusal fallback).
+		text := ex.Text
+		if text == "" && msg.Refusal != nil && *msg.Refusal != "" {
+			text = *msg.Refusal
+		}
+		if text != "" {
+			parts = append(parts, geminiPart{Text: text})
+		}
+
+		// Preserve inline data URI binary parts from cached multipart chat responses.
+		for _, rawPart := range ex.NonTextParts {
+			if inline := inlineDataFromOpenAIPart(rawPart); inline != nil {
+				parts = append(parts, geminiPart{InlineData: inline})
 			}
 		}
 
@@ -176,5 +198,51 @@ func mapErrorTypeToGeminiStatus(errType string) string {
 		return "INTERNAL"
 	default:
 		return "UNAVAILABLE"
+	}
+}
+
+// inlineDataFromOpenAIPart extracts inline base64 media from an OpenAI
+// image_url (data URI) or input_audio content part so cached multipart chat
+// answers preserve inline media when translated to Gemini format.
+func inlineDataFromOpenAIPart(raw json.RawMessage) *geminiInlineData {
+	var part struct {
+		Type     string `json:"type"`
+		ImageURL *struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
+		InputAudio *struct {
+			Data   string `json:"data"`
+			Format string `json:"format"`
+		} `json:"input_audio"`
+	}
+	if json.Unmarshal(raw, &part) != nil {
+		return nil
+	}
+	switch part.Type {
+	case "image_url":
+		if part.ImageURL == nil || !strings.HasPrefix(part.ImageURL.URL, "data:") {
+			return nil
+		}
+		rest := strings.TrimPrefix(part.ImageURL.URL, "data:")
+		meta, data, ok := strings.Cut(rest, ",")
+		if !ok || data == "" || !strings.HasSuffix(meta, ";base64") {
+			return nil
+		}
+		mime := strings.TrimSuffix(meta, ";base64")
+		if mime == "" {
+			mime = "application/octet-stream"
+		}
+		return &geminiInlineData{MimeType: mime, Data: data}
+	case "input_audio":
+		if part.InputAudio == nil || part.InputAudio.Data == "" {
+			return nil
+		}
+		mime := "audio/wav"
+		if f := strings.ToLower(strings.TrimSpace(part.InputAudio.Format)); f != "" {
+			mime = "audio/" + f
+		}
+		return &geminiInlineData{MimeType: mime, Data: part.InputAudio.Data}
+	default:
+		return nil
 	}
 }

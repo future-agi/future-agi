@@ -343,7 +343,7 @@ func translateAssistantToolCallMessage(msg models.Message) cohereMessage {
 
 func mapRoleToCohere(role string) string {
 	switch role {
-	case "system":
+	case "system", "developer":
 		return "system"
 	case "user":
 		return "user"

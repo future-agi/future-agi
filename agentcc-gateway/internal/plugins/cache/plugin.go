@@ -303,8 +303,8 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
-	// Skip if already a cache hit, streaming, or no response.
-	if rc.Flags.CacheHit || rc.IsStream || rc.Flags.CacheBypass || rc.Response == nil {
+	// Skip if already a cache hit, streaming, no response, or empty choices.
+	if rc.Flags.CacheHit || rc.IsStream || rc.Flags.CacheBypass || rc.Response == nil || len(rc.Response.Choices) == 0 {
 		return pipeline.ResultContinue()
 	}
 
@@ -362,7 +362,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// ProcessRequest validated the headers before it set the key.
 	controls, _ := parseControls(rc)
 	ttl := p.resolveTTL(rc, controls)
-	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute, rc.Sent.Get()), servedModelFor(rc, rc.Response), rc.Provider)
+	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute, rc.Sent.Get(), rc.TranslationDrops), servedModelFor(rc, rc.Response), rc.Provider)
 	p.store.Set(key, resp, ttl)
 
 	// Also store in semantic cache (L2), except for agent traffic,
@@ -452,22 +452,9 @@ func extractLastUserMessage(req *models.ChatCompletionRequest) string {
 		if msg.Role != "user" {
 			continue
 		}
-		// Content is json.RawMessage — try string first.
-		var s string
-		if err := json.Unmarshal(msg.Content, &s); err == nil {
-			return s
-		}
-		// Try array of content parts.
-		var parts []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal(msg.Content, &parts); err == nil {
-			for _, part := range parts {
-				if part.Type == "text" && part.Text != "" {
-					return part.Text
-				}
-			}
+		// Extract concatenated text across plain strings and multipart content arrays.
+		if text := models.ExtractContentParts(msg.Content).Text; text != "" {
+			return text
 		}
 		// Fallback: use raw string representation.
 		return string(msg.Content)

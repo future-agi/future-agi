@@ -224,15 +224,28 @@ func (p *Provider) acceptsMessagePrefix() bool {
 	return p.isMistral()
 }
 
+func (p *Provider) resolveUpstreamModel(model string) string {
+	model = resolveModelName(model)
+	if p.openAIAPI && p.id != "" {
+		if rest, ok := strings.CutPrefix(model, p.id+"/"); ok && rest != "" && !strings.Contains(rest, "/") {
+			return rest
+		}
+	}
+	return model
+}
+
 // prepareChatRequest builds the per-dispatch outbound request copy without
 // mutating the caller's request (which may be reused across retries/fallbacks).
 func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream bool) models.ChatCompletionRequest {
 	reqCopy := common.ChatRequestForUpstream(req, p.UsesOpenRouter())
-	reqCopy.Model = resolveModelName(req.Model)
+	reqCopy.Model = p.resolveUpstreamModel(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
 	if asksForMore(req) && p.isAt("groq", groqHost) {
 		reqCopy.N = nil
+	}
+	if p.isGroq() {
+		p.normalizeGroqThinking(&reqCopy)
 	}
 	if p.acceptsMessagePrefix() {
 		for i := range req.Messages {
@@ -414,6 +427,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	defer p.releaseSemaphore(ctx)
 
 	reqCopy := *req
+	reqCopy.Model = p.resolveUpstreamModel(req.Model)
 	reqCopy.Stream = false
 
 	body, err := json.Marshal(&reqCopy)
@@ -455,6 +469,139 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	return &result, nil
 }
 
+// StreamTextCompletion streams a legacy /v1/completions request upstream for
+// plain-completions-only models (gpt-3.5-turbo-instruct, davinci-002, babbage-002).
+func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.CompletionRequest) (<-chan models.CompletionStreamChunk, <-chan error) {
+	snapshot := *req
+	chunks := make(chan models.CompletionStreamChunk, 64)
+	errs := make(chan error, 1)
+
+	go func() {
+		defer close(chunks)
+		defer close(errs)
+
+		if err := p.acquireSemaphore(ctx); err != nil {
+			errs <- err
+			return
+		}
+		defer p.releaseSemaphore(ctx)
+
+		reqCopy := snapshot
+		reqCopy.Model = p.resolveUpstreamModel(snapshot.Model)
+		reqCopy.Stream = true
+		reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
+
+		body, err := json.Marshal(&reqCopy)
+		if err != nil {
+			errs <- models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
+			return
+		}
+
+		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/completions"), bytes.NewReader(body))
+		if err != nil {
+			errs <- models.ErrInternal(fmt.Sprintf("creating request: %v", err))
+			return
+		}
+
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Accept", "text/event-stream")
+		if credential := p.credential(ctx); credential != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+credential)
+		}
+
+		resp, err := p.doStream(httpReq)
+		if err != nil {
+			if common.TimedOut(ctx, err) {
+				errs <- models.ErrGatewayTimeout("provider request timed out")
+			} else {
+				errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
+			}
+			return
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
+			if readErr != nil {
+				errs <- models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("reading error response: %v", readErr))
+				return
+			}
+			errs <- p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+			return
+		}
+
+		models.MarkStreamAccepted(ctx)
+		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
+		var sawFinishReason, sawOutput bool
+
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" || !strings.HasPrefix(line, "data:") {
+				continue
+			}
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if data == "[DONE]" {
+				return
+			}
+			if err := answer.Check(data); err != nil {
+				errs <- common.ReadError(err, 0, "stream read")
+				return
+			}
+
+			var chunk models.CompletionStreamChunk
+			var failure *models.APIError
+			var parseErr error
+			answer.EventInTurn(ctx, len(data), func() {
+				if failure, _ = streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure == nil {
+					parseErr = json.Unmarshal([]byte(data), &chunk)
+				}
+			})
+			if failure != nil {
+				errs <- failure
+				return
+			}
+			if parseErr != nil {
+				slog.Warn("failed to parse completion stream chunk",
+					models.ErrorTypeAttr(parseErr),
+					"provider", p.id,
+				)
+				continue
+			}
+			for _, c := range chunk.Choices {
+				if c.FinishReason != nil && *c.FinishReason != "" {
+					sawFinishReason = true
+				}
+				if c.Text != "" {
+					sawOutput = true
+				}
+			}
+
+			select {
+			case chunks <- chunk:
+			case <-ctx.Done():
+				return
+			}
+		}
+
+		if err := scanner.Err(); err != nil {
+			if ctx.Err() == nil {
+				if errors.Is(err, bufio.ErrTooLong) {
+					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
+				} else {
+					errs <- common.ReadError(err, 0, "stream read")
+				}
+			}
+			return
+		}
+		if ctx.Err() == nil && sawOutput && !sawFinishReason {
+			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
+		}
+	}()
+
+	return chunks, errs
+}
+
 // ChatCompletion sends a non-streaming chat completion request.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	// Decided here, so every caller gets it: the chat handlers, failover and
@@ -466,6 +613,9 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	if p.ChatNeedsResponses(req) {
 		return p.ChatCompletionViaResponses(ctx, req)
+	}
+	if p.ChatNeedsCompletions(req) {
+		return p.ChatCompletionViaCompletions(ctx, req)
 	}
 	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "openai", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
 	if policyErr != nil {
@@ -539,6 +689,19 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 	if len(result.Choices) == 0 {
 		if errStatus, ok := embeddedErrorStatus(result.Extra); ok {
 			return nil, p.chatProviderError(actualModel, errStatus, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		}
+	}
+
+	for i := range result.Choices {
+		msg := &result.Choices[i].Message
+		if p.isGroq() && msg.ReasoningContent == "" && msg.Reasoning != "" {
+			msg.ReasoningContent = msg.Reasoning
+		}
+		if p.isMistral() && len(msg.Content) > 0 && bytes.HasPrefix(bytes.TrimSpace(msg.Content), []byte("[")) {
+			ex := models.ExtractContentParts(msg.Content)
+			if ex.Reasoning != "" && msg.ReasoningContent == "" {
+				msg.ReasoningContent = ex.Reasoning
+			}
 		}
 	}
 
@@ -646,6 +809,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	if p.ChatNeedsResponses(req) {
 		return p.StreamChatCompletionViaResponses(ctx, req)
 	}
+	if p.ChatNeedsCompletions(req) {
+		return p.StreamChatCompletionViaCompletions(ctx, req)
+	}
 	chunks := make(chan models.StreamChunk, 64)
 	errs := make(chan error, 1)
 
@@ -733,13 +899,19 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				)
 				continue
 			}
-			for _, c := range chunk.Choices {
+			for i := range chunk.Choices {
+				c := &chunk.Choices[i]
+				if p.isGroq() && c.Delta.ReasoningContent == nil && c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
+					v := *c.Delta.Reasoning
+					c.Delta.ReasoningContent = &v
+				}
 				if c.FinishReason != nil && *c.FinishReason != "" {
 					sawFinishReason = true
 				}
 				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
 					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
 					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
+					(c.Delta.Reasoning != nil && *c.Delta.Reasoning != "") ||
 					len(c.Delta.Images) > 0 || c.Delta.CallBytes() > 0 {
 					sawOutput = true
 				}
@@ -1660,8 +1832,8 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e.ProviderStatus = status
 	if common.IsRefusedRequest(status, body) {
 		e.Status, e.Type = status, models.ErrTypeInvalidRequest
-	} else if common.IsRateLimited(status, body) {
-		e.Status, e.Type = status, models.ErrTypeRateLimit
+	} else if status == http.StatusTooManyRequests || common.IsRateLimited(status, body) {
+		e.Status, e.Type = http.StatusTooManyRequests, models.ErrTypeRateLimit
 	}
 	e.RecordRemovedSecrets(string(body), secrets...)
 	return e

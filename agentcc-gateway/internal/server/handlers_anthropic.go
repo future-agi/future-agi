@@ -1334,13 +1334,22 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	}
 
 	// A plugin answered instead of the provider — a cache hit.
-	if isConditionalCacheHit(rc) {
-		h.writeConditionalCacheHit(w, rc)
-		return
-	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
 		canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
+	}
+	if canonicalResp != nil && rc.MessagesThinkingIntent.Active && rc.MessagesThinkingIntent.SentThinking {
+		servedModel := canonicalResp.Model
+		if servedModel == "" {
+			servedModel = rc.ResolvedModel
+		}
+		if servedModel != "" && anthropictrans.IsGemini3TextModel(servedModel) {
+			setThinkingUnsupportedDrop(rc, true)
+		}
+	}
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
 	}
 	if canonicalResp == nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{

@@ -762,7 +762,10 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 // buildThinkingConfig derives a Gemini thinkingConfig from the opt-in request
 // extras. Returns nil when the caller did not request thinking, leaving other
 // Gemini traffic untouched. `thinking_budget` (int) maps to thinkingBudget;
-// `reasoning_effort` (low|medium|high|minimal) maps to thinkingLevel.
+// `reasoning_effort` (low|medium|high|minimal) maps to thinkingLevel; a
+// canonical `thinking` object ({type, budget_tokens}) is honored when neither
+// direct field is set. A zero budget always forces includeThoughts=false because
+// Gemini rejects budget=0 combined with includeThoughts=true.
 func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool) *geminiThinkingConfig {
 	if extra == nil {
 		return nil
@@ -784,7 +787,37 @@ func buildThinkingConfig(extra map[string]json.RawMessage, includeThoughts bool)
 		}
 	}
 	if !set {
+		if raw, ok := extra["thinking"]; ok {
+			var obj struct {
+				Type         string `json:"type"`
+				BudgetTokens *int   `json:"budget_tokens"`
+			}
+			if err := json.Unmarshal(raw, &obj); err == nil {
+				switch strings.ToLower(strings.TrimSpace(obj.Type)) {
+				case "disabled":
+					zero := 0
+					tc.ThinkingBudget = &zero
+					set = true
+				case "enabled":
+					if obj.BudgetTokens != nil {
+						b := *obj.BudgetTokens
+						tc.ThinkingBudget = &b
+					} else {
+						tc.ThinkingLevel = "medium"
+					}
+					set = true
+				case "adaptive":
+					tc.ThinkingLevel = "medium"
+					set = true
+				}
+			}
+		}
+	}
+	if !set {
 		return nil
+	}
+	if tc.ThinkingBudget != nil && *tc.ThinkingBudget == 0 {
+		tc.IncludeThoughts = false
 	}
 	return tc
 }
@@ -1460,7 +1493,7 @@ func mapRoleToGemini(role string) string {
 	switch role {
 	case "assistant":
 		return "model"
-	case "user":
+	case "user", "developer":
 		return "user"
 	default:
 		return role
