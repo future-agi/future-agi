@@ -149,7 +149,9 @@ class AgentccAPIKeyViewSet(
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
-            return self._gm.custom_error_response(e.status_code or 503, e.public_message, code=e.code)
+            return self._gm.custom_error_response(
+                e.status_code or 503, e.public_message, code=e.code
+            )
 
     def get_queryset(self):
         """The organization's API keys visible to this request's workspace.

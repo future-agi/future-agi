@@ -538,8 +538,18 @@ def list_console_models(organization, workspace=None, *, user=None):
 
     byos = {"available": False, "providers": [], "error": None}
     try:
-        headers = {"X-Org-Id": org_id, "X-Account-Pool-User-Id": str(user.pk) if user and getattr(user, "pk", None) is not None else "workspace", "X-Account-Pool-Role": str(getattr(user, "role", "workspace")) if user else "workspace"}
-        response = client.account_pools_request("GET", "/-/account-pools/models", headers=headers)
+        headers = {
+            "X-Org-Id": org_id,
+            "X-Account-Pool-User-Id": str(user.pk)
+            if user and getattr(user, "pk", None) is not None
+            else "workspace",
+            "X-Account-Pool-Role": str(getattr(user, "role", "workspace"))
+            if user
+            else "workspace",
+        }
+        response = client.account_pools_request(
+            "GET", "/-/account-pools/models", headers=headers
+        )
         pool = response[1] if isinstance(response, tuple) else response
         pool_models = pool.get("models", []) if isinstance(pool, dict) else []
         pool_providers = set()
@@ -552,10 +562,25 @@ def list_console_models(organization, workspace=None, *, user=None):
             provider = str(item.get("provider") or model_id.split("/", 1)[0])
             pool_providers.add(provider)
             if model_id in rows:
-                rows[model_id]["payers"] = sorted(set(rows[model_id].get("payers", [])) | {"byos"})
+                rows[model_id]["payers"] = sorted(
+                    set(rows[model_id].get("payers", [])) | {"byos"}
+                )
             else:
-                rows[model_id] = _row(model_id, item.get("name"), _provider_label(provider), item.get("vendor"), "byos", ["byos"], (0.0, 0.0), item.get("context_length"))
-        byos = {"available": bool(pool_models), "providers": sorted(_provider_label(p) for p in pool_providers), "error": None}
+                rows[model_id] = _row(
+                    model_id,
+                    item.get("name"),
+                    _provider_label(provider),
+                    item.get("vendor"),
+                    "byos",
+                    ["byos"],
+                    (0.0, 0.0),
+                    item.get("context_length"),
+                )
+        byos = {
+            "available": bool(pool_models),
+            "providers": sorted(_provider_label(p) for p in pool_providers),
+            "error": None,
+        }
     except Exception as exc:  # noqa: BLE001 - optional BYOS mirror
         byos["error"] = type(exc).__name__
     ordered = list(rows.values())
@@ -564,7 +589,9 @@ def list_console_models(organization, workspace=None, *, user=None):
         key=lambda r: (
             0 if r["top"] else 1,
             r["top_rank"] or 0,
-            0 if r["billing_mode"] == "byok" else (1 if r["billing_mode"] == "byos" else 2),
+            0
+            if r["billing_mode"] == "byok"
+            else (1 if r["billing_mode"] == "byos" else 2),
             (r["vendor"] or "").lower(),
             r["name"].lower(),
             r["model"],

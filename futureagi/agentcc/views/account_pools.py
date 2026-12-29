@@ -168,7 +168,10 @@ def _normalize_oauth_create_credentials(data):
     payload = dict(data or {})
     nested = payload.get("credentials")
     creds = dict(nested) if isinstance(nested, dict) else {}
-    for target, names in (("access_token", ("oauth_access_token", "access_token")), ("refresh_token", ("oauth_refresh_token", "refresh_token"))):
+    for target, names in (
+        ("access_token", ("oauth_access_token", "access_token")),
+        ("refresh_token", ("oauth_refresh_token", "refresh_token")),
+    ):
         if not creds.get(target):
             for name in names:
                 if payload.get(name):
@@ -180,6 +183,7 @@ def _normalize_oauth_create_credentials(data):
     if creds.get("refresh_token"):
         payload["oauth_refresh_token"] = creds["refresh_token"]
     return payload
+
 
 def _oauth_create_error(data):
     """Return an error Response when a create payload is not a real OAuth account."""
@@ -643,31 +647,44 @@ class AccountPoolsCollectionView(APIView):
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
+
 class AccountPoolsUsageView(APIView):
     """Proxy one pooled account usage snapshot to the gateway."""
+
     permission_classes = [IsAuthenticated]
+
     @swagger_auto_schema(responses={200: AccountPoolItemSerializer})
     def get(self, request, account_id):
         if not _SAFE_ID_RE.fullmatch(str(account_id)):
-            return Response({"error": "invalid account id"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "invalid account id"}, status=status.HTTP_400_BAD_REQUEST
+            )
         caller, err = _verified_caller_context(request)
         if err is not None:
             return err
-        code, body = _forward_gateway("GET", f"/-/account-pools/{account_id}/usage", caller)
+        code, body = _forward_gateway(
+            "GET", f"/-/account-pools/{account_id}/usage", caller
+        )
         return Response(body or {}, status=code)
 
 
 class AccountPoolsUsageRefreshView(APIView):
     """Proxy one pooled account usage refresh to the gateway."""
+
     permission_classes = [IsAuthenticated]
+
     @swagger_auto_schema(responses={200: AccountPoolItemSerializer})
     def post(self, request, account_id):
         if not _SAFE_ID_RE.fullmatch(str(account_id)):
-            return Response({"error": "invalid account id"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "invalid account id"}, status=status.HTTP_400_BAD_REQUEST
+            )
         caller, err = _verified_caller_context(request)
         if err is not None:
             return err
-        code, body = _forward_gateway("POST", f"/-/account-pools/{account_id}/usage/refresh", caller)
+        code, body = _forward_gateway(
+            "POST", f"/-/account-pools/{account_id}/usage/refresh", caller
+        )
         return Response(body or {}, status=code)
 
 

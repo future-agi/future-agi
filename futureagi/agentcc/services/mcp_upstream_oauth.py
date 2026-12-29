@@ -125,6 +125,7 @@ from agentcc.services import (
     mcp_oauth_cancellation,
     mcp_safe_fetch,
 )
+from agentcc.services import connector_oauth_discovery
 from agentcc.services import mcp_connect_clients as connect_clients
 from agentcc.services import mcp_shared_oauth as shared_account
 from agentcc.services.connector_oauth_discovery import (
@@ -1926,7 +1927,9 @@ def _sign_in_client(
         found, client = pilot_result
         return found, client, client.kind == connect_clients.ORG, callback_url()
     try:
-        org_app_result = connector_org_app_oauth.resolve_org_app_sign_in(org, server_id, entry)
+        org_app_result = connector_org_app_oauth.resolve_org_app_sign_in(
+            org, server_id, entry
+        )
     except connector_oauth_discovery.ConnectRefused as refused:
         raise ConnectRefused(refused.code, str(refused), refused.status) from None
     if org_app_result is not None:
@@ -1934,7 +1937,8 @@ def _sign_in_client(
         client = connect_clients.Client(
             client_ref.client_id,
             connect_clients.ORG,
-            connect_clients.auth_method(None, found.auth_methods) or connect_clients.POST,
+            connect_clients.auth_method(None, found.auth_methods)
+            or connect_clients.POST,
         )
         return found, client, True, callback_url()
     found = cap_scopes(discover(server_url), requested_scopes(entry or {}))

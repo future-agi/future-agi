@@ -253,7 +253,6 @@ from agentcc.services.mcp_credentials import (
     vault_write,
     without_kept_secret,
 )
-from agentcc.services.mcp_server_health import server_status
 from agentcc.services.org_budget import ORG_BUDGET_LEVELS, settle_org_budget
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -3776,7 +3775,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         elif caps.get("reason"):
             payload["reason"] = caps["reason"]
         org = self._current_org(request)
-        asks = payload["enabled"] and "reason" not in payload
         if org and payload.get("enabled") is True:
             try:
                 live = get_gateway_client().mcp_status(org_id=str(org.id))
@@ -3787,21 +3785,45 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     if isinstance(live.get("access_default"), str):
                         payload["access_default"] = live["access_default"]
                     if isinstance(live.get("servers"), list):
-                        live_by_id = {str(item.get("id")): item for item in live["servers"] if isinstance(item, dict) and item.get("id")}
+                        live_by_id = {
+                            str(item.get("id")): item
+                            for item in live["servers"]
+                            if isinstance(item, dict) and item.get("id")
+                        }
                         merged = []
                         for saved_id in servers:
                             info = live_by_id.get(str(saved_id))
                             if info is None:
                                 merged.append({"id": saved_id, "status": "configured"})
                             else:
-                                merged.append({**info, "id": saved_id, "status": "connected" if info.get("healthy") is True else ("error" if info.get("last_error") else "connecting")})
+                                merged.append(
+                                    {
+                                        **info,
+                                        "id": saved_id,
+                                        "status": "connected"
+                                        if info.get("healthy") is True
+                                        else (
+                                            "error"
+                                            if info.get("last_error")
+                                            else "connecting"
+                                        ),
+                                    }
+                                )
                         for sid, info in live_by_id.items():
                             if sid not in {str(v) for v in servers}:
                                 merged.append(info)
                         payload["servers"] = merged
             except GatewayClientError as e:
-                if not (e.status_code == 404 and (e.error_code or e.plain_error_code) == "org_not_found"):
-                    logger.warning("mcp_status_gateway_read_failed", org_id=str(org.id), status_code=e.status_code, error_code=e.error_code or e.plain_error_code)
+                if not (
+                    e.status_code == 404
+                    and (e.error_code or e.plain_error_code) == "org_not_found"
+                ):
+                    logger.warning(
+                        "mcp_status_gateway_read_failed",
+                        org_id=str(org.id),
+                        status_code=e.status_code,
+                        error_code=e.error_code or e.plain_error_code,
+                    )
                     payload["live_status_unavailable"] = True
         if "tools_enabled" in caps:
             payload["gateway_tools_enabled"] = caps["tools_enabled"]
@@ -4173,7 +4195,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             logger.error("update_mcp_guardrails_error", **error_log_fields(e))
             return self._gm.bad_request(SAVE_FAILED_MESSAGE)
         except SettingsRefused as e:
-            return self._gm.custom_error_response(409, str(e), code="mcp_guardrails_changed")
+            return self._gm.custom_error_response(
+                409, str(e), code="mcp_guardrails_changed"
+            )
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("update_mcp_guardrails_error", e)
 

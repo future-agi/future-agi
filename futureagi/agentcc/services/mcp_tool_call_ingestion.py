@@ -417,12 +417,14 @@ def _settle_managed_tool_calls(organization, calls):
                     units=units,
                     reported_upstream_micros=(
                         call.upstream_cost_micros
-                        if call.cost_source in ("price_table", "provider_reported", "org_custom")
+                        if call.cost_source
+                        in ("price_table", "provider_reported", "org_custom")
                         else None
                     ),
                     reported_billed_micros=(
                         call.billed_cost_micros
-                        if call.cost_source in ("price_table", "provider_reported", "org_custom")
+                        if call.cost_source
+                        in ("price_table", "provider_reported", "org_custom")
                         else None
                     ),
                     cost_source=call.cost_source,
@@ -461,7 +463,9 @@ def _settle_managed_tool_calls(organization, calls):
             try:
                 AgentccToolCall.objects.filter(pk=call.pk).update(evidence=evidence)
             except DatabaseError:
-                logger.warning("mcp_managed_tool_retry_flag_persist_failed", event_id=call.event_id)
+                logger.warning(
+                    "mcp_managed_tool_retry_flag_persist_failed", event_id=call.event_id
+                )
             logger.warning(
                 "mcp_managed_tool_settlement_failed",
                 organization_id=str(organization.pk),

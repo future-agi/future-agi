@@ -36,9 +36,15 @@ class AccountPoolItemSerializer(serializers.Serializer):
     key_fingerprint = serializers.CharField(required=False, allow_blank=True)
     plan_type = serializers.CharField(required=False, allow_blank=True)
     email = serializers.CharField(required=False, allow_blank=True)
-    token_expires_at = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    last_models_sync_at = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    last_models_sync_error = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    token_expires_at = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    last_models_sync_at = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    last_models_sync_error = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
     created_at = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
@@ -48,7 +54,9 @@ class AccountPoolsListResponseSerializer(serializers.Serializer):
     accounts = AccountPoolItemSerializer(many=True, required=False, default=list)
     rehydrated = serializers.BooleanField(required=False)
     source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
-    oauth_client_configs = serializers.ListField(child=serializers.DictField(), required=False, default=list)
+    oauth_client_configs = serializers.ListField(
+        child=serializers.DictField(), required=False, default=list
+    )
 
 
 class AccountPoolCreateRequestSerializer(serializers.Serializer):
@@ -66,8 +74,12 @@ class AccountPoolCreateRequestSerializer(serializers.Serializer):
     access_token = serializers.CharField(required=False, write_only=True)
     oauth_refresh_token = serializers.CharField(required=False, write_only=True)
     refresh_token = serializers.CharField(required=False, write_only=True)
-    oauth_expires_at = serializers.CharField(required=False, write_only=True, allow_null=True)
-    token_expires_at = serializers.CharField(required=False, write_only=True, allow_null=True)
+    oauth_expires_at = serializers.CharField(
+        required=False, write_only=True, allow_null=True
+    )
+    token_expires_at = serializers.CharField(
+        required=False, write_only=True, allow_null=True
+    )
 
 
 class AccountPoolUpdateRequestSerializer(serializers.Serializer):
@@ -105,8 +117,12 @@ class AccountPoolPolicyRequestSerializer(serializers.Serializer):
     fallback_to_credits = serializers.BooleanField(required=False)
     allow_shared_codex_subscriptions = serializers.BooleanField(required=False)
     managed_prompt_caching = serializers.BooleanField(required=False)
-    soft_balance_cap_pct = serializers.FloatField(required=False, min_value=10, max_value=100)
-    sticky_affinity_ttl_sec = serializers.IntegerField(required=False, min_value=30, max_value=86400)
+    soft_balance_cap_pct = serializers.FloatField(
+        required=False, min_value=10, max_value=100
+    )
+    sticky_affinity_ttl_sec = serializers.IntegerField(
+        required=False, min_value=30, max_value=86400
+    )
 
 
 class AccountPoolPolicyResponseSerializer(serializers.Serializer):
@@ -118,8 +134,12 @@ class AccountPoolPolicyResponseSerializer(serializers.Serializer):
     fallback_to_credits = serializers.BooleanField(required=False)
     allow_shared_codex_subscriptions = serializers.BooleanField(required=False)
     managed_prompt_caching = serializers.BooleanField(required=False)
-    soft_balance_cap_pct = serializers.FloatField(required=False, min_value=10, max_value=100)
-    sticky_affinity_ttl_sec = serializers.IntegerField(required=False, min_value=30, max_value=86400)
+    soft_balance_cap_pct = serializers.FloatField(
+        required=False, min_value=10, max_value=100
+    )
+    sticky_affinity_ttl_sec = serializers.IntegerField(
+        required=False, min_value=30, max_value=86400
+    )
     source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
