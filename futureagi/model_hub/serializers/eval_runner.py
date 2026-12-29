@@ -92,7 +92,11 @@ class CustomEvalTemplateCreateSerializer(serializers.Serializer):
     config = serializers.DictField(default=dict)
     check_internet = serializers.BooleanField(default=False)
     choices = serializers.DictField(
-        child=serializers.CharField(), required=False, allow_null=True, default=dict
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+        default=dict,
+        validators=[_validate_legacy_choice_labels],
     )
     multi_choice = serializers.BooleanField(default=False)
     template_id = serializers.CharField(
