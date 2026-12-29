@@ -631,6 +631,7 @@ def apply_startup_plan_preset(
     credit_amount = _to_decimal(monthly_credit_usd).quantize(Decimal("0.01"))
     categories = validate_eligible_categories(list(eligible_categories))
     total_months: int | None = duration_months
+    expires_at: datetime | None
     if end_date is not None:
         total_months = None  # the dates end it
         expires_at = credit_expires_at or datetime.combine(
