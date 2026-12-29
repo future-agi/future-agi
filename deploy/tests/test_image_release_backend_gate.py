@@ -115,8 +115,7 @@ class ReleaseBackendGateTests(unittest.TestCase):
                 gated_needs = [
                     n
                     for n in needs(job)
-                    if n == GATE
-                    or (GATE in needs(self.jobs[n]) and n not in UPSTREAM)
+                    if n == GATE or (GATE in needs(self.jobs[n]) and n not in UPSTREAM)
                 ]
                 self.assertTrue(
                     any(f"needs.{n}.result == 'success'" in cond for n in gated_needs),
@@ -135,17 +134,19 @@ class ReleaseBackendGateTests(unittest.TestCase):
                 else:
                     self.assertNotIn("backend_gate", cond)
                 # Whatever else reads the gate requires its success.
-                self.assertEqual(
-                    cond.count(f"needs.{GATE}."), cond.count(PASSED), cond
-                )
+                self.assertEqual(cond.count(f"needs.{GATE}."), cond.count(PASSED), cond)
 
     def test_build_needs_guard_approve_and_gate(self) -> None:
         self.assertEqual(needs(self.jobs["build"]), ["guard", "approve", GATE])
 
     def test_no_bypass_input(self) -> None:
         inputs = triggers(self.release)["workflow_dispatch"]["inputs"]
-        # ee_sha only pins the EE commit dispatch-ee sends, after the gate.
-        self.assertEqual(set(inputs), {"version", "components", "bootstrap", "ee_sha"})
+        # ee_sha pins the EE commit dispatch-ee sends; allow_stale_ee logs an
+        # explicit hotfix override for the EE lockstep check (never bypasses the backend gate).
+        self.assertEqual(
+            set(inputs),
+            {"version", "components", "bootstrap", "ee_sha", "allow_stale_ee"},
+        )
 
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
@@ -264,7 +265,9 @@ class ReleaseGateRunTests(unittest.TestCase):
         results = self.run_jobs(*args, **kwargs)
         return {name for name, result in results.items() if result == "success"}
 
-    def test_a_dispatch_that_builds_nothing_skips_the_gate_and_every_build(self) -> None:
+    def test_a_dispatch_that_builds_nothing_skips_the_gate_and_every_build(
+        self,
+    ) -> None:
         manifest = {"build-digests", "update-manifest"}
         for components, expected in {
             "": {"release-worker", "release-insights-agent", "bump-deployment"},
@@ -291,7 +294,9 @@ class ReleaseGateRunTests(unittest.TestCase):
             # One component that builds is enough, wherever it is listed.
             selections.append(("workflow_dispatch", f"docs,{component}"))
             selections.append(("workflow_dispatch", f"{component},update-manifest"))
-        self.assertEqual(len(selections), 1 + 3 * (len(self.components) - len(NO_BUILD)))
+        self.assertEqual(
+            len(selections), 1 + 3 * (len(self.components) - len(NO_BUILD))
+        )
         for event, components in selections:
             with self.subTest(event=event, components=components):
                 outputs = self.guard(event, components)
@@ -338,22 +343,28 @@ class BackendCiFullScopeTests(unittest.TestCase):
 
     def test_scope_input_on_both_entry_points(self) -> None:
         self.assertEqual(self.on["workflow_call"]["inputs"]["scope"]["default"], "")
-        self.assertIn("full", self.on["workflow_dispatch"]["inputs"]["scope"]["options"])
+        self.assertIn(
+            "full", self.on["workflow_dispatch"]["inputs"]["scope"]["options"]
+        )
 
     def test_scope_reaches_the_planner(self) -> None:
         steps = self.ci["jobs"]["changes"]["steps"]
         (filt,) = [s for s in steps if s.get("id") == "filter"]
         self.assertEqual(
-            filt["env"]["CI_FORCE_SCOPE"], "${{ inputs.scope == 'full' && 'full' || '' }}"
+            filt["env"]["CI_FORCE_SCOPE"],
+            "${{ inputs.scope == 'full' && 'full' || '' }}",
         )
 
     def test_full_scope_uploads_the_per_sha_certification(self) -> None:
         job = self.ci["jobs"]["certification"]
         self.assertIn("inputs.scope == 'full'", job["if"])
         self.assertIn("backend-tests", needs(job))
-        uploads = [s for s in job["steps"] if "upload-artifact" in str(s.get("uses", ""))]
+        uploads = [
+            s for s in job["steps"] if "upload-artifact" in str(s.get("uses", ""))
+        ]
         self.assertEqual(
-            [s["with"]["name"] for s in uploads], ["backend-certification-${{ github.sha }}"]
+            [s["with"]["name"] for s in uploads],
+            ["backend-certification-${{ github.sha }}"],
         )
         runs = "\n".join(s.get("run", "") for s in job["steps"])
         self.assertIn(".github/scripts/backend_certification.py", runs)

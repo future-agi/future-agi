@@ -2,19 +2,28 @@
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import DatabaseError
+from django.db import DatabaseError, connection
 from django.db.models.query import QuerySet
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.models.score import Score
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
-from tracer.views.trace_session import _soft_delete_trace_session_tree
+from tracer.views.trace_session import (
+    TraceSessionView,
+    _soft_delete_trace_session_tree,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -121,6 +130,232 @@ def test_other_project_descendants_are_untouched(tree, kind):
     _soft_delete_trace_session_tree([tree.session])
     assert not deleted(target)
     assert deleted(tree.session)
+
+
+@pytest.fixture
+def score_on(tree, organization, workspace, user):
+    """A maker of scores: ``score_on(trace_session_id=...)``, of the tree's
+    project unless told otherwise."""
+    label = AnnotationsLabels.no_workspace_objects.create(
+        name="Rating",
+        type="numeric",
+        settings={"min": 0, "max": 5, "step_size": 1, "display_type": "slider"},
+        organization=organization,
+        workspace=workspace,
+        project=tree.project,
+    )
+
+    def make(**fields):
+        values = {
+            "source_type": next(iter(fields)).removesuffix("_id"),
+            "tracer_project_id": tree.project.pk,
+            "label": label,
+            "value": {"rating": 3},
+            "annotator": user,
+            "organization": organization,
+            "workspace": workspace,
+        }
+        values.update(fields)
+        return Score.no_workspace_objects.create(**values)
+
+    return make
+
+
+@pytest.fixture
+def destroy_ch_only(tree, monkeypatch):
+    """Deletes a collector session of the tree's project, stored under
+    ``session_id``, as the endpoint does."""
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.curated_writer._get_client", MagicMock()
+    )
+
+    def destroy(session_id):
+        monkeypatch.setattr(
+            "tracer.views.trace_session._resolve_ch_session_fields",
+            lambda *args: {
+                "project_id": str(tree.project.pk),
+                "canonical_session_id": str(session_id),
+            },
+        )
+        view = TraceSessionView()
+        view.kwargs = {"pk": str(session_id)}
+        assert view._destroy_ch_only_session(SimpleNamespace()).status_code == 204
+
+    return destroy
+
+
+@pytest.fixture
+def merged(monkeypatch):
+    """Another id the session is stored under: ``merged(session id)``."""
+
+    def merge(session_id):
+        alias, survivor = str(uuid.uuid4()), str(session_id)
+        monkeypatch.setattr(
+            "tracer.services.analysis_retention._session_aliases",
+            lambda ids: {alias: survivor, survivor: survivor},
+        )
+        return alias
+
+    return merge
+
+
+def test_session_delete_retires_the_scores_of_all_it_deletes(tree, score_on):
+    going = [
+        score_on(trace_session_id=tree.session.pk),
+        score_on(trace_id=tree.trace.pk),
+        score_on(observation_span_id=tree.span.pk),
+        # The span is known to ClickHouse only; the score names its trace.
+        score_on(observation_span_id="clickhouse-only-span", trace_id=tree.trace.pk),
+    ]
+    before = {score.pk: score.updated_at for score in going}
+
+    _soft_delete_trace_session_tree([tree.session])
+
+    assert all(deleted(score) for score in going)
+    assert all(score.deleted_at is not None for score in going)
+    # The public listing by update time has to see the delete.
+    assert all(score.updated_at > before[score.pk] for score in going)
+
+
+def test_session_delete_retires_scores_that_name_no_project(tree, score_on):
+    going = [
+        score_on(trace_session_id=tree.session.pk, tracer_project_id=None),
+        score_on(trace_id=tree.trace.pk, tracer_project_id=None),
+        score_on(observation_span_id=tree.span.pk, tracer_project_id=None),
+    ]
+    _soft_delete_trace_session_tree([tree.session])
+    assert all(deleted(score) for score in going)
+
+
+def test_session_delete_keeps_every_other_score(tree, score_on, user):
+    foreign_org = Organization.objects.create(name="Foreign Score Org")
+    foreign = {
+        "organization": foreign_org,
+        "workspace": Workspace.objects.create(
+            name="Foreign Score Workspace",
+            organization=foreign_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        ),
+    }
+    other_session = TraceSession.no_workspace_objects.create(project=tree.project)
+    live_trace = Trace.no_workspace_objects.create(project=tree.project, name="Live")
+    other_project = {"tracer_project_id": tree.other_project.pk}
+    staying = [
+        score_on(trace_session_id=other_session.pk),
+        # A live trace that holds a span of the same id in ClickHouse.
+        score_on(observation_span_id=tree.span.pk, trace_id=live_trace.pk),
+        score_on(trace_session_id=tree.session.pk, **other_project),
+        score_on(trace_session_id=tree.session.pk, tracer_project_id=None, **foreign),
+        score_on(trace_id=tree.other_project_trace.pk, **other_project),
+        score_on(observation_span_id=tree.other_project_span.pk, **other_project),
+    ]
+    _soft_delete_trace_session_tree([tree.session])
+    assert deleted(tree.session)
+    assert not any(deleted(score) for score in staying)
+
+
+def test_session_delete_retires_scores_under_a_merged_id(tree, score_on, merged):
+    score = score_on(trace_session_id=merged(tree.session.pk))
+    _soft_delete_trace_session_tree([tree.session])
+    assert deleted(score)
+
+
+def test_failed_score_cleanup_rolls_back_the_session_delete(tree, score_on):
+    score = score_on(trace_session_id=tree.session.pk)
+    with (
+        patch(
+            "tracer.views.trace_session._retire_session_scores",
+            side_effect=DatabaseError("score cleanup failed"),
+        ),
+        pytest.raises(DatabaseError),
+    ):
+        _soft_delete_trace_session_tree([tree.session])
+    assert not any(deleted(obj) for obj in [tree.session, tree.trace, score])
+
+
+@pytest.mark.parametrize("stamped", [True, False])
+def test_collector_session_delete_retires_its_scores(
+    tree, score_on, merged, destroy_ch_only, stamped
+):
+    session_id = uuid.uuid4()
+    project_id = tree.project.pk if stamped else None
+    going = [
+        score_on(trace_session_id=stored_as, tracer_project_id=project_id)
+        for stored_as in (session_id, merged(session_id))
+    ]
+    staying = [
+        score_on(trace_session_id=uuid.uuid4()),
+        score_on(trace_session_id=session_id, tracer_project_id=tree.other_project.pk),
+    ]
+
+    destroy_ch_only(session_id)
+
+    assert all(deleted(score) for score in going)
+    assert not any(deleted(score) for score in staying)
+
+
+@pytest.mark.parametrize("collector", [False, True])
+@pytest.mark.parametrize("is_clickhouse_down", [False, True])
+def test_session_delete_says_which_sessions_other_ids_are_not_known(
+    tree, destroy_ch_only, monkeypatch, collector, is_clickhouse_down
+):
+    """Analysis retirement then takes the copies it cannot tell apart."""
+    from tracer.services import analysis_retention
+
+    def aliases(session_ids):
+        if is_clickhouse_down:
+            raise ConnectionError("down")
+        return {str(value): str(value) for value in session_ids}
+
+    monkeypatch.setattr(analysis_retention, "_session_aliases", aliases)
+    session_id = uuid.uuid4() if collector else tree.session.pk
+    with patch.object(
+        analysis_retention,
+        "retire_analysis_sources",
+        wraps=analysis_retention.retire_analysis_sources,
+    ) as retire:
+        if collector:
+            destroy_ch_only(session_id)
+        else:
+            _soft_delete_trace_session_tree([tree.session])
+
+    retire.assert_called_once()
+    unchecked = [str(session_id)] if is_clickhouse_down else []
+    assert retire.call_args.kwargs["unchecked"] == unchecked
+
+
+@pytest.mark.parametrize("action", ["delete", "delete collector", "rename"])
+def test_session_writes_take_the_writer_gate_before_any_row(
+    auth_client, tree, score_on, destroy_ch_only, settings, action
+):
+    """One order everywhere, so that no two of these wait for each other."""
+    session_id = uuid.uuid4() if action == "delete collector" else tree.session.pk
+    score_on(trace_session_id=session_id)
+    settings.FI_SESSIONS_PG_REVISIONS_ENABLED = True
+
+    with CaptureQueriesContext(connection) as asked:
+        if action == "delete":
+            _soft_delete_trace_session_tree([tree.session])
+        elif action == "delete collector":
+            destroy_ch_only(session_id)
+        else:
+            response = auth_client.patch(
+                f"/tracer/trace-session/{session_id}/",
+                {"name": "Renamed"},
+                format="json",
+            )
+            assert response.status_code == 200, response.content
+
+    project_table = f'FROM "{Project._meta.db_table}"'
+    steps = []
+    for sql in (query["sql"] for query in asked):
+        if "pg_advisory_xact_lock" in sql:
+            steps.append("writer")
+        elif project_table in sql and "FOR NO KEY UPDATE" in sql:
+            steps.append("project")
+    assert list(dict.fromkeys(steps)) == ["writer", "project"]
 
 
 @pytest.mark.parametrize(
