@@ -8,6 +8,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import yaml
@@ -21,6 +22,8 @@ SKILLS = '/model-hub/skills/'
 HTTP_METHODS = {'get', 'put', 'post', 'delete', 'patch', 'head', 'options', 'trace'}
 LEGACY_CONTRACTS = ('swagger.json', 'mcp-tools.json', 'SOURCE.json')
 SDK_SWAGGER = 'sdkgen/contracts/swagger.json'
+# Seconds between attempts at fetching a recorded SDK commit.
+FETCH_RETRY_DELAYS = (5, 15)
 # The driver runs with -I; share the receipt schema without changing its import path.
 verifier = runpy.run_path(str(Path(__file__).with_name('verify-skill-packages.py')))
 # Exact generator-owned paths, not entire directories: per-resource subclasses and
@@ -402,6 +405,47 @@ def blob(repo, commit, path):
     return subprocess.check_output(['git', '--no-replace-objects', '-C', repo, 'show', f'{commit}:{path}'])
 
 
+def sdk_baseline(sdk, commit):
+    """Read the SDK slice at the baseline commit that its contract snapshot records.
+
+    A squash merge can leave that commit on no branch, so a clone does not have it.
+    GitHub still serves it by ID while the pull request's ref holds it.
+    """
+    if not verifier['hex_digest'](commit, 40):
+        raise ValueError('Expected a full commit SHA')
+    git = ['git', '--no-replace-objects', '-C', sdk]
+    present = subprocess.run(
+        [*git, 'cat-file', '-e', f'{commit}^{{commit}}'],
+        stderr=subprocess.DEVNULL,
+    )
+    if present.returncode != 0:
+        for attempt, delay in enumerate((*FETCH_RETRY_DELAYS, None), 1):
+            try:
+                # Only this commit's tree is read, so its parents are not needed.
+                subprocess.run(
+                    [*git, 'fetch', '--no-tags', '--depth=1', 'origin', commit],
+                    stdout=sys.stderr,
+                    check=True,
+                    timeout=120,
+                )
+                break
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                if delay is None:
+                    raise ValueError(
+                        f'The SDK contract snapshot records baseline commit {commit}, '
+                        'which is not in the SDK clone and could not be fetched from '
+                        f'origin in {attempt} attempts. If the commit is gone, sync '
+                        'the SDK contract from a commit on its dev branch.'
+                    ) from error
+                print(
+                    f'Fetching SDK commit {commit} failed (attempt {attempt}); '
+                    f'retrying in {delay}s',
+                    file=sys.stderr,
+                )
+                time.sleep(delay)
+    return blob(sdk, commit, SDK_SWAGGER)
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -490,7 +534,7 @@ def regenerate_scoped(root, sdk, sdk_commit, snapshot, inputs, catalog, sdk_cata
     # splits into the owned Skills scope and the pinned rest, and is validated that way below.
     verifier['verify_scoped_source'](recorded)
     baseline = recorded['other']['sdk_commit']
-    baseline_raw = blob(sdk, baseline, SDK_SWAGGER)
+    baseline_raw = sdk_baseline(sdk, baseline)
     old = json.loads(baseline_raw)
     # The baseline itself may have already synced SQL/Epoch; its release OpenAPI
     # digest is distinct from the digest of its actual Swagger slice.
@@ -542,7 +586,7 @@ def regenerate_legacy(sdk, snapshot, inputs, raw_api, raw_tools, catalog):
             raise ValueError('Inconsistent legacy contract provenance')
         if mode == 'scoped':
             baseline = recorded['non_skills_sdk_commit']
-            baseline_hash = sha(blob(sdk, baseline, SDK_SWAGGER))
+            baseline_hash = sha(sdk_baseline(sdk, baseline))
             if (baseline_hash != recorded['non_skills_slice_sha256']
                     or baseline_hash != snapshot['x-skills-only-baseline-sha256']):
                 raise ValueError('Legacy SDK baseline does not match its committed slice')
