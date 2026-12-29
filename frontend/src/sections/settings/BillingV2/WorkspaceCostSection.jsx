@@ -28,7 +28,7 @@ export default function WorkspaceCostSection() {
     isRefetching,
   } = useQuery({
     queryKey: ["v2-usage-overview", "billing-workspaces"],
-    queryFn: () => axios.get(url),
+    queryFn: () => axios.get(getBillingV2Endpoint("usageOverview")),
     select: (res) => res?.data?.result,
     enabled: Boolean(isOrgAdmin && url),
     meta: { errorHandled: true },
