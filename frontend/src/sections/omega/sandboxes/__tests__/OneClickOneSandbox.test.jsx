@@ -931,6 +931,141 @@ describe("a create that was pressed in one workspace", () => {
     expect(error).not.toHaveTextContent("nothing was changed");
   });
 
+  it("still says the first send may have worked when the repeat hits an expired sign-in", async () => {
+    const create = vi.fn(async () => {
+      if (create.mock.calls.length === 1) throw lost();
+      throw new OmegaError({
+        state: OMEGA_STATE.ERROR,
+        status: 200,
+        code: "malformed_response",
+        signInExpired: true,
+      });
+    });
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      { api: fakeApi({ create }) },
+    );
+    fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+    await giveUp();
+    expect(create).toHaveBeenCalledTimes(2);
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
+    expect(error).toHaveTextContent("may have been made all the same");
+    expect(error).not.toHaveTextContent("nothing was changed");
+  });
+
+  it.each([
+    [
+      "leftBefore without sign-in key",
+      () =>
+        leftBefore(
+          new OmegaError({
+            state: OMEGA_STATE.UNAVAILABLE,
+            status: null,
+            code: "session_exchange_unavailable",
+          }),
+        ),
+    ],
+    ["a bare broken-off error", () => new TypeError("Failed to fetch")],
+    [
+      "a browser DOMException",
+      () => {
+        // Real browser DOMException.prototype.message checks its internal slot
+        // and throws Illegal invocation on an Object.create clone.
+        const domError = Object.create({
+          get message() {
+            if (this !== domError) throw new TypeError("Illegal invocation");
+            return "The operation was aborted.";
+          },
+        });
+        return domError;
+      },
+    ],
+  ])(
+    "preserves both expired sign-in and may-have-been-made when %s is followed by expired sign-in",
+    async (_label, firstFailure) => {
+      const create = vi.fn(async () => {
+        if (create.mock.calls.length === 1) throw firstFailure();
+        throw new OmegaError({
+          state: OMEGA_STATE.ERROR,
+          status: 200,
+          code: "malformed_response",
+          signInExpired: true,
+        });
+      });
+      renderSandboxes(
+        <CreateSandboxDrawer
+          open
+          caps={CAPS_V2}
+          onClose={() => {}}
+          onCreated={() => {}}
+        />,
+        { api: fakeApi({ create }) },
+      );
+      fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+      await giveUp();
+      expect(create).toHaveBeenCalledTimes(2);
+      const error = await screen.findByTestId("create-error");
+      expect(error).toHaveTextContent(
+        "Your sign-in to this site has expired. Reload the page.",
+      );
+      expect(error).toHaveTextContent("may have been made all the same");
+      expect(error).not.toHaveTextContent("nothing was changed");
+    },
+  );
+
+  it("drops the expired sign-in mark on a later press turned back for another reason", async () => {
+    const keys = [];
+    const create = vi.fn(async (_input, { idempotencyKey }) => {
+      keys.push(idempotencyKey);
+      if (create.mock.calls.length === 1) throw lost();
+      if (create.mock.calls.length === 2) {
+        throw new OmegaError({
+          state: OMEGA_STATE.ERROR,
+          status: 200,
+          code: "malformed_response",
+          signInExpired: true,
+        });
+      }
+      throw new OmegaError({
+        state: OMEGA_STATE.UNAVAILABLE,
+        status: 503,
+        code: "omega_gateway_draining",
+      });
+    });
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      { api: fakeApi({ create }) },
+    );
+    const form = await screen.findByTestId("create-sandbox-drawer");
+    fireEvent.submit(form);
+    await giveUp();
+    expect(await screen.findByTestId("create-error")).toHaveTextContent(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
+
+    fireEvent.submit(form);
+    await giveUp();
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent("may have been made all the same");
+    expect(error).not.toHaveTextContent(
+      "Your sign-in to this site has expired",
+    );
+    expect(new Set(keys).size).toBe(1);
+  });
+
   it("is not sent there with a new sign-in key either", async () => {
     const fetchImpl = vi.fn(async () => {
       common["X-Workspace-Id"] = "two";

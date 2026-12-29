@@ -528,6 +528,10 @@ class TestListBuilderOutputContract:
                         }
                     ]
                 )
+            elif name == "build_session_span_attributes_query":
+                result = method(
+                    [("contract-test-proj", "contract-session-id")], ["contract.key"]
+                )
             elif name == "build_content_query" and type(builder).__name__ in {
                 "TraceListQueryBuilderV2",
                 "VoiceCallListQueryBuilderV2",

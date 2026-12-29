@@ -1,3 +1,4 @@
+import { SIGN_IN_EXPIRED_TITLE } from "../../shared/signInProbe";
 import { formatCheckedAt } from "./offStateCopy";
 import {
   DEPLOYMENT_ADMIN,
@@ -577,6 +578,9 @@ export function isForPlans(error) {
 /** The message for a failed create, resume or restore, in words that fit it. */
 export function sandboxErrorText(error) {
   if (!error) return null;
+  if (error.signInExpired) {
+    return `${SIGN_IN_EXPIRED_TITLE}. Reload the page.`;
+  }
   if (isRefusedByBilling(error)) return billingText(error);
   if (
     error.code === SANDBOXES_UNAVAILABLE &&

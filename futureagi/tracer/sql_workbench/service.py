@@ -13,7 +13,18 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import connection, transaction
-from django.db.models import BigIntegerField, Case, Count, F, Q, Sum, Value, When
+from django.db.models import (
+    BigIntegerField,
+    BooleanField,
+    Case,
+    Count,
+    Expression,
+    F,
+    Q,
+    Sum,
+    Value,
+    When,
+)
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -22,7 +33,13 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.sql_query import SavedSQLQuery, SQLExecution
 
-from .access import AccessDenied, Actor, authorization_fingerprint, authorize
+from .access import (
+    AccessDenied,
+    Actor,
+    authorization_fingerprint,
+    authorize,
+    authorize_access,
+)
 from .catalog import (
     CATALOG_VERSION,
     EVAL_CONFIG_LIMIT_MESSAGE,
@@ -737,9 +754,25 @@ def confirm_stopped(job_id):
 
 
 def saved_queries(actor, project_id):
-    authorize(actor, project_id)
-    return SavedSQLQuery.no_workspace_objects.filter(project_id=project_id).filter(
-        Q(created_by_id=actor.user_id) | Q(visibility="project")
+    access = authorize_access(actor, project_id)
+    is_owner = Case(
+        When(created_by_id=actor.user_id, then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+    # Every listed row is owned or project-shared, so a shared-query manager
+    # may manage all of them; anyone else only their own, and only with write.
+    can_manage: Expression
+    if not access.can_write:
+        can_manage = Value(False, output_field=BooleanField())
+    elif access.manages_shared:
+        can_manage = Value(True, output_field=BooleanField())
+    else:
+        can_manage = is_owner
+    return (
+        SavedSQLQuery.no_workspace_objects.filter(project_id=project_id)
+        .filter(Q(created_by_id=actor.user_id) | Q(visibility="project"))
+        .annotate(is_owner=is_owner, can_manage=can_manage)
     )
 
 
@@ -756,7 +789,7 @@ def saved_query(actor, project_id, saved_id):
 def save_query(actor, *, project_id, name, sql, visibility, chart, window_hours):
     project = authorize(actor, project_id, write=True)
     validate(sql)
-    return SavedSQLQuery.no_workspace_objects.create(
+    saved = SavedSQLQuery.no_workspace_objects.create(
         project=project,
         created_by_id=actor.user_id,
         name=name,
@@ -765,6 +798,10 @@ def save_query(actor, *, project_id, name, sql, visibility, chart, window_hours)
         chart=chart,
         window_hours=window_hours,
     )
+    # The creator owns and manages it, as the saved_queries annotations say.
+    for flag in ("is_owner", "can_manage"):
+        setattr(saved, flag, True)
+    return saved
 
 
 def update_saved(
@@ -781,8 +818,13 @@ def update_saved(
     """Rename/re-query a saved query; an omitted setting keeps its saved value."""
     authorize(actor, project_id, write=True)
     saved = saved_query(actor, project_id, saved_id)
-    if saved.created_by_id != actor.user_id:
-        raise AccessDenied("Only the query owner can edit it. Save a copy instead.")
+    if not saved.can_manage:
+        raise AccessDenied(
+            "Only the query owner or a workspace admin can edit it. "
+            "Save a copy instead."
+        )
+    if not saved.is_owner and visibility not in (None, "project"):
+        raise AccessDenied("Only the query owner can change who can open it.")
     validate(sql)
     saved.name, saved.sql = name, sql
     changed = ["name", "sql"]
@@ -801,8 +843,8 @@ def update_saved(
 def delete_saved(actor, project_id, saved_id):
     authorize(actor, project_id, write=True)
     saved = saved_query(actor, project_id, saved_id)
-    if saved.created_by_id != actor.user_id:
-        raise AccessDenied("Only the query owner can delete it.")
+    if not saved.can_manage:
+        raise AccessDenied("Only the query owner or a workspace admin can delete it.")
     saved.deleted = True
     saved.save(update_fields=["deleted", "updated_at"])
 
@@ -836,6 +878,47 @@ def add_widget(actor, project_id, saved_id, dashboard_id):
         },
         chart_config=saved.chart,
     )
+
+
+def live_sql_widget_presentation(
+    widgets: list[DashboardWidget],
+) -> dict[str, tuple[str, dict]]:
+    """The name and chart to show for each of one dashboard's widgets.
+
+    An SQL widget shows its saved query's live name and chart, within the same
+    scope as ``add_widget``. Every other widget, and an SQL widget whose query
+    is deleted, private or outside the dashboard's workspace, shows its stored
+    copy. The dashboard is read only when an SQL widget needs it.
+    """
+    shown = {str(w.id): (w.name, w.chart_config) for w in widgets}
+    refs = {}
+    for widget in widgets:
+        config = widget.query_config if isinstance(widget.query_config, dict) else {}
+        if config.get("source") != "sql":
+            continue
+        saved_id = object_id(config.get("saved_query_id"))
+        project_id = object_id(config.get("project_id"))
+        if saved_id and project_id:
+            refs[str(widget.id)] = (widget, saved_id, project_id)
+    if not refs:
+        return shown
+    dashboard = next(iter(refs.values()))[0].dashboard
+    live = {
+        (row.id, row.project_id): row
+        for row in SavedSQLQuery.no_workspace_objects.filter(
+            id__in={saved_id for _, saved_id, _ in refs.values()},
+            deleted=False,
+            visibility="project",
+            project__workspace_id=dashboard.workspace_id,
+            project__organization_id=dashboard.workspace.organization_id,
+            project__trace_type="observe",
+        ).only("id", "project_id", "name", "chart")
+    }
+    for widget_id, (widget, saved_id, project_id) in refs.items():
+        row = live.get((saved_id, project_id))
+        if row is not None and widget.dashboard_id == dashboard.id:
+            shown[widget_id] = (row.name, row.chart)
+    return shown
 
 
 def export_result(actor, project_id, job_id, format):

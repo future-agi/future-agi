@@ -254,6 +254,7 @@ def generate_refresh_token(
     scope,
     *,
     session_hash: str | None = None,
+    grant_id: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
@@ -278,6 +279,8 @@ def generate_refresh_token(
     }
     if session_hash:
         payload["session_hash"] = session_hash
+    if grant_id:
+        payload["grant_id"] = grant_id
     if connection_id is not None:
         payload["connection_id"] = str(connection_id)
     if connection_generation is not None:
@@ -318,8 +321,12 @@ def is_canonical_oauth_token(token: object) -> bool:
     return base64.urlsafe_b64encode(decoded) == encoded
 
 
-def decrypt_oauth_token(token):
-    """Decrypt and validate an OAuth token. Returns payload dict or None."""
+def decrypt_oauth_token(token, *, allow_expired: bool = False):
+    """Decrypt and validate an OAuth token. Returns payload dict or None.
+
+    ``allow_expired`` also returns the payload of an expired token. It is for
+    reading what a token names (its grant, its expiry), never for signing in.
+    """
     if not is_canonical_oauth_token(token):
         return None
     try:
@@ -329,6 +336,8 @@ def decrypt_oauth_token(token):
 
         if payload.get("type") not in ("mcp_oauth", SCOPED_REFRESH_TOKEN_TYPE):
             return None
+        if allow_expired:
+            return payload
 
         # Check expiry for access tokens and refresh tokens carrying expires_at
         if payload.get("type") == "mcp_oauth":

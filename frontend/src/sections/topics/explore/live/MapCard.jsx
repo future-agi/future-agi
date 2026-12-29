@@ -9,6 +9,7 @@ import { MapOf } from "./MapChrome";
 import { formatDay } from "./mapLayers";
 import { MapView } from "../ConversationMap";
 import { semanticCloud } from "../conversationLayout";
+import { findTopics, topicQuery } from "../topicsSort";
 
 // The Explore card "What do the clusters look like?": the map at card
 // size (6 to 12 labels, two Show me links, a range pill and Play), with
@@ -89,6 +90,16 @@ function useNearScreen() {
   return [ref, near];
 }
 
+/** What the card says over its map while topics are searched by name. */
+function foundWords(found, query) {
+  if (!found.length) return `No topic on the map matches “${query}”.`;
+  const count =
+    found.length === 1
+      ? "1 topic matches"
+      : `${formatCount(found.length)} topics match`;
+  return `${count} “${query}”. The others are faded.`;
+}
+
 const NO_FILTERS = [];
 
 export default function MapCard({
@@ -96,6 +107,7 @@ export default function MapCard({
   lens,
   end,
   filters = NO_FILTERS,
+  query = "",
   otherDays = false,
   canWrite = false,
   onOpenFull,
@@ -104,8 +116,11 @@ export default function MapCard({
 }) {
   const [ref, near] = useNearScreen();
   const initial = MAPPED.includes(lens) ? lens : "want";
-  // Map of: the card starts on the page's grouping and may draw another.
-  const [grouping, setGrouping] = useState(initial);
+  // Map of: the card draws the page's grouping, or another picked here until
+  // the page itself goes to another.
+  const [picked, setPicked] = useState(null);
+  const grouping = picked?.on === lens ? picked.grouping : initial;
+  const setGrouping = (next) => setPicked({ on: lens, grouping: next });
   const start = new Date(Date.parse(end) - 14 * DAY).toISOString();
   // The page's filters fade the dots they leave out, as on the full map.
   const scope = { project_id: projectId, lens: grouping, start, end, filters };
@@ -126,8 +141,29 @@ export default function MapCard({
   const read = full.data || full.isError ? full : quick;
   const payload = full.data ?? quick.data;
   const meta = payload?.meta;
-  const model = useMemo(() => semanticCloud(payload, 7), [payload]);
-  const drawable = meta?.state === "ok" && model.total > 0;
+  const whole = useMemo(() => semanticCloud(payload, 7), [payload]);
+  // A topic searched for by name stands out among the others, which fade as
+  // those a filter leaves out do. With none found nothing fades.
+  const search = topicQuery(query);
+  const found = useMemo(
+    () =>
+      search
+        ? findTopics(
+            whole.groups.map((g) => g.topic),
+            search,
+          )
+        : null,
+    [whole, search],
+  );
+  const model = useMemo(() => {
+    if (!found?.length) return whole;
+    const ids = new Set(found.map((topic) => topic.id));
+    const points = payload.points.map((p) =>
+      ids.has(p.cluster_id) ? p : { ...p, matches: false },
+    );
+    return semanticCloud({ ...payload, points }, 7);
+  }, [whole, found, payload]);
+  const drawable = meta?.state === "ok" && whole.total > 0;
   const loaded = near && Boolean(payload) && !read.isError;
   // A map that can't be drawn (none laid out, still sorting) leaves the
   // card out, as the full view says why; a grouping picked in Map of says
@@ -165,7 +201,12 @@ export default function MapCard({
         <Typography id="map-card-title" variant="m3" component="h3">
           What do the clusters look like?
         </Typography>
-        {drawable && matched === null && (
+        {drawable && found && (
+          <Typography variant="s1">
+            {foundWords(found, query.trim())}
+          </Typography>
+        )}
+        {drawable && !found && matched === null && (
           <AnswerLine
             answer={meta.answer}
             days={otherDays ? weekWords(end) : ""}
@@ -278,6 +319,8 @@ MapCard.propTypes = {
   end: PropTypes.string.isRequired,
   // The page's filters: the dots they leave out fade.
   filters: PropTypes.array,
+  // The page's search by name: the topics it leaves out fade.
+  query: PropTypes.string,
   // The page shows another period than the map's seven days, so the answer
   // names its own.
   otherDays: PropTypes.bool,

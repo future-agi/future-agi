@@ -31,6 +31,7 @@ from tfc.logging import sentry
 from tfc.temporal.common.sentry_interceptor import SentryActivityInboundInterceptor
 from tfc.tests.sentry_capture import EnvelopeTransport
 from tfc.utils.payload_storage import get_payload_storage
+from tracer.ee_boundary import NOT_BILLED
 from tracer.services.grpc import ObservationSpanService
 from tracer.utils import otel, pii_scrubber, trace_ingestion
 from tracer.views import langfuse_ingestion
@@ -738,6 +739,10 @@ def test_a_failed_langfuse_batch_sends_no_frame_vars_and_no_body(django_sentry):
         mock.patch.object(
             langfuse_ingestion, "_resolve_project", side_effect=RuntimeError("db down")
         ),
+        mock.patch.object(
+            langfuse_ingestion, "check_ingestion_rate", return_value=None
+        ),
+        mock.patch.object(langfuse_ingestion, "check_usage", return_value=NOT_BILLED),
     ):
         status = _post_through_asgi(
             "/api/public/ingestion", json.dumps({"batch": batch}).encode()

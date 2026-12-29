@@ -721,12 +721,14 @@ describe("Word caps", () => {
     expect(wordsIn(picker())).toBeLessThanOrEqual(3);
   });
 
-  it("keeps the section within 24 words with a picked split", async () => {
+  it("keeps the section within 24 words, beside its dots' names, with a picked split", async () => {
     renderPage();
     pick("plan");
     await screen.findByText(PLAN_ANSWER);
     expect(wordsIn(answer())).toBeLessThanOrEqual(10);
-    expect(wordsIn(where())).toBeLessThanOrEqual(24);
+    const legend = within(where()).getByTestId("why-where-legend");
+    expect(legend).toHaveTextContent(/^BeforeAfter$/);
+    expect(wordsIn(where()) - 2).toBeLessThanOrEqual(24);
   });
 
   it.each([

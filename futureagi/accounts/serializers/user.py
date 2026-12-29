@@ -27,7 +27,8 @@ class UserSignupSerializer(serializers.ModelSerializer):
         models.EmailField: IDNAEmailField,
     }
     company_name = serializers.CharField(write_only=True, allow_blank=True)
-    full_name = serializers.CharField(write_only=True)
+    # Stored as User.name, so it has that column's length.
+    full_name = serializers.CharField(write_only=True, max_length=255)
 
     class Meta:
         model = User
@@ -64,6 +65,13 @@ class UserSignupSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         raise NotImplementedError("UserSignupSerializer does not support updates.")
+
+
+class SignupValuesSerializer(UserSignupSerializer):
+    """The field and password checks of UserSignupSerializer, without the one
+    that requires the address to be unused."""
+
+    email = IDNAEmailField(max_length=254)
 
 
 class UserSerializer(serializers.ModelSerializer):

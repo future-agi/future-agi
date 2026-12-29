@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+MAX_LANGFUSE_INGESTION_BATCH = 1000
+
 
 class LangfuseIngestionEventSerializer(serializers.Serializer):
     id = serializers.CharField(required=False, allow_blank=True)
@@ -10,7 +12,11 @@ class LangfuseIngestionEventSerializer(serializers.Serializer):
 
 
 class LangfuseIngestionRequestSerializer(serializers.Serializer):
-    batch = LangfuseIngestionEventSerializer(many=True)
+    batch = LangfuseIngestionEventSerializer(
+        many=True,
+        # Forwarded to ListSerializer; the stubs omit it.
+        max_length=MAX_LANGFUSE_INGESTION_BATCH,  # type: ignore[call-arg]
+    )
     metadata = serializers.JSONField(required=False, allow_null=True)
 
 
