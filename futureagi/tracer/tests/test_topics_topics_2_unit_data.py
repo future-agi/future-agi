@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tracer.services.clickhouse.v2.adapter import split_attributes
 from tracer.services.clickhouse.v2.span_reader import SpanUsage
 from tracer.services.topics import unit_data
 
@@ -126,6 +127,31 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
     assert attrs["user_id"] == "user-u9"
     assert "input.value" not in attrs and "llm.output_messages.0" not in attrs
     assert list(attrs)[:2] == ["model", "provider"]
+
+
+def test_openinference_prompt_template_version_is_the_prompt_version(reader):
+    # The root's maps are what the adapter split stores for an OpenInference span.
+    strings, numbers, bools, _ = split_attributes(
+        {
+            "llm.prompt_template.version": "v3",
+            "llm.prompt_template.template": "Answer {question}",
+            "plan": "free",
+        }
+    )
+    reader(
+        [
+            span(
+                "t1",
+                "s1",
+                attrs_string=strings,
+                attrs_number=numbers,
+                attrs_bool=bools,
+            )
+        ]
+    )
+    attrs = unit_data.attrs_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert attrs["prompt_version"] == "v3"
+    assert attrs["plan"] == "free"
 
 
 def test_attrs_are_capped_at_64_keys_with_system_dims_first(reader):
