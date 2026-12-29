@@ -156,9 +156,8 @@ export default function RunPlanDrawer({
       }
     };
     const onAction = (event) => {
-      lastActionOnPageRef.current =
-        !drawerRef.current?.contains(event.target) &&
-        !isInsideOverlay(event.target, isInside);
+      if (isInsideOverlay(event.target, isInside)) return;
+      lastActionOnPageRef.current = !drawerRef.current?.contains(event.target);
     };
     const onKeyDownCapture = (event) => {
       if (event.key !== "Escape") return;

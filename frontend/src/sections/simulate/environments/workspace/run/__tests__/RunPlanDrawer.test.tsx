@@ -115,6 +115,39 @@ function StackedModalHarness({ onClose }: { onClose: () => void }) {
   );
 }
 
+function PageDrawerHarness({ onClose }: { onClose: () => void }) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const openerRef = useRef<HTMLButtonElement>(null);
+
+  return (
+    <>
+      <button ref={openerRef} type="button" onClick={() => setDrawerOpen(true)}>
+        Open details
+      </button>
+      {drawerOpen && (
+        <TypedSideDrawer
+          open
+          onClose={() => {
+            setDrawerOpen(false);
+            openerRef.current?.focus();
+          }}
+        >
+          <button type="button">Inside details</button>
+        </TypedSideDrawer>
+      )}
+      <TypedRunPlanDrawer
+        open
+        request={1}
+        heading="Run plan"
+        onClose={onClose}
+        footer={() => null}
+      >
+        {() => <p>Plan body</p>}
+      </TypedRunPlanDrawer>
+    </>
+  );
+}
+
 function PlanBesideChat({
   collapsed,
   request = 1,
@@ -230,6 +263,25 @@ describe("RunPlanDrawer", () => {
     expect(screen.getByRole("complementary")).toContainElement(
       document.activeElement as HTMLElement,
     );
+  });
+
+  it("leaves focus on the page and stays open after a drawer opened from the page closes", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<PageDrawerHarness onClose={onClose} />);
+    await nextFrame();
+    const opener = screen.getByRole("button", { name: "Open details" });
+
+    await user.click(opener);
+    await user.click(screen.getByRole("button", { name: "Inside details" }));
+    await user.keyboard("{Escape}");
+    await nextFrame();
+    expect(screen.queryByRole("button", { name: "Inside details" })).toBeNull();
+    expect(opener).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(screen.getByText("Plan body")).toBeVisible();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("still ignores Escape after clicking outside on the background page", async () => {
