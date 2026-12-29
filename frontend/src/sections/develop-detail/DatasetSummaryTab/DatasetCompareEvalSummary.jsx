@@ -3,6 +3,7 @@ import React, { useMemo } from "react";
 import {
   generateCompareEvalData,
   getChartData,
+  getEvalTotal,
   getPassFailChartData,
 } from "./chartData";
 import { Box, Typography } from "@mui/material";
@@ -18,6 +19,7 @@ import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import EvalsCardLoading from "./Loaders/EvalsCardLoading";
 import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
+import { buildRadarData } from "src/sections/test/Analytics/radarData";
 
 // selectedColumns for filter applied.
 const DatasetCompareEvalSummary = (props) => {
@@ -31,7 +33,13 @@ const DatasetCompareEvalSummary = (props) => {
   } = props;
 
   const { data, isPending } = useQuery({
-    queryKey: ["prompt-compare-Summary", "evaluation", selectedDatasets?.[0]],
+    queryKey: [
+      "prompt-compare-Summary",
+      "evaluation",
+      selectedDatasets,
+      baseColumn,
+      commonColumn,
+    ],
     queryFn: () => {
       return axios.post(
         endpoints.dataset.getSummaryTable(selectedDatasets?.[0] || ""),
@@ -59,71 +67,10 @@ const DatasetCompareEvalSummary = (props) => {
     }
   }, [data, currentDataset, isCompare, isPending]);
 
-  const redarChart = useMemo(() => {
-    const obj = {};
-    if (isCompare) {
-      Object.entries(data || {}).map(([id, item], index) => {
-        item.forEach((temp) => {
-          if (temp.outputType === "score") {
-            if (!obj[temp.name]) {
-              obj[temp.name] = [
-                {
-                  datasetId: id,
-                  name: temp.name,
-                  datasetIndex: index,
-                  average: temp.totalAvg || 0,
-                },
-              ];
-            } else {
-              obj[temp.name].push({
-                datasetId: id,
-                name: temp.name,
-                datasetIndex: index,
-                average: temp.totalAvg || 0,
-              });
-            }
-          }
-          if (temp.outputType === "Pass/Fail") {
-            if (!obj[temp.name]) {
-              obj[temp.name] = [
-                {
-                  datasetId: id,
-                  name: temp.name,
-                  datasetIndex: index,
-                  average: temp.totalPassRate || 0,
-                },
-              ];
-            } else {
-              obj[temp.name].push({
-                datasetId: id,
-                name: temp.name,
-                datasetIndex: index,
-                average: temp.totalPassRate || 0,
-              });
-            }
-          }
-        });
-      });
-    }
-    if (!isCompare) {
-      const redarLabel = [];
-      const redarData = [];
-      graphData?.forEach((item) => {
-        if (item.outputType === "score") {
-          redarData.push(item.totalAvg);
-          redarLabel.push(item.name);
-        }
-        if (item.outputType === "Pass/Fail") {
-          redarLabel.push(item.name);
-          redarData.push(item.totalPassRate);
-        }
-      });
-
-      return { label: redarLabel, data: [{ value: redarData }] };
-    }
-
-    return obj;
-  }, [graphData, isCompare, data]);
+  const redarChart = useMemo(
+    () => buildRadarData({ data, graphData, isCompare }),
+    [graphData, isCompare, data],
+  );
 
   if (isPending) {
     return <EvalsCardLoading isCompare />;
@@ -341,23 +288,19 @@ const DatasetCompareEvalSummary = (props) => {
         <Box display={"flex"} gap={2} flexWrap={"wrap"}>
           {graphData?.map((item) => {
             if (item?.result.length === 0) return <></>;
+            const total = isCompare ? item.average : getEvalTotal(item);
             const headerData = {
               name: item.name,
-              average:
-                item.outputType == "choices"
-                  ? item.totalChoicesAvg
-                  : item.outputType == "Pass/Fail"
-                    ? item.totalPassRate || 0
-                    : item.totalAvg || 0,
+              average: item.output_type == "choices" ? total : total || 0,
               isNumericEval:
-                item.outputType == OutputTypes.NUMERIC
+                item.output_type == OutputTypes.NUMERIC
                   ? true
-                  : item?.isNumericEval,
-              isNumericEvalPercentage: item?.isNumericEvalPercentage,
+                  : item?.is_numeric_eval,
+              isNumericEvalPercentage: item?.is_numeric_eval_percentage,
             };
-            const applySort = Boolean(item?.isNumericEval);
+            const applySort = Boolean(item?.is_numeric_eval);
             const { graphLabels, graphData } =
-              item.outputType == "Pass/Fail"
+              item.output_type == "Pass/Fail"
                 ? getPassFailChartData(item?.result)
                 : getChartData(item?.result, applySort);
             return (
@@ -371,7 +314,7 @@ const DatasetCompareEvalSummary = (props) => {
                   padding: "16px",
                 }}
               >
-                <ShowComponent condition={item.outputType == "choices"}>
+                <ShowComponent condition={item.output_type == "choices"}>
                   <DonutChart
                     height={300}
                     data={graphData}
@@ -380,7 +323,7 @@ const DatasetCompareEvalSummary = (props) => {
                     datasetIndex={selectedIndex}
                   />
                 </ShowComponent>
-                <ShowComponent condition={item.outputType == "Pass/Fail"}>
+                <ShowComponent condition={item.output_type == "Pass/Fail"}>
                   <StackBarChart
                     height={300}
                     data={graphData}
@@ -389,7 +332,7 @@ const DatasetCompareEvalSummary = (props) => {
                     datasetIndex={selectedIndex}
                   />
                 </ShowComponent>
-                <ShowComponent condition={item.outputType == "score"}>
+                <ShowComponent condition={item.output_type == "score"}>
                   <AreaChartWrapper
                     data={graphData}
                     graphLabels={graphLabels}

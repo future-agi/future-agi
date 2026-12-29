@@ -18,7 +18,7 @@ const headerOptions = [
     icon: "/assets/icons/summary/database.svg",
     title: "Avg, token size",
     value: 0,
-    valueKey: "avgTokens",
+    valueKey: "avg_tokens",
     unit: "",
     backgroundColor: "status.warning.bg",
     color: "status.warning.fg",
@@ -28,7 +28,7 @@ const headerOptions = [
     icon: "/assets/icons/summary/timmer.svg",
     title: "Avg. Response time",
     value: 0,
-    valueKey: "avgTime",
+    valueKey: "avg_time",
     unit: "ms",
     backgroundColor: "status.info.bg",
     color: "status.info.fg",
@@ -38,7 +38,7 @@ const headerOptions = [
     icon: "/assets/icons/summary/dollar.svg",
     title: "Average cost",
     value: 0,
-    valueKey: "avgCost",
+    valueKey: "avg_cost",
     unit: "$",
     backgroundColor: "status.success.bg",
     color: "status.success.fg",
@@ -57,7 +57,13 @@ const DatasetComparePromptSummary = (props) => {
   } = props;
 
   const { data, isPending } = useQuery({
-    queryKey: ["prompt-compare-Summary", "run_prompt", selectedDatasets?.[0]],
+    queryKey: [
+      "prompt-compare-Summary",
+      "run_prompt",
+      selectedDatasets,
+      baseColumn,
+      commonColumn,
+    ],
     queryFn: () => {
       return axios.post(
         endpoints.dataset.getSummaryTable(selectedDatasets?.[0] || ""),
@@ -101,9 +107,9 @@ const DatasetComparePromptSummary = (props) => {
     const headerData = [
       {
         datasetName: selectedDatasetData[selectedIndex],
-        avgTokens: data?.[currentDataset]?.avgTokens,
-        avgCost: data?.[currentDataset]?.avgCost,
-        avgTime: data?.[currentDataset]?.avgTime,
+        avg_tokens: data?.[currentDataset]?.avg_tokens,
+        avg_cost: data?.[currentDataset]?.avg_cost,
+        avg_time: data?.[currentDataset]?.avg_time,
       },
     ];
 
