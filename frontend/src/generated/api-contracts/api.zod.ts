@@ -102927,6 +102927,11 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
         runnable: zod.boolean(),
         editable: zod.boolean(),
         required: zod.boolean(),
+        optional: zod
+          .boolean()
+          .describe(
+            "A failing score never fails the call: another evaluation is required and this one is not.",
+          ),
         pass_threshold: zod
           .number()
           .min(
@@ -104037,6 +104042,11 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
         runnable: zod.boolean(),
         editable: zod.boolean(),
         required: zod.boolean(),
+        optional: zod
+          .boolean()
+          .describe(
+            "A failing score never fails the call: another evaluation is required and this one is not.",
+          ),
         pass_threshold: zod
           .number()
           .min(
@@ -112437,6 +112447,16 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                             .describe(
                               "Marked required on the environment: a failing score fails the call.",
                             ),
+                          optional: zod
+                            .boolean()
+                            .describe(
+                              "A failing score never fails the call: another evaluation is required and this one is not.",
+                            ),
+                          pass_threshold: zod
+                            .number()
+                            .describe(
+                              "The score, 0-1, it had to reach; null when it is not judged by one.",
+                            ),
                           subject: zod.string().min(1).optional(),
                           subject_kind: zod.enum(["task", "worker"]).optional(),
                           worker_id: zod
@@ -117720,6 +117740,11 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
           runnable: zod.boolean(),
           editable: zod.boolean(),
           required: zod.boolean(),
+          optional: zod
+            .boolean()
+            .describe(
+              "A failing score never fails the call: another evaluation is required and this one is not.",
+            ),
           pass_threshold: zod
             .number()
             .min(
@@ -119041,6 +119066,11 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
           runnable: zod.boolean(),
           editable: zod.boolean(),
           required: zod.boolean(),
+          optional: zod
+            .boolean()
+            .describe(
+              "A failing score never fails the call: another evaluation is required and this one is not.",
+            ),
           pass_threshold: zod
             .number()
             .min(
@@ -151950,6 +151980,16 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
         .describe(
           "Marked required on the environment: a failing score fails the call.",
         ),
+      optional: zod
+        .boolean()
+        .describe(
+          "A failing score never fails the call: another evaluation is required and this one is not.",
+        ),
+      pass_threshold: zod
+        .number()
+        .describe(
+          "The score, 0-1, it had to reach; null when it is not judged by one.",
+        ),
       subject: zod.string().min(1).optional(),
       subject_kind: zod.enum(["task", "worker"]).optional(),
       worker_id: zod
@@ -156975,6 +157015,16 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
                 .boolean()
                 .describe(
                   "Marked required on the environment: a failing score fails the call.",
+                ),
+              optional: zod
+                .boolean()
+                .describe(
+                  "A failing score never fails the call: another evaluation is required and this one is not.",
+                ),
+              pass_threshold: zod
+                .number()
+                .describe(
+                  "The score, 0-1, it had to reach; null when it is not judged by one.",
                 ),
               subject: zod.string().min(1).optional(),
               subject_kind: zod.enum(["task", "worker"]).optional(),

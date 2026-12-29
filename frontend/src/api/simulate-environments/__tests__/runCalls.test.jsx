@@ -1786,3 +1786,81 @@ describe("personaAttribution mapping", () => {
     ).toBe("mapped");
   });
 });
+
+describe("a call row's evaluation threshold and requirement", () => {
+  const cellsById = (evaluations) =>
+    Object.fromEntries(
+      mapCallRow(
+        { id: "c1", outcome: "failed", evaluations },
+        evaluations,
+      ).evalResults.map((cell) => [cell.id, cell]),
+    );
+
+  it("reads the threshold the server sent and shows none where it sent none", () => {
+    const cells = cellsById([
+      {
+        id: "ev-set",
+        name: "Task completion",
+        score: 0.65,
+        passed: false,
+        required: true,
+        optional: false,
+        pass_threshold: 0.7,
+      },
+      {
+        id: "ev-zero",
+        name: "Zero floor",
+        score: 0,
+        passed: true,
+        required: false,
+        optional: true,
+        pass_threshold: 0,
+      },
+      {
+        id: "ev-none",
+        name: "Pass or fail",
+        score: 1,
+        passed: true,
+        required: false,
+        optional: false,
+        pass_threshold: null,
+      },
+    ]);
+
+    expect(cells["ev-set"]).toMatchObject({
+      threshold: 0.7,
+      passThreshold: 0.7,
+      required: true,
+      optional: false,
+    });
+    expect(cells["ev-zero"]).toMatchObject({
+      threshold: 0,
+      passThreshold: 0,
+      required: false,
+      optional: true,
+    });
+    expect(cells["ev-none"]).toMatchObject({
+      threshold: 0.5,
+      passThreshold: null,
+      optional: false,
+    });
+  });
+
+  it("judges a score the server left without a verdict by the configured threshold", () => {
+    const cells = cellsById([
+      {
+        id: "ev-object",
+        name: "Policy",
+        type: "score",
+        value: { score: 0.65 },
+        score: null,
+        passed: null,
+        required: true,
+        optional: false,
+        pass_threshold: 0.8,
+      },
+    ]);
+
+    expect(cells["ev-object"]).toMatchObject({ score: 0.65, passed: false });
+  });
+});

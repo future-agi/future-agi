@@ -315638,6 +315638,7 @@
                 "runnable",
                 "editable",
                 "required",
+                "optional",
                 "pass_threshold"
             ],
             "type": "object",
@@ -315719,6 +315720,11 @@
                 },
                 "required": {
                     "title": "Required",
+                    "type": "boolean"
+                },
+                "optional": {
+                    "title": "Optional",
+                    "description": "A failing score never fails the call: another evaluation is required and this one is not.",
                     "type": "boolean"
                 },
                 "pass_threshold": {
@@ -323766,7 +323772,9 @@
                 "passed",
                 "reason",
                 "status",
-                "required"
+                "required",
+                "optional",
+                "pass_threshold"
             ],
             "type": "object",
             "properties": {
@@ -323820,6 +323828,17 @@
                     "title": "Required",
                     "description": "Marked required on the environment: a failing score fails the call.",
                     "type": "boolean"
+                },
+                "optional": {
+                    "title": "Optional",
+                    "description": "A failing score never fails the call: another evaluation is required and this one is not.",
+                    "type": "boolean"
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "description": "The score, 0-1, it had to reach; null when it is not judged by one.",
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "subject": {
                     "title": "Subject",

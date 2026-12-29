@@ -3002,7 +3002,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     row is still listed, never dropped, so it can be seen and removed.
     """
     from simulate.services.eval_config_edit import is_harness_managed
-    from simulate.services.harness_eval_suggestions import eval_requirement
+    from simulate.services.harness_eval_suggestions import eval_requirement, is_required
     from simulate.services.harness_evals import (
         _required_keys,
         eval_entry,
@@ -3010,6 +3010,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
         recordings_kept,
         selected_eval_configs,
     )
+    from simulate.services.run_results_v3_scoring import judged_by_required_evals
 
     run_test = job.run_test if job.run_test_id else None
     if run_test is None:
@@ -3019,6 +3020,9 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     configs = selected_eval_configs(run_test, mapping_only=True)
     labels = _scenario_column_labels(run_test, configs)
+    by_required = judged_by_required_evals(
+        [str(config.id) for config in configs if is_required(config)]
+    )
     for config in configs:
         # `eval_template` is a non-nullable FK joined by `select_related`, so
         # this is never `None` regardless of the template's own soft-delete
@@ -3061,6 +3065,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
                 "runnable": keeps_recordings or not reads_recording(config.mapping),
                 "editable": not is_harness_managed(config),
                 **eval_requirement(config),
+                "optional": by_required and not is_required(config),
             }
         )
     return rows
