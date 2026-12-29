@@ -199,6 +199,17 @@ export async function createTopicDataset({
   };
 }
 
+/** The names of the columns a dataset has now. Throws where they can't be
+ * read, for nothing may be deleted on a guess. */
+export async function fetchDatasetColumns(id) {
+  const { data } = await axios.get(endpoints.develop.getDatasetDetail(id), {
+    params: { column_config_only: true },
+  });
+  const columns = data?.result?.column_config;
+  if (!Array.isArray(columns)) throw new Error("No columns");
+  return columns.map((column) => column.name);
+}
+
 /** Undo for Build dataset: the dataset is deleted. */
 export const deleteDataset = (id) =>
   axios.delete(endpoints.develop.deleteDataset(), {
@@ -208,8 +219,10 @@ export const deleteDataset = (id) =>
 /**
  * Undo for Create eval, after the task: the run it was made with ("Answers
  * now") stops while it still answers, so it frees the organization's run
- * slot. A run that can't be stopped is left as it is.
+ * slot. True once it answers no more, also where it had finished by itself;
+ * false for a run that can't be stopped, which is left as it is.
  */
+const FINISHED = /run has finished/i;
 export async function cancelEvalRun(projectId, runId) {
   if (!runId) return false;
   try {
@@ -219,8 +232,9 @@ export async function cancelEvalRun(projectId, runId) {
       action: "cancel",
     });
     return true;
-  } catch {
-    return false;
+  } catch (failure) {
+    const { result, message } = failure?.response?.data ?? failure ?? {};
+    return [result, message].some((said) => FINISHED.test(String(said ?? "")));
   }
 }
 

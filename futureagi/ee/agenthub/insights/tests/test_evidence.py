@@ -39,6 +39,7 @@ from ee.agenthub.insights.evidence import (
     verify_snapshot,
 )
 from ee.agenthub.insights.management.commands import insights_export_snapshots
+from tracer.services import simulation_recordings as recordings
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.trace_detail_reads import PhysicalSpanIdentity
 
@@ -86,6 +87,7 @@ def span(trace, span_id, *, at=0.0, parent="", **fields):
         "span_events": "[]",
         "attributes_extra": "{}",
         "metadata": {},
+        "resource_attrs": {},
         "attrs_string": {},
         "attrs_number": {},
         "attrs_bool": {},
@@ -140,18 +142,84 @@ def attrs_cut(attrs, cut):
     return kept, lengths
 
 
+def recording_element(row):
+    """What a stored row names, as the recording evidence statement returns
+    it: its links, its provider call id, its simulation mark and its runs.
+    ``None`` for a row that names nothing."""
+    try:
+        extra = json.loads(row["attributes_extra"])
+    except ValueError:
+        extra = {}
+    attributes = {**row["attrs_string"], **(extra if isinstance(extra, dict) else {})}
+    links, provider = recordings.span_call_links(attributes, metadata=row["metadata"])
+    marked, runs = recordings._mark_and_runs(
+        attributes, row["metadata"], row["resource_attrs"]
+    )
+    if not (links or provider or marked):
+        return None
+    runs = tuple(sorted(runs)) if marked else ()
+    named = (tuple(sorted(links)), str(provider or ""), int(marked), runs)
+    return (*named, 0, (), (), (), "")
+
+
 class FakeClickHouse:
-    def __init__(self, rows, *, drop_content_row=False, error=None, delay=None):
+    def __init__(
+        self,
+        rows,
+        *,
+        drop_content_row=False,
+        error=None,
+        delay=None,
+        recording_error=None,
+    ):
         self.rows = list(rows)
         self.calls = []
+        self.recording_reads = []  # apart: not one of the unit's own statements
         self.drop_content_row = drop_content_row
         self.error = error
         self.delay = delay
+        self.recording_error = recording_error
+
+    def _recording(self, query, params):
+        """The size probe and the evidence statement of the recording gate,
+        over every stored version of each trace."""
+        answers = []
+        for project_id, trace_id in params["ev_pairs"]:
+            stored = [
+                row
+                for row in self.rows
+                if (row["project_id"], row["trace_id"]) == (project_id, trace_id)
+            ]
+            if not stored:
+                continue
+            answer = {
+                "ev_project_id": project_id,
+                "ev_trace_id": trace_id,
+                **{name: "throw" for name, _ in recordings.PROBE_OVERFLOW_SETTINGS},
+                "ev_final": 0,
+                "ev_table_filters": "{}",
+                "ev_limit": 0,
+                "ev_offset": 0,
+                "ev_result_filter": "",
+            }
+            if "AS ev_rows" in query:
+                answer["ev_rows"] = len(stored)
+            else:
+                named = [e for e in map(recording_element, stored) if e is not None]
+                answer["evidence_rows"] = len(named)
+                answer["evidence"] = list(dict.fromkeys(named))
+            answers.append(answer)
+        return answers
 
     def execute_ch_query(
         self, query, params, *, timeout_ms, settings, server_execution_cap_ms=None
     ):
         kind = re.search(r"insights_evidence:(\w+)", query).group(1)
+        if kind == "recording":
+            self.recording_reads.append(query)
+            if self.recording_error is not None:
+                raise self.recording_error
+            return SimpleNamespace(data=self._recording(query, params))
         # A cutoff is a parameter exactly when the statement reads by it.
         assert ("evidence_version_cutoff" in params) == (
             "_version <= %(evidence_version_cutoff)s OR is_deleted = 1" in query
@@ -313,6 +381,7 @@ class FakeClickHouse:
             if r["is_deleted"]:
                 continue
             metadata = json.dumps(r["metadata"], separators=(",", ":"))
+            resources = json.dumps(r["resource_attrs"], separators=(",", ":"))
             row = {
                 "trace_id": r["trace_id"],
                 "id": r["id"],
@@ -351,6 +420,8 @@ class FakeClickHouse:
                     attributes_extra_chars=len(rest),
                     metadata_json=metadata[:cut],
                     metadata_chars=len(metadata),
+                    resource_attrs_json=resources[:cut],
+                    resource_attrs_chars=len(resources),
                     attrs_string=kept,
                     attrs_string_cut=cut_lengths,
                     attrs_string_chars=sum(map(len, r["attrs_string"].values())),
@@ -376,7 +447,7 @@ def build(rows, kind="trace", key="T1", **kwargs):
     snapshot = build_unit_snapshot(
         analytics=analytics,
         project_id=PROJECT,
-        organization_id=ORG,
+        organization_id=kwargs.pop("organization_id", ORG),
         kind=kind,
         key=key,
         own_storage=own_storage,
@@ -621,6 +692,241 @@ class TestSessionsAndUsers:
 # --------------------------------------------------------------------------- #
 def one_span(**fields):
     return build([span("T1", "root", **fields)])
+
+
+RECORDING = "https://recordings.example.test/call.wav"
+CALL_KEY = "fi.simulator.call_execution_id"
+
+
+def media_urls(snapshot):
+    return {source.value for source in snapshot.media_sources.values()}
+
+
+def assert_withheld(snapshot):
+    assert "recordings.example.test" not in snapshot.to_bytes().decode()
+    assert snapshot.manifest["media"] == []
+    assert snapshot.media_sources == {}
+
+
+@pytest.mark.django_db
+class TestRecordingVisibility:
+    """The real ``TracePageRecordingGate`` over real simulation calls: only
+    ClickHouse is stood in for."""
+
+    @pytest.fixture
+    def call(self, organization, workspace):
+        from tracer.tests.test_simulation_call_recordings import linked_call
+
+        return lambda level: str(linked_call(organization, workspace, level).id)
+
+    @pytest.fixture
+    def build_own(self, organization):
+        def make(rows, **kwargs):
+            org_id = str(organization.id)
+            rows = [{**row, "org_id": org_id} for row in rows]
+            return build(rows, organization_id=org_id, **kwargs)
+
+        return make
+
+    @pytest.mark.parametrize("level", [None, "traces-and-recordings", "full"])
+    def test_a_kept_recording_is_served(self, call, build_own, level):
+        attributes = {CALL_KEY: call(level), "recording_url": RECORDING}
+        snapshot = build_own([span("T1", "root", attrs_string=attributes)])
+
+        assert media_urls(snapshot) == {RECORDING}
+        assert snapshot.manifest["media"][0]["kind"] == "audio"
+
+    @pytest.mark.parametrize("level", ["metadata-only", "traces"])
+    def test_an_unkept_recording_is_in_no_field(self, call, build_own, level):
+        linked = {CALL_KEY: call(level), "plan": "business"}
+        raw_log = {"recordingUrl": RECORDING}
+        snapshot = build_own(
+            [
+                span(
+                    "T1",
+                    "root",
+                    attrs_string={**linked, "recording_url": RECORDING},
+                    attributes_extra=json.dumps({"raw_log": raw_log}),
+                    input=json.dumps({"audio": RECORDING}),
+                    output=f"Listen at {RECORDING} now",
+                    span_events=json.dumps([{"name": "saved", "url": RECORDING}]),
+                    status="ERROR",
+                    status_message=f"upload of {RECORDING} failed",
+                    metadata={"recording_url": RECORDING, "tier": "gold"},
+                )
+            ]
+        )
+
+        assert_withheld(snapshot)
+        # Only the links go: the rest of each field is still evidence.
+        assert "plan: business" in text_of(snapshot, "root", "attributes")
+        assert "gold" in text_of(snapshot, "root", "metadata")
+        assert text_of(snapshot, "root", "output").startswith("Listen at")
+        status = text_of(snapshot, "root", "status_message")
+        assert status.startswith("upload of") and status.endswith("failed")
+
+    def test_a_child_span_follows_the_call_its_trace_is_linked_to(
+        self, call, build_own
+    ):
+        rows = []
+        for at, trace, level in ((0, "T1", "traces"), (100, "T2", "full")):
+            root = {CALL_KEY: call(level)}
+            rows += [
+                span(
+                    trace,
+                    f"{trace}-root",
+                    at=at,
+                    attrs_string=root,
+                    trace_session_id=SESSION,
+                ),
+                # Text to speech: a copy of the audio, and no link of its own.
+                span(
+                    trace,
+                    f"{trace}-tts",
+                    at=at + 1,
+                    parent=f"{trace}-root",
+                    attrs_string={"gen_ai.audio.url": f"{RECORDING}?of={trace}"},
+                    status_message=f"spoke {RECORDING}?of={trace}",
+                    trace_session_id=SESSION,
+                ),
+            ]
+        snapshot = build_own(rows, kind="session", key=SESSION)
+
+        # The other trace of the session keeps its own recording.
+        assert media_urls(snapshot) == {f"{RECORDING}?of=T2"}
+        tts = spans_by_name(snapshot)["T2-tts"]["alias"]
+        assert {m["span"] for m in snapshot.manifest["media"]} == {tts}
+
+    def test_a_link_on_a_span_over_the_read_budget_still_withholds(
+        self, call, build_own
+    ):
+        rows = [span("T1", "root", attrs_string={"audio": RECORDING}, output="hi")]
+        rows += [
+            span("T1", f"leaf{i}", at=1 + i, parent="root", input="z" * 3_000)
+            for i in range(3)
+        ]
+        limits = EvidenceLimits(max_raw_chars=12_000)
+        assert media_urls(build_own(rows, limits=limits)) == {RECORDING}
+
+        rows[-1]["attrs_string"] = {CALL_KEY: call("traces")}
+        snapshot = build_own(rows, limits=limits)
+
+        assert "not_read" in spans_by_name(snapshot)["leaf2"]["flags"]
+        assert_withheld(snapshot)
+
+    def test_a_link_on_a_replaced_version_still_withholds(self, call, build_own):
+        linked = {CALL_KEY: call("traces")}
+        rows = [
+            span("T1", "root", attrs_string=linked),
+            span("T1", "root", attrs_string={"audio": RECORDING}, _version=2),
+        ]
+        assert_withheld(build_own(rows))
+
+    def test_a_simulation_mark_that_names_no_run_withholds(self, build_own):
+        marks = {
+            "fi.simulation.origin": "simulation",
+            "fi.simulation.run_id": "00000000-0000-4000-8000-000000000001",
+        }
+        attributes = {"recording_url": RECORDING}
+        row = span("T1", "root", attrs_string=attributes, resource_attrs=marks)
+        assert_withheld(build_own([row]))
+
+
+class TestRecordingVisibilityFailsClosed:
+    """What withholds without a call to look up, so without a database."""
+
+    @pytest.mark.parametrize(
+        "long",
+        [
+            {"resource_attrs": {"service.name": "s" * 5_000}},
+            {"metadata": {"note": "n" * 5_000}},
+            {"attributes_extra": json.dumps({"note": "n" * 5_000})},
+        ],
+        ids=["resource_attrs", "metadata", "attributes_extra"],
+    )
+    def test_a_cut_link_source_withholds_the_whole_trace(self, long):
+        rows = [
+            span("T1", "root", **long),
+            span("T1", "tts", at=1, parent="root", attrs_string={"audio": RECORDING}),
+        ]
+        assert media_urls(build(rows)) == {RECORDING}
+        assert_withheld(build(rows, limits=EvidenceLimits(max_raw_field_chars=1_000)))
+
+    def test_attributes_extra_that_does_not_parse_withholds_the_trace(self):
+        attributes = {"recording_url": RECORDING}
+        for extra, kept in (("{}", {RECORDING}), ('{"fi": {"simul', set())):
+            snapshot = one_span(attrs_string=attributes, attributes_extra=extra)
+            assert media_urls(snapshot) == kept
+
+    @pytest.mark.parametrize("name", ["resource_attrs", "metadata"])
+    def test_a_json_column_that_does_not_parse_is_unreadable(self, name):
+        broken = evidence._Source('{"fi.simulation.origin": ', 25)
+        assert evidence._links_unreadable({name: broken})
+        for value in ("", "{}", '{"service.name": "api"}'):
+            source = evidence._Source(value, len(value))
+            assert not evidence._links_unreadable({name: source})
+        # Not read at all: the trace's own evidence read covers it.
+        unread = evidence._Source(9, 9, unread=True)
+        assert not evidence._links_unreadable({name: unread})
+
+    def test_a_failed_evidence_read_serves_nothing(self):
+        rows = [span("T1", "root", attrs_string={"recording_url": RECORDING})]
+        analytics = FakeClickHouse(rows, recording_error=RuntimeError("no answer"))
+        with pytest.raises(EvidenceUnavailable) as raised:
+            build(rows, analytics=analytics)
+        assert raised.value.code == "recording_evidence_unavailable"
+
+    def test_a_failed_call_lookup_serves_nothing(self, monkeypatch):
+        from django.db import OperationalError
+
+        from simulate.utils import recording_visibility
+
+        def down(*_args, **_kwargs):
+            raise OperationalError("no answer")
+
+        monkeypatch.setattr(recording_visibility, "withheld_linked_call_ids", down)
+        attributes = {CALL_KEY: SESSION, "recording_url": RECORDING}
+        with pytest.raises(EvidenceUnavailable) as raised:
+            one_span(attrs_string=attributes)
+        assert raised.value.code == "recording_lookup_unavailable"
+
+    def test_a_server_that_never_runs_the_read_withholds_every_url(self):
+        rows = [
+            span("T1", "root", input="hi", attrs_string={"recording_url": RECORDING})
+        ]
+        analytics = FakeClickHouse(rows)
+        analytics.ch_client = SimpleNamespace(server_enforced_readonly=True)
+        snapshot = build(rows, analytics=analytics)
+
+        assert_withheld(snapshot)
+        assert text_of(snapshot, "root", "input") == "hi"
+        assert analytics.recording_reads == []
+
+    def test_a_unit_with_no_url_asks_for_no_verdict(self):
+        rows = [span("T1", "root", input="hi", attrs_string={CALL_KEY: SESSION})]
+        analytics = FakeClickHouse(rows)
+        snapshot = build(rows, analytics=analytics)
+
+        assert text_of(snapshot, "root", "input") == "hi"
+        assert analytics.recording_reads == []
+
+    def test_rendering_is_held_to_the_deadline_span_by_span(self, monkeypatch):
+        clock = [1_000.0]
+        rendered = []
+        render = evidence._render_span
+
+        def slow(*args, **kwargs):
+            clock[0] += 1_000
+            rendered.append(args[1])
+            return render(*args, **kwargs)
+
+        monkeypatch.setattr(evidence, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(evidence, "_render_span", slow)
+        rows = [span("T1", "root"), span("T1", "child", at=1, parent="root")]
+        with pytest.raises(EvidenceUnavailable) as raised:
+            build(rows)
+        assert raised.value.code == "deadline_exceeded"
+        assert rendered == ["s1"]
 
 
 class TestRendering:
@@ -1284,7 +1590,8 @@ class TestRendering:
         assert "TOKSECRET" not in all_text(unparsed)
         assert unparsed.manifest["media"][0]["kind"] == "image"
 
-        # A cut attributes_extra: kept as raw text, URLs inventoried, cut said.
+        # A cut attributes_extra: kept as raw text, cut said. What it links to
+        # is unknown, so its URLs are withheld, not inventoried.
         raw_log = {
             "recordingUrl": "https://storage.vapi.example.com/r/1?token=TOKSECRET",
             "transcript": "t" * 5_000,
@@ -1297,7 +1604,7 @@ class TestRendering:
         assert attributes.startswith("attributes_extra: ")
         assert "TOKSECRET" not in attributes and "vapi" not in attributes
         assert attributes.endswith("chars omitted: source cap ...]")
-        assert voice.manifest["media"][0]["kind"] == "audio"
+        assert voice.manifest["media"] == []
 
         # Free text: a plain link stays; a link's query, fragment and
         # credentials are dropped, the rest stays readable.
