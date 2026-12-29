@@ -28,7 +28,6 @@ try:
 except ImportError:
     TranscriptMessage = None
 from ee.agenthub.tool_eval_agent.adapters import (
-    _time_number,
     extract_recorded_tool_call_entries,
     is_stored_tool_activity,
     is_stored_tool_result,
@@ -551,10 +550,7 @@ class ToolEvalAgent:
                         continue
 
                     # Convert created_at to milliseconds timestamp (use chat_msg timestamp as base)
-                    offset_ms = _time_number(msg_dict.get("start_time_ms"))
-                    if offset_ms is not None:
-                        time_ms = int(round(offset_ms))
-                    elif start_time:
+                    if start_time:
                         time_delta = chat_msg.created_at - start_time
                         time_ms = (
                             int(time_delta.total_seconds() * 1000) + message_idx

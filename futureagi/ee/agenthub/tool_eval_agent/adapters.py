@@ -516,10 +516,7 @@ class ChatToolCallAdapter:
                     continue
 
                 # Calculate time in seconds from start
-                offset_ms = _time_number(msg_dict.get("start_time_ms"))
-                if offset_ms is not None:
-                    time_sec = offset_ms / 1000.0
-                elif start_time:
+                if start_time:
                     time_delta = chat_msg.created_at - start_time
                     time_sec = time_delta.total_seconds() + (message_idx * 0.001)
                 else:

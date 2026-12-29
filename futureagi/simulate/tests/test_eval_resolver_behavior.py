@@ -3459,6 +3459,68 @@ class TestToolEvaluationGate:
         assert sorted(c["tool_call_id"] for c in adapter_calls) == ["c1", "c2"]
 
     @pytest.mark.requires_ee
+    @pytest.mark.parametrize(
+        "offsets",
+        [
+            (None, None, None, None, None),
+            (1000, 2000, 2500, 3000, 4000),
+            (1000, 2000, 2000, 2000, 2000),
+            (1000, 2000, None, None, 4000),
+            (None, None, 2500, None, None),
+        ],
+        ids=["untimed", "timed", "same-time", "calls-untimed", "only-calls-timed"],
+    )
+    def test_inline_tool_calls_keep_their_stored_order_whatever_is_timed(
+        self, offsets, chat_call_execution
+    ):
+        from ee.agenthub.tool_eval_agent.adapters import ChatToolCallAdapter
+        from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+        from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+
+        segments = [
+            {"speaker_role": "user", "content": "Where are my orders?"},
+            {"speaker_role": "assistant", "content": "Let me check."},
+            {
+                "speaker_role": "tool_calls",
+                "content": "",
+                "tool_calls": [
+                    {"id": "c1", "name": "lookup_order", "arguments": {"id": "1"}},
+                    {"id": "c2", "name": "lookup_order", "arguments": {"id": "2"}},
+                ],
+            },
+            {"speaker_role": "tool_call_result", "content": "shipped"},
+            {"speaker_role": "assistant", "content": "The first one shipped."},
+        ]
+        _store_alk_chat_messages(
+            chat_call_execution,
+            [
+                segment if offset is None else {**segment, "start_time_ms": offset}
+                for segment, offset in zip(segments, offsets, strict=True)
+            ],
+        )
+
+        agent = ToolEvalAgent(llm=Mock())
+        for calls in (
+            agent._extract_tool_calls(
+                agent._get_chat_data_from_database(chat_call_execution)
+            ),
+            agent.evaluate_tool_calls(
+                ChatToolCallAdapter().get_tool_call_transcript(chat_call_execution)
+            )["tool_calls_data"],
+        ):
+            assert [(c["tool_call_id"], c["result"]) for c in calls] == [
+                ("c1", "shipped"),
+                ("c2", None),
+            ]
+            for call in calls:
+                assert [i["content"] for i in call["context_before"]] == [
+                    "Let me check."
+                ]
+            assert [i["content"] for i in calls[0]["context_after"]] == [
+                "The first one shipped."
+            ]
+
+    @pytest.mark.requires_ee
     def test_livekit_voice_adapter_keeps_dropping_null_arguments(
         self, chat_call_execution
     ):
