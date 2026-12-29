@@ -787,7 +787,7 @@ func (m *OAuthManager) StartAuthorizationWithContext(ctx context.Context, caller
 			clientID = defaultAnthropicClientID
 		}
 		isOfficialAnthropicPublic := clientID == defaultAnthropicClientID && clientSecret == ""
-		if isOfficialAnthropicPublic && redirectURI == "" {
+		if isOfficialAnthropicPublic {
 			redirectURI = AnthropicOAuthDefaultRedirectURI
 		}
 		if redirectURI == AnthropicOAuthDefaultRedirectURI && isOfficialAnthropicPublic {

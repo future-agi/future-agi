@@ -793,6 +793,9 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	case "anthropic-oauth", "claude", "claude-oauth", "claude-pro", "claude-max":
 		provider = "anthropic"
 		defaultOAuthProv = "anthropic-oauth"
+	case "openai-codex", "codex", "chatgpt":
+		provider = "openai"
+		defaultOAuthProv = "openai-codex"
 	}
 	if len(provider) > maxProviderLength {
 		return nil, fmt.Errorf("%w: provider exceeds maximum length (%d)", ErrInvalidInput, maxProviderLength)
@@ -842,6 +845,9 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	}
 
 	if req.Credentials != nil {
+		if strings.TrimSpace(req.Credentials.APIKey) != "" {
+			return nil, ErrOAuthOnly
+		}
 		if req.AccessToken == "" {
 			req.AccessToken = req.Credentials.AccessToken
 		}
