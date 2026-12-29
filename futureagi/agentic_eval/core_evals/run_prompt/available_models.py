@@ -4164,9 +4164,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 90,
         "pricing": {
-            "input_per_1M_tokens": 1.25,
-            "cached_input_per_1M_tokens": 0.125,
-            "output_per_1M_tokens": 10.0,
+            "input_per_1M_tokens": 1.5,
+            "cached_input_per_1M_tokens": 0.15,
+            "output_per_1M_tokens": 7.5,
         },
         "notes": "Highest performance and price among Gemini models; excels at reasoning and code. "
         "Latest update: June 2025.",
