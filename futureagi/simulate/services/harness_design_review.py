@@ -399,6 +399,7 @@ def refreshed_agent(
 def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
     from simulate.services.harness_agent_versions import (
         ADMITTED_VERSION_KEY,
+        Status,
         mirror_default_status,
     )
 
@@ -411,7 +412,8 @@ def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) ->
     job.agent_version = runtime.agent_version
     job.payload = {**(job.payload or {}), "metadata": metadata}
     job.save(update_fields=["agent_version", "payload", "updated_at"])
-    mirror_default_status(runtime.agent_version)
+    if runtime.preflight_status in (Status.PASSED, Status.LEGACY):
+        mirror_default_status(runtime.agent_version)
 
 
 def carry_design_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> bool:

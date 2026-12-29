@@ -48,7 +48,11 @@ from simulate.tests.test_harness_build_secret_answer import (
 
 def test_move_build_to_mirrors_default_status_for_moved_runtime() -> None:
     version = SimpleNamespace(id=uuid4(), agent_definition_id=uuid4())
-    runtime = SimpleNamespace(agent_version_id=version.id, agent_version=version)
+    runtime = SimpleNamespace(
+        agent_version_id=version.id,
+        agent_version=version,
+        preflight_status=Status.PASSED,
+    )
     job = SimpleNamespace(
         agent_version=None,
         payload={
@@ -127,7 +131,7 @@ def test_set_defaults_mirrors_default_status_on_first_build_even_when_agent_not_
             "simulate.services.harness_readiness.release.record_proof_release_checks"
         ),
         patch(
-            "simulate.services.harness_agent_versions.mirror_default_status"
+            "simulate.services.harness_agent_versions.mirror_sealed_default"
         ) as mirror,
         patch("simulate.services.harness_versioning.nudges.schedule_environment_moved"),
         patch("simulate.services.harness_versioning.nudges.schedule_reconcile"),
@@ -413,6 +417,92 @@ def test_record_authoring_first_build_mirrors_pre_moved_version_for_environment_
     assert v1.status == AgentVersion.StatusChoices.ARCHIVED
 
 
+def _agent_with_versions(organization, workspace, statuses, checks):
+    definition = AgentDefinition.objects.create(
+        agent_name="Shared Fixer",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=False,
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    versions = []
+    for letter, status, check in zip("ef", statuses, checks, strict=True):
+        version = definition.create_version(
+            description=letter, commit_message=letter, status=status
+        )
+        runtime = _make_runtime(
+            organization,
+            workspace,
+            definition,
+            version,
+            owner="environment",
+            letter=letter,
+        )
+        runtime.preflight_status = check
+        runtime.save(update_fields=["preflight_status", "updated_at"])
+        versions.append(version)
+    return versions
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("check", [Status.PENDING, Status.FAILED])
+def test_move_build_to_keeps_the_active_version_until_the_new_one_is_checked(
+    organization, workspace, check
+) -> None:
+    v1, v2 = _agent_with_versions(
+        organization, workspace, ("active", "draft"), (Status.PASSED, check)
+    )
+    job = _make_job(organization, workspace, agent_version=v1)
+
+    move_build_to(
+        job, HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=v2)
+    )
+
+    job.refresh_from_db()
+    v1.refresh_from_db()
+    v2.refresh_from_db()
+    assert job.agent_version_id == v2.id
+    assert (v1.status, v2.status) == ("active", "draft")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("statuses", "checks", "built_on"),
+    [
+        pytest.param(
+            ("archived", "active"), (Status.PASSED, Status.PASSED), 0, id="newer-active"
+        ),
+        pytest.param(
+            ("draft", "active"),
+            (Status.PASSED, Status.PASSED),
+            0,
+            id="never-shown-newer-active",
+        ),
+        pytest.param(
+            ("active", "archived"), (Status.PASSED, Status.PASSED), 1, id="rolled-back"
+        ),
+        pytest.param(
+            ("active", "draft"), (Status.PASSED, Status.FAILED), 1, id="failed-check"
+        ),
+    ],
+)
+def test_sealing_a_first_build_keeps_the_version_another_environment_moved_to(
+    organization, workspace, storage, settings, statuses, checks, built_on
+) -> None:
+    settings.HARNESS_VERSIONING_ENABLED = True
+    versions = _agent_with_versions(organization, workspace, statuses, checks)
+    job = _make_job(organization, workspace, agent_version=versions[built_on])
+
+    assert record_authoring(job, _authoring_tarball(), origin="authoring") is not None
+
+    for version in versions:
+        version.refresh_from_db()
+    job.refresh_from_db()
+    assert job.agent_version_id == versions[built_on].id
+    assert tuple(version.status for version in versions) == statuses
+
+
 def _environment_owned_build_with_question(organization, workspace, user, settings):
     job, _attempt, version, sandbox = _make_versioned_job(
         organization, workspace, user, settings
@@ -469,12 +559,16 @@ def test_agent_tab_shows_answered_question_version_when_its_move_waits_for_valid
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("sealed_before", [False, True])
 def test_agent_tab_shows_resumed_build_version_after_sealing(
-    auth_client, organization, workspace, user, settings, storage
+    auth_client, organization, workspace, user, settings, storage, sealed_before
 ) -> None:
     job, agent_id, _sandbox = _environment_owned_build_with_question(
         organization, workspace, user, settings
     )
+    first_version_id = str(job.agent_version_id)
+    if sealed_before:
+        assert record_authoring(job, _authoring_tarball(), origin="authoring")
     applied = validate_and_apply_build_inputs(
         job,
         inputs={"secret_values": {"AMAP_API_KEY": SECRET_VALUE}},
@@ -482,6 +576,7 @@ def test_agent_tab_shows_resumed_build_version_after_sealing(
         validate_live=False,
     )
     job.refresh_from_db()
+    assert _agent_tab_active_version_id(auth_client, agent_id) == first_version_id
 
     assert record_authoring(job, _authoring_tarball(), origin="authoring") is not None
 
