@@ -179,6 +179,31 @@ func TestRequestToCanonical_InputsToolsParamsAndDrops(t *testing.T) {
 	})
 }
 
+func TestRequestToCanonical_PreservesReasoningHistory(t *testing.T) {
+	tr := New()
+	req, _, err := tr.RequestToCanonical([]byte(`{
+		"model":"gemini-3.8-flash",
+		"input":[
+			{"type":"message","role":"user","content":"What is next?"},
+			{"type":"reasoning","summary":[
+				{"type":"summary_text","text":"First inspect the prior result."},
+				{"type":"summary_text","text":"Then choose the next tool."}
+			]},
+			{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I will inspect it."}]}
+		]
+	}`))
+	if err != nil {
+		t.Fatalf("RequestToCanonical error: %v", err)
+	}
+	if len(req.Messages) != 2 {
+		t.Fatalf("messages = %d, want 2", len(req.Messages))
+	}
+	got := req.Messages[1]
+	if got.Role != "assistant" || got.ReasoningContent != "First inspect the prior result.\nThen choose the next tool." {
+		t.Fatalf("assistant reasoning = %+v", got)
+	}
+}
+
 func TestRequestToCanonical_FailLoudUnsupportedFeatures(t *testing.T) {
 	tr := New()
 	cases := []struct {

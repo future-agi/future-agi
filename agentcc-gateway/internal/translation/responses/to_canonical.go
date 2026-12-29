@@ -174,6 +174,23 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 	}
 
 	var msgs []models.Message
+	var pendingReasoning strings.Builder
+	flushReasoningToAssistant := func() {
+		if pendingReasoning.Len() == 0 {
+			return
+		}
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if msgs[i].Role == "assistant" {
+				msgs[i].ReasoningContent = pendingReasoning.String()
+				pendingReasoning.Reset()
+				return
+			}
+		}
+		if pendingReasoning.Len() > 0 {
+			msgs = append(msgs, models.Message{Role: "assistant", ReasoningContent: pendingReasoning.String(), Content: json.RawMessage(`""`)})
+		}
+		pendingReasoning.Reset()
+	}
 	for i, item := range items {
 		itemType := item.Type
 		if itemType == "" && item.Role != "" {
@@ -192,10 +209,12 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			if err != nil {
 				return nil, err
 			}
-			msgs = append(msgs, models.Message{
-				Role:    role,
-				Content: content,
-			})
+			msg := models.Message{Role: role, Content: content}
+			if role == "assistant" && pendingReasoning.Len() > 0 {
+				msg.ReasoningContent = pendingReasoning.String()
+				pendingReasoning.Reset()
+			}
+			msgs = append(msgs, msg)
 
 		case "function_call":
 			callID := strings.TrimSpace(item.CallID)
@@ -223,10 +242,12 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			if len(msgs) > 0 && msgs[len(msgs)-1].Role == "assistant" {
 				msgs[len(msgs)-1].ToolCalls = append(msgs[len(msgs)-1].ToolCalls, tc)
 			} else {
-				msgs = append(msgs, models.Message{
-					Role:      "assistant",
-					ToolCalls: []models.ToolCall{tc},
-				})
+				msg := models.Message{Role: "assistant", ToolCalls: []models.ToolCall{tc}}
+				if pendingReasoning.Len() > 0 {
+					msg.ReasoningContent = pendingReasoning.String()
+					pendingReasoning.Reset()
+				}
+				msgs = append(msgs, msg)
 			}
 
 		case "function_call_output":
@@ -246,8 +267,19 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			})
 
 		case "reasoning":
-			// Safe no-op: OpenAI Agents SDK and @ai-sdk/openai echo prior
-			// reasoning items back into multi-turn input.
+			// Responses clients echo reasoning summaries in the next request.
+			// Preserve that context for non-native providers instead of silently
+			// dropping it. Attach it to the following assistant item when one is
+			// present; otherwise flush it as a standalone assistant message.
+			for _, part := range item.Summary {
+				if strings.TrimSpace(part.Text) == "" {
+					continue
+				}
+				if pendingReasoning.Len() > 0 {
+					pendingReasoning.WriteString("\n")
+				}
+				pendingReasoning.WriteString(part.Text)
+			}
 			continue
 
 		case "item_reference":
@@ -263,6 +295,7 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			)
 		}
 	}
+	flushReasoningToAssistant()
 
 	return msgs, nil
 }
