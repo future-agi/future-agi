@@ -389,7 +389,7 @@ def answer_rebuild(
     if trigger is not None:
         _refuse_older_values(environment.id, nudge)
         runtime = _side_row(trigger.id)
-        browser_gate(runtime)
+        browser_gate(runtime, payload=environment.payload)
         values_gate(runtime)
     # Outside any transaction: it may read storage or GitHub.
     facts = _facts(environment, nudge)

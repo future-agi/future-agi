@@ -1722,8 +1722,12 @@ def approve(
     _require_open_at(first, revision)
     _require_revision(first, revision)
     _sources_refusal(has_review_sources(job), sources)
-    # The reading may have found a browser agent; refused before the build starts.
-    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
+    # The reading may have found a browser agent; refused before the build starts
+    # unless this job configures a browser or desktop sandbox runtime.
+    browser_gate(
+        _side_row(job.agent_version_id) if job.agent_version_id else None,
+        payload=job.payload,
+    )
     edits = first.get("edits") or []
     seed_key = (
         _store_approved_contract(job, first) if _reviewed_key(first) or edits else ""

@@ -445,18 +445,25 @@ def values_made_by_environment(names: Iterable[str], generated: set[str]) -> Non
 
 
 # What a reading records for an agent that drives a web browser: a chat agent whose
-# contract needs a browser, and nothing here can name the sites it would visit.
+# contract needs a browser runtime from its environment.
 BROWSER_NEED = "browser"
 
 
-def browser_gate(runtime: HarnessAgentVersionRuntime | None) -> None:
+def browser_gate(
+    runtime: HarnessAgentVersionRuntime | None,
+    *,
+    payload: Mapping[str, Any] | None,
+) -> None:
     """Before a build or rebuild spends anything: refuse a version whose stored
-    reading says its agent needs a browser. The kit refuses such a build only after
-    its sandbox started and read the agent again. A version with no stored reading
-    is let through."""
+    reading says its agent needs a browser when ``payload`` does not provide a
+    browser or desktop runtime environment. The kit refuses such a build only after
+    its sandbox started and read the agent again. A version with no stored reading,
+    or a build with a configured browser/desktop runtime, is let through."""
     from simulate.services.agent_setup import stored_agent
+    from simulate.services.browser_sites import needs_browser
+    from simulate.services.browser_surface import has_browser_runtime_environment
 
-    if runtime is None:
+    if runtime is None or has_browser_runtime_environment(payload):
         return
     document = stored_agent(
         runtime.agent_version_id, with_raw_setup=True, include_stale=True
@@ -465,12 +472,12 @@ def browser_gate(runtime: HarnessAgentVersionRuntime | None) -> None:
     contract = extension.get("contract") if isinstance(extension, Mapping) else None
     if not isinstance(contract, Mapping):
         return
-    needs = contract.get("environment_needs")
-    if isinstance(needs, list) and BROWSER_NEED in needs:
+    if needs_browser(contract):
         raise HostedHarnessError(
             "agent_type_unsupported",
-            "Browser agents aren't supported yet, so this version can't be built"
-            " into an environment.",
+            "This agent drives a web browser, so it needs a browser sandbox to build. "
+            "Enable Browser sandbox with Local world, allowed sites, a remote browser, "
+            "or Screen mode.",
             status_code=409,
             details={"environment_needs": [BROWSER_NEED]},
         )
