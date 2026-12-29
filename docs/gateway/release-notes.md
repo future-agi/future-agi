@@ -62,6 +62,21 @@ Proof: `TestInspectionWriter_ComparesTheRequestUntilTheAnswerIsOnItsWay`,
 `TestInspectionWriter_ComparesTheRequestAfterAnEmptyWrite`,
 `TestInspectionWriter_ComparesTheRequestAFixedNumberOfTimes`.
 
+### Streams that wait for a check on the answer take less memory
+
+- When a check can block the answer, the gateway holds the stream until the check has read
+  all of it. The text that it puts together for the check is now kept as the stream itself
+  is: packed, while the held streams take much memory together.
+- What the checks read, what they decide and what the client gets do not change.
+
+**Who notices:** people who run a gateway with checks that can block the answer of a stream.
+**What to do:** nothing.
+
+Proof: `TestTheTextForTheChecksIsWhatTheStreamSent`,
+`TestTheTextForTheChecksCountsAsHeld`, `TestATextThatIsLostIsNotComplete`,
+`TestATextThatComesAfterTheRequestIsNotCounted`,
+`TestStreamHold_TheTextIsGoneWhenTheClientGetsTheStream`.
+
 ### A model that only a refused provider serves gets the rule's answer
 
 - When an organization's rules refuse the one provider that lists a model, and another

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -31,14 +32,18 @@ type streamCapture struct {
 	beyondText bool
 	// holdAll uses the held stream's larger, still finite byte budget.
 	limit int
-	calls int // over all choices
+	texts *heldMemory // counts the content of all choices
+	calls int         // over all choices
+	// mu is for the end of the request: after a panic in the handler the goroutine that
+	// reads the stream can still observe (teeStreamUsage).
+	mu sync.Mutex
 	// closesCalls gives the arguments of a call that was cut off as JSON (closedJSON).
 	closesCalls bool
 }
 
 type capturedChoice struct {
 	index              int
-	content            strings.Builder
+	content            heldBuffer // in applyTo it goes to the response
 	finishReason       string
 	nativeFinishReason string
 	tools              []*capturedTool
@@ -101,7 +106,7 @@ func newStreamCapture(enabled bool) *streamCapture {
 	if !enabled {
 		return nil
 	}
-	return &streamCapture{}
+	return &streamCapture{texts: new(heldMemory)}
 }
 
 // observe is safe on nil so disabled capture costs no assembly.
@@ -109,6 +114,8 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 	if c == nil {
 		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, choice := range chunk.Choices {
 		d := choice.Delta
 		hasContent := d.Content != nil && *d.Content != ""
@@ -127,7 +134,9 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 			continue
 		}
 		if hasContent {
-			c.append(&cc.content, *d.Content)
+			if c.fits(*d.Content) {
+				hold(&cc.content, *d.Content)
+			}
 		}
 		for _, delta := range d.ToolCalls {
 			c.observeTool(cc, delta)
@@ -165,15 +174,19 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 }
 
 func (c *streamCapture) append(dst *strings.Builder, fragment string) {
-	if fragment == "" || c.truncated {
-		return
+	if c.fits(fragment) {
+		dst.WriteString(fragment)
 	}
-	if len(fragment) > c.maxBytes()-c.size {
+}
+
+// fits counts fragment, or says that the capture has no room for it.
+func (c *streamCapture) fits(fragment string) bool {
+	if c.truncated || len(fragment) > c.maxBytes()-c.size {
 		c.truncated = true
-		return
+		return false
 	}
-	dst.WriteString(fragment)
 	c.size += len(fragment)
+	return true
 }
 
 // appendName adds a part of a call's name. Some providers send the whole name
@@ -248,7 +261,7 @@ func (c *streamCapture) choice(index int) *capturedChoice {
 	if index < 0 || len(c.choices) >= maxStreamCaptureChoices {
 		return nil
 	}
-	cc := &capturedChoice{index: index}
+	cc := &capturedChoice{index: index, content: heldBuffer{all: c.texts}}
 	c.choices = append(c.choices, cc)
 	return cc
 }
@@ -268,14 +281,28 @@ func (c *streamCapture) maxTools() int {
 	return maxStreamCaptureTools
 }
 
-func (c *streamCapture) holdAll() {
-	if c != nil {
-		c.limit = maxHeldStreamBytes
+// Its text counts in all like the rest of the stream, until rc is released at the latest.
+func (c *streamCapture) holdAll(rc *models.RequestContext, all *heldMemory) {
+	if c == nil {
+		return
+	}
+	c.limit, c.texts = maxHeldStreamBytes, all
+	rc.AddFinalizer(c.drop)
+}
+
+// drop lets go of the content, and nothing is kept after it. It can run again.
+func (c *streamCapture) drop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.truncated = true
+	for _, cc := range c.choices {
+		cc.content.drop()
 	}
 }
 
 // complete reports whether the existing text-only checks can read the whole
-// held answer. This differs from a faithful log capture of non-text output.
+// held answer. This differs from a faithful log capture of non-text output. applyTo comes
+// first: it finds out whether a part of the content is lost.
 func (c *streamCapture) complete() bool {
 	if c == nil {
 		return true
@@ -373,7 +400,10 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		}
 		msg := models.Message{Role: "assistant"}
 		if cc.content.Len() > 0 || (!cc.hasCalls() && !cc.hasRefusal && cc.audio == nil) {
-			msg.Content, _ = json.Marshal(cc.content.String())
+			var err error
+			if msg.Content, err = takeText(&cc.content); err != nil {
+				c.truncated, incomplete = true, true
+			}
 		}
 		if cc.hasRefusal {
 			refusal := cc.refusal.String()

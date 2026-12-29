@@ -129,9 +129,9 @@ func (a *sseAnswer) read(ev streaming.Event) {
 
 // holdAll makes the assembly hold what a held stream may hold
 // (streamCapture.holdAll). Safe on nil.
-func (a *sseAnswer) holdAll() {
+func (a *sseAnswer) holdAll(rc *models.RequestContext, all *heldMemory) {
 	if a != nil {
-		a.capture.holdAll()
+		a.capture.holdAll(rc, all)
 	}
 }
 

@@ -24,9 +24,9 @@ type heldBlock struct {
 	packed bool
 }
 
-// heldBuffer keeps what a held stream holds, in blocks. The events of a stream are much
-// alike, so a deflated block is small. That costs processor time, so a block is packed
-// only when memory is short.
+// heldBuffer keeps what a held stream holds, or the text that the checks read of it, in
+// blocks. The events of a stream are much alike, so a deflated block is small. That costs
+// processor time, so a block is packed only when memory is short.
 type heldBuffer struct {
 	all    *heldMemory
 	size   int // of what was written, before any of it was packed
@@ -38,6 +38,11 @@ type heldBuffer struct {
 func (b *heldBuffer) Len() int { return b.size }
 
 func (b *heldBuffer) Write(p []byte) (int, error) {
+	hold(b, p)
+	return len(p), nil
+}
+
+func hold[T []byte | string](b *heldBuffer, p T) {
 	b.size += len(p)
 	for rest := p; len(rest) > 0; {
 		n := min(len(rest), heldBlockSize-len(b.last))
@@ -47,7 +52,6 @@ func (b *heldBuffer) Write(p []byte) (int, error) {
 			b.endBlock()
 		}
 	}
-	return len(p), nil
 }
 
 // grow makes room for size bytes in last. The first block grows from small, as many
