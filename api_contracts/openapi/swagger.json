@@ -130427,7 +130427,7 @@
                     {
                         "name": "row_type",
                         "in": "query",
-                        "required": true,
+                        "required": false,
                         "type": "string",
                         "enum": [
                             "traces",

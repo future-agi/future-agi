@@ -8,6 +8,7 @@ matching the display-oriented CSV projection rather than raw OTLP types.
 
 import csv
 import gzip
+import html
 import json
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -17,6 +18,9 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+import structlog
+from django.conf import settings
+from django.core.mail import EmailMultiAlternatives
 from django.db.models import Q
 from django.utils import timezone
 
@@ -39,6 +43,8 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from tracer.models.project import Project
+
+logger = structlog.get_logger(__name__)
 
 # Every page repeats the list's fixed reads, so fewer, larger pages finish
 # sooner. A session page stays within the candidates one session read examines.
@@ -414,6 +420,57 @@ def enforce_one_shot_export_cap(project: "Project") -> str | None:
     return None
 
 
+def _notify_export_completed(job, *, row_count):
+    """Best-effort completion email to the requesting user for one-off exports.
+
+    Failures are logged and never fail or roll back the completed export job.
+    Contains only safe job metadata (never filter values, trace payloads,
+    credentials, or signed storage URLs).
+    """
+    user = getattr(job, "created_by", None)
+    recipient = (getattr(user, "email", "") or "").strip()
+    if not recipient:
+        return
+    try:
+        from tfc.utils.email import _default_from_email, _default_reply_to
+
+        project_name = (getattr(job.project, "name", "") or "Observe project").strip()
+        row_label = dict(BulkExportJob.ROW_TYPES).get(job.row_type, job.row_type)
+        fmt_label = dict(BulkExportJob.FORMATS).get(job.format, job.format.upper())
+        base_url = (getattr(settings, "APP_BASE_URL", "") or "").rstrip("/")
+        downloads_url = f"{base_url}/dashboard/observe/{job.project_id}/downloads"
+        subject = f"Your {row_label.lower()} export is ready ({project_name})"
+        text_body = (
+            f"Your {fmt_label} export of {row_count:,} {row_label.lower()} rows "
+            f"for {project_name} is ready.\n\n"
+            f"Download it from your project's Downloads tab:\n{downloads_url}\n"
+        )
+        safe_project = html.escape(project_name)
+        safe_row = html.escape(row_label.lower())
+        safe_fmt = html.escape(fmt_label)
+        safe_url = html.escape(downloads_url, quote=True)
+        html_body = (
+            f"<p>Your {safe_fmt} export of <strong>{row_count:,}</strong> "
+            f"{safe_row} rows for <strong>{safe_project}</strong> is ready.</p>"
+            f'<p><a href="{safe_url}">Open project Downloads</a></p>'
+        )
+        msg = EmailMultiAlternatives(
+            subject=subject,
+            body=text_body,
+            from_email=_default_from_email(),
+            to=[recipient],
+            reply_to=_default_reply_to(),
+        )
+        msg.attach_alternative(html_body, "text/html")
+        msg.send(fail_silently=False)
+    except Exception as exc:  # noqa: BLE001 - best-effort notification boundary
+        logger.warning(
+            "bulk_export_email_notification_failed",
+            job_id=str(job.id),
+            error_class=type(exc).__name__,
+        )
+
+
 def run_export(job_id, *, destination=None, read_page=None):
     """Claim once; expose no file until every page and upload has succeeded."""
     now = timezone.now()
@@ -492,7 +549,11 @@ def run_export(job_id, *, destination=None, read_page=None):
                 destination.write(location, stream)
             from tracer.services.export_schedule import complete_scheduled_export
 
-            complete_scheduled_export(job, location=location, row_count=row_count)
+            completed = complete_scheduled_export(
+                job, location=location, row_count=row_count
+            )
+            if completed and job.schedule_id is None and not job.destination:
+                _notify_export_completed(job, row_count=row_count)
     except (ExportConfigurationError, ExportLimitReached) as exc:
         fail_export(job_id, str(exc))
     except Exception:  # noqa: BLE001 - top-level export job boundary; mark failed without leaking vendor errors

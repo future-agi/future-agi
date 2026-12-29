@@ -166,13 +166,14 @@ class ExportOptionsSerializer(StrictInputSerializer):
 
 class ExportColumnsQuerySerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
-    row_type = serializers.ChoiceField(choices=BulkExportJob.ROW_TYPES)
+    row_type = serializers.ChoiceField(choices=BulkExportJob.ROW_TYPES, required=False)
     filters = JsonObjectQueryParamField(required=False, default=dict)
 
     def validate(self, attrs):
-        attrs["filters"] = validate_export_query(
-            attrs["row_type"], attrs["filters"], attrs["project_id"]
-        )
+        if attrs.get("row_type"):
+            attrs["filters"] = validate_export_query(
+                attrs["row_type"], attrs["filters"], attrs["project_id"]
+            )
         return attrs
 
 
