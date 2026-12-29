@@ -7045,8 +7045,25 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             # worker that checks the filter's source may publish the result.
             namespace = SOURCE_SCOPED_DASHBOARD_NAMESPACE
         query_config = {**query_config, "metrics": execution_metrics}
+        # A worker that predates ``time_range.timezone`` refuses a zoned
+        # identity, so none is enqueued until every worker accepts it.
+        zoned_ready = (
+            "timezone" not in (query_config.get("time_range") or {})
+            or settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY
+        )
 
         def _schedule_heavy_dashboard_read():
+            if not zoned_ready:
+                return self._gm.success_response(
+                    _dashboard_degraded_payload(
+                        query_config,
+                        error_code="read_budget_exceeded",
+                        refresh_state={
+                            "query_refreshing": False,
+                            "query_refresh_failed": True,
+                        },
+                    )
+                )
             payload = _read_public_dashboard_query(
                 query_config,
                 cache_identity=cache_identity,
@@ -7092,12 +7109,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             if _dashboard_snapshot_is_renderable(rollup_payload):
                 return self._gm.success_response(rollup_payload)
-            # A worker that predates ``time_range.timezone`` refuses a zoned
-            # identity, so read it inline until every worker accepts it.
-            zoned_ready = (
-                "timezone" not in (query_config.get("time_range") or {})
-                or settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY
-            )
+            # Until workers accept a zoned identity, a light refresh reads inline.
             if refresh and zoned_ready and exact_refresh_workers_ready(namespace):
                 return _schedule_heavy_dashboard_read()
 

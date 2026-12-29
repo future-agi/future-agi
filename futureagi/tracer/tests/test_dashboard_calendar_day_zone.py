@@ -420,3 +420,35 @@ def test_zoned_refresh_reads_inline_until_workers_accept_the_zone(
         job = enqueue.call_args.kwargs["kwargs"]
         assert job["namespace"] == "dashboard-query"
         assert job["identity"]["query_config"]["time_range"]["timezone"] == LA
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("refresh", [False, True])
+def test_heavy_zoned_read_is_not_enqueued_until_workers_accept_the_zone(
+    workspace, observe_project, settings, refresh
+):
+    from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
+
+    settings.EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
+    settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY = False
+
+    zoned = {
+        **_query_body({"preset": "today", "timezone": LA}),
+        "project_ids": [str(observe_project.id)],
+    }
+    view = DashboardWidgetViewSet()
+    with (
+        patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard.exceeds_remaining_deadline", return_value=True),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows") as fetch,
+    ):
+        response = view._execute_ch_query_config(zoned, workspace, refresh=refresh)
+
+    assert response.status_code == 200
+    result = response.data["result"]
+    assert result["query_status"] == "degraded"
+    assert result["query_refresh_failed"] is True
+    fetch.assert_not_called()
+    enqueue.assert_not_called()
