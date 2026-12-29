@@ -34,29 +34,49 @@ const mapped = (attrs, items) => clipPlacement(attrs, items);
 const at = (p, ...parts) => p.paths.get(JSON.stringify(parts));
 
 it.each([uri(a), { uri: uri(a) }, JSON.stringify({ uri: uri(a) })])(
-  "places the named URI before the duplicate carrier and keeps nested indexes",
+  "places the clip an attribute names at its nested path, and any other turn in the fallback",
   (v) => {
-    const p = mapped(
-      {
-        "fi.attachment.refs": JSON.stringify([a.reference, b.reference]),
-        nested: [{ clip: v }],
-      },
-      [a, b, call],
-    );
+    const p = mapped({ nested: [{ clip: v }] }, [a, b, call]);
+    expect([...p.paths.keys()]).toEqual(['["nested","0","clip"]']);
     expect(at(p, "nested", "0", "clip")).toEqual([a]);
-    expect(at(p, "fi.attachment.refs", "0")).toBeUndefined();
-    expect(at(p, "fi.attachment.refs", "1")).toEqual([b]);
-    expect(p.fallback).toEqual([]);
+    expect(p.fallback).toEqual([b]);
   },
 );
 
-it("does not match assets, malformed refs, a different parent projection or whole-call audio", () => {
+it("reads the clips and their order from the projection, never from a reference attribute", () => {
+  const turn = (i, direction, message_index, part_index) =>
+    clip(i, { direction, message_index, part_index });
+  const first = turn(0, "input", 0, 0);
+  const second = turn(1, "input", 2, 0);
+  const third = turn(2, "input", 2, 1);
+  const last = turn(3, "output", 0, 0);
+  const prompt = clip(4, { purpose: "model_input" });
+  const projected = [last, third, prompt, first, second];
+  const carried = {
+    "fi.attachment.schema_version": 1,
+    "fi.attachment.refs": JSON.stringify(projected.map((x) => x.reference)),
+  };
+  for (const attributes of [{}, carried]) {
+    const p = mapped(attributes, projected);
+    expect(p.paths.size).toBe(0);
+    expect(p.fallback).toEqual([first, second, third, last]);
+    // Audio that is not a turn is left to the span's attachment list.
+    expect(p.placed.has(prompt.reference.occurrence_id)).toBe(false);
+    expect(p.placed.size).toBe(4);
+  }
+  // References alone name no clip the projection does not list.
+  expect(mapped(carried, []).placed.size).toBe(0);
+  expect(
+    reservedClipValue(["fi.attachment.refs"], carried["fi.attachment.refs"]),
+  ).toBe(true);
+});
+
+it("does not match assets, a different parent projection or whole-call audio", () => {
   const p = mapped(
     {
       a: `fi-attachment:${a.reference.attachment_id}`,
       b: uri(b),
       c: uri(call),
-      "fi.attachment.refs": JSON.stringify([{ ...a.reference, extra: true }]),
     },
     [a, call],
   );

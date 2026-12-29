@@ -8,15 +8,15 @@ Binding proof (``control_plane`` supplies the concrete store and reader):
 - the source's retention is known (``LiveAuthority.source``, generation 0: the
   same rule the read path applies).
 
-``fi.attachment.refs`` is a consistency check that can only reject: a persisted
-reference to this occurrence must name the same attachment, direction and
-modality. A missing reference never blocks binding, because recordings,
-imports, late attaches and occurrences past the 64-reference cap are uploaded
-without one.
+Ingest keeps no ``fi.attachment.*`` attribute on a span, so the upload record is
+the only source of an occurrence's attachment, direction and modality, and the
+nonce is not re-proven at bind time. A stored span that does carry
+``fi.attachment.refs`` is held to it by a consistency check that can only reject:
+its reference to this occurrence must name the same attachment, direction and
+modality. A missing reference never blocks binding.
 
-The capture-session carriers are stripped before persistence on both ingest
-paths, so the nonce is not re-proven at bind time. ``stage_ingested_span`` is
-an optional credential-bound observation hook; binding does not depend on it.
+``stage_ingested_span`` is an optional credential-bound observation hook that
+reads the span as it was sent; binding does not depend on it.
 """
 
 from dataclasses import dataclass
@@ -95,8 +95,9 @@ class PendingLink:
 class ParentState:
     """Latest collapsed ClickHouse facts for one exact parent.
 
-    ``references`` maps occurrence_id to the persisted, validated reference;
-    it can only reject a link, never stand in for the authenticated parent.
+    ``references`` maps occurrence_id to a reference the stored span carries,
+    validated; it is empty for a span that carries none. It can only reject a
+    link, never stand in for the authenticated parent.
     ``source`` is the backend ``SourceState`` that binding stores; it is None
     when retention is unknown, which never binds.
     """

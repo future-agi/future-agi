@@ -2,6 +2,7 @@ package batch
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -30,7 +31,8 @@ type RedisRunner interface {
 //
 //	{id}:meta     hash   owner, status, total, max_conc, created_ns, completed_ns, cancel, fence, accepted, request_hash, key_id, key_print, caller
 //	{id}:req      string the requests (deleted when the batch is terminal)
-//	{id}:res      hash   item index -> result JSON (first write wins)
+//	{id}:res      hash   item index -> result JSON or a reference (first write wins)
+//	{id}:res:parts hash  pieces of large results
 //	{id}:started  hash   item index -> fence that sent it upstream
 //	{id}:lease    string "owner:fence", with a TTL; the executor's lease
 //	{id}:used     string marks the id as used until CreatedAt + maxAge, so an id
@@ -99,6 +101,18 @@ local fence = redis.call('HINCRBY', KEYS[1], 'fence', 1)
 redis.call('SET', KEYS[2], ARGV[1] .. ':' .. fence, 'PX', math.min(remaining, tonumber(ARGV[2])))
 return fence
 `)
+	// Upload to a private string in the batch slot. Each offset can be
+	// retried. Only the first piece creates a key, always with an expiry.
+	requestPieceScript = redis.NewScript(`
+local off = tonumber(ARGV[1])
+if off == 0 then
+  redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+else
+  if redis.call('STRLEN', KEYS[1]) < off then return 0 end
+  redis.call('SETRANGE', KEYS[1], off, ARGV[2])
+end
+return 1
+`)
 	// createScript writes meta and the requests in one step (both carry the {id}
 	// tag): either both exist with their TTL, or neither does. The meta has no
 	// 'accepted' field yet: until confirmScript sets it, no replica can claim the
@@ -111,19 +125,25 @@ return fence
 	// (-1). So an id derived from an idempotency key names at most one batch
 	// that can run.
 	createScript = redis.NewScript(`
-if redis.call('EXISTS', KEYS[1]) == 1 then
+local exists = redis.call('EXISTS', KEYS[1]) == 1
+if exists then
   if redis.call('HEXISTS', KEYS[1], 'accepted') == 1 then return 0 end
   if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 0 then return 0 end
   if redis.call('HGET', KEYS[1], 'request_hash') ~= ARGV[8] then return 0 end
-  redis.call('DEL', KEYS[1])
 elseif redis.call('EXISTS', KEYS[3]) == 1 then
   return -1
 end
+if KEYS[4] and redis.call('STRLEN', KEYS[4]) ~= tonumber(ARGV[6]) then return -2 end
+if exists then redis.call('DEL', KEYS[1]) end
 redis.call('HSET', KEYS[1], 'owner', ARGV[1], 'status', ARGV[2], 'total', ARGV[3], 'max_conc', ARGV[4],
   'created_ns', ARGV[5], 'cancel', '0', 'fence', 0, 'request_hash', ARGV[8], 'key_id', ARGV[9], 'caller', ARGV[10],
   'key_print', ARGV[11])
 redis.call('PEXPIREAT', KEYS[1], ARGV[7])
-redis.call('SET', KEYS[2], ARGV[6])
+if KEYS[4] then
+  redis.call('RENAME', KEYS[4], KEYS[2])
+else
+  redis.call('SET', KEYS[2], ARGV[6])
+end
 redis.call('PEXPIREAT', KEYS[2], ARGV[7])
 redis.call('SET', KEYS[3], '1')
 redis.call('PEXPIREAT', KEYS[3], ARGV[7])
@@ -187,15 +207,18 @@ if redis.call('HSETNX', KEYS[2], ARGV[3], ARGV[2]) == 0 then return 0 end
 redis.call('PEXPIRE', KEYS[2], math.min(remaining, tonumber(ARGV[4])))
 return 1
 `)
-	setResultScript = redis.NewScript(`
+	setResultScript = redis.NewScript(CheckResultLua + `
 if redis.call('GET', KEYS[1]) ~= ARGV[1] .. ':' .. ARGV[2] then return -1 end
 local remaining = redis.call('PTTL', KEYS[3])
 if remaining <= 0 then return -1 end
+if redis.call('HEXISTS', KEYS[2], ARGV[3]) == 1 then return 0 end
+if not complete(KEYS[4], ARGV[4]) then return -2 end
 local written = redis.call('HSETNX', KEYS[2], ARGV[3], ARGV[4])
 if written == 1 and ARGV[6] ~= '' then
   redis.call('HINCRBY', KEYS[3], ARGV[6], 1)
 end
 redis.call('PEXPIRE', KEYS[2], math.min(remaining, tonumber(ARGV[5])))
+redis.call('PEXPIRE', KEYS[4], math.min(remaining, tonumber(ARGV[5])))
 return written
 `)
 	cancelScript = redis.NewScript(`
@@ -221,6 +244,7 @@ redis.call('DEL', KEYS[3])
 redis.call('PEXPIRE', KEYS[1], ARGV[4])
 redis.call('PEXPIRE', KEYS[4], ARGV[4])
 redis.call('PEXPIRE', KEYS[5], ARGV[4])
+redis.call('PEXPIRE', KEYS[6], ARGV[4])
 redis.call('DEL', KEYS[2])
 return 1
 `)
@@ -229,9 +253,10 @@ return 1
 // The decode errors are constant text: a JSON error can quote part of the
 // document, and these documents are prompts and results.
 var (
-	errDecodeRequests = errors.New("batch store: stored requests could not be decoded")
-	errDecodeResult   = errors.New("batch store: a stored result could not be decoded")
-	errEncode         = errors.New("batch store: a value could not be encoded")
+	errUploadIncomplete = errors.New("batch store: incomplete upload")
+	errDecodeRequests   = errors.New("batch store: stored requests could not be decoded")
+	errDecodeResult     = errors.New("batch store: a stored result could not be decoded")
+	errEncode           = errors.New("batch store: a value could not be encoded")
 )
 
 func decodeRequests(body string) ([]*models.ChatCompletionRequest, error) {
@@ -249,11 +274,42 @@ func (s *RedisStore) Create(ctx context.Context, m Meta, requests []*models.Chat
 	}
 	var created int64
 	err = s.do("create", func(rdb redis.UniversalClient) error {
-		var err error
 		keys := []string{s.key(m.ID, "meta"), s.key(m.ID, "req"), s.key(m.ID, "used")}
+		deadline := m.CreatedAt.Add(maxAge)
+		limit := RedisBodyLimit(keys, keys[1], m.Owner, m.Status, m.RequestHash, m.KeyID, m.CallerKind, m.KeyPrint)
+		if limit <= 0 {
+			return errEncode
+		}
+		var payload any = body
+		if len(body) > limit {
+			stage := keys[1] + ":upload:" + rand.Text()
+			keys = append(keys, stage)
+			ttl := min(time.Minute, time.Until(deadline)).Milliseconds()
+			if ttl <= 0 {
+				return errUploadIncomplete
+			}
+			for off := 0; off < len(body); off += limit {
+				part := body[off:min(off+limit, len(body))]
+				ok, err := requestPieceScript.Run(ctx, rdb, []string{stage}, off, part, ttl).Int64()
+				if err != nil {
+					return err
+				}
+				if ok != 1 {
+					return errUploadIncomplete
+				}
+			}
+			payload = len(body)
+		}
+		var err error
 		created, err = createScript.Run(ctx, rdb, keys,
-			m.Owner, m.Status, m.Total, m.MaxConc, m.CreatedAt.UnixNano(), body,
-			m.CreatedAt.Add(maxAge).UnixMilli(), m.RequestHash, m.KeyID, m.CallerKind, m.KeyPrint).Int64()
+			m.Owner, m.Status, m.Total, m.MaxConc, m.CreatedAt.UnixNano(), payload,
+			deadline.UnixMilli(), m.RequestHash, m.KeyID, m.CallerKind, m.KeyPrint).Int64()
+		if len(keys) == 4 && created != 1 {
+			_ = rdb.Del(ctx, keys[3]).Err()
+		}
+		if created == -2 {
+			return errUploadIncomplete
+		}
 		return err
 	})
 	if err != nil {
@@ -428,18 +484,44 @@ func (s *RedisStore) Started(ctx context.Context, id string) (map[int]bool, erro
 	return out, nil
 }
 
+// Requests are immutable for one creation. Check its identity and the
+// string length together with each range, including for existing records.
+var requestRangeScript = redis.NewScript(`
+local n = redis.call('STRLEN', KEYS[1])
+if n == 0 then return false end
+local created = redis.call('HGET', KEYS[2], 'created_ns') or ''
+return {created, n, redis.call('GETRANGE', KEYS[1], ARGV[1], ARGV[2])}
+`)
+
 func (s *RedisStore) Requests(ctx context.Context, id string) ([]*models.ChatCompletionRequest, error) {
-	var body string
+	var body strings.Builder
+	var created string
+	var size int
 	missing := false
 	err := s.do("requests", func(rdb redis.UniversalClient) error {
-		var err error
-		body, err = rdb.Get(ctx, s.key(id, "req")).Result()
-		if errors.Is(err, redis.Nil) {
-			// A missing key is an answer, not a Redis failure for the breaker.
-			missing = true
-			return nil
+		keys := []string{s.key(id, "req"), s.key(id, "meta")}
+		for {
+			off := body.Len()
+			reply, err := requestRangeScript.Run(ctx, rdb, keys, off, off+RedisBodyBytes-1).Slice()
+			if errors.Is(err, redis.Nil) {
+				missing = true
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if off == 0 {
+				created, size = reply[0].(string), int(reply[1].(int64))
+			}
+			part := reply[2].(string)
+			if created != reply[0] || int64(size) != reply[1] || len(part) != min(RedisBodyBytes, size-off) {
+				return errDecodeRequests
+			}
+			body.WriteString(part)
+			if body.Len() == size {
+				return nil
+			}
 		}
-		return err
 	})
 	if err != nil {
 		return nil, err
@@ -447,7 +529,7 @@ func (s *RedisStore) Requests(ctx context.Context, id string) ([]*models.ChatCom
 	if missing {
 		return nil, ErrNotFound
 	}
-	return decodeRequests(body)
+	return decodeRequests(body.String())
 }
 
 func (s *RedisStore) Claim(ctx context.Context, id, owner string, ttl time.Duration) (Lease, error) {
@@ -474,7 +556,7 @@ func (s *RedisStore) Renew(ctx context.Context, l Lease, ttl, maxAge time.Durati
 	err := s.do("renew", func(rdb redis.UniversalClient) error {
 		var err error
 		res, err = renewScript.Run(ctx, rdb,
-			[]string{s.key(l.ID, "lease"), s.key(l.ID, "meta"), s.key(l.ID, "req"), s.key(l.ID, "started"), s.key(l.ID, "res")},
+			[]string{s.key(l.ID, "lease"), s.key(l.ID, "meta"), s.key(l.ID, "req"), s.key(l.ID, "started"), s.key(l.ID, "res"), s.key(l.ID, "res:parts")},
 			l.Owner, l.Fence, ttl.Milliseconds(), maxAge.Milliseconds()).Int64()
 		if err != nil || res != 1 {
 			return err
@@ -595,8 +677,20 @@ func (s *RedisStore) SetResult(ctx context.Context, l Lease, idx int, r *Result,
 	}
 	var res int64
 	err = s.do("set result", func(rdb redis.UniversalClient) error {
-		var err error
-		res, err = setResultScript.Run(ctx, rdb, []string{s.key(l.ID, "lease"), s.key(l.ID, "res"), s.key(l.ID, "meta")}, l.Owner, l.Fence, idx, body, maxAge.Milliseconds(), countField).Int64()
+		keys := []string{s.key(l.ID, "lease"), s.key(l.ID, "res"), s.key(l.ID, "meta"), s.key(l.ID, "res:parts")}
+		owner := l.Owner + ":" + strconv.FormatInt(l.Fence, 10)
+		value, err := StageResult(ctx, rdb, keys[2], keys[0], keys[1], owner, true, body, RedisBodyLimit(keys, owner))
+		if errors.Is(err, ErrLeaseLost) {
+			res = -1
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		res, err = setResultScript.Run(ctx, rdb, keys, l.Owner, l.Fence, idx, value, maxAge.Milliseconds(), countField).Int64()
+		if res == -2 {
+			return errUploadIncomplete
+		}
 		return err
 	})
 	if err != nil {
@@ -628,7 +722,7 @@ func (s *RedisStore) Finish(ctx context.Context, l Lease, at time.Time, retentio
 	var res int64
 	err := s.do("finish", func(rdb redis.UniversalClient) error {
 		var err error
-		res, err = finishScript.Run(ctx, rdb, []string{s.key(l.ID, "meta"), s.key(l.ID, "lease"), s.key(l.ID, "req"), s.key(l.ID, "res"), s.key(l.ID, "started")},
+		res, err = finishScript.Run(ctx, rdb, []string{s.key(l.ID, "meta"), s.key(l.ID, "lease"), s.key(l.ID, "req"), s.key(l.ID, "res"), s.key(l.ID, "started"), s.key(l.ID, "res:parts")},
 			l.Owner, l.Fence, at.UnixNano(), retention.Milliseconds()).Int64()
 		return err
 	})
@@ -704,14 +798,18 @@ func (s *RedisStore) List(ctx context.Context, owner string) ([]ListRow, error) 
 			_, hasFail := fields["count_failed"]
 			_, hasCanc := fields["count_cancelled"]
 			if !hasComp && !hasFail && !hasCanc && row.Total > 0 {
-				// Pre-upgrade records lacked inline counters; count status
-				// fields from the results hash without returning bodies.
-				if resMap, resErr := rdb.HGetAll(ctx, s.key(id, "res")).Result(); resErr == nil && len(resMap) > 0 {
-					for _, raw := range resMap {
+				// Read older batches without counters in the same bounded pages.
+				for from := 0; from < row.Total; {
+					page, next, err := ReadResults(ctx, rdb, s.key(id, "meta"), s.key(id, "res"), from, row.Total)
+					if err != nil {
+						return err
+					}
+					from = next
+					for _, raw := range page {
 						var st struct {
 							Status string `json:"status"`
 						}
-						if json.Unmarshal([]byte(raw), &st) == nil {
+						if json.Unmarshal(raw, &st) == nil {
 							switch st.Status {
 							case "success":
 								row.Counts.Completed++

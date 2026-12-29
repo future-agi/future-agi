@@ -48,6 +48,7 @@ from accounts.views.rbac_views import (
     WorkspaceMemberRemoveAPIView,
     WorkspaceMemberRoleUpdateAPIView,
 )
+from accounts.views.signin_unlock import SigninUnlockRedeemView
 from accounts.views.signup import (
     accept_invitation_mail,
     activate_account,
@@ -124,6 +125,11 @@ auth_urls = [
     path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
     path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
     path("sos/redeem/", SosRedeemView.as_view(), name="sos-redeem"),
+    path(
+        "signin-unlock/redeem/",
+        SigninUnlockRedeemView.as_view(),
+        name="signin-unlock-redeem",
+    ),
 ]
 
 signup_urls = [

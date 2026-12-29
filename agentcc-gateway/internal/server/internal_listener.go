@@ -96,7 +96,7 @@ func (s *Server) serveListeners() error {
 			return fmt.Errorf("server.tls: listening on %s: %w", s.httpsServer.Addr, err)
 		}
 		lns = append(lns, gatewayListener{"https", ln, func(ln net.Listener) error {
-			return s.httpsServer.ServeTLS(ln, "", "")
+			return s.httpsServer.ServeTLS(endStoppedHTTP2Clients(s.httpsServer, ln, http2ClientPause), "", "")
 		}, s.httpsServer.Close})
 	}
 	if s.internalServer != nil {

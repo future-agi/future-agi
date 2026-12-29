@@ -437,7 +437,8 @@ class TestBuildAnnotationQuery:
         assert "FROM model_hub_score" in sql
         assert "FINAL" not in sql
         assert "LIMIT 1 BY id" in sql
-        assert "GROUP BY observation_span_id, label_id" in sql
+        assert "toString(score_project) AS tracer_project_id" in sql
+        assert "GROUP BY score_project, observation_span_id, label_id" in sql
         assert "anyLast(value) AS value" in sql
         assert params["span_ids"] == ("s1", "s2")
         assert params["label_ids"] == (LABEL_ID,)

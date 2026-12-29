@@ -144,7 +144,7 @@ PREFETCH_BUDGET = 16
 # holds its place in both limits), and the caller reads what it has not got.
 PREFETCH_WAIT_S = 60.0
 # The process's readers when settings name no limit.
-DEFAULT_READERS = 16
+DEFAULT_READERS = 8
 # Up to this many units, a filter's facts are looked up one by one
 # (``_facts_of``). At 700,000 that takes as long as reading every fact (6 s
 # on 3.7M), so past it Postgres picks how.
@@ -1220,7 +1220,7 @@ def window_votes(project, window) -> str | None:
     since looks for it again; the first vote on one already read shows once
     the copy lapses, OVERVIEW_CACHE_S at most."""
     return shared_read(
-        "votes",
+        "thumbs-votes",
         project,
         "",
         {"window": [_iso(window[0]), _iso(window[1])]},
@@ -2798,6 +2798,19 @@ def _newest_version(project, lens: str) -> int:
     return versions.aggregate(latest=Max("version"))["latest"] or 0
 
 
+def newest_edit(project, lens: str) -> tuple[Any, ...] | None:
+    """The lens's newest edit as (id, at), read with no workspace bound, or
+    None: a session moved by hand changes no topic row."""
+    from tracer.models.topics import TopicEdit
+
+    return (
+        TopicEdit.no_workspace_objects.filter(project=project, lens=lens)
+        .order_by("-at")
+        .values_list("id", "at")
+        .first()
+    )
+
+
 def topics_stamp(project, lens: str) -> str:
     """A digest of everything about the lens's topics a cached read shows:
     each topic's name, status, parent, merge, position, hand-off, origin,
@@ -2806,7 +2819,7 @@ def topics_stamp(project, lens: str) -> str:
     (a compare names one). It is read from the rows, so it catches changes
     however they were written, queryset.update() included. The topics of a
     night under way are out of sight, and out of it (``night``)."""
-    from tracer.models.topics import Topic, TopicConfig, TopicEdit
+    from tracer.models.topics import Topic, TopicConfig
     from tracer.models.why import ChangeMarker
 
     digest = hashlib.sha1(usedforsecurity=False)
@@ -2829,12 +2842,7 @@ def topics_stamp(project, lens: str) -> str:
     for row in rows:
         digest.update(json.dumps(row, sort_keys=True, default=str).encode())
         digest.update(b"\x1e")
-    edit = (
-        TopicEdit.no_workspace_objects.filter(project=project, lens=lens)
-        .order_by("-at")
-        .values_list("id", "at")
-        .first()
-    )
+    edit = newest_edit(project, lens)
     config = (
         TopicConfig.objects.filter(project=project)
         .values_list("updated_at", flat=True)
@@ -3597,10 +3605,12 @@ def daily(
     unit_ids,
     with_measure: bool = True,
     under: str | None = None,
+    days: int = DAILY_DAYS,
     _stamp: str | None = None,
 ) -> dict[str, list[dict]]:
-    """{topic_id: [{"date", "sessions", "readings", "measure"}]} for the 14
-    days ending at the window's end, zero-filled (a day with no units has
+    """{topic_id: [{"date", "sessions", "readings", "measure"}]} for the
+    ``days`` days ending at the window's end (DAILY_DAYS by default),
+    zero-filled (a day with no units has
     measure None). ``readings`` is how many of the day's units the measure
     was read from: all of them for an outcome, the scored ones for an eval.
     Merged topics count under the topic they went into; the lens's own Other
@@ -3613,7 +3623,7 @@ def daily(
     if not topic_ids:
         return {}
     end = window[1]
-    span = (end - timedelta(days=DAILY_DAYS), end)
+    span = (end - timedelta(days=days), end)
     measure_id = measures.parse_id(measure_id)
     agg_measure = resolved_measure(project, measure_id, span) if with_measure else None
     wanted = {str(t) for t in topic_ids}
@@ -3660,6 +3670,7 @@ def daily(
             lens,
             {
                 "end": _iso(end),
+                "days": days,
                 "ids": ids_digest(unit_ids),
                 # The topics actually read (every one, for the Other topic).
                 "topics": (
@@ -3708,7 +3719,7 @@ def daily(
     out: dict[str, list[dict]] = {}
     for tid in wanted:
         points = []
-        for day in _days(end):
+        for day in _days(end, days):
             cell = cells.get((tid, day))
             value, readings = None, 0
             if cell and agg_measure:
@@ -3805,6 +3816,7 @@ def bridge_overview(
             }
         )
     hib = measures.higher_is_better(measure_id)
+    meta = measures.describe(project, measure_id, lens)
     sample = {
         "n": getattr(run, "sample_size", None)
         or getattr(run, "analysed_count", None)
@@ -3825,8 +3837,8 @@ def bridge_overview(
         "outcome_labels": measures.outcome_words(project, "sessions"),
         "measure": {
             "id": measure_id,
-            "label": measures.describe(project, measure_id, lens)["label"],
-            "unit": measures.unit_of(measure_id),
+            "label": meta["label"],
+            "unit": meta["unit"],
             "higher_is_better": hib,
         },
         "compare": {

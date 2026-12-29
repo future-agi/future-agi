@@ -112,6 +112,31 @@ def test_environment_scope():
     )
 
 
+def test_read_scope_adds_the_saved_environment_to_the_scope(observe_project):
+    model = {
+        "column_id": "model",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "x",
+        },
+    }
+    given = {**model, "column_id": "status"}
+    production = sweep.environment_scope("production")
+    config = _config(observe_project, scope_filters=[model], environment="production")
+
+    assert sweep.read_scope(config) == [model, *production]
+    # A scope given instead of the config's own still gets the environment.
+    assert sweep.read_scope(config, [given]) == [given, *production]
+    assert sweep.read_scope(config, []) == production
+    # Without a config, the scope as it is.
+    assert sweep.read_scope(None, [given]) == [given]
+    assert sweep.read_scope(None) == []
+    # Every environment: nothing added.
+    config.environment = ""
+    assert sweep.read_scope(config) == [model]
+
+
 def test_the_coverage_share_follows_the_hash(observe_project, monkeypatch):
     config = _config(observe_project, coverage_rate=0.5)
     rows = Rows([("in-1", 10), ("in-2", HALF - 1), ("out", HALF + 5)])

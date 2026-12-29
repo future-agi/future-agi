@@ -239,6 +239,15 @@ function PieDonut({ group, colorFor, formatValue }) {
       >
         {group.metricName} ({group.aggregation})
       </Typography>
+      {group.seriesTruncated && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ textAlign: "center" }}
+        >
+          Top {group.seriesShown} of {group.seriesTotal} values; total not shown
+        </Typography>
+      )}
     </Stack>
   );
 }

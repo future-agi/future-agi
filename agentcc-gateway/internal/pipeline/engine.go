@@ -13,6 +13,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
 // ProviderFunc is the function that calls the LLM provider.
@@ -377,6 +378,7 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 		if cut := models.ShutdownError(ctx, err); cut != nil {
 			err = cut
 		}
+		err = routing.BudgetHopError(rc, err)
 		rc.AddError(err)
 		slog.Warn("provider call failed",
 			"request_id", rc.RequestID,

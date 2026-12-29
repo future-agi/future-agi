@@ -22,6 +22,7 @@ from tracer.services.why import (
     change_points,
     deployment_sample,
     explanations,
+    pairs,
     series,
     topic_series,
 )
@@ -244,6 +245,10 @@ def test_missing_evidence_never_substitutes_a_different_population(
             },
             "movement",
         ),
+        (
+            {"type": series.EVAL_METRIC, "id": "test", "output": "SCORE"},
+            "movement",
+        ),
     ],
 )
 def test_non_failure_metrics_do_not_reinterpret_error_rows(
@@ -261,6 +266,25 @@ def test_non_failure_metrics_do_not_reinterpret_error_rows(
     assert step["kind"] == kind
     assert step["changes"][0]["after"]["misses"] is None
     assert step["changes"][0]["after"]["measured"] == 0
+
+
+@pytest.mark.django_db
+def test_eval_failure_metric_follows_the_matched_pairs_rule(
+    observe_project, monkeypatch
+):
+    metric = {"type": series.EVAL_METRIC, "id": "test", "output": "PASS_FAIL"}
+    assert pairs.flips_on_pass(metric)
+    case = _issue(observe_project, metric, delta=-10)
+    points = [_point(START, 20), _point(ONSET, 10)]
+
+    def read(*args):
+        return _block(START, "m1", 10, 0) + _block(ONSET, "m2", 10, 9)
+
+    monkeypatch.setattr(deployment_sample, "sample_eval", read)
+    [step] = journey.build(case, points)["transitions"]
+    assert step["kind"] == "regression"
+    assert step["changes"][0]["after"]["misses"] == 9
+    assert step["changes"][0]["after"]["measured"] == 10
 
 
 def _row(project, **fields):
@@ -505,8 +529,8 @@ def test_a_rates_return_is_not_averaged_with_hours_of_a_row_or_two(
     observe_project, monkeypatch
 ):
     """An error rate of 70% came back to 10%, but for one hour whose only row
-    failed: the level after the return is 10%, with every row counted. With
-    no hour of enough rows it is the mean over the rows."""
+    failed: the level after the return is the share of all its rows, in which
+    that one weighs as one of 41, not as an hour among five."""
     monkeypatch.setattr(deployment_sample, "sample", lambda *args: [])
     levels = [10] * 4 + [70] * 4 + [10] * 4
     points = [_point(START + i * HOUR, value) for i, value in enumerate(levels)]
@@ -515,7 +539,8 @@ def test_a_rates_return_is_not_averaged_with_hours_of_a_row_or_two(
     case.result["series"] = {"unit": "%"}
     case.result["change"] = {"onset": {"t": points[4]["t"].isoformat(), "delta": 60}}
     _, back = journey.build(case, points, points[8]["t"])["transitions"]
-    assert (back["after"]["value"], back["after"]["n"]) == (10, 41)
+    assert back["after"]["n"] == 41
+    assert back["after"]["value"] == pytest.approx((10 * 40 + 100) / 41)
 
     few = [*points[:8], _point(points[8]["t"], 0, n=3), _point(points[9]["t"], 40, n=1)]
     _, back = journey.build(case, few, points[8]["t"])["transitions"]

@@ -603,6 +603,7 @@ _EVAL_LOGGER_V2_INSERT_COLUMNS = [
     "output_bool",
     "output_float",
     "output_str",
+    "output_str_list",
     "error",
     "error_message",
     "eval_explanation",
@@ -702,7 +703,9 @@ def seed_ch_eval_loggers_v2(
 ) -> int:
     """Bulk-insert direct-write-shaped eval rows for endpoint integration tests."""
 
-    legacy_rows = [_eval_logger_row_from_django(el) for el in eval_loggers]
+    import json
+
+    seeded = [(el, _eval_logger_row_from_django(el)) for el in eval_loggers]
     rows = [
         (
             row[0],
@@ -712,6 +715,7 @@ def seed_ch_eval_loggers_v2(
             row[4],
             row[5],
             row[6],
+            json.dumps(el.output_str_list or []),
             row[7],
             row[8],
             row[9],
@@ -720,7 +724,7 @@ def seed_ch_eval_loggers_v2(
             row[14],
             row[15],
         )
-        for row in legacy_rows
+        for el, row in seeded
     ]
     if not rows:
         return 0

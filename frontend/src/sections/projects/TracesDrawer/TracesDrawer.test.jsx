@@ -203,6 +203,53 @@ describe("What is asked for, and when", () => {
     expect(server.evalsAsked()).toBe(0);
   });
 
+  describe("where the server does not say how many evals there are", () => {
+    // How long one has to stay after a step before they are read.
+    const SETTLE_MS = 400;
+    const uncounted = (n) => ({ rows: traceRows(n), total_evals: undefined });
+    const begin = async () => {
+      const server = serve({
+        sessions: { [A]: uncounted(3), [B]: uncounted(2), [C]: uncounted(4) },
+      });
+      const pass = holdMoments(SETTLE_MS);
+      render(<Rows />);
+      await showsTurns([1, 2, 3]);
+      // The one that was opened waits for nothing.
+      await waitFor(() => expect(server.answersOf()).toEqual([0]));
+      await waitFor(() => expect(server.evalsAsked()).toBe(1));
+      return { server, pass };
+    };
+
+    it("reads no evals and answers of one that somebody goes by, though the next one's words are here", async () => {
+      const { server, pass } = await begin();
+      pressNext();
+      await showsTurns([1, 2]);
+      await waitFor(() => expect(server.words()).toContain("page 0 of 2"));
+      await soon();
+      expect(server.answersOf()).toEqual([0]);
+      expect(server.evalsAsked()).toBe(1);
+
+      pressNext();
+      await showsTurns([1, 2, 3, 4]);
+      await soon();
+      expect(server.answersOf()).toEqual([0]);
+      expect(server.evalsAsked()).toBe(1);
+      // Of the one that somebody stays at they are read, and of no other.
+      await pass();
+      await waitFor(() => expect(server.answersOf()).toEqual([0, 2]));
+      await waitFor(() => expect(server.evalsAsked()).toBe(2));
+    });
+
+    it("reads the evals at once while their tab is open", async () => {
+      const { server } = await begin();
+      fireEvent.click(screen.getByRole("tab", { name: /^Evals/ }));
+      pressNext();
+      await showsSession(B);
+      await waitFor(() => expect(server.evalsAsked()).toBe(2));
+      expect(server.answersOf()).toEqual([0]);
+    });
+  });
+
   it.each([
     ["the next one's words do not come", {}],
     ["it is not known which one is next", { nextId: null, waiting: true }],
@@ -1041,6 +1088,29 @@ describe("Where it is open", () => {
       act(() => stops().at(-1).focus());
       await userEvent.tab();
       expect(box).not.toContainElement(document.activeElement);
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  it("covers a page of which too little would be left, from that page's edge", async () => {
+    serve(three());
+    const width = window.innerWidth;
+    try {
+      window.innerWidth = 1440;
+      const page = { left: 220, words: 540 };
+      const { rerender } = render(drawer());
+      await showsTurns([1, 2, 3]);
+      const dialog = screen.getByRole("dialog", { name: "Session" });
+      expect(dialog).toHaveStyle({ width: "1037px" });
+      rerender(drawer({ page }));
+      expect(dialog).toHaveStyle({ width: "1220px" });
+      // With room for both, it stands beside what the page says.
+      act(() => {
+        window.innerWidth = 2560;
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(dialog).toHaveStyle({ width: "1400px" });
     } finally {
       window.innerWidth = width;
     }

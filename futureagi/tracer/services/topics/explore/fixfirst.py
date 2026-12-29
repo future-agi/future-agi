@@ -97,7 +97,7 @@ def fix_kind(
 ) -> str:
     """The kind of fix, first match wins (explore.js:325-336): new, no tool,
     got worse; then, on want rows, high volume when the topic is served at
-    least as well as the project; else always low."""
+    least as well as the project; else low."""
     chips = row.get("chips") or []
     if "new" in chips:
         return "new"
@@ -125,11 +125,23 @@ def lost_of(row: dict) -> tuple[int, int, int]:
     return unresolved + escalated, unresolved, escalated
 
 
-def item_for(row: dict, kind: str, *, unit_many: str) -> dict:
+def is_below(row: dict, project_value: float | None, *, hib: bool = True) -> bool:
+    """Whether the topic does worse than the project in this window, as the
+    "Below average" chip (``always_low``) says."""
+    value = (row.get("measure") or {}).get("value")
+    if value is None or project_value is None:
+        return False
+    return bool(value < project_value if hib else value > project_value)
+
+
+def item_for(row: dict, kind: str, *, unit_many: str, below: bool = True) -> dict:
     fix, chip, action = KIND[kind]
     chips = [chip]
     if kind == "volume" and int(row.get("sessions") or 0) < analytics.MIN_N:
         # Served as well as the project, and not big: neither chip is true.
+        chips = []
+    if kind == "low" and not below:
+        # The last kind there is, also for a topic with nothing to compare.
         chips = []
     if "silent_failure" in (row.get("chips") or []):
         chips.append("silent_failure")
@@ -257,12 +269,16 @@ def answer_for(
 # --------------------------------------------------------------------------
 
 
-def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
+def gather_live(
+    project, config, row_lens, window, compare, unit_ids, filters=None
+) -> dict:
     """TopicRows of the lens (sorting topics and the lens's own Other left
     out), the project's value of the lens measure, and the sessions and the
-    unresolved ones in none of those topics, off the same grouped read."""
+    unresolved ones in none of those topics, off the same grouped read.
+    ``filters`` (the hub filters behind ``unit_ids``) narrow the compare
+    window too; the read is lean, as no row here shows users or a series."""
     m = default_measure(row_lens)
-    context: dict = {}
+    context: dict = {"lean": True}
     rows = analytics.topic_rows(
         project,
         row_lens,
@@ -270,6 +286,7 @@ def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
         compare=compare,
         measure_id=m,
         unit_ids=unit_ids,
+        filters=list(filters or []),
         _context=context,
     )
     rows = [
@@ -429,13 +446,22 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
             return envelope(title=TITLE, state="cannot_draw", note=OFF_NOTE)
         if config.status == "backfilling":
             state = "sorting"
-        data = gather_live(project, config, row_lens, window, compare, unit_ids)
+        data = gather_live(
+            project,
+            config,
+            row_lens,
+            window,
+            compare,
+            unit_ids,
+            params.get("filters") or [],
+        )
 
     items = [
         item_for(
             row,
             fix_kind(row, data["project_value"], row_lens, hib=data["hib"]),
             unit_many=many,
+            below=is_below(row, data["project_value"], hib=data["hib"]),
         )
         for row in data["rows"]
     ]

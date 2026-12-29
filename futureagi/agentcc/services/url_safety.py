@@ -44,6 +44,9 @@ BLOCKED_PORTS = {
     27017,
 }
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
+WEBHOOK_UNRESOLVABLE_URL_ERROR = (
+    "The host name of the webhook URL could not be resolved."
+)
 SMTP_PRIVATE_HOST_ERROR = "SMTP host cannot point to internal or private addresses"
 
 # Lets provider base URLs point at private and LAN addresses (a local Ollama
@@ -87,6 +90,7 @@ def _checked_addresses(
     allow_private: bool = False,
     private_message: str | None = None,
     allow_unresolvable: bool = False,
+    unresolvable_message: str | None = None,
 ) -> list[str]:
     """Resolve ``url``'s host once and return its addresses, all of them allowed.
 
@@ -94,7 +98,8 @@ def _checked_addresses(
     link-local, metadata, multicast and unspecified addresses always raise
     ``message``. Private/LAN addresses raise ``private_message`` (or
     ``message``) unless ``allow_private``. A host that does not resolve raises
-    ``message``, or returns no addresses when ``allow_unresolvable``.
+    ``unresolvable_message`` (or ``message``), or returns no addresses when
+    ``allow_unresolvable``.
     """
     parsed = urlparse(url)
     hostname = parsed.hostname
@@ -117,7 +122,7 @@ def _checked_addresses(
     except socket.gaierror:
         if allow_unresolvable:
             return []
-        raise exception_cls(message) from None
+        raise exception_cls(unresolvable_message or message) from None
 
     addresses: list[str] = []
     for _, _, _, _, sockaddr in resolved:
@@ -139,6 +144,7 @@ def _raise_if_unsafe_url(
     allow_private: bool = False,
     private_message: str | None = None,
     allow_unresolvable: bool = False,
+    unresolvable_message: str | None = None,
 ) -> None:
     """Raise unless every address ``url``'s host resolves to may be called
     (see ``_checked_addresses``)."""
@@ -149,6 +155,7 @@ def _raise_if_unsafe_url(
         allow_private=allow_private,
         private_message=private_message,
         allow_unresolvable=allow_unresolvable,
+        unresolvable_message=unresolvable_message,
     )
 
 
@@ -159,6 +166,7 @@ def ensure_public_http_url(
     allow_private: bool = False,
     private_message: str | None = None,
     allow_unresolvable: bool = False,
+    unresolvable_message: str | None = None,
 ) -> None:
     _raise_if_unsafe_url(
         url,
@@ -167,6 +175,7 @@ def ensure_public_http_url(
         allow_private=allow_private,
         private_message=private_message,
         allow_unresolvable=allow_unresolvable,
+        unresolvable_message=unresolvable_message,
     )
 
 
@@ -342,6 +351,7 @@ def build_ssrf_safe_session(
     *,
     allow_private: bool = False,
     deadline: float | None = None,
+    unresolvable_message: str | None = None,
 ) -> http_requests.Session:
     """A session that connects only to an address it has just checked.
 
@@ -381,6 +391,7 @@ def build_ssrf_safe_session(
                 connect_error_message,
                 ConnectionError,
                 allow_private=allow_private,
+                unresolvable_message=unresolvable_message,
             )
             addresses = (
                 check()

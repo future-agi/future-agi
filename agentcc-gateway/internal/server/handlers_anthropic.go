@@ -305,6 +305,9 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		setReasoningEffort(canonicalReq, "")
 	}
 	rc.MessagesThinkingIntent = intent
+	if effort := anthropictrans.MessagesEffort(body); effort != "" {
+		rc.Metadata["messages_effort"] = effort
+	}
 	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
 	drops = append(drops, messagesLeftOut(body)...)
 	rc.TranslationDrops = drops

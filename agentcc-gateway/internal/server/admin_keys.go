@@ -73,6 +73,8 @@ type SharedCreatedKeyStore interface {
 // SharedKeyCreditStore persists prepaid managed-key top-ups in Redis so
 // top-ups survive subsequent balance checks and are visible across replicas.
 type SharedKeyCreditStore interface {
+	// LookupBalance reads a key's shared balance and reports whether it exists.
+	LookupBalance(keyID string) (int64, bool, error)
 	// TopUpMicros adds amount once for each idempotencyKey (redisstate.CreditStore).
 	TopUpMicros(ctx context.Context, keyID string, amount int64, idempotencyKey string) (int64, error)
 }
@@ -147,6 +149,20 @@ func (h *KeyHandlers) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
 // top-ups update Redis atomically and are visible across all replicas.
 func (h *KeyHandlers) SetCreditStore(store SharedKeyCreditStore) {
 	h.creditStore = store
+}
+
+// balanceMicros returns the current balance for a managed key. A shared store
+// is authoritative when configured, while an unavailable or empty store makes
+// the balance unknown. Without a shared store, the local key mirror is used.
+func (h *KeyHandlers) balanceMicros(key *auth.APIKey) (int64, bool) {
+	if h.creditStore == nil {
+		return key.BalanceMicros(), true
+	}
+	balance, exists, err := h.creditStore.LookupBalance(key.ID)
+	if err != nil || !exists {
+		return 0, false
+	}
+	return balance, true
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
@@ -264,7 +280,21 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, ipErr)
 		return
 	}
-	key, rawKey := h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
+	var key *auth.APIKey
+	var rawKey string
+	switch {
+	case req.KeyType == nil:
+		key, rawKey = h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
+	case *req.KeyType == auth.KeyTypePlatformSandbox:
+		var err error
+		if key, rawKey, err = h.keyStore.CreatePlatformSandbox(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt); err != nil {
+			models.WriteError(w, models.ErrBadRequest("invalid_key_type", err.Error()))
+			return
+		}
+	default:
+		models.WriteError(w, models.ErrBadRequest("invalid_key_type", "key_type, when set, must be platform_sandbox"))
+		return
+	}
 	if key == nil {
 		models.WriteError(w, models.ErrBadRequest("person_required", "org_id and user_id are required"))
 		return
@@ -397,7 +427,9 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 		resp["last_used_at"] = lastUsed
 	}
 	if key.IsManaged() {
-		resp["credit_balance"] = key.BalanceUSD()
+		if balance, known := h.balanceMicros(key); known {
+			resp["credit_balance"] = auth.MicrosToUSD(balance)
+		}
 	}
 	if key.ExpiresAt != nil {
 		resp["expires_at"] = key.ExpiresAt

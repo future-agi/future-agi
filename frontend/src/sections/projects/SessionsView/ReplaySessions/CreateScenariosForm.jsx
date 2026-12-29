@@ -46,51 +46,62 @@ const StyledBoxContainer = styled(Box)(({ theme }) => ({
   my: theme.spacing(2),
 }));
 
-const getExpandActions = (onSaveClick, isLoading = false) => [
+const getExpandActions = (
+  onSaveClick,
+  isLoading = false,
+  isVoiceCreate = false,
+) => [
   <CustomTooltip
     key={"1"}
     show={!isLoading}
-    title="Save Agent Definition"
+    title={
+      isVoiceCreate
+        ? "Voice agents are created from the call's provider settings when you generate scenarios"
+        : "Save Agent Definition"
+    }
     placement="top"
     arrow
     type={"black"}
     size="small"
   >
-    <IconButton
-      onClick={onSaveClick}
-      disabled={isLoading}
-      sx={{
-        border: "1px solid",
-        borderColor: "divider",
-        position: "relative",
-        bgcolor: "background.paper",
-        "&:hover": {
+    <span>
+      <IconButton
+        aria-label="Save Agent Definition"
+        onClick={onSaveClick}
+        disabled={isLoading || isVoiceCreate}
+        sx={{
+          border: "1px solid",
+          borderColor: "divider",
+          position: "relative",
           bgcolor: "background.paper",
-        },
-        "&:disabled": {
-          opacity: 0.6,
-        },
-      }}
-      size="small"
-    >
-      {isLoading ? (
-        <CircularProgress
-          size={16}
-          sx={{
-            color: "text.primary",
-          }}
-        />
-      ) : (
-        <SvgColor
-          sx={{
-            height: "14px",
-            width: "14px",
-            bgcolor: "text.primary",
-          }}
-          src="/assets/icons/ic_floppy_save.svg"
-        />
-      )}
-    </IconButton>
+          "&:hover": {
+            bgcolor: "background.paper",
+          },
+          "&:disabled": {
+            opacity: 0.6,
+          },
+        }}
+        size="small"
+      >
+        {isLoading ? (
+          <CircularProgress
+            size={16}
+            sx={{
+              color: "text.primary",
+            }}
+          />
+        ) : (
+          <SvgColor
+            sx={{
+              height: "14px",
+              width: "14px",
+              bgcolor: "text.primary",
+            }}
+            src="/assets/icons/ic_floppy_save.svg"
+          />
+        )}
+      </IconButton>
+    </span>
   </CustomTooltip>,
 ];
 
@@ -114,6 +125,8 @@ const AgentDefinitionDetails = () => {
     createdReplay: s.createdReplay,
   }));
   const isVoice = isVoiceReplay(createdReplay);
+  // False when replay reuses a linked agent unchanged: edits would be ignored.
+  const agentEditable = watch("agentDefinition.editable");
   const agentDefinitionDescription = isVoice
     ? "Agent definition has been created based on the calls you chose"
     : configDescription;
@@ -221,41 +234,55 @@ const AgentDefinitionDetails = () => {
       },
     });
 
+  // A voice agent needs provider settings the drawer does not have; it is
+  // created from the calls' provider config when scenarios are generated.
+  const isVoiceCreate = !agentDefExists && isVoice;
+
   const handleSaveAgentDefinition = () => {
-    // Get the current form values
     if (errors?.agentDefinition?.name || errors?.agentDefinition?.prompt) {
       return;
     }
     const data = getValues() || {};
 
-    const payload = {
-      agentName: data?.agentDefinition?.name,
-      description: data?.agentDefinition?.prompt,
-      prompt: data?.agentDefinition?.prompt,
-      agentType: data?.agentType,
-      commitMessage: "Agent definition created from sessions",
-      inbound: true,
-      languages: ["en"],
-      replay_session_id: createdReplay?.id,
-    };
-    // Call the mutation
     if (agentDefExists && agentDefinitionId) {
-      saveAgentDefinitionVersion(payload, {
-        onSuccess: () => {
-          enqueueSnackbar("Agent definition updated successfully", {
-            variant: "success",
-          });
+      // Only the fields this drawer edits: the view writes every field it gets.
+      saveAgentDefinitionVersion(
+        {
+          agent_name: data?.agentDefinition?.name,
+          description: data?.agentDefinition?.prompt,
+          commit_message: "Agent definition updated from sessions",
         },
-      });
-    } else {
-      createAgentDefinition(payload, {
-        onSuccess: () => {
+        {
+          onSuccess: () => {
+            enqueueSnackbar("Agent definition updated successfully", {
+              variant: "success",
+            });
+          },
+        },
+      );
+      return;
+    }
+
+    createAgentDefinition(
+      {
+        agent_name: data?.agentDefinition?.name,
+        agent_type: data?.agentType,
+        description: data?.agentDefinition?.prompt,
+        commit_message: "Agent definition created from sessions",
+        inbound: true,
+        languages: ["en"],
+        replay_session_id: createdReplay?.id,
+      },
+      {
+        onSuccess: (res) => {
+          setValue("agentDefExists", true);
+          setValue("agentDefinition.id", res?.data?.agent?.id);
           enqueueSnackbar("Agent definition created successfully", {
             variant: "success",
           });
         },
-      });
-    }
+      },
+    );
   };
 
   const isSavingOrCreating = isSaving || isCreating;
@@ -296,7 +323,7 @@ const AgentDefinitionDetails = () => {
         </Stack>
 
         <Collapse in={!collapsed}>
-          {hasAgentPrompt ? (
+          {hasAgentPrompt || !agentEditable ? (
             <Typography
               typography={"s2_1"}
               color={"text.disabled"}
@@ -335,7 +362,7 @@ const AgentDefinitionDetails = () => {
               required
               fullWidth
               size="small"
-              disabled={!agentDefExists}
+              disabled={!agentDefExists || !agentEditable}
               onChange={handleFieldChange("name")}
             />
             <FormTextFieldV2
@@ -350,10 +377,16 @@ const AgentDefinitionDetails = () => {
             fieldName="agentDefinition.prompt"
             dialogTitle="Agent prompt"
             textFieldLabel="Prompt"
-            otherActions={getExpandActions(
-              handleSaveAgentDefinition,
-              isSavingOrCreating,
-            )}
+            disabled={!agentEditable}
+            otherActions={
+              agentEditable
+                ? getExpandActions(
+                    handleSaveAgentDefinition,
+                    isSavingOrCreating,
+                    isVoiceCreate,
+                  )
+                : []
+            }
             onSave={handleFieldChange("prompt")}
           >
             <FormTextFieldV2
@@ -365,6 +398,7 @@ const AgentDefinitionDetails = () => {
               size="small"
               multiline
               rows={4}
+              disabled={!agentEditable}
               onChange={handleFieldChange("prompt")}
             />
           </ExpandableTextField>

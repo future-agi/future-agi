@@ -184,3 +184,78 @@ describe("OtlpForwardingSettings inline error messages", () => {
     expect(screen.getByText(deniedMessage)).toBeInTheDocument();
   });
 });
+
+describe("OtlpForwardingSettings endpoint change with saved headers", () => {
+  const REFUSAL =
+    "Re-enter the headers, or clear the saved headers, to change the endpoint URL.";
+  // One object, so the component's [config] effect does not re-run each render.
+  const SAVED_HEADERS_CONFIG = {
+    endpoint_url: "https://vendor-a.example.com/v1/traces",
+    enabled: true,
+    sampling_ratio: 1,
+    has_headers: true,
+  };
+  let save;
+
+  const changeUrl = (value) =>
+    fireEvent.change(screen.getByLabelText("Endpoint URL"), {
+      target: { value },
+    });
+
+  beforeEach(() => {
+    save = vi.fn();
+    mocks.useCanManageIntegrations.mockReturnValue(true);
+    mocks.useGetOtlpForwarding.mockReturnValue({ data: SAVED_HEADERS_CONFIG });
+    mocks.useSaveOtlpForwarding.mockReturnValue({
+      mutate: save,
+      isPending: false,
+    });
+    mocks.useTestOtlpForwarding.mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      data: undefined,
+      error: null,
+    });
+  });
+
+  it("shows the API's refusal when only the URL changed", async () => {
+    // The shape the axios interceptor rejects with: the body spread, no response.
+    save.mockImplementation((_payload, { onError }) =>
+      onError({
+        status: false,
+        error: REFUSAL,
+        detail: REFUSAL,
+        message: REFUSAL,
+        result: REFUSAL,
+        statusCode: 400,
+      }),
+    );
+    render(<OtlpForwardingSettings projectId="p1" />);
+
+    changeUrl("https://vendor-b.example.com/v1/traces");
+    const saveButton = screen.getByRole("button", { name: "Save" });
+    expect(saveButton).toBeEnabled();
+    fireEvent.click(saveButton);
+
+    expect(save.mock.calls[0][0]).not.toHaveProperty("headers");
+    expect(await screen.findByText(REFUSAL)).toBeInTheDocument();
+    expect(
+      screen.queryByText("Could not save trace forwarding settings"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("sends empty headers after Clear saved headers", () => {
+    render(<OtlpForwardingSettings projectId="p1" />);
+
+    changeUrl("https://vendor-b.example.com/v1/traces");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Clear saved headers" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(save.mock.calls[0][0]).toMatchObject({
+      endpoint_url: "https://vendor-b.example.com/v1/traces",
+      headers: {},
+    });
+  });
+});

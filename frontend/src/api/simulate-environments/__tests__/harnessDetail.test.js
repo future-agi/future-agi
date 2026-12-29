@@ -3,7 +3,7 @@ import { harnessDetailToEnvironment } from "../harnessDetail";
 import {
   BUILD_STATUS,
   ENV_STATUS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
+} from "src/api/simulate-environments/environmentStatus";
 
 // The §6 example body from environments-api-contracts, trimmed to the fields the
 // adapter reads. Kept close to verbatim so the mapping is checked against the

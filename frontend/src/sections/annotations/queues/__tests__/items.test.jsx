@@ -485,19 +485,16 @@ describe("QueueItemsTable", () => {
     expect(screen.getByText("No items match your filters")).toBeInTheDocument();
   });
 
-  it("calls onRemove after confirmation when remove button is clicked", async () => {
+  it("asks its opener to remove the row whose remove button is clicked", async () => {
     const user = userEvent.setup();
     const onRemove = vi.fn();
     render(<QueueItemsTable {...tableProps} onRemove={onRemove} />);
 
-    // Click the close/remove icon – opens confirmation dialog
     const removeIcons = screen
       .getAllByTestId("iconify")
       .filter((el) => el.getAttribute("data-icon") === "solar:close-linear");
     await user.click(removeIcons[0].closest("button"));
 
-    // Confirm removal in the dialog
-    await user.click(screen.getByRole("button", { name: /^remove$/i }));
     expect(onRemove).toHaveBeenCalledWith(MOCK_ITEMS[0]);
   });
 

@@ -104,6 +104,7 @@ function useCrossCell(scope, pair) {
       pair?.col.topic_id ?? null,
       scope.start,
       scope.end,
+      JSON.stringify(scope.filters ?? []),
     ],
     queryFn: ({ signal }) =>
       post(apiPath("/tracer/topics/cross/cell/"), body, signal),
@@ -126,6 +127,7 @@ function PairDrawer({ scope, pair, units, unit, topicPath, onClose, labels }) {
     topicId: pair.row.topic_id,
     name: pair.row.name,
     back: topicPath({ id: pair.row.topic_id, lens: "want" }),
+    range: { start: scope.start, end: scope.end },
   });
   const total = data?.sessions ?? pair.sessions;
   const share = Number.isFinite(pair.share)

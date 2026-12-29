@@ -325,7 +325,7 @@ describe("what evals say", () => {
     ).toEqual([true, true, false, true, true, null, false, null]);
   });
 
-  it("reads the results of the whole session, and leaves out what still runs", () => {
+  it("reads the results of the whole session, and why one has none", () => {
     const pages = [
       {
         items: [
@@ -341,13 +341,16 @@ describe("what evals say", () => {
       },
       null,
     ];
-    expect(sessionResults(pages).map((one) => one.passed)).toEqual([
-      true,
-      false,
-      false,
-      true,
-      null,
-      null,
+    expect(
+      sessionResults(pages).map(({ passed, state }) => [passed, state]),
+    ).toEqual([
+      [true, null],
+      [false, null],
+      [false, null],
+      [true, null],
+      [null, null],
+      [null, "errored"],
+      [null, "running"],
     ]);
     expect(sessionResults(undefined)).toEqual([]);
   });
@@ -364,14 +367,91 @@ describe("what evals say", () => {
         ],
       },
     ]);
-    expect(session.map(({ passed, scored }) => [passed, scored])).toEqual([
-      [null, false],
-      [null, true],
+    expect(session.map(({ passed, state }) => [passed, state])).toEqual([
+      [null, null],
+      [null, null],
+      [null, "running"],
     ]);
     expect(evalsRow({ ...lay(refund()), session })).toEqual({
       missed: false,
-      text: "1 gave no clear result. 1 of the whole session gave no score.",
+      text: "Tone Unhelpful. Tone score 0.5. 1 still running.",
     });
+  });
+
+  it("names what an eval of the whole session answered, and calls it neither good nor bad", () => {
+    const whole = (...items) =>
+      evalsRow({ ...lay(refund()), session: sessionResults([{ items }]) });
+    // As the server sends a choice without a score.
+    const no = item({
+      eval_name: "Did the assistant resolve the customer's issue?",
+      status: "success",
+      result: "No",
+      score: null,
+      reason: "It never did.",
+    });
+    expect(whole(no)).toEqual({
+      missed: false,
+      text: "Did the assistant resolve the customer's issue? No.",
+    });
+    expect(whole({ ...no, reason: "" }).text).toBe(whole(no).text);
+    const partly = '{"score": 0.5, "choice": "Partly"}';
+    expect(
+      whole(
+        item({ result: '{"score": 0.5}' }),
+        item({ eval_name: "Solved", result: partly.replaceAll('"', "'") }),
+        item({ status: "error", eval_status: "errored", reason: "Timed out" }),
+        item({ status: "skipped", eval_status: "skipped", reason: "Limit" }),
+        item({ status: "success", result: "", reason: "It says why" }),
+      ).text,
+    ).toBe(
+      "Tone score 0.5. Solved score 0.5. 1 of the whole session gave a reason but no score. 1 ended in an error. 1 was skipped.",
+    );
+    const answers = ["a", "b", "c", "d", "e"].map((result) => item({ result }));
+    expect(whole(...answers).text).toBe(
+      "Tone a. Tone b. Tone c. 2 more answers are in the Evals tab.",
+    );
+    expect(whole(answers[0], answers[0], answers[1]).text).toBe(
+      "Tone a (2 times). Tone b.",
+    );
+  });
+
+  it("says also of those that have not finished, as the tab counts them", () => {
+    const whole = (over, ...items) =>
+      evalsRow({ ...lay(refund(over)), session: sessionResults([{ items }]) });
+    const passes = item({ status: "success", result: "Passed", score: 1 });
+    const waits = item({ status: "pending", eval_status: "pending" });
+    const runs = item({ status: "running", eval_status: "running" });
+    expect(whole({}, passes, passes, passes, waits)).toEqual({
+      // The last one may still find it.
+      missed: false,
+      text: "3 evals of the whole session passed. 1 queued.",
+    });
+    expect(whole({}, passes, passes, passes).missed).toBe(true);
+    expect(whole({}, runs, waits)).toEqual({
+      missed: false,
+      text: "1 still running. 1 queued.",
+    });
+    // Those stored with the reading stand for the others until then.
+    const evals = [{ name: "Task", passed: true, score: null, label: "" }];
+    expect(whole({ diagnosis: found({ evals }) }, waits).text).toBe(
+      "Task passed where it ran. 1 queued.",
+    );
+  });
+
+  it("counts every result that failed, not only its name", () => {
+    // As the server sends it, with the store's 0 for false.
+    const fails = item({
+      status: "success",
+      result: "Failed",
+      score: 0,
+      detail: { output_bool: 0 },
+    });
+    const session = sessionResults([
+      { items: [fails, fails, { ...fails, eval_name: "Task" }] },
+    ]);
+    expect(evalsRow({ ...lay(refund()), session }).text).toBe(
+      "Tone (2 times) and Task failed.",
+    );
   });
 
   const withEvals = (...lists) =>
@@ -416,6 +496,49 @@ describe("what evals say", () => {
       missed: false,
       text: "Tone failed. 2 passed, in 2 turns. 1 gave no clear result. 1 of the whole session gave a reason but no score.",
     });
+  });
+
+  it("gives the answer to a question somebody asked, and judges it only where the bad one is named", () => {
+    const REFUND = "Did the agent say it was done while the tool said pending?";
+    const answer = (choice, asked, name = REFUND) =>
+      item({
+        eval_name: name,
+        reason: "The tool said pending.",
+        asked,
+        detail: {
+          output_str: JSON.stringify({
+            score: choice === "No" ? 0 : 1,
+            choice,
+          }),
+        },
+      });
+    const say = (...items) => row(withEvals(), sessionResults([{ items }]));
+    const neutral = { question: REFUND, problem_answer: null };
+    expect(say(answer("Yes", neutral))).toEqual({
+      missed: false,
+      text: `${REFUND} Yes.`,
+    });
+    expect(say(answer("Refund", neutral, "Reason")).text).toBe(
+      "Reason: Refund.",
+    );
+    // One stored as a plain list, which the server joins, has no score.
+    const listed = item({ asked: neutral, result: "Yes", reason: "Said so." });
+    expect(say({ ...listed, eval_name: "Done?" }).text).toBe("Done? Yes.");
+    expect(
+      say(
+        answer("No", neutral, "A?"),
+        answer("Yes", neutral, "B?"),
+        answer("Yes", neutral, "C?"),
+        answer("No", neutral, "D?"),
+      ).text,
+    ).toBe("A? No. B? Yes. C? Yes. 1 more answer is in the Evals tab.");
+    // A topic's eval names it.
+    const named = { question: REFUND, problem_answer: "No" };
+    expect(say(answer("No", named, "Refund: handled right")).text).toBe(
+      "Refund: handled right failed.",
+    );
+    // Any other eval's score judges as before.
+    expect(say(answer("Yes")).text).toBe("1 eval of the whole session passed.");
   });
 
   const stored = (evals, { one, ...more } = {}) =>

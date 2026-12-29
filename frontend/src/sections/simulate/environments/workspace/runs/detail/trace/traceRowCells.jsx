@@ -36,13 +36,15 @@ import {
   UnscoredEval,
 } from "./traceCells";
 import {
-  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_TOOLTIP_COPY,
+  formatSubGoalEvidence,
+} from "./subGoalTooltip.constants";
+import {
+  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_VERDICT,
   findMatchingSubGoal,
-  formatSubGoalEvidence,
   resolveSubGoalVerdict,
-} from "./subGoalTooltip.constants";
+} from "src/api/simulate-environments/subGoals";
 import TraceCheckLines from "./TraceCheckLines";
 import TrialChips from "./TrialChips";
 
@@ -388,7 +390,7 @@ export function TraceCell({
   onOpen,
   adornment = null,
   numSx = null,
-  cellSx = null,
+  cellSx,
   chatRun = false,
   isBenchmark = false,
 }) {
@@ -526,7 +528,10 @@ export function TraceCell({
     }
     case "csat":
       return (
-        <TableCell sx={{ ...figureSx, ...metricColWidthSx("csat") }} onClick={open}>
+        <TableCell
+          sx={{ ...figureSx, ...metricColWidthSx("csat") }}
+          onClick={open}
+        >
           <WithAdornment adornment={adornment}>
             <CsatValue
               value={t.csat}

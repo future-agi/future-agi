@@ -13,6 +13,7 @@ from rest_framework import status
 from model_hub.models.ai_model import AIModel
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.services import production_project as production_project_services
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.production_project import link_production_project
 from simulate.services.voice_binding import MARKER
@@ -383,6 +384,111 @@ def test_a_reconnect_keeping_the_project_still_connects_an_environment_agent(
     assert Project.no_workspace_objects.count() == projects
     poller.refresh_from_db()
     assert poller.project_id == first.id
+
+
+def test_reconnect_checks_environment_ownership_under_the_project_lock(
+    auth_client, agent, checked, monkeypatch
+):
+    first = _observe_project(agent, "first-project")
+    second = _observe_project(agent, "second-project")
+    _linked_to(agent, first)
+    observed = []
+    real_lock_org = agent_definition_views.lock_org_project_links
+    real_lock_project = agent_definition_views.lock_project_row
+    real_link = production_project_services.link_production_project
+
+    def lock_org(organization_id):
+        observed.append("lock_org_project_links")
+        return real_lock_org(organization_id)
+
+    def lock_project(organization_id, project_id):
+        observed.append("lock_project_row")
+        return real_lock_project(organization_id, project_id)
+
+    def link_project(**kwargs):
+        observed.append("link_production_project")
+        return real_link(**kwargs)
+
+    def refuse_environment_owned(*args):
+        observed.append("ownership_check")
+
+    monkeypatch.setattr(agent_definition_views, "lock_org_project_links", lock_org)
+    monkeypatch.setattr(agent_definition_views, "lock_project_row", lock_project)
+    monkeypatch.setattr(
+        agent_definition_views, "_refuse_environment_owned", refuse_environment_owned
+    )
+    monkeypatch.setattr(
+        production_project_services, "_refuse_environment_owned", lambda *args: None
+    )
+    monkeypatch.setattr(
+        production_project_services, "link_production_project", link_project
+    )
+
+    response = auth_client.post(
+        CREATE,
+        _create_with(production_project_id=str(second.id)),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert observed[:4] == [
+        "lock_org_project_links",
+        "lock_project_row",
+        "ownership_check",
+        "link_production_project",
+    ]
+
+
+def test_reconnect_of_environment_owned_livekit_agent_with_empty_prompt_is_unchanged(
+    auth_client,
+):
+    payload = {
+        "agent_name": "livekit-support",
+        "agent_type": "voice",
+        "provider": "livekit_bridge",
+        "languages": ["en"],
+        "commit_message": "Connected from Agents",
+        "inbound": True,
+        "target_speaks_first": True,
+        "description": "Original prompt.",
+        "livekit_agent_name": "front-desk",
+        "livekit_url": "wss://lk.example.com",
+        "livekit_api_key": "lk-key-123456",
+        "livekit_api_secret": "lk-secret-123456",
+        "livekit_config_json": {},
+        "livekit_max_concurrency": 5,
+    }
+    created = auth_client.post(CREATE, payload, format="json")
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+
+    connected = AgentDefinition.objects.get(id=created.json()["agent"]["id"])
+    version = AgentVersion.objects.get(agent_definition=connected)
+    runtime = HarnessAgentVersionRuntime.objects.get(agent_version=version)
+    runtime.agent_payload = {
+        **runtime.agent_payload,
+        "definition_owner": "environment",
+        "config": {
+            **runtime.agent_payload.get("config", {}),
+            "target_system_prompt": "",
+        },
+    }
+    runtime.save(update_fields=["agent_payload"])
+    version.description = ""
+    version.save(update_fields=["description"])
+
+    response = auth_client.post(
+        CREATE,
+        {**payload, "description": "Reconnect prompt."},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["message"] == (
+        "This agent is already connected; its system prompt was left unchanged"
+    )
+    runtime.refresh_from_db()
+    assert runtime.agent_payload["config"]["target_system_prompt"] == ""
+    assert AgentVersion.objects.filter(agent_definition=connected).count() == 1
 
 
 def test_naming_a_project_on_create_still_links_an_agent_no_environment_made(

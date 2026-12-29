@@ -7,14 +7,13 @@ import {
   LANE_LABEL,
   LANE_WORD,
   STATE,
+  changeChip,
   changeIsWorse,
   changeOf,
+  changePair,
   dailyOnset,
   eventById,
   fetchExplanation,
-  formatAmount,
-  formatPair,
-  formatValue,
   formatWhen,
   isThinDay,
   metricLabel,
@@ -25,7 +24,6 @@ import {
   timeOf,
   unitOf,
   untestedChange,
-  wholePoints,
   whyKeys,
   windowText,
 } from "./whyApi";
@@ -743,18 +741,13 @@ export function cardDelta(explanation) {
   const change = changeOf(result);
   if (!change) return null;
   const unit = unitOf(result);
-  // A rate's points as its levels write them, as the explainer's title.
-  const points = wholePoints(change.before, change.after, unit);
-  const size =
-    unit === "%"
-      ? formatValue(Math.abs(points ?? change.delta), "")
-      : formatAmount(change.delta, unit);
   const request = explanation?.request?.metric
     ? explanation.request
     : { metric: explanation?.metric };
   return {
-    value: formatPair(change.before, change.after, unit)[1],
-    change: `${change.delta < 0 ? "↓" : "↑"}${size}`,
+    // As the explainer's title: the points are those its levels write.
+    value: changePair(change.before, change.after, unit)[1],
+    change: changeChip(change, unit),
     worse: untestedChange(result) ? null : changeIsWorse(request, change.delta),
   };
 }

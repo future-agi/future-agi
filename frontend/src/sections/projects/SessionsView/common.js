@@ -2,6 +2,14 @@ import CustomHeader from "./custom-header";
 import SessionCellRenderer from "./SessionCellRenderer";
 import NewAnnotationCellRenderer from "../../agents/NewAnnotationCellRenderer";
 
+// A number needs less room than a text, and more columns are in view.
+const NUMBER_COLUMNS = new Set([
+  "duration",
+  "total_cost",
+  "total_tokens",
+  "total_traces_count",
+]);
+
 export const getSessionListColumnDef = (col) => {
   const { id, name, isVisible } = col;
   const isCustomColumn = col.groupBy === "Custom Columns";
@@ -15,7 +23,7 @@ export const getSessionListColumnDef = (col) => {
       field: id,
       hide: !isVisible,
       headerComponent: CustomHeader,
-      sortable: true,
+      sortable: col.sortable === true,
       minWidth: 200,
       headerComponentParams: { dataType: "text" },
       valueGetter: (params) => {
@@ -79,12 +87,15 @@ export const getSessionListColumnDef = (col) => {
     field: id,
     hide: !isVisible,
     headerComponent: CustomHeader,
-    sortable: true,
+    sortable: col.sortable === true,
     // Session Id is the row identifier: give it room for a full 36-char id
     // (UUID or slug) instead of ellipsizing it at 200px.
     ...(id === "session_id"
       ? { width: 320, minWidth: 320 }
-      : { minWidth: 200 }),
+      : NUMBER_COLUMNS.has(id)
+        ? // Room for "Total Traces" beside its icon and the menu button.
+          { width: 160, minWidth: 110 }
+        : { minWidth: 200 }),
     col: { dataType: "text" },
     headerComponentParams: { dataType: "text" },
     filter: id === "duration" || id === "lastMessage" ? false : undefined,

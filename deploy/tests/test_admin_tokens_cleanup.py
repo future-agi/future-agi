@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -35,6 +36,26 @@ def test_sweep_stale_projections_removes_dead_pid_dirs_only(tmp_path):
     assert live_dir.exists()
     assert own_dir.exists()
     assert other_dir.exists()
+
+
+def test_admin_environment_projection_is_owner_only(tmp_path):
+    env_file = tmp_path / ".env.production"
+    env_file.write_text("AGENTCC_ADMIN_TOKEN=test-token\n", encoding="utf-8")
+    env_file.chmod(0o600)
+
+    previous_umask = os.umask(0)
+    try:
+        with admin_environment(env_file, {}, installed=True) as env:
+            projected = Path(env[DIRECTORY])
+            assert stat.S_IMODE(projected.stat().st_mode) == 0o700
+            modes = {
+                path.name: stat.S_IMODE(path.stat().st_mode)
+                for path in projected.iterdir()
+            }
+    finally:
+        os.umask(previous_umask)
+
+    assert modes == {"backend.env": 0o600, "gateway.env": 0o600}
 
 
 def test_admin_environment_restores_previous_signal_handlers(tmp_path):
