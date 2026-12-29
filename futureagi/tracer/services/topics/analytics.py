@@ -1490,9 +1490,7 @@ def group_value(measure_id: str, row: dict) -> tuple[bool, float | None, int]:
     return True, value, measures.readings(measure_id, held)
 
 
-def topic_users(
-    project, lens: str, topic, raw_id, *, window, stamp: str | None
-) -> int:
+def topic_users(project, lens: str, topic, raw_id, *, window, stamp: str | None) -> int:
     """The distinct users of a topic page's number strip, whose units are all
     of the raw topic ``raw_id``. An open topic's are read off the copy its
     row's users are (``topic_aggregates``): the lens's Other topic's own
@@ -1713,9 +1711,7 @@ def _fold_keys(
     return fold
 
 
-def _users_by_topic(
-    qs, project, window, key: Any = None, own: Any = None
-) -> dict:
+def _users_by_topic(qs, project, window, key: Any = None, own: Any = None) -> dict:
     """{raw topic id | None: distinct users} over the assignments ``qs`` (of
     ``window``), a topic without a user left out. Read on its own: a
     distinct count inside the grouped read makes the database sort every
