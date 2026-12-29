@@ -102,13 +102,14 @@ def answer_within(
 ) -> requests.Response:
     """Run one provider probe with a hard wall-clock deadline."""
     try:
-        return run_before_deadline(
+        response = run_before_deadline(
             partial(get, url, **kwargs),
             (),
             time.monotonic() + seconds,
             pool=_KEY_CHECKS,
             slots=_KEY_CHECK_SLOTS,
         )
+        return cast(requests.Response, response)
     except TimeoutError:
         raise requests.exceptions.Timeout(
             f"no answer about the key within {seconds} seconds"

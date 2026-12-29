@@ -170,7 +170,7 @@ def _derive_posture(
     provider: Mapping[str, Any] | None,
 ) -> str:
     """Deterministically derive the connector trust posture."""
-    cred = (
+    cred: Mapping[str, Any] = (
         server_entry.get("credential")
         if isinstance(server_entry.get("credential"), Mapping)
         else {}
@@ -266,7 +266,7 @@ def _resolve_connection(
     gateway_synced: bool,
 ) -> dict[str, Any]:
     """Compute live secret-free connection state, scope, and permissions."""
-    cred = (
+    cred: Mapping[str, Any] = (
         server_entry.get("credential")
         if isinstance(server_entry.get("credential"), Mapping)
         else {}

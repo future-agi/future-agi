@@ -128,7 +128,7 @@ class ClientRef:
                 return None
         try:
             value = decrypt_token(self._encrypted_secret)
-            return value if isinstance(value, str) else None
+            return str(value) if value is not None else None
         except Exception:  # noqa: BLE001 - never leak ciphertext or plaintext in frames
             return None
 

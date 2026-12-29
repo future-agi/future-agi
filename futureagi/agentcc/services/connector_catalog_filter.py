@@ -832,11 +832,12 @@ def _provider_has_required_url_variables(provider: Mapping[str, Any] | None) -> 
         if isinstance(rev, Mapping) and isinstance(rev.get("url"), str):
             referenced.update(_TEMPLATE_VAR_NAME_RE.findall(rev["url"]))
 
+    raw_vars_map: Mapping[str, Any] = raw_vars if isinstance(raw_vars, Mapping) else {}
     all_names = referenced | {
-        k for k in raw_vars if isinstance(k, str) and k.lower() != "connectorshost"
+        k for k in raw_vars_map if isinstance(k, str) and k.lower() != "connectorshost"
     }
     for name in all_names:
-        spec = raw_vars.get(name) if isinstance(raw_vars.get(name), Mapping) else {}
+        spec = raw_vars_map.get(name) if isinstance(raw_vars_map.get(name), Mapping) else {}
         default = spec.get("default")
         if not (isinstance(default, str) and default.strip()):
             return True

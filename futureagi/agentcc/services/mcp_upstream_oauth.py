@@ -954,11 +954,11 @@ def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
         parts = urlsplit(server_url)
         origin = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
         meta = _authorization_server(origin, deadline=deadline)
-        resource = server_url
-        servers = [meta.get("issuer") or origin]
-        resource_scopes = ()
+        resource: str = server_url
+        servers: list[Any] = [meta.get("issuer") or origin]
+        resource_scopes: tuple[str, ...] = ()
     else:
-        resource = prm.get("resource")
+        resource = prm.get("resource") if isinstance(prm.get("resource"), str) else None
         if not isinstance(resource, str) or not _resource_covers(
             resource, server_url, from_root
         ):

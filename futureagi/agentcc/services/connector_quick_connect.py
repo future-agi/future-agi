@@ -910,6 +910,8 @@ def _quick_connect_dcr(
                 config.mcp = mcp
 
         def push(config: AgentccOrgConfig) -> bool:
+            if found is None:
+                raise ConnectRefused("dcr_discovery_missing", "OAuth discovery is unavailable")
             connect.confirm_registration_host(org, server_id, found, actor=user)
             return bool(config_push.push_org_config(str(org.pk), config))
 
@@ -943,7 +945,9 @@ def _quick_connect_dcr(
                 found = connect.discover(existing_url)
                 if connect.takes_us_by_itself(found) is not None:
                     _register_shared_dcr_client(found, provider)
-                    connect.confirm_registration_host(org, server_id, found, actor=user)
+                    if found is None:
+                raise ConnectRefused("dcr_discovery_missing", "OAuth discovery is unavailable")
+            connect.confirm_registration_host(org, server_id, found, actor=user)
             except connect.ConnectRefused as exc:
                 logger.debug(
                     "quick_connect_dcr_reconfirm_skipped",
