@@ -951,13 +951,15 @@ def _read_changed_end_user_ids(
     ceiling: datetime,
     budget: _ReadBudget,
 ) -> tuple[str, ...]:
+    # A live row without hash and metadata is versioned at the epoch, so its
+    # arrival is ``first_seen`` (the write time); other rows keep ``version``.
     rows = _read_candidate_rows(
         analytics,
         f"""
         SELECT DISTINCT toString(end_user_id) AS end_user_id
         FROM end_users
         PREWHERE project_id = toUUID(%(project_id)s)
-        WHERE {_arrival_window_sql("version")}
+        WHERE {_arrival_window_sql("greatest(version, first_seen)")}
         """,
         {
             "project_id": project_id,
