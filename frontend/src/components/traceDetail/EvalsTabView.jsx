@@ -293,7 +293,7 @@ const EvalTableRow = ({
               {evalName}
             </Typography>
           </OverflowTooltip>
-          {!ev.removed && typeof ev.required === "boolean" && (
+          {!ev.removed && (ev.required || ev.optional) && (
             <EvalRequirementBadge required={ev.required} />
           )}
           {ev.removed && (

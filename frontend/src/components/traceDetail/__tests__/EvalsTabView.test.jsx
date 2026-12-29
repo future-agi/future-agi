@@ -64,7 +64,17 @@ describe("EvalsTabView — the View span column", () => {
             score: 80,
             passed: true,
             required: false,
+            optional: true,
             passThreshold: 0.5,
+          },
+          {
+            id: "ev-can-fail",
+            eval_name: "Politeness",
+            score: 20,
+            passed: false,
+            required: false,
+            optional: false,
+            passThreshold: null,
           },
           {
             id: "ev-removed",
@@ -95,5 +105,6 @@ describe("EvalsTabView — the View span column", () => {
     expect(screen.getAllByTestId("removed-eval-marker")).toHaveLength(1);
     expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
     expect(screen.getByText("pass ≥ 50%")).toBeInTheDocument();
+    expect(screen.getAllByText(/^pass ≥/)).toHaveLength(2);
   });
 });

@@ -587,6 +587,13 @@ class EvaluationResultSerializer(serializers.Serializer):
     required = serializers.BooleanField(  # type: ignore[assignment]  # the API field is named required, as Field's own
         help_text="Marked required on the environment: a failing score fails the call."
     )
+    optional = serializers.BooleanField(
+        help_text="A failing score never fails the call: another evaluation is required and this one is not."
+    )
+    pass_threshold = serializers.FloatField(
+        allow_null=True,
+        help_text="The score, 0-1, it had to reach; null when it is not judged by one.",
+    )
     subject = serializers.CharField(required=False)
     subject_kind = serializers.ChoiceField(
         choices=get_args(SubjectKind), required=False

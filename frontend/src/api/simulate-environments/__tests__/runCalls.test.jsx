@@ -1785,157 +1785,80 @@ describe("personaAttribution mapping", () => {
   });
 });
 
-describe("configured evaluation pass_threshold in mapCallRow and scenarioEvaluation", () => {
-  it("reads configured pass_threshold on live evaluations and columns, falling back to 0.5 only when unset or invalid", () => {
-    const task = mapCallRow(
-      {
-        id: "c-thresh",
-        outcome: "failed",
-        evaluations: [
-          {
-            id: "ev-live",
-            name: "Task completion",
-            score: 0.65,
-            passed: false,
-            required: true,
-            pass_threshold: 0.7,
-          },
-          {
-            id: "ev-col",
-            name: "Column threshold",
-            score: 0.8,
-            passed: true,
-            required: false,
-          },
-          {
-            id: "ev-zero",
-            name: "Zero threshold",
-            score: 0,
-            passed: true,
-            required: false,
-            pass_threshold: 0,
-          },
-          {
-            id: "ev-default",
-            name: "Unset threshold",
-            score: 0.6,
-            passed: true,
-            required: false,
-          },
-          {
-            id: "ev-invalid",
-            name: "Invalid threshold",
-            score: 0.6,
-            passed: true,
-            required: false,
-            pass_threshold: true,
-          },
-        ],
-      },
-      [
-        { id: "ev-live", name: "Task completion", pass_threshold: 0.9 },
-        {
-          id: "ev-col",
-          name: "Column threshold",
-          eval_config: { run_config: { pass_threshold: 0.75 } },
-        },
-        { id: "ev-zero", name: "Zero threshold" },
-        { id: "ev-default", name: "Unset threshold" },
-        { id: "ev-invalid", name: "Invalid threshold", pass_threshold: 1.5 },
-      ],
+describe("a call row's evaluation threshold and requirement", () => {
+  const cellsById = (evaluations) =>
+    Object.fromEntries(
+      mapCallRow(
+        { id: "c1", outcome: "failed", evaluations },
+        evaluations,
+      ).evalResults.map((cell) => [cell.id, cell]),
     );
 
-    const byId = Object.fromEntries(
-      task.evalResults.map((entry) => [entry.id, entry]),
-    );
-    expect(byId["ev-live"]).toMatchObject({
+  it("reads the threshold the server sent and shows none where it sent none", () => {
+    const cells = cellsById([
+      {
+        id: "ev-set",
+        name: "Task completion",
+        score: 0.65,
+        passed: false,
+        required: true,
+        optional: false,
+        pass_threshold: 0.7,
+      },
+      {
+        id: "ev-zero",
+        name: "Zero floor",
+        score: 0,
+        passed: true,
+        required: false,
+        optional: true,
+        pass_threshold: 0,
+      },
+      {
+        id: "ev-none",
+        name: "Pass or fail",
+        score: 1,
+        passed: true,
+        required: false,
+        optional: false,
+        pass_threshold: null,
+      },
+    ]);
+
+    expect(cells["ev-set"]).toMatchObject({
       threshold: 0.7,
       passThreshold: 0.7,
       required: true,
+      optional: false,
     });
-    expect(byId["ev-col"]).toMatchObject({
-      threshold: 0.75,
-      passThreshold: 0.75,
-      required: false,
-    });
-    expect(byId["ev-zero"]).toMatchObject({
+    expect(cells["ev-zero"]).toMatchObject({
       threshold: 0,
       passThreshold: 0,
-    });
-    expect(byId["ev-default"].threshold).toBe(0.5);
-    expect(byId["ev-default"].passThreshold).toBeUndefined();
-    expect(byId["ev-invalid"].threshold).toBe(0.5);
-    expect(byId["ev-invalid"].passThreshold).toBeUndefined();
-  });
-
-  it("uses configured pass_threshold in stored eval cells instead of hardcoding 0.5", () => {
-    const task = mapCallRow(
-      {
-        id: "c-stored",
-        outcome: "failed",
-        eval_metrics: {
-          "ev-high": {
-            name: "High bar",
-            type: "Score",
-            value: 0.65,
-            pass_threshold: 0.8,
-            required: true,
-          },
-          "ev-low": {
-            name: "Low bar",
-            type: "Score",
-            value: 0.35,
-            required: false,
-          },
-        },
-      },
-      [
-        { id: "ev-high", name: "High bar" },
-        { id: "ev-low", name: "Low bar", pass_threshold: 0.3 },
-      ],
-    );
-
-    const byId = Object.fromEntries(
-      task.evalResults.map((entry) => [entry.id, entry]),
-    );
-    expect(byId["ev-high"]).toMatchObject({
-      score: 0.65,
-      passed: false,
-      threshold: 0.8,
-      passThreshold: 0.8,
-      required: true,
-    });
-    expect(byId["ev-low"]).toMatchObject({
-      score: 0.35,
-      passed: true,
-      threshold: 0.3,
-      passThreshold: 0.3,
       required: false,
+      optional: true,
+    });
+    expect(cells["ev-none"]).toMatchObject({
+      threshold: 0.5,
+      passThreshold: null,
+      optional: false,
     });
   });
 
-  it("preserves configured pass_threshold on scenario evaluations", () => {
-    const entry = scenarioEvaluation({
-      id: "ev-scen",
-      name: "Policy",
-      type: "score",
-      required: true,
-      status: "completed",
-      score_mean: 0.65,
-      passed: 0,
-      failed: 1,
-      scored: 1,
-      total: 1,
-      pass_threshold: 0.7,
-    });
-    expect(entry.pass_threshold).toBe(0.7);
-    const [cell] = mapCallRow({ id: "s1", evaluations: [entry] }, [
-      { id: "ev-scen", name: "Policy" },
-    ]).evalResults;
-    expect(cell).toMatchObject({
-      threshold: 0.7,
-      passThreshold: 0.7,
-      required: true,
-    });
+  it("judges a score the server left without a verdict by the configured threshold", () => {
+    const cells = cellsById([
+      {
+        id: "ev-object",
+        name: "Policy",
+        type: "score",
+        value: { score: 0.65 },
+        score: null,
+        passed: null,
+        required: true,
+        optional: false,
+        pass_threshold: 0.8,
+      },
+    ]);
+
+    expect(cells["ev-object"]).toMatchObject({ score: 0.65, passed: false });
   });
 });

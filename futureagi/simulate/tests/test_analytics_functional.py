@@ -2201,6 +2201,8 @@ class TestRunResultsV3Views:
             "score": None,
             "passed": None,
             "required": False,
+            "optional": False,
+            "pass_threshold": None,
             "subject_kind": "task",
         }
         assert _scoring(scoring) == {

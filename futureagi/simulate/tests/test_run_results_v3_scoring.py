@@ -24,9 +24,11 @@ from simulate.services.run_results_v3_scoring import (
     judge_stored_eval,
     resolve_eval_scoring_spec,
 )
+from simulate.services.scoring_status import CallScoring, EvalScoring
 
 # A finished two-call Run, for the runs list counts.
 from simulate.tests.test_rerun_calls_in_run import calls, finished_run  # noqa: F401
+from simulate.views.run_results_v3 import EvaluationResultSerializer
 
 
 def _config(output_type: str, *, required: bool = False):
@@ -717,6 +719,96 @@ def test_eval_rows_falls_back_to_names_map_when_eval_output_omits_name():
 
     assert by_id[eval_id]["name"] == "Policy adherence"
     assert by_id[fallback_id]["name"] == fallback_id
+
+
+@pytest.mark.parametrize(
+    ("output_type", "runtime", "choices", "expected"),
+    [
+        ("percentage", {"run_config": {"pass_threshold": 0.8}}, None, 0.8),
+        ("percentage", {}, None, 0.5),
+        ("percentage", {"pass_threshold": 0}, None, 0.0),
+        ("percentage", {"pass_threshold": 70}, None, None),
+        ("deterministic", {"pass_threshold": 0.8}, {"good": 1, "bad": 0}, 0.8),
+        ("deterministic", {"pass_threshold": 0.8}, None, None),
+        ("pass_fail", {"pass_threshold": 0.8}, None, None),
+        ("percentage", {"pass_threshold": 0.8, "reverse_output": True}, None, None),
+    ],
+)
+def test_eval_row_carries_the_threshold_its_score_was_judged_by(
+    output_type, runtime, choices, expected
+):
+    config = _config(output_type)
+    config.config = runtime
+    config.eval_template.choice_scores = choices
+    stored = {"name": "Tone", "status": "completed", "output": 0.7}
+    call = SimpleNamespace(eval_outputs={"eval-1": stored})
+    scoring = CallScoring(
+        status="pending",
+        evals={"eval-1": EvalScoring("pending", None)},
+        missing=("eval-1",),
+        csat_status="not_applicable",
+        csat_reason=None,
+    )
+
+    [row] = eval_rows(call, {"eval-1": config})
+    [pending] = eval_rows(
+        SimpleNamespace(eval_outputs={}), {"eval-1": config}, scoring=scoring
+    )
+
+    assert row["pass_threshold"] == expected
+    assert pending["pass_threshold"] == expected
+    assert set(row) <= set(EvaluationResultSerializer().fields)
+
+
+@pytest.mark.parametrize(
+    ("required_rule", "tone_required", "expected"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_an_eval_is_optional_only_while_its_failure_cannot_fail_the_call(
+    settings, required_rule, tone_required, expected
+):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+    failed = {"status": "completed", "output_type": "Pass/Fail", "output": "Failed"}
+    call = SimpleNamespace(
+        call_metadata={"harness_outcome_status": "passed"},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "tone": {**failed, "output": "Passed"},
+            "brevity": failed,
+        },
+    )
+    configs = {
+        "tone": _config("pass_fail", required=tone_required),
+        "brevity": _config("pass_fail"),
+    }
+
+    rows = {row["id"]: row for row in eval_rows(call, configs)}
+
+    assert rows["brevity"]["optional"] is expected
+    assert rows["tone"]["optional"] is False
+    assert (call_outcome(call, configs) == "passed") is expected
+
+
+def test_a_harness_check_is_never_optional(settings):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    check = {
+        "source": "harness",
+        "status": "completed",
+        "output_type": "Pass/Fail",
+        "output": "Failed",
+    }
+    call = SimpleNamespace(eval_outputs={"managed": check, "native": check})
+    configs = {
+        "tone": _config("pass_fail", required=True),
+        "managed": _config("pass_fail"),
+    }
+
+    rows = eval_rows(call, configs)
+
+    assert [(row["id"], row["optional"]) for row in rows] == [
+        ("managed", False),
+        ("native", False),
+    ]
 
 
 def test_sub_goal_entries_preserve_verdict_reason_and_cited_turn():

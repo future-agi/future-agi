@@ -26,49 +26,7 @@ import {
 
 const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
 
-export const DEFAULT_EVAL_PASS_THRESHOLD = 0.5;
-
-function validThreshold(value) {
-  if (typeof value === "boolean" || value == null || value === "") {
-    return null;
-  }
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) return null;
-  return parsed;
-}
-
-/**
- * Reads an evaluation's configured pass threshold (0-1) from the first source
- * that carries one, returning null when unset or invalid.
- */
-export function readEvalThreshold(...sources) {
-  for (const source of sources) {
-    if (!source || typeof source !== "object") continue;
-    const candidates = [
-      source.pass_threshold,
-      source.passThreshold,
-      source.threshold,
-      source.config?.run_config?.pass_threshold,
-      source.config?.pass_threshold,
-      source.eval_config?.run_config?.pass_threshold,
-      source.eval_config?.pass_threshold,
-      source.eval_config?.threshold,
-    ];
-    for (const candidate of candidates) {
-      const parsed = validThreshold(candidate);
-      if (parsed !== null) return parsed;
-    }
-  }
-  return null;
-}
-
-/**
- * Resolves an evaluation's pass threshold (0-1), falling back to 0.5 only when
- * no configured threshold is present on any source.
- */
-export function resolveEvalThreshold(...sources) {
-  return readEvalThreshold(...sources) ?? DEFAULT_EVAL_PASS_THRESHOLD;
-}
+const DEFAULT_EVAL_PASS_THRESHOLD = 0.5;
 
 function matchingSubGoal(row, name, data, col) {
   return findMatchingSubGoal(row?.sub_goal_results, [name], {
@@ -91,12 +49,6 @@ function matchingSubGoal(row, name, data, col) {
 // One cell from a live `evaluations[]` entry — the array shape the isolated
 // v3 run-results contract sends, where the server has already scored the eval.
 function liveEvalCell(col, data, row) {
-  const configuredThreshold = readEvalThreshold(
-    data,
-    col,
-    row?.eval_metrics?.[col.id],
-  );
-  const threshold = configuredThreshold ?? DEFAULT_EVAL_PASS_THRESHOLD;
   const stored =
     data.value && typeof data.value === "object"
       ? storedEvalCell(col, data)
@@ -128,12 +80,11 @@ function liveEvalCell(col, data, row) {
     // "pending", "succeeded", "failed", "timed_out" or "skipped" — lets an
     // unscored cell say why.
     status: String(data.status || "succeeded").toLowerCase(),
-    threshold,
-    ...(configuredThreshold != null
-      ? { passThreshold: configuredThreshold }
-      : {}),
+    threshold: data.pass_threshold ?? DEFAULT_EVAL_PASS_THRESHOLD,
+    passThreshold: data.pass_threshold,
     removed: data.removed === true,
     required: data.required === true,
+    optional: data.optional,
     // On a scenario row: how many trials passed, failed and were scored.
     trials: data.trials ?? null,
     ...(matchedGoal
@@ -153,8 +104,7 @@ function liveEvalCell(col, data, row) {
 // drawer's list-derived fallback (while `useCallDetail` is loading or errored)
 // can mark it too — same expression as `runDetail.js`'s `callEvalResult`.
 function storedEvalCell(col, data) {
-  const configuredThreshold = readEvalThreshold(data, col);
-  const threshold = configuredThreshold ?? DEFAULT_EVAL_PASS_THRESHOLD;
+  const threshold = data.pass_threshold ?? DEFAULT_EVAL_PASS_THRESHOLD;
   const norm = normalizeEvalResult(
     data.value,
     data.type ?? col.eval_config?.output,
@@ -183,10 +133,6 @@ function storedEvalCell(col, data) {
     label,
     reason: data.reason || "",
     threshold,
-    ...(configuredThreshold != null
-      ? { passThreshold: configuredThreshold }
-      : {}),
-    ...(typeof data.required === "boolean" ? { required: data.required } : {}),
     removed: data.removed === true,
   };
 }
@@ -508,7 +454,6 @@ function choiceLabel(values) {
  */
 export function scenarioEvaluation(evaluation) {
   const judged = (evaluation.passed ?? 0) + (evaluation.failed ?? 0);
-  const configuredThreshold = readEvalThreshold(evaluation);
   return {
     id: evaluation.id,
     name: evaluation.name,
@@ -519,9 +464,6 @@ export function scenarioEvaluation(evaluation) {
     passed: judged ? evaluation.failed === 0 : null,
     value: choiceLabel(evaluation.values),
     reason: evaluation.reason || "",
-    ...(configuredThreshold != null
-      ? { pass_threshold: configuredThreshold }
-      : {}),
     ...(evaluation.subject_kind
       ? { subject_kind: evaluation.subject_kind }
       : {}),

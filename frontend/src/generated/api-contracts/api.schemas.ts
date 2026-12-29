@@ -51380,6 +51380,8 @@ export interface HarnessEnvironmentSelectedEvalApi {
   runnable: boolean;
   editable: boolean;
   required: boolean;
+  /** A failing score never fails the call: another evaluation is required and this one is not. */
+  optional: boolean;
   /**
    * @minimum 0
    * @maximum 1
@@ -54753,6 +54755,10 @@ export interface SimulateRunV3EvaluationResultApi {
   status: SimulateRunV3EvaluationResultApiStatus;
   /** Marked required on the environment: a failing score fails the call. */
   required: boolean;
+  /** A failing score never fails the call: another evaluation is required and this one is not. */
+  optional: boolean;
+  /** The score, 0-1, it had to reach; null when it is not judged by one. */
+  pass_threshold: number;
   /** @minLength 1 */
   subject?: string;
   subject_kind?: SimulateRunV3EvaluationResultApiSubjectKind;

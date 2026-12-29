@@ -21,14 +21,12 @@ import { RUN_PLAN_COPY as COPY } from "./readiness/readiness.constants";
 import PlanRow from "./PlanRow";
 
 const MUTED_SX = { typography: "s1", color: "text.tertiary" };
-const OPTIONAL_LABEL = "Optional";
-const OPTIONAL_TIP =
-  "Optional. The score is shown but never fails the conversation.";
 
 type Evaluation = {
   id?: string;
   name?: string;
   required?: boolean;
+  optional?: boolean;
   pass_threshold?: number | null;
   threshold?: number | null;
 };
@@ -92,14 +90,16 @@ function formatEvalThreshold(evaluation: Evaluation): string | null {
 }
 
 function evalRequirementMeta(
-  suggested?: boolean,
   required?: boolean,
+  optional?: boolean,
 ): { label: string; tip: string } | null {
-  if (suggested || typeof required !== "boolean") return null;
   if (required) {
     return { label: EVALS_COPY.required, tip: EVALS_COPY.requiredTip };
   }
-  return { label: OPTIONAL_LABEL, tip: OPTIONAL_TIP };
+  if (optional) {
+    return { label: EVALS_COPY.optional, tip: EVALS_COPY.optionalTip };
+  }
+  return null;
 }
 
 function evalTagChipSx({
@@ -142,6 +142,7 @@ function EvalTag({
   tip,
   suggested,
   required,
+  optional,
   thresholdLabel,
   disabled,
   onClick,
@@ -150,11 +151,12 @@ function EvalTag({
   tip?: string;
   suggested?: boolean;
   required?: boolean;
+  optional?: boolean;
   thresholdLabel?: string | null;
   disabled?: boolean;
   onClick?: () => void;
 }) {
-  const requirement = evalRequirementMeta(suggested, required);
+  const requirement = evalRequirementMeta(required, optional);
   const tooltipTitle = [
     label,
     requirement?.label,
@@ -312,6 +314,7 @@ function EvaluationsRow({
               key={one.id ?? one.name}
               label={one.name}
               required={one.required}
+              optional={one.optional}
               thresholdLabel={formatEvalThreshold(one)}
             />
           ))}

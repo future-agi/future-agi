@@ -714,7 +714,7 @@ export default function ChatCallDrawer({
                           ? ` (${Math.round(r.score * 100)})`
                           : ""}
                       </Typography>
-                      {!r.removed && typeof r.required === "boolean" && (
+                      {!r.removed && (r.required || r.optional) && (
                         <EvalRequirementBadge
                           required={r.required}
                           tip={REQUIRED_EVAL_COPY.tip}

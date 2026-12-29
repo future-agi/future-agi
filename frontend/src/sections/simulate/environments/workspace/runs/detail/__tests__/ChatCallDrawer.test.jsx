@@ -967,6 +967,8 @@ describe("ChatCallDrawer required vs optional evaluations", () => {
           score: 0.3,
           passed: false,
           required: false,
+          optional: true,
+          pass_threshold: 0.5,
           status: "completed",
           reason: "Response was verbose",
         },
@@ -1017,15 +1019,12 @@ describe("ChatCallDrawer required vs optional evaluations", () => {
       />,
     );
 
-    // Failed banner distinguishes required vs optional failed evals.
     expect(screen.getByText(/task_completion failed/)).toBeInTheDocument();
     expect(screen.getByText(/conciseness failed/)).toBeInTheDocument();
     expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(1);
     expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(1);
 
-    // Switching to Evals tab shows Required on both required evals and Optional on the optional eval.
     await user.click(screen.getByRole("tab", { name: "Evals (3)" }));
-    // Banner (1 required, 1 optional) + Evals tab (2 required, 1 optional).
     expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(3);
     expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(2);
     expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
@@ -1058,6 +1057,8 @@ describe("ChatCallDrawer required vs optional evaluations", () => {
             score: 0.9,
             passed: true,
             required: false,
+            optional: true,
+            pass_threshold: 0.5,
             reason: "Polite",
           },
         ],
@@ -1076,5 +1077,42 @@ describe("ChatCallDrawer required vs optional evaluations", () => {
     expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(2);
     expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(1);
     expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
+  });
+
+  it("leaves a failed evaluation unmarked when it is not required but can still fail the call", async () => {
+    const { mapCallRow } = await import(
+      "src/api/simulate-environments/runCalls"
+    );
+    mocks.callDetail = null;
+    const evaluations = [
+      {
+        id: "ev-tone",
+        name: "tone",
+        score: 0.2,
+        passed: false,
+        required: false,
+        optional: false,
+        pass_threshold: 0.5,
+        reason: "Curt",
+      },
+    ];
+    const task = mapCallRow(
+      {
+        id: "chat-call-any-fails",
+        outcome: "failed",
+        required_evals_failed: [],
+        evaluations,
+      },
+      [{ id: "ev-tone", name: "tone" }],
+    );
+
+    const user = userEvent.setup();
+    render(<ChatCallDrawer task={task} onClose={vi.fn()} />);
+
+    expect(screen.getByText(/tone failed/)).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Evals (1)" }));
+    expect(screen.getByText("pass ≥ 50%")).toBeInTheDocument();
+    expect(screen.queryByTestId("optional-eval-marker")).toBeNull();
+    expect(screen.queryByTestId("required-eval-marker")).toBeNull();
   });
 });

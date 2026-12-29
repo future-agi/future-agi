@@ -1,17 +1,14 @@
 import { Box, Tooltip } from "@mui/material";
-
-const DEFAULT_REQUIRED_TIP =
-  "A failing score fails the conversation, even when its sub-goals pass.";
+import { EVALS_COPY } from "src/sections/simulate/environments/workspace/evals/evals.constants";
 
 interface EvalRequirementBadgeProps {
   required: boolean;
   tip?: string;
 }
 
-/** Shared Required vs Optional indicator for evaluation verdicts in call drawers. */
 export default function EvalRequirementBadge({
   required,
-  tip = DEFAULT_REQUIRED_TIP,
+  tip = EVALS_COPY.requiredTip,
 }: EvalRequirementBadgeProps) {
   if (required) {
     return (
@@ -33,7 +30,7 @@ export default function EvalRequirementBadge({
             color: "text.primary",
           }}
         >
-          Required
+          {EVALS_COPY.required}
         </Box>
       </Tooltip>
     );
@@ -50,7 +47,7 @@ export default function EvalRequirementBadge({
         color: "text.tertiary",
       }}
     >
-      Optional
+      {EVALS_COPY.optional}
     </Box>
   );
 }
