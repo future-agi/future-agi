@@ -570,23 +570,34 @@ PRESET_RANGES: dict[str, timedelta | None] = {
 CALENDAR_PRESETS: tuple[str, ...] = ("today", "yesterday")
 
 
+def calendar_preset_day(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of the whole local day ``today``/``yesterday`` names.
+
+    ``tz_name`` is an IANA zone; ``None`` keeps UTC days. The day ends 1 µs
+    before the next local midnight, so a DST day spans 23 h or 25 h.
+    """
+    local_now = now.astimezone(ZoneInfo(tz_name or "UTC"))
+    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+    if preset != "today":
+        day_start -= timedelta(days=1)
+    next_start = day_start + timedelta(days=1)
+    return (
+        day_start.astimezone(UTC),
+        next_start.astimezone(UTC) - timedelta(microseconds=1),
+    )
+
+
 def resolve_calendar_preset(
     preset: str, tz_name: str | None, now: datetime
 ) -> tuple[datetime, datetime]:
     """Return UTC bounds of ``today``/``yesterday`` as a local day in ``tz_name``.
 
-    ``tz_name`` is an IANA zone; ``None`` keeps UTC days. Yesterday ends 1 µs
-    before today's local midnight, so a DST day spans 23 h or 25 h.
+    Today ends at ``now``; yesterday is the whole local day before it.
     """
-    local_now = now.astimezone(ZoneInfo(tz_name or "UTC"))
-    today_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
-    if preset == "today":
-        return today_start.astimezone(UTC), now
-    yesterday_start = today_start - timedelta(days=1)
-    return (
-        yesterday_start.astimezone(UTC),
-        today_start.astimezone(UTC) - timedelta(microseconds=1),
-    )
+    start, end = calendar_preset_day(preset, tz_name, now)
+    return (start, now) if preset == "today" else (start, end)
 
 
 GRANULARITY_TO_CH: dict[str, str] = {

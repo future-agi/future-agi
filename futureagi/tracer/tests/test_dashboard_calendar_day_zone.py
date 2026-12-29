@@ -320,7 +320,8 @@ def _captured_identities(auth_client, bodies_and_refresh):
 
 
 @pytest.mark.django_db
-def test_refresh_and_poll_share_one_zoned_identity(auth_client):
+def test_refresh_and_poll_share_one_zoned_identity(auth_client, settings):
+    settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY = True
     body = _query_body({"preset": "today", "timezone": LA})
 
     refreshed, polled = _captured_identities(auth_client, [(body, True), (body, False)])
@@ -357,9 +358,11 @@ def test_bare_preset_identity_is_unchanged(auth_client):
 @pytest.mark.django_db
 @patch("tracer.views.dashboard.V2AnalyticsQueryService")
 def test_worker_replay_of_zoned_identity_computes_the_local_day(
-    _analytics_cls, auth_client, frozen_window_clock
+    _analytics_cls, auth_client, frozen_window_clock, settings
 ):
     from tracer.tasks.exact_aggregation import _dashboard_payload
+
+    settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY = True
 
     (identity,) = _captured_identities(
         auth_client, [(_query_body({"preset": "today", "timezone": LA}), False)]
@@ -424,13 +427,16 @@ def test_zoned_refresh_reads_inline_until_workers_accept_the_zone(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("refresh", [False, True])
-def test_heavy_zoned_read_is_not_enqueued_until_workers_accept_the_zone(
-    workspace, observe_project, settings, refresh
+def test_heavy_zoned_read_hands_old_workers_the_local_day_bounds(
+    workspace, observe_project, settings, monkeypatch, refresh
 ):
     from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
+    from tracer.views import dashboard as view_module
 
     settings.EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
     settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY = False
+    monkeypatch.setattr(view_module, "datetime", FrozenDateTime)
+    monkeypatch.setattr(FrozenDateTime, "current", _utc(FROZEN_NOW))
 
     zoned = {
         **_query_body({"preset": "today", "timezone": LA}),
@@ -438,17 +444,35 @@ def test_heavy_zoned_read_is_not_enqueued_until_workers_accept_the_zone(
     }
     view = DashboardWidgetViewSet()
     with (
+        patch(
+            "tracer.views.dashboard._read_dashboard_snapshot",
+            wraps=view_module._read_dashboard_snapshot,
+        ) as snapshot_read,
         patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
         patch("tracer.views.dashboard.V2AnalyticsQueryService"),
         patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
         patch("tracer.views.dashboard.exceeds_remaining_deadline", return_value=True),
         patch("tracer.views.dashboard._fetch_exact_dashboard_rows") as fetch,
     ):
-        response = view._execute_ch_query_config(zoned, workspace, refresh=refresh)
+        first = view._execute_ch_query_config(zoned, workspace, refresh=refresh)
+        # A later poll on the same local day finds the same job, not a new one.
+        monkeypatch.setattr(FrozenDateTime, "current", _utc("2026-01-15T03:00:00Z"))
+        polled = view._execute_ch_query_config(zoned, workspace, refresh=False)
 
-    assert response.status_code == 200
-    result = response.data["result"]
-    assert result["query_status"] == "degraded"
-    assert result["query_refresh_failed"] is True
     fetch.assert_not_called()
-    enqueue.assert_not_called()
+    enqueue.assert_called_once()
+    job = enqueue.call_args.kwargs["kwargs"]
+    assert job["identity"]["query_config"]["time_range"] == {
+        "custom_start": "2026-01-14T08:00:00+00:00",
+        "custom_end": "2026-01-15T07:59:59.999999+00:00",
+    }
+    identities = {
+        json.dumps(call.args[1], sort_keys=True) for call in snapshot_read.mock_calls
+    }
+    assert len(identities) == 1
+    for response in (first, polled):
+        assert response.status_code == 200
+        result = response.data["result"]
+        assert result["query_status"] == "pending"
+        assert result["query_refreshing"] is True
+        assert result.get("query_refresh_failed") is not True

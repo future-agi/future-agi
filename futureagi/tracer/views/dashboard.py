@@ -122,6 +122,7 @@ from tracer.services.clickhouse.query_builders.dashboard import (
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
     _generate_time_buckets,
+    calendar_preset_day,
 )
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_FILTER_COLUMNS,
@@ -7005,6 +7006,24 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 "query_config": deepcopy(query_config),
             }
         )
+        request_time_range = query_config.get("time_range") or {}
+        # A worker that predates ``time_range.timezone`` refuses a zoned
+        # identity; until every worker accepts it, the job and its snapshot
+        # carry the viewer's whole local day as concrete bounds instead.
+        zoned_ready = (
+            "timezone" not in request_time_range
+            or settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY
+        )
+        if cache_identity_override is None and not zoned_ready:
+            day_start, day_end = calendar_preset_day(
+                request_time_range.get("preset"),
+                request_time_range["timezone"],
+                datetime.now(UTC),
+            )
+            cache_identity["query_config"]["time_range"] = {
+                "custom_start": day_start.isoformat(),
+                "custom_end": day_end.isoformat(),
+            }
         if trace_metrics:
             # Do not reuse the previous uncollapsed physical-window results.
             # The worker receives this same identity; no cache TTL is relaxed.
@@ -7045,25 +7064,8 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             # worker that checks the filter's source may publish the result.
             namespace = SOURCE_SCOPED_DASHBOARD_NAMESPACE
         query_config = {**query_config, "metrics": execution_metrics}
-        # A worker that predates ``time_range.timezone`` refuses a zoned
-        # identity, so none is enqueued until every worker accepts it.
-        zoned_ready = (
-            "timezone" not in (query_config.get("time_range") or {})
-            or settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY
-        )
 
         def _schedule_heavy_dashboard_read():
-            if not zoned_ready:
-                return self._gm.success_response(
-                    _dashboard_degraded_payload(
-                        query_config,
-                        error_code="read_budget_exceeded",
-                        refresh_state={
-                            "query_refreshing": False,
-                            "query_refresh_failed": True,
-                        },
-                    )
-                )
             payload = _read_public_dashboard_query(
                 query_config,
                 cache_identity=cache_identity,
