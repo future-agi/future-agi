@@ -23,7 +23,13 @@ from simulate.models import (
 from simulate.services.harness_agent_versions import (
     ADMITTED_VERSION_KEY,
     CONNECTED_OWNER,
+    HAND_MOVE_KEY,
     Status,
+)
+from simulate.services.harness_build_inputs import validate_and_apply_build_inputs
+from simulate.services.harness_build_questions import (
+    activate_pending_agent_version,
+    answer_build_secret,
 )
 from simulate.services.harness_design_review import move_build_to
 from simulate.services.harness_versioning import archives
@@ -33,6 +39,11 @@ from simulate.services.harness_versioning.versions import (
     set_defaults,
 )
 from simulate.services.hosted_harness import BUILD_PIN_KEY
+from simulate.tests.test_harness_build_secret_answer import (
+    QID,
+    SECRET_VALUE,
+    _make_versioned_job,
+)
 
 
 def test_move_build_to_mirrors_default_status_for_moved_runtime() -> None:
@@ -386,7 +397,6 @@ def test_record_authoring_first_build_mirrors_pre_moved_version_for_environment_
     _make_runtime(
         organization, workspace, definition, v2, owner="environment", letter="d"
     )
-    # Simulate a job already pointing at draft v2 before first-build sealing.
     job = _make_job(organization, workspace, agent_version=v2)
 
     with patch(
@@ -401,3 +411,82 @@ def test_record_authoring_first_build_mirrors_pre_moved_version_for_environment_
     assert v2.status == AgentVersion.StatusChoices.ACTIVE
     assert v2.activated_at is not None
     assert v1.status == AgentVersion.StatusChoices.ARCHIVED
+
+
+def _environment_owned_build_with_question(organization, workspace, user, settings):
+    job, _attempt, version, sandbox = _make_versioned_job(
+        organization, workspace, user, settings
+    )
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+    runtime.agent_payload = {
+        **runtime.agent_payload,
+        "definition_owner": "environment",
+    }
+    runtime.save(update_fields=["agent_payload", "updated_at"])
+    return job, version.agent_definition_id, sandbox
+
+
+def _agent_tab_active_version_id(auth_client, agent_id) -> str:
+    response = auth_client.get(f"/simulate/agent-definitions/{agent_id}/")
+    assert response.status_code == 200, response.content
+    return response.json()["active_version"]["id"]
+
+
+@pytest.mark.django_db
+def test_agent_tab_shows_answered_question_version_when_its_move_waits_for_validation(
+    auth_client, organization, workspace, user, settings, storage
+) -> None:
+    job, agent_id, sandbox = _environment_owned_build_with_question(
+        organization, workspace, user, settings
+    )
+    answer_build_secret(
+        job, question_id=QID, value=SECRET_VALUE, user=user, sandbox=sandbox
+    )
+    job.refresh_from_db()
+    answered_version_id = job.payload["metadata"]["pending_agent_version_id"]
+    assert record_authoring(job, _authoring_tarball(), origin="authoring") is not None
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.COMPLETED, current_stage="completed"
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_agent_versions._run_preflight",
+            return_value=(True, {"ready": True, "checks": []}),
+        ),
+        patch(
+            "simulate.services.harness_versioning.validation.gate_agent_move",
+            return_value=object(),
+        ) as gate,
+    ):
+        assert activate_pending_agent_version(job) is True
+
+    gate.assert_called_once()
+    job.refresh_from_db()
+    assert str(job.agent_version_id) == answered_version_id
+    assert HAND_MOVE_KEY not in job.payload["metadata"]
+    assert _agent_tab_active_version_id(auth_client, agent_id) == answered_version_id
+
+
+@pytest.mark.django_db
+def test_agent_tab_shows_resumed_build_version_after_sealing(
+    auth_client, organization, workspace, user, settings, storage
+) -> None:
+    job, agent_id, _sandbox = _environment_owned_build_with_question(
+        organization, workspace, user, settings
+    )
+    applied = validate_and_apply_build_inputs(
+        job,
+        inputs={"secret_values": {"AMAP_API_KEY": SECRET_VALUE}},
+        user=user,
+        validate_live=False,
+    )
+    job.refresh_from_db()
+
+    assert record_authoring(job, _authoring_tarball(), origin="authoring") is not None
+
+    assert str(job.agent_version_id) == applied.new_agent_version_id
+    assert (
+        _agent_tab_active_version_id(auth_client, agent_id)
+        == applied.new_agent_version_id
+    )
