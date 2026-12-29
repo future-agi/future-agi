@@ -28,10 +28,20 @@ class TopicFilterUnavailable(ValueError):
     """A topic was requested for export but cannot narrow the read."""
 
 
-def topic_too_large_message(cap: int) -> str:
+class TopicOverCap(TopicFilterUnavailable):
+    """The topic has more than ``cap`` units in the window."""
+
+    def __init__(self, cap: int) -> None:
+        super().__init__(topic_too_large_message(cap))
+        self.cap = cap
+
+
+def topic_too_large_message(
+    cap: int, where: str = "export window", retry: str = "export again"
+) -> str:
     return (
-        f"This topic has more than {cap:,} units in the export window. "
-        "Narrow the date range and export again."
+        f"This topic has more than {cap:,} units in the {where}. "
+        f"Narrow the date range and {retry}."
     )
 
 
@@ -104,3 +114,18 @@ def resolve_topic_filter(
     if not entries or not meta:
         raise TopicFilterUnavailable("Topic is unknown or malformed.")
     return entries, meta
+
+
+def resolve_topic_filter_within_cap(
+    request,
+    project_id,
+    param: str | None,
+    window: tuple[datetime, datetime],
+    cap: int,
+) -> list[dict]:
+    """``resolve_topic_filter``'s entries; raises ``TopicOverCap`` when the
+    topic has more than ``cap`` units in the window."""
+    entries, meta = resolve_topic_filter(request, project_id, param, window, cap)
+    if meta["topic_filter"]["truncated"]:
+        raise TopicOverCap(cap)
+    return entries

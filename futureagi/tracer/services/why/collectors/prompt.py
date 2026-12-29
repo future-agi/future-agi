@@ -226,6 +226,20 @@ def _known_versions(project, linked, pairs) -> dict:
     }
 
 
+def versions_by_pair(versions) -> dict[tuple[str, str], str]:
+    """``{(template name, version name): version id}`` over ``versions``: the
+    version an unlinked span that sent the pair ran. A pair two of them share
+    names neither, so its spans are counted as no version Prompts knows."""
+    found: dict[tuple[str, str], str | None] = {}
+    for version in versions:
+        if version.original_template is None:
+            continue
+        pair = (version.original_template.name, version.template_version)
+        key = str(version.id)
+        found[pair] = key if found.get(pair, key) == key else None
+    return {pair: key for pair, key in found.items() if key is not None}
+
+
 def collect(project, start, end, run) -> tuple[str, list[dict]]:
     """The lane's origin ("" when no LLM span names a prompt) and its events.
 
@@ -246,10 +260,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
     versions = _known_versions(project, linked, pairs)
     # A span left unlinked when its label moved still ran a version Prompts
     # knows: count it as that version, so the move is not a new prompt.
-    by_pair: dict[tuple[str, str], str] = {
-        (version.original_template.name, version.template_version): key
-        for key, version in versions.items()
-    }
+    by_pair = versions_by_pair(versions.values())
     unknown: dict[str, str] = {}
 
     def key_of(row) -> str:

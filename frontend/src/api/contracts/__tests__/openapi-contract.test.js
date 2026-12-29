@@ -254,6 +254,20 @@ describe("OpenAPI runtime contract", () => {
     );
   });
 
+  it("sends a trace tag edit of more than 50 tags, which the server checks against the stored tags", () => {
+    const tags = Array.from({ length: 60 }, (_, n) => ({
+      name: `t${n}`,
+      color: "#7857FC",
+    }));
+    expect(
+      validateContractedRequestConfig({
+        url: "/tracer/trace/0050b1f4-0b65-4787-bd3f-f4ad4b61e661/tags/",
+        method: "patch",
+        data: { tags },
+      }),
+    ).toMatchObject({ ok: true });
+  });
+
   it("accepts an actor record of any fields on add and edit", () => {
     const base =
       "/simulate/api/harness-environments/0050b1f4-0b65-4787-bd3f-f4ad4b61e661/actors/";

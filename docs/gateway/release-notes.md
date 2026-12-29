@@ -657,6 +657,24 @@ This is for a gateway on Linux. **What to do:** nothing.
 Proof: `TestTheBufferOfANearConnectionDoesNotGrow`, `TestOnlyANearConnectionIsBounded`,
 `TestAConnectionIsBoundedAtItsFirstUse`.
 
+### A slow client holds less memory
+
+- This is for streams with large events over HTTP/1.1. The connection to the client takes only
+  a small part of such a stream before it can send it. The rest waits in the gateway, where it
+  counts in the memory for answers.
+- So a large event needs a smaller part of that memory, and more of these streams run at the
+  same time.
+- Such a request lasts until the client has received nearly all of it. The time limit of the
+  request counts for that too.
+- The connection stays as it was for all other answers, over HTTP/2, and for a gateway
+  without a memory limit.
+
+**Who notices:** operators with many slow clients that read such streams, on Linux. **What to
+do:** nothing.
+
+Proof: `TestALargeEventBoundsTheConnectionOfItsClient`, `TestASlowClientLeavesLittle`,
+`TestEachListenerBoundsWhatASlowClientLeaves`.
+
 ### The gateway closes an HTTP/2 connection that takes nothing for a minute
 
 - This is for clients that connect to the gateway over HTTP/2. When such a connection takes
@@ -2641,9 +2659,10 @@ again.
   (`server.max_in_flight_body_bytes`, `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES`).
   Before, many long prompts or inline images at the same time could use all its
   memory, and every request on that gateway failed.
-- A large body that does not fit waits up to 30 seconds. Then it gets
-  `503 server_overloaded` with `Retry-After: 1`. A body up to 1/2048 of the
-  limit is not counted. At most 128 bodies wait, half of them from one
+- A large body that does not fit waits for up to half of the time of its call, and
+  at least 30 seconds. Then it gets `503 server_overloaded` with `Retry-After: 1`.
+  After 30 seconds, others go before it. A body up to 1/2048 of the limit is not
+  counted. At most 128 bodies wait, half of them from one
   organization; the next ones get the 503 at once. So do calls with a license
   token and delegated chat calls, which do not wait.
 - The default follows the memory of the gateway: 16 MiB in a 512 MiB container,
@@ -2659,8 +2678,8 @@ again.
 - The platform's own calls share one count, up to half of the limit, or as much
   as one organization if that is more.
 - `server.max_request_timeout` and `x-agentcc-timeout` include the wait. The
-  default timeout of a model starts after it. After the wait, a body that is
-  not chunked still gets the full `server.read_timeout`.
+  default timeout of a model starts after it. After the wait, a body still gets
+  the full `server.read_timeout`.
 
 Proof: `TestInFlightBodyGate`,
 `TestMaxInFlightBodyBytesWaitsForRoom`,
@@ -2745,11 +2764,12 @@ Proof: `TestBatchesRunHalfOfMaxInFlight`, `TestItemsOfBatchesTakeHalfOfMaxInFlig
   size or their time. A body that takes longer than five seconds lets the next one
   in. One of at most a tenth of the size of those at work gets its turn beside them
   after a quarter of a second, at most two at once.
-- A body waits up to 30 seconds, then it gets `503 server_overloaded` with
-  `Retry-After: 1`. At most 512 wait, and at most half of the most requests that
-  the gateway takes at once. When all these places are taken, an
-  organization with fewer waiting bodies gets the place of the newest one of the
-  organization with the most.
+- A body waits for up to half of the time of its call, and at least 30 seconds.
+  Then it gets `503 server_overloaded` with `Retry-After: 1`. At most 512 wait, and
+  at most half of the most requests that the gateway takes at once. When all these
+  places are taken, a new body gets the place of one that has waited for 30 seconds
+  or longer. If there is none, an organization with at least two fewer waiting
+  bodies gets the place of the newest one of the organization with the most.
 - A batch item waits until `server.max_request_timeout` instead.
 - `server.max_waiting_bodies` (`AGENTCC_MAX_WAITING_BODIES`) sets the 512. `0` or
   a negative value turns this off.

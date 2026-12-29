@@ -43,10 +43,12 @@ const (
 // A much smaller body does not wait for the end of a large one: it gets its turn beside
 // one that has had Alone for itself.
 //
-// When maxWaiting bodies wait, a new one takes the place of the newest body of the
-// tenant that has the most there, if its own has at least two fewer.
+// When maxWaiting bodies wait, a new one takes the place of a body that has waited for
+// Wait, or else that of the newest body of the tenant that has the most there, if its
+// own has at least two fewer.
 type BodyLine struct {
-	// Wait is how long a body waits for its turn before it is refused.
+	// Wait is how long a body waits before it gives its place in a full line to a new
+	// one. It is refused after Wait or at the end of WaitForHalfOfTheTime, the later one.
 	Wait time.Duration
 	// Late is how long a body waits before it goes ahead of the cheaper work of its
 	// tenant.
@@ -216,7 +218,7 @@ func (l *BodyLine) wait(ctx context.Context, key string, backend bool, cost int6
 
 	var over <-chan time.Time
 	if kind == aBody {
-		timeout := time.NewTimer(l.Wait)
+		timeout := time.NewTimer(longestWait(ctx, l.Wait))
 		defer timeout.Stop()
 		over = timeout.C
 	}
@@ -335,21 +337,29 @@ func (l *BodyLine) lineLength() int {
 	return n
 }
 
-// makeRoom refuses the newest waiting body of the tenant that has the most, when
-// that is at least two more than own. The backend's own key carries the calls of
-// many customers, so it keeps half of the line.
+// makeRoom refuses the newest waiting body that has waited for Wait, so that the longer
+// wait takes no place from others. Without one, it refuses the newest body of the tenant
+// that has the most, when that is at least two more than own. The backend's own key
+// carries the calls of many customers, so it keeps half of the line there.
 func (l *BodyLine) makeRoom(own int) bool {
-	last := -1
-	for i := len(l.waiting) - 1; i >= 0; i-- {
+	last, late := -1, false
+	for i := len(l.waiting) - 1; i >= 0 && !late; i-- {
 		b := l.waiting[i]
-		if b.kind != aBody || b.tenant.backend && b.tenant.waiting <= l.maxWaiting/2 {
+		if b.kind != aBody {
+			continue
+		}
+		if late = time.Since(b.came) >= l.Wait; late {
+			last = i
+			continue
+		}
+		if b.tenant.backend && b.tenant.waiting <= l.maxWaiting/2 {
 			continue
 		}
 		if last < 0 || b.tenant.waiting > l.waiting[last].tenant.waiting {
 			last = i
 		}
 	}
-	if last < 0 || l.waiting[last].tenant.waiting < own+2 {
+	if last < 0 || !late && l.waiting[last].tenant.waiting < own+2 {
 		return false
 	}
 	b := l.remove(last)
