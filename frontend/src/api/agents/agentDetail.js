@@ -650,6 +650,7 @@ export function useUpdateAgentConstraints(agentId) {
 export function useEditAgentConnection(agentId, { onError } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0,
     meta: { errorHandled: true },
     onError,
     mutationFn: (
