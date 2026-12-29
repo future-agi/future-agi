@@ -4,7 +4,7 @@ import contextlib
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -1095,6 +1095,28 @@ def _decode_projected_trace_attribute_value(raw_value: Any) -> Any:
         return json.loads(raw_value)
     except (json.JSONDecodeError, TypeError) as exc:
         raise ValueError("invalid projected trace attribute JSON") from exc
+
+
+def projected_attribute_value(
+    row: Mapping[str, Any], requested_keys: set[str], seen_keys: Container[str]
+) -> tuple[str, Any] | None:
+    """The ``(key, value)`` one projected attribute row serves, or None.
+
+    Raises ``ValueError`` for an unrequested key, a key already seen for the
+    same identity or an invalid value, so the caller fails the read closed.
+    The container keys ("fi", "fi.skill") carry file-read evidence too: the
+    value is served only as it survives the cleaning every read path applies.
+    """
+    key = str(row.get("attribute_key") or "")
+    if not key or key not in requested_keys:
+        raise ValueError("attribute replay returned an unrequested key")
+    value = _decode_projected_trace_attribute_value(row.get("attribute_value_json"))
+    if key in seen_keys:
+        raise ValueError("attribute replay returned a duplicate identity")
+    kept = stored_file_attributes({key: value})
+    if key not in kept:
+        return None
+    return key, kept[key]
 
 
 _SIMULATOR_CALL_EXECUTION_KEYS = (
@@ -7189,25 +7211,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 # (project, trace, key).  Values are JSON across every typed
                 # storage family, so decoding retains scalar/structured type.
                 if "attribute_key" in attr_row:
-                    key = str(attr_row.get("attribute_key") or "")
-                    if not key or key not in requested_attribute_key_set:
-                        raise ValueError(
-                            "trace attribute replay returned an unrequested key"
-                        )
-                    value = _decode_projected_trace_attribute_value(
-                        attr_row.get("attribute_value_json")
+                    projected = projected_attribute_value(
+                        attr_row,
+                        requested_attribute_key_set,
+                        aggregated_attrs[attr_identity],
                     )
-                    if key in aggregated_attrs[attr_identity]:
-                        raise ValueError(
-                            "trace attribute replay returned a duplicate identity"
-                        )
-                    # The container keys ("fi", "fi.skill") carry file-read
-                    # evidence too: serve the value only as it survives the
-                    # same cleaning every other read path applies.
-                    kept = stored_file_attributes({key: value})
-                    if key not in kept:
-                        continue
-                    aggregated_attrs[attr_identity][key] = [kept[key]]
+                    if projected is not None:
+                        key, value = projected
+                        aggregated_attrs[attr_identity][key] = [value]
                     continue
 
                 # Historical expanded/packed rows remain accepted by tests and
