@@ -219,7 +219,7 @@ export const SAMPLING_OPTIONS = [
   },
 ];
 
-export const WARM_REPLICA_MONTHLY_USD = 28;
+export const WARM_REPLICA_MONTHLY_USD = 17;
 
 export const TRACING_COST_SHIELD_COPY =
   "At 100M req/mo, 1% + 100% Errors keeps tracing around ~$10/mo ($1→$0.50/GB vs LangSmith $5/1K traces).";
@@ -432,7 +432,7 @@ export function maxConcurrentCalls(scaling) {
 
 export function capacityRateSummary(scaling) {
   const s = normalizeScaling(scaling);
-  return `${s.minReplicas}–${s.maxReplicas} replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M`;
+  return `${s.minReplicas}–${s.maxReplicas} replicas · $0.03/vCPU-h + $0.008/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.25/1M`;
 }
 
 export function warmReplicaEstimateCopy(minReplicas) {

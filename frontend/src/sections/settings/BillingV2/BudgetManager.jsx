@@ -25,7 +25,14 @@
 
 import EmptyState from "src/components/empty-state";
 import PropTypes from "prop-types";
-import React, { useState, useCallback, useId, useMemo } from "react";
+import React, {
+  useState,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+} from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
@@ -54,7 +61,11 @@ import LoadFailedState from "src/components/load-failed-state";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
+import { replayBlockProps } from "src/utils/replay-block";
 import { enqueueSnackbar } from "notistack";
+
+// The notices about budgets, on this page and in e-mails, link to this place.
+const BUDGETS_ANCHOR = "budgets";
 
 const ACTION_LABELS = {
   notify: { label: "Notify", color: "info", icon: "solar:bell-linear" },
@@ -122,6 +133,39 @@ function thresholdText({ unit }, value) {
   return `${amount.toLocaleString()}${unitText ? ` ${unitText}` : ""}`;
 }
 
+// The same usage, counted under one name or the other as the plan has it.
+const OTHER_NAME = {
+  text_sim_tokens: "simulate_text_tokens",
+  simulate_text_tokens: "text_sim_tokens",
+};
+
+// What a budget on this scope is compared with this month, as the Usage & Billing
+// page has it. Null where that is not known or nothing: a zero can also stand for
+// usage that is not charged.
+function usedThisMonth(usage, scope) {
+  if (!usage || usage.amounts_unavailable) return null;
+  if (scope === "total_spend") {
+    return usage.kept_data_not_measured?.length
+      ? null
+      : usage.total_estimated_cost || null;
+  }
+  const amounts = [scope, OTHER_NAME[scope]]
+    .map((name) => usage.dimensions?.find((d) => d.key === name))
+    .map((dimension) => dimension?.current_usage)
+    .filter((amount) => amount > 0);
+  // Both names after a change of plan: the parts can overlap.
+  return amounts.length === 1 ? amounts[0] : null;
+}
+
+function usedText(scope, used, threshold) {
+  const amount =
+    scope.unit !== "USD" && used < 1
+      ? `${used.toLocaleString(undefined, { maximumSignificantDigits: 2 })} ${scope.unit}`
+      : thresholdText(scope, used);
+  const reached = threshold > 0 && used >= threshold;
+  return `Used so far this month: ${amount}.${reached ? " This threshold is already reached." : ""}`;
+}
+
 const MONTHS = [
   "Jan",
   "Feb",
@@ -173,7 +217,29 @@ const EMPTY_BUDGET = {
   scope: "",
   threshold_value: "",
   action: "notify",
+  notify_slack_webhook: "",
 };
+
+const MAX_SLACK_ADDRESS_LENGTH = 200;
+const SLACK_ADDRESS_INVALID_TEXT =
+  "Enter the address of an incoming webhook in Slack. It starts with https://hooks.slack.com/";
+// The address lets anybody post to the channel, so no reply contains it.
+const SLACK_ADDRESS_KEPT_TEXT =
+  "An address that is saved is not shown here. Leave this empty to keep it.";
+
+// The server's own rule for where a notice may be sent.
+function isSlackAddress(address) {
+  try {
+    const { protocol, hostname } = new URL(address);
+    return (
+      protocol === "https:" &&
+      /(^|\.)hooks\.slack(-gov)?\.com$/.test(hostname) &&
+      address.length <= MAX_SLACK_ADDRESS_LENGTH
+    );
+  } catch {
+    return false;
+  }
+}
 
 // Every member sees the budget controls; changing a budget needs an
 // organization Owner or Admin, so below that they show disabled with this.
@@ -320,6 +386,7 @@ export default function BudgetManager({
   const describedBy = canEdit ? undefined : reasonId;
   const thresholdErrorId = useId();
   const totalSpendCountsId = useId();
+  const usedId = useId();
   const actionNoteId = useId();
   const scopeLockedId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -346,6 +413,15 @@ export default function BudgetManager({
     select: (res) => res.data?.result || {},
   });
   const budgets = reply && (reply.budgets || []);
+
+  // On a fresh page the browser looks for the place before it is there.
+  const sectionRef = useRef(null);
+  const isShown = Boolean(budgets);
+  useEffect(() => {
+    if (isShown && window.location.hash === `#${BUDGETS_ANCHOR}`)
+      sectionRef.current?.scrollIntoView?.({ block: "start" });
+  }, [isShown]);
+
   const repliesWithScopes = reply?.scopes?.length > 0;
   const scopes = repliesWithScopes ? reply.scopes : planScopes;
   // With the words of saved budgets on usage that is not offered any more.
@@ -396,6 +472,15 @@ export default function BudgetManager({
     select: (res) =>
       res?.data?.result?.banners?.some(({ id }) => id === TOTAL_SPEND_PAUSE) ===
       true,
+  });
+
+  // What is used already, asked for while the budget dialog is open.
+  const { data: usage } = useQuery({
+    queryKey: ["v2-usage-overview", "budget-dialog"],
+    queryFn: () => axios.get(endpoints.settings.v2.usageOverview),
+    select: (res) => res?.data?.result,
+    enabled: canEdit && dialogOpen,
+    meta: { errorHandled: true },
   });
 
   // A saved budget can end a pause, which the page's notices name.
@@ -473,6 +558,7 @@ export default function BudgetManager({
         scope: budget.scope,
         threshold_value: String(budget.threshold_value),
         action: budget.action,
+        notify_slack_webhook: "",
       };
       setEditingId(budget.id);
       setNewBudget(shown);
@@ -510,7 +596,10 @@ export default function BudgetManager({
     : thresholdIsInvalid
       ? THRESHOLD_INVALID_TEXT
       : undefined;
+  const slackAddress = newBudget.notify_slack_webhook.trim();
+  const slackIsInvalid = slackAddress !== "" && !isSlackAddress(slackAddress);
   const canSubmit =
+    !slackIsInvalid &&
     Boolean(trimmedName) &&
     !nameTooLong &&
     Boolean(thresholdNormalized) &&
@@ -524,10 +613,12 @@ export default function BudgetManager({
 
   const handleSave = useCallback(() => {
     if (!canEdit || !canSubmit) return;
+    const { notify_slack_webhook: _, ...typed } = newBudget;
     const payload = {
-      ...newBudget,
+      ...typed,
       name: trimmedName,
       threshold_value: thresholdNormalized,
+      ...(slackAddress && { notify_slack_webhook: slackAddress }),
     };
     if (editingId) {
       // Only what was changed here: somebody else may have changed the rest
@@ -547,6 +638,7 @@ export default function BudgetManager({
     editingId,
     newBudget,
     openedBudget,
+    slackAddress,
     trimmedName,
     thresholdNormalized,
     updateMutation,
@@ -568,8 +660,16 @@ export default function BudgetManager({
   else if (pauseWillCome)
     actionNote =
       scope.value === "sandbox_vcpu_hours" ? SANDBOX_PAUSE : PAUSE_IS_NOT_EXACT;
+  // Not for a scope that sees no usage of this plan, or only a part of it.
+  const used = scopes.some((s) => s.value === scope.value)
+    ? usedThisMonth(usage, scope.value)
+    : null;
   const thresholdDescribedBy =
-    [thresholdIsInvalid && thresholdErrorId, isTotalSpend && totalSpendCountsId]
+    [
+      thresholdIsInvalid && thresholdErrorId,
+      used != null && usedId,
+      isTotalSpend && totalSpendCountsId,
+    ]
       .filter(Boolean)
       .join(" ") || undefined;
 
@@ -586,7 +686,7 @@ export default function BudgetManager({
   }
 
   return (
-    <Box>
+    <Box ref={sectionRef} id={BUDGETS_ANCHOR} sx={{ scrollMarginTop: 16 }}>
       <Stack
         direction="row"
         justifyContent="space-between"
@@ -954,6 +1054,21 @@ export default function BudgetManager({
                 FormHelperTextProps={{ id: thresholdErrorId }}
                 inputProps={{ "aria-describedby": thresholdDescribedBy }}
               />
+              {used != null && (
+                <Typography
+                  id={usedId}
+                  variant="s1"
+                  component="p"
+                  color="text.secondary"
+                  mt={1}
+                >
+                  {usedText(
+                    scope,
+                    used,
+                    thresholdIsInvalid ? null : Number(thresholdNormalized),
+                  )}
+                </Typography>
+              )}
               {newBudget.scope === "ai_credits" && (
                 <Typography
                   variant="s1"
@@ -1009,6 +1124,29 @@ export default function BudgetManager({
                 <FormHelperText id={actionNoteId}>{actionNote}</FormHelperText>
               )}
             </FormControl>
+            <TextField
+              {...replayBlockProps()}
+              label="Slack webhook address"
+              fullWidth
+              size="small"
+              autoComplete="off"
+              value={newBudget.notify_slack_webhook}
+              onChange={(e) =>
+                setNewBudget({
+                  ...newBudget,
+                  notify_slack_webhook: e.target.value,
+                })
+              }
+              placeholder="https://hooks.slack.com/services/…"
+              error={slackIsInvalid}
+              helperText={
+                slackIsInvalid
+                  ? SLACK_ADDRESS_INVALID_TEXT
+                  : editingId
+                    ? SLACK_ADDRESS_KEPT_TEXT
+                    : "Optional. Notices of this budget are also sent there."
+              }
+            />
           </Stack>
         </DialogContent>
         <DialogActions>

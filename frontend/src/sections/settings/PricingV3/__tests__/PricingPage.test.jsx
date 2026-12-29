@@ -360,7 +360,7 @@ describe("PricingPage", () => {
     );
     const rlRow = screen.getByText("RL Environments & Simulate").closest("tr");
     expect(rlRow).toHaveTextContent(
-      "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
+      "Active sandbox time ($0.03/vCPU-hr + $0.008/GiB-hr) + model credits + Evals",
     );
     expect(rlRow).toHaveTextContent("Includes Text & Voice Simulation");
     expect(rateTable).not.toHaveTextContent("$0.25/min");
@@ -1584,7 +1584,7 @@ describe("PricingPage", () => {
       );
       await waitFor(() =>
         expect(enqueueSnackbar).toHaveBeenCalledWith(
-          "Security Pack add-on activated!",
+          "Security Pack added. Charged today: $45.67.",
           { variant: "success" },
         ),
       );

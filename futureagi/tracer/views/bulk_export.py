@@ -17,6 +17,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.bulk_export import BulkExportJob
 from tracer.serializers.bulk_export import (
     BulkExportCreateSerializer,
+    BulkExportListResponseSerializer,
     BulkExportStatusSerializer,
     ExportColumnsQuerySerializer,
     get_export_columns,
@@ -95,7 +96,10 @@ def _enqueue(job_id):
 class BulkExportCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
-    @validated_request(query_serializer=ExportColumnsQuerySerializer)
+    @validated_request(
+        query_serializer=ExportColumnsQuerySerializer,
+        responses={200: BulkExportListResponseSerializer, **ERROR_RESPONSES},
+    )
     def get(self, request):
         data = request.validated_query_data
         project = get_object_or_404(

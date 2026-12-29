@@ -14,10 +14,12 @@ while Redis is down, the org's ManagedCreditAccount row in Postgres.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
 from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Protocol
 
@@ -466,42 +468,133 @@ def _is_of_an_earlier_month(flag: Any) -> bool:
     )
 
 
+# Names under which the monthly spend limit, and that of a contract, are stored.
+_SPEND_LIMIT_NAME = "Spend limit (hard cap)"
+_CONTRACT_LIMIT_NAME = "Contract spend limit (hard cap)"
+
+
+def _reached_spend_limit(
+    org_id: str,
+) -> tuple[tuple[str, Decimal] | None, Decimal | None]:
+    """Name and amount of the total-spend limit that pauses, and the spend, as noted
+    beside the pause. The saved budgets do not have the limit of a contract."""
+    try:
+        noted = json.loads(get_redis().get(f"warn:{org_id}:total_spend") or "null")
+        if noted["budget_action"] == "pause":
+            name, limit = noted["name"], Decimal(noted["threshold"])
+            if not name or not limit.is_finite():
+                raise ValueError("no limit is noted")
+            # The spend is only in the note's text: "...at 350 (threshold: 300)".
+            spend = re.search(
+                r" at (\d+(?:\.\d+)?) \(threshold: [^()]*\)$",
+                str(noted.get("message")),
+            )
+            return (str(name), limit), Decimal(spend[1]) if spend else None
+    except (ArithmeticError, KeyError, RedisError, TypeError, ValueError):
+        logger.debug("reached_spend_limit_unread", org_id=org_id)
+    return None, None
+
+
+def _contract_spend_cap(org_id: str) -> Decimal | None:
+    """The spend limit of the active contract. Billing saves no higher one."""
+    try:
+        from ee.usage.models.custom_billing import (
+            ContractStatusChoices,
+            OrganizationBillingContract,
+        )
+
+        today = datetime.now(UTC).date()
+        return (
+            OrganizationBillingContract.objects.filter(
+                organization_id=org_id, status=ContractStatusChoices.ACTIVE
+            )
+            .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
+            .values_list("hard_spend_cap_usd", flat=True)
+            .first()
+        )
+    except Exception:
+        logger.warning("contract_spend_cap_unread", org_id=org_id, exc_info=True)
+        return None
+
+
+def _budget_scope_words(scope: str, limit: Decimal) -> tuple[str, str]:
+    """What a budget on ``scope`` watches, and its limit in the budget's unit."""
+    try:
+        from ee.cloud.billing.budget_words import notice_words
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        if scope == "total_spend":
+            return "Usage", f"${limit:,.2f}"
+        dimension = BillingConfig.get().get_dimension(scope)
+        unit = dimension.display_unit
+        words = unit.removesuffix("s") if limit == 1 else unit
+        return dimension.display_name, f"{limit.normalize():,f} {words}"
+    name, _, size = notice_words(scope, "0", str(limit))
+    if name == scope.replace("_", " "):
+        raise KeyError(scope)  # it has no words for people
+    return name, size
+
+
 def _budget_pause_words(org_id: str, scope: str) -> str:
     """What is paused, by which budget, and who can let it go on. Everybody in the
     organization can read it, so it blames nobody. Only asked once usage is paused."""
     is_total = scope == "total_spend"
-    what, name = "Usage", None
+    what, name, limit, size, spend = "Usage", None, None, None, None
     try:
         from ee.usage.models.usage import UsageBudget
 
-        budgets = UsageBudget.objects.filter(
-            organization_id=org_id,
-            scope=scope,
-            action="pause",
-            is_active=True,
-            deleted=False,
-        )
+        reached = None
         if is_total:
-            # The monthly spend limit pauses under the same scope.
-            budgets = budgets.filter(last_triggered_period=_get_current_period())
-        else:
-            what = BillingConfig.get().get_dimension(scope).display_name
-        name = (
-            budgets.order_by("threshold_value").values_list("name", flat=True).first()
-        )
+            reached, spend = _reached_spend_limit(org_id)
+        if reached is None:
+            budgets = UsageBudget.objects.filter(
+                organization_id=org_id,
+                scope=scope,
+                action="pause",
+                is_active=True,
+                deleted=False,
+            )
+            if is_total:
+                # The monthly spend limit pauses under the same scope.
+                budgets = budgets.filter(last_triggered_period=_get_current_period())
+            reached = (
+                budgets.order_by("threshold_value")
+                .values_list("name", "threshold_value")
+                .first()
+            )
+        name, limit = reached or (None, None)
+        named, words = _budget_scope_words(scope, limit or Decimal(0))
+        what = what if is_total else named
+        size = words if limit is not None else None
     except Exception:
         logger.warning("budget_pause_words_unread", org_id=org_id, exc_info=True)
-    if name:
-        reached = f'the budget "{name}" is reached'
+    of_size = f" of {size}" if size else ""
+    who = "An owner or admin can raise it under Settings > Billing."
+    if is_total and name == _CONTRACT_LIMIT_NAME:
+        because = f"the spend limit{of_size} in your organization's contract is reached"
+        # A higher limit of the organization's own would not end this pause.
+        who = "Contact your account team to raise it."
+    elif name and not (is_total and name == _SPEND_LIMIT_NAME):
+        because = f'the budget "{name}"{of_size} is reached'
     elif is_total:
-        reached = "the monthly spend limit of your organization is reached"
+        because = (
+            f"the monthly spend limit{of_size or ' of your organization'} is reached"
+        )
     else:
-        reached = "a budget of your organization is reached"
+        because = "a budget of your organization is reached"
+    if is_total and name != _CONTRACT_LIMIT_NAME:
+        cap = _contract_spend_cap(org_id)
+        # Raising it helps only while the limit and the spend are below the contract's.
+        if cap is not None and (limit is None or cap <= max(limit, spend or limit)):
+            who = (
+                f"Your organization's contract allows no more than ${cap:,.2f}. "
+                "Contact your account team to raise that."
+            )
     paused = "Usage is paused" if what == "Usage" else f"{what}: usage is paused"
-    return (
-        f"{paused}, because {reached}. An owner or admin can raise it under "
-        "Settings > Billing."
-    )
+    return f"{paused}, because {because}. {who}"
 
 
 def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:

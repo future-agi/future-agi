@@ -8,6 +8,7 @@ from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.billing import own_key_fee_event
 from evaluations.usage_step import (
     activity_event_id,
+    activity_step,
     scheduled_activity,
     usage_event_id_kwargs,
 )
@@ -322,6 +323,7 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         model=config.model,
         source="external_composite",
         prepared_children=prepared_children,
+        usage_step=activity_step(scheduled_activity(), "external_composite", config.id),
     )
 
     value = (
@@ -497,7 +499,10 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
             _emit_jev_usage(
                 eval_instance,
                 org_id=str(config.organization.id),
-                run_id=(
+                run_id=activity_event_id(
+                    scheduled_activity(), "external_eval", config.id
+                )
+                or (
                     str(api_call_log_row.log_id)
                     if api_call_log_row is not None
                     else str(config.id)

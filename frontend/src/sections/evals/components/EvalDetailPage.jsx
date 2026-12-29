@@ -312,7 +312,7 @@ const EvalDetailPage = () => {
   const handleTestResult = useCallback((success, result) => {
     clearTimeout(testTimeoutRef.current);
     testTimeoutRef.current = null;
-    setTestPassed(true);
+    setTestPassed(Boolean(success));
     setTestRanWorkingCopy(Boolean(success && result?.ran_working_copy));
     setTestError(
       success

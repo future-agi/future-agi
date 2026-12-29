@@ -4395,6 +4395,7 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         )
         # Tags with an unset type or value are skipped; one of them used to
         # raise here and stop the remaining evals for the span.
+        ran_config_ids = set()
         for eval_tag in span_tags:
             custom_eval_config_id = eval_tag.get("custom_eval_config_id")
             config_uuid = _parse_eval_config_uuid(custom_eval_config_id)
@@ -4407,6 +4408,11 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                 continue
 
             if eval_tag["value"].lower() == observation_span.observation_type:
+                # A version keeps every copy of a tag it was sent. Another run
+                # of the same evaluation adds no result, so one is enough.
+                if config_uuid in ran_config_ids:
+                    continue
+                ran_config_ids.add(config_uuid)
                 try:
                     evaluate_observation_span(
                         observation_span.id,

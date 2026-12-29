@@ -587,7 +587,7 @@ def test_replay_voice_reads_are_pinned_to_the_traces_projects(monkeypatch):
     assert replay_session._load_voice_conversation_spans(query) == []
     assert replay_session._get_first_voice_span_raw_log(query) is None
     assert reader.calls == [
-        ("list_by_trace_ids", (["t1", "t2"],), {"project_ids": [OWN]}),
+        ("scalar_metrics_by_trace_ids", (["t1", "t2"],), {"project_ids": [OWN]}),
         ("list_by_trace_ids", (["t1", "t2"],), {"project_ids": [OWN]}),
         ("list_by_trace", ("t1",), {"project_id": OWN}),
     ]

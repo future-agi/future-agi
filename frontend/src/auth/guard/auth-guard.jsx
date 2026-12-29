@@ -7,6 +7,7 @@ import { useRouter } from "src/routes/hooks";
 
 import { SplashScreen } from "src/components/loading-screen";
 
+import TooManyRequests from "./too-many-requests";
 import { useAuthContext } from "../hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
 // Ad-platform signup conversions are disabled; Google Analytics loads from
@@ -56,7 +57,11 @@ function readHandoffParam(hashParams, queryParams, name) {
 // ----------------------------------------------------------------------
 
 export default function AuthGuard({ children }) {
-  const { loading } = useAuthContext();
+  const { loading, startupWait } = useAuthContext();
+
+  // The server refused the start-up read with 429 and it is asked again after
+  // the wait (src/auth/startup-wait.js): say so instead of a splash without end.
+  if (loading && startupWait) return <TooManyRequests waitMs={startupWait} />;
 
   return <>{loading ? <SplashScreen /> : <Container> {children}</Container>}</>;
 }

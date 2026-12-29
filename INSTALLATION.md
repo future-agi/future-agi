@@ -2422,6 +2422,31 @@ docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operat
 On Helm:
 `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py topics_erase --organization <organization-id> --project <project-id> --scope project`.
 
+**Members who have not signed in since they joined.** Up to v1.67 the first
+request of a member gave them a seat in the default workspace, as a workspace
+admin. Now that happens only for an organization Admin or Owner, so a Member or
+Viewer who joined before the upgrade and had made no request gets `403`
+(`no_workspace_access`) after it. An organization Admin can add each of them to
+a workspace under **Settings › Members**, or one command adds them all to their
+organization's default workspace (in Standalone, use `app` in place of
+`backend`):
+
+```bash
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py backfill_default_workspace_access
+```
+
+That only counts them. To add them, repeat it with
+`--apply --backup-file /tmp/seats.json` at the end, then keep the list of what
+was added:
+`docker compose exec -T backend cat /tmp/seats.json > seats.json`. A Member gets
+a member seat and a Viewer a viewer seat. Anyone who was ever removed from a
+workspace of the organization is left out, and a second run adds nothing. It
+adds every active Member and Viewer who is in no workspace now, also those who
+joined after the upgrade or whom you left without one on purpose, so look at the
+count first. `--rollback-file /tmp/seats.json --apply` takes the added seats
+back. On Helm:
+`kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py backfill_default_workspace_access`.
+
 **Agent provider keys.** Simulation agents now store their Vapi, Retell or
 Bland API key encrypted with `INTEGRATION_ENCRYPTION_KEY`. Keys saved before
 this release stay readable as they are. Once every service runs the new

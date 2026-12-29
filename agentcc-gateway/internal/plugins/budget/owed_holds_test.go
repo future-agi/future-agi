@@ -429,7 +429,10 @@ func TestFallbacksUnderContentionNeverOvershoot(t *testing.T) {
 			for i := range replicas {
 				ledgers[i] = &cutLedger{holdLedger: redisstate.NewBudgetStore(client, prefix), held: func() (map[string]int64, int) { return redisHeld(t, client, prefix) }}
 				if loses {
-					ledgers[i].set(func(int) (bool, bool) { return rand.IntN(20) == 0, rand.IntN(2) == 0 })
+					ledgers[i].set(func(int) (bool, bool) {
+						lost := rand.IntN(20) == 0
+						return lost, !lost || rand.IntN(2) == 0 // half of the lost ones were made
+					})
 				}
 				replicas[i] = New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
 				replicas[i].SetAdmissionEstimator(priceList(map[string]float64{"m": dear / 4, "dear": dear}))
@@ -471,8 +474,11 @@ func TestFallbacksUnderContentionNeverOvershoot(t *testing.T) {
 			if spent > limit || spent == 0 {
 				t.Errorf("$%v spent, want some of $%v and never more", spent, limit)
 			}
+			// They share one ledger, so all of them must reach it before any can see it empty.
+			for _, ledger := range ledgers {
+				ledger.set(nil)
+			}
 			for i, p := range replicas {
-				ledgers[i].set(nil)
 				eventuallyBoth(t, "after every call", p, ledgers[i], 0, 0)
 			}
 			for ; spent < limit; spent += dear {

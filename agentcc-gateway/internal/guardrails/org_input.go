@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -102,6 +103,11 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	owned.Route = input.Route           // nor into this
 	owned.MessagesOnly = input.MessagesOnly
 	owned.postDiagnostics = input.postDiagnostics
+	if input.Response != nil {
+		for i := range owned.Response.Choices { // their JSON leaves these out
+			owned.Response.Choices[i].MessageTexts = slices.Clone(input.Response.Choices[i].MessageTexts)
+		}
+	}
 	return &owned, nil
 }
 

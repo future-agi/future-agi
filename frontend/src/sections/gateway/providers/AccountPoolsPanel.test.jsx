@@ -255,6 +255,68 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(screen.queryByText(/Add API Key/i)).toBeNull();
   });
 
+  it("saves the balancing strategy and the BYOK fallback for an admin", async () => {
+    setupPanel();
+    await screen.findByText("Claude Max #1");
+
+    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
+    expect(fallbackToggle).toBeChecked();
+    expect(fallbackToggle).not.toBeDisabled();
+    expect(screen.getByTestId("pool-strategy-select")).not.toBeDisabled();
+
+    await userEvent.click(
+      screen.getByRole("combobox", { name: /Balancing strategy/i }),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Least loaded" }),
+    );
+    expect(api.put).toHaveBeenLastCalledWith(
+      "/agentcc/account-pools/policy",
+      { strategy: "least_utilized" },
+      expect.anything(),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Balancing set to Least loaded",
+        { variant: "success" },
+      ),
+    );
+
+    // The policy controls share one busy state while a change is saved.
+    await waitFor(() => expect(fallbackToggle).not.toBeDisabled());
+    await userEvent.click(fallbackToggle);
+    expect(api.put).toHaveBeenLastCalledWith(
+      "/agentcc/account-pools/policy",
+      { fallback_to_byok: false },
+      expect.anything(),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "BYOK & Credits fallback disabled",
+        { variant: "success" },
+      ),
+    );
+    expect(api.put).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the saved policy and shows an error when a change is refused", async () => {
+    setupPanel();
+    await screen.findByText("Claude Max #1");
+    api.put.mockRejectedValue({
+      error: { code: "forbidden", message: "Admin access is required" },
+    });
+
+    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
+    await userEvent.click(fallbackToggle);
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(expect.any(String), {
+        variant: "error",
+      }),
+    );
+    await waitFor(() => expect(fallbackToggle).not.toBeDisabled());
+    expect(fallbackToggle).toBeChecked();
+  });
+
   it("saves the balancing strategy and the BYOK fallback of an admin, and shows what the gateway took", async () => {
     // The gateway's PoolPolicy (agentcc-gateway accountpool/types.go), as the
     // account list and the policy PUT answer it.

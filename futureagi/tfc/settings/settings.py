@@ -3576,6 +3576,8 @@ CORS_EXPOSE_HEADERS = list(
             *globals().get("CORS_EXPOSE_HEADERS", []),
             "X-Request-ID",
             "X-FI-WS-Auth-Uid",
+            # How long a page on another origin waits after a 429.
+            "Retry-After",
         ]
     )
 )

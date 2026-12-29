@@ -7861,6 +7861,128 @@ describe("filter-value picker bounded-read UX", () => {
     },
   );
 
+  it("loads retained Session values on open in Basic mode and selects the canonical UUID", async () => {
+    const sessionUuid = "08cf98ec-fee1-5a21-bd18-fd4bc300cf39";
+    dashboardFilterValuesMock.mockImplementation((request) => ({
+      ...defaultDashboardFilterValues(),
+      data: request.enabled
+        ? [{ value: sessionUuid, label: "sess-custom-rag-1" }]
+        : [],
+    }));
+    const sessionProperty = {
+      id: "session",
+      name: "Session",
+      category: "system",
+      type: "string",
+      apiColType: "SYSTEM_METRIC",
+    };
+    const { anchorEl, onApply } = renderPanel({
+      currentFilters: [
+        {
+          field: "session",
+          fieldName: "Session",
+          fieldCategory: "system",
+          fieldType: "string",
+          apiColType: "SYSTEM_METRIC",
+          operator: "in",
+          value: [],
+        },
+      ],
+      properties: [sessionProperty],
+      projectId: "project-observe",
+      source: "traces",
+    });
+
+    try {
+      fireEvent.click(
+        document.querySelector('[data-filter-value-trigger="session"]'),
+      );
+
+      expect(dashboardFilterValuesMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          propertyId: "system_attribute:traces:session",
+          metricName: "session",
+          metricType: "system_metric",
+          pageSize: FILTER_VALUE_PAGE_SIZE,
+          search: "",
+          source: "traces",
+          enabled: true,
+        }),
+      );
+      expect(
+        await screen.findByText("sess-custom-rag-1"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          "No retained values found — type to search, or add an exact value",
+        ),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByText("sess-custom-rag-1"));
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      expect(
+        buildApiFilterFromPanelRow(onApply.mock.calls.at(-1)[0][0]),
+      ).toMatchObject({
+        column_id: "session",
+        filter_config: {
+          col_type: "SYSTEM_METRIC",
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: [sessionUuid],
+        },
+      });
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it.each(["trace_id", "span_id"])(
+    "keeps %s search-before-fetch when opened in Basic mode",
+    (idField) => {
+      const idProperty = {
+        id: idField,
+        name: idField,
+        category: "system",
+        type: "string",
+        apiColType: "SYSTEM_METRIC",
+      };
+      const { anchorEl } = renderPanel({
+        currentFilters: [
+          {
+            field: idField,
+            fieldName: idField,
+            fieldCategory: "system",
+            fieldType: "string",
+            apiColType: "SYSTEM_METRIC",
+            operator: "in",
+            value: [],
+          },
+        ],
+        properties: [idProperty],
+        projectId: "project-observe",
+        source: "traces",
+      });
+
+      try {
+        fireEvent.click(
+          document.querySelector(`[data-filter-value-trigger="${idField}"]`),
+        );
+
+        expect(dashboardFilterValuesMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            metricName: idField,
+            metricType: "system_metric",
+            search: "",
+            source: "traces",
+            enabled: false,
+          }),
+        );
+      } finally {
+        document.body.removeChild(anchorEl);
+      }
+    },
+  );
+
   it.each([
     [
       "tracing annotation",

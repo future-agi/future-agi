@@ -124,6 +124,9 @@ const MCPServerPage = lazyWithRetry(
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
 );
+const SlackForDeploymentsPage = lazyWithRetry(
+  () => import("src/sections/settings/integrations/SlackForDeploymentsPage"),
+);
 const WebhookEndpointPage = lazyWithRetry(
   () =>
     import("src/sections/settings/integrations/webhooks/WebhookEndpointPage"),
@@ -537,9 +540,6 @@ const AlertMainView = lazyWithRetry(
 );
 
 // Workspace settings pages
-const WorkspaceUsage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceUsage"),
-);
 const WorkspaceMembers = lazyWithRetry(
   () =>
     import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceMembers"),
@@ -627,6 +627,19 @@ function LegacyFeedDetailRedirect() {
 function ModelDetailDefaultRedirect() {
   const { id } = useParams();
   return <Navigate to={`/dashboard/models/${id}/performance`} replace />;
+}
+
+// The older usage page of one workspace added up what calls took from a prepaid
+// balance. They take nothing from it any more, so it showed 0.
+function WorkspaceUsageRedirect() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      replace
+      to={{ pathname: paths.dashboard.settings.usageSummary, search, hash }}
+      state={state}
+    />
+  );
 }
 
 function ConnectorCatalogAlias() {
@@ -1081,6 +1094,22 @@ export const dashboardRoutes = (
       ),
     },
     {
+      path: "integrations/deployment-slack",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <SlackForDeploymentsPage />
+        </RoleProtection>
+      ),
+    },
+    {
       path: "integrations/webhooks/:endpointId",
       element: (
         <RoleProtection
@@ -1271,18 +1300,7 @@ export const dashboardRoutes = (
             },
             {
               path: "usage",
-              element: (
-                <WorkspaceRoleProtection
-                  allowedRoles={[
-                    "workspace_admin",
-                    "workspace_member",
-                    "workspace_operator",
-                    "workspace_viewer",
-                  ]}
-                >
-                  <WorkspaceUsage />
-                </WorkspaceRoleProtection>
-              ),
+              element: <WorkspaceUsageRedirect />,
             },
             {
               path: "members",

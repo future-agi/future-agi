@@ -8,5 +8,5 @@
     "esModuleInterop": true,
     "types": ["node"]
   },
-  "include": ["lib", "flows", "harness", "playwright.config.ts"]
+  "include": ["lib", "flows", "harness", "demo", "playwright.config.ts"]
 }

@@ -788,6 +788,8 @@ def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
         lambda org, kind, **kwargs: 30 if kind == "traces" else -1,
     )
     monkeypatch.setattr(cloud_retention, "_get_model", lambda path: None)
+    # Elsewhere the days of a plan that nobody chose delete nothing.
+    monkeypatch.setattr("tfc.retention_switch.runs_cloud", lambda: True)
     from tfc.temporal.schedules.retention import soft_delete_expired_data_activity
 
     # A report stays until a person has turned the deletion on.

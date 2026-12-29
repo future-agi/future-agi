@@ -454,7 +454,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 				ch <- result{err: fmt.Errorf("guardrail panicked: %v", r)}
 			}
 		}()
-		cr := rule.guardrail.Check(checkCtx, own)
+		cr := runCheck(checkCtx, rule.guardrail, own)
 		ch <- result{cr: cr}
 	}()
 
@@ -588,7 +588,7 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 			asyncCtx = models.WithLogSecrets(asyncCtx, asyncSecrets...)
 		}
 
-		cr, _ := recordedResult(rule.guardrail.Name(), rule.guardrail.Check(asyncCtx, input), rule.action, rule.threshold)
+		cr, _ := recordedResult(rule.guardrail.Name(), runCheck(asyncCtx, rule.guardrail, input), rule.action, rule.threshold)
 		if cr != nil && !cr.Pass {
 			logDiagnostic(input, slog.LevelInfo, "async guardrail triggered",
 				"guardrail", rule.guardrail.Name(),

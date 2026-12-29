@@ -1057,7 +1057,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         ``"native"`` is the widened regime. At least one any-scope leaf still
         replays a typed attribute Map - that replay is what the prefix harvest
         exists to keep off whole partitions - and the remaining any-scope
-        leaves are native span columns (``model``, ``provider``, ``status``,
+        leaves are native span columns (``model``, ``provider``,
         ``span_name``, ``service_name``, ``span_id``, ``span_kind``/
         ``node_type``). The harvest selects every ``(observation_type,
         service_name, hour, trace_id)`` coordinate of the candidate trace IDs,
@@ -1103,6 +1103,8 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         any_plans = [plan for plan in plans if plan.scope == "any"]
         if residual or not any_plans:
             return ""
+        if self._selective_error_status_anchor_plan() is not None:
+            return ""
         if all(_replays_typed_attributes(plan) for plan in any_plans):
             return "typed"
         if not any(_replays_typed_attributes(plan) for plan in any_plans) or not all(
@@ -1110,10 +1112,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
             for plan in any_plans
         ):
             return ""
-        if (
-            self._selective_error_status_anchor_plan() is not None
-            or self._selective_exact_text_anchor_plan() is not None
-        ):
+        if self._selective_exact_text_anchor_plan() is not None:
             return ""
         return "native"
 

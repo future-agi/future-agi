@@ -48,7 +48,7 @@ from tracer.models.insights import (
     InsightUnit,
     InsightUnitType,
 )
-from tracer.serializers.filters import SessionFilterListField
+from tracer.serializers.filters import FilterListField, SessionFilterListField
 from tracer.services import insights_compare, insights_split
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
@@ -1273,7 +1273,7 @@ def _is_date_item(item) -> bool:
     ) in ("datetime", "date")
 
 
-def _scope_filters(scope: dict) -> list[dict]:
+def _scope_filters(scope: dict, *, unit: str) -> list[dict]:
     """The scope's filters, its window among them as their created_at item.
     A scope without a window can't be read on the server."""
     filters = [dict(item) for item in scope.get("filters") or [] if item]
@@ -1282,14 +1282,15 @@ def _scope_filters(scope: dict) -> list[dict]:
         if len(window) != 2:
             raise serializers.ValidationError("Choose a date range for the report.")
         filters.append(_window_item(window))
-    return SessionFilterListField().run_validation(filters)
+    field = FilterListField() if unit == "users" else SessionFilterListField()
+    return field.run_validation(filters)
 
 
 def _scope_days(scope: dict, unit: str) -> tuple[datetime, datetime] | None:
     """The [start, end] a run over ``scope`` reads, or None when unknown."""
     try:
         _, start, end = rows_service._frozen_filters(
-            _scope_filters(scope), rows_service.ROW_TYPE[unit]
+            _scope_filters(scope, unit=unit), rows_service.ROW_TYPE[unit]
         )
     # PopulationUnavailable is a ValueError; TypeError covers non-dict items.
     except (serializers.ValidationError, ValueError, TypeError):
@@ -1304,7 +1305,7 @@ def _scope_population(request, project, unit: str, scope: dict, *, finish=False)
         bind_request_my_annotations_principal,
     )
 
-    filters = _scope_filters(scope)
+    filters = _scope_filters(scope, unit=unit)
     search = (scope.get("search") or "").strip()
     if unit == "users":
         validate_users_filter_capabilities(filters)

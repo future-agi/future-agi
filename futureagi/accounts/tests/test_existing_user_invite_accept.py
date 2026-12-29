@@ -817,3 +817,65 @@ def test_workspace_viewer_in_home_org_can_accept_invite_to_second_org():
     assert OrganizationMembership.no_workspace_objects.filter(
         user=viewer, organization=org_b, is_active=True, level=Level.MEMBER
     ).exists()
+
+
+@pytest.mark.parametrize("key_type", ["user", "mcp", "system"])
+def test_api_key_previews_an_invite_and_the_signed_in_user_accepts_it(key_type):
+    org_a, ws_a = _make_org_with_workspace("key-home")
+    org_b, ws_b = _make_org_with_workspace("key-second")
+    # The only user of org_a, so its system key acts as alice too.
+    alice = _make_active_user(org_a, ws_a, prefix="key-alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="key-owner", level=Level.OWNER)
+    invite = OrganizationInvite.objects.create(
+        organization=org_b,
+        target_email=alice.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(ws_b.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+        invited_by=inviter,
+        accepted_by=alice,
+    )
+    token = make_existing_user_invite_token(alice, invite)
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=org_a,
+        workspace=ws_a,
+        type=key_type,
+        user=None if key_type == "system" else alice,
+    )
+    key_client = APIClient()
+    key_client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    # Every row counts here, an inactive or soft-deleted one included.
+    org_rows = OrganizationMembership._base_manager.filter(
+        user=alice, organization=org_b
+    )
+    workspace_rows = WorkspaceMembership._base_manager.filter(
+        user=alice, workspace=ws_b
+    )
+
+    preview = key_client.get("/accounts/organization/invite/accept/", {"token": token})
+    assert preview.status_code == status.HTTP_200_OK, preview.content
+    assert preview.data["email"] == alice.email
+
+    refused = key_client.post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert refused.data["code"] == "api_key_session"
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    assert not org_rows.exists()
+    assert not workspace_rows.exists()
+    assert not alice.invited_organizations.filter(pk=org_b.pk).exists()
+
+    # The same token works from alice's own sign-in.
+    tokens = issue_tokens(alice, accept_invites=False)
+    accepted = _bearer_client(tokens["access"]).post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert accepted.status_code == status.HTTP_200_OK, accepted.content
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.ACCEPTED
+    assert org_rows.filter(is_active=True, level=Level.MEMBER).exists()
+    assert workspace_rows.filter(is_active=True, level=Level.WORKSPACE_MEMBER).exists()

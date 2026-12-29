@@ -110,6 +110,7 @@ _SYSTEM_VALUE_SOURCE_COLUMNS = {
     # End-user names are not read from spans: their values are the end-user
     # dimension's (``ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS``).
     "tag": "tags",
+    "tags": "tags",
     "prompt_name": "prompt_version_id",
     "prompt_version": "prompt_version_id",
     "prompt_label": "prompt_label_id",
@@ -396,7 +397,7 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
         )
         value = resolved_id_expr("latest_spans.raw_value", "filter_value_session_remap")
         return value, join
-    if metric_name == "tag":
+    if metric_name in {"tag", "tags"}:
         if not saved_tags_enabled():
             return "arrayJoin(JSONExtract(latest_spans.raw_value, 'Array(String)'))", ""
         # A saved tag is a string or a ``{"name", "color"}`` object; suggest
@@ -443,7 +444,7 @@ def system_metric_url_source_spec(
 ) -> tuple[str, str, bool] | None:
     """Return ``(value_sql, held_sql, use_tag_array)`` for span source lookup."""
 
-    if metric_name == "tag":
+    if metric_name in {"tag", "tags"}:
         return "", "", True
     voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
     if voice_expression is not None:

@@ -398,21 +398,26 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     navigate(url);
   }, [toolbarProjectId, userScopeFilter, extraFilters, dateFilter, navigate]);
 
-  // Combine canonical filter arrays. Both sources already use the API shape.
-  const finalFilters = useMemo(() => {
-    const base = [...userScopeFilter, ...validatedFilters];
-    if (!extraFilters.length) return base;
-    return [...base, ...extraFilters];
-  }, [userScopeFilter, validatedFilters, extraFilters]);
+  // Base filters shared with both the grid and CompareGraphPair; graphs receive
+  // extraFilters / compareExtraFilters separately and merge them once.
+  const primaryBaseFilters = useMemo(
+    () => [...userScopeFilter, ...validatedFilters],
+    [userScopeFilter, validatedFilters],
+  );
 
-  const compareFinalFilters = useMemo(() => {
-    const base = [
+  const compareBaseFilters = useMemo(
+    () => [
       ...userScopeFilter,
-      ...validatedFilters.filter((f) => !isCreatedAtFilter(f)),
-    ];
-    if (!compareExtraFilters.length) return base;
-    return [...base, ...compareExtraFilters];
-  }, [userScopeFilter, validatedFilters, compareExtraFilters]);
+      ...validatedFilters.filter((filter) => !isCreatedAtFilter(filter)),
+    ],
+    [userScopeFilter, validatedFilters],
+  );
+
+  // Combine canonical filter arrays for consumers that take a single merged list.
+  const finalFilters = useMemo(() => {
+    if (!extraFilters.length) return primaryBaseFilters;
+    return [...primaryBaseFilters, ...extraFilters];
+  }, [primaryBaseFilters, extraFilters]);
 
   // --- Instant eval / Insights ---
   // Both ask about exactly the sessions the grid shows (Session-grid sends
@@ -1653,14 +1658,14 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
               defaultMetric="latency"
               primaryGraphLabel="Session Metrics"
               trafficLabel="sessions"
-              primaryFilters={finalFilters}
+              primaryFilters={primaryBaseFilters}
               primaryExtraFilters={extraFilters}
               primaryDateFilter={dateFilter}
               onPrimaryDateFilterChange={(update) => {
                 startObserveDateRangeTimer();
                 setDateFilter(update);
               }}
-              compareFilters={compareFinalFilters}
+              compareFilters={compareBaseFilters}
               compareExtraFilters={compareExtraFilters}
               compareDateFilter={compareDateFilter}
               onCompareDateFilterChange={setCompareDateFilter}

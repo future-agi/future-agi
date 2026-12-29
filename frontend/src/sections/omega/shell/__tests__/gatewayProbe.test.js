@@ -11,6 +11,7 @@ import {
   GATEWAY_PROBE_AGAIN_MS,
   GATEWAY_PROBE_LATER_TIMEOUT_MS,
   GATEWAY_PROBE_TIMEOUT_MS,
+  GATEWAY_PROBE_WATCH_MS,
   GATEWAY_STATE,
   askGateway,
   askGatewayNow,
@@ -19,6 +20,7 @@ import {
   resetGatewayProbe,
   settleGatewayProbe,
   subscribeGatewayProbe,
+  watchGateway,
 } from "../gatewayProbe";
 
 // A fetch Response as far as the probe reads one.
@@ -195,6 +197,11 @@ describe("readOmegaConsoleSwitch", () => {
   });
 });
 
+// The questions alone, without the look for an expired sign-in that can follow
+// one (shared/signInProbe.js).
+const questions = (fetchMock) =>
+  fetchMock.mock.calls.filter(([, init]) => init?.redirect !== "manual").length;
+
 describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
   beforeEach(() => {
     resetGatewayProbe();
@@ -301,6 +308,184 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
     expect(GATEWAY_PROBE_LATER_TIMEOUT_MS).toBeGreaterThan(5000);
   });
 
+  it.each([[12], [25], [45]])(
+    "opens for a server that always needs %s seconds",
+    async (seconds) => {
+      vi.useFakeTimers();
+      const fetchMock = vi.fn(
+        (_url, { signal }) =>
+          new Promise((resolve, reject) => {
+            const timer = setTimeout(
+              () => resolve(gatewayLive()),
+              seconds * 1000,
+            );
+            signal.addEventListener("abort", () => {
+              clearTimeout(timer);
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      settleOmegaConsoleSwitch();
+      await vi.advanceTimersByTimeAsync(150_000);
+      expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+      const asked = fetchMock.mock.calls.length;
+      expect(asked).toBeLessThanOrEqual(5);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(fetchMock).toHaveBeenCalledTimes(asked);
+    },
+  );
+
+  it("waits no shorter after the person tries again", async () => {
+    vi.useFakeTimers();
+    let signal;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url, init) => {
+        signal = init.signal;
+        return new Promise(() => {});
+      }),
+    );
+    settleOmegaConsoleSwitch();
+    // The first question (2 s), a pause (1 s), the second one (10 s).
+    await vi.advanceTimersByTimeAsync(13_000);
+    askGatewayNow();
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(signal.aborted).toBe(true);
+  });
+
+  const ODD_ANSWERS = [
+    ["a 408", () => answer(408, "", "text/plain")],
+    ["a 200 JSON that is not the gateway's", () => answer(200, { ok: true })],
+    ["a 200 JSON cut off in the middle", () => answer(200, '{"live":')],
+    ["an empty 200", () => answer(200, "", "")],
+  ];
+
+  it.each(ODD_ANSWERS)(
+    "does not take %s for a no, and opens at the next answer",
+    async (_name, odd) => {
+      vi.useFakeTimers();
+      let now = odd;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => now()),
+      );
+      await settleOmegaConsoleSwitch();
+      expect(gatewayProbeState()).toBe(GATEWAY_STATE.SILENT);
+      now = gatewayLive;
+      await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_AGAIN_MS[0]);
+      expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+    },
+  );
+
+  it.each(ODD_ANSWERS)(
+    "takes %s for a no when it comes three times, and asks nothing more",
+    async (_name, odd) => {
+      vi.useFakeTimers();
+      const fetchMock = vi.fn(async () => odd());
+      vi.stubGlobal("fetch", fetchMock);
+      await settleOmegaConsoleSwitch();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(gatewayProbeState()).toBe(GATEWAY_STATE.DOWN);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(questions(fetchMock)).toBe(3);
+    },
+  );
+
+  it("asks again after a no only while the page that says so is open", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => uiNoGateway());
+    vi.stubGlobal("fetch", fetchMock);
+    await settleOmegaConsoleSwitch();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Opened long after the answer: asked at once, then every 30 seconds.
+    const close = watchGateway();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_WATCH_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    visibility.mockRestore();
+
+    // A lost question does not change what is known.
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_WATCH_MS);
+    expect(questions(fetchMock)).toBe(4);
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.DOWN);
+
+    close();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(questions(fetchMock)).toBe(4);
+
+    fetchMock.mockImplementation(async () => gatewayLive());
+    watchGateway();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(questions(fetchMock)).toBe(5);
+  });
+
+  it("says that the sign-in expired after a no too, and opens once it is back", async () => {
+    vi.useFakeTimers();
+    let now = uiNoGateway;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => now()),
+    );
+    await settleOmegaConsoleSwitch();
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.DOWN);
+    const close = watchGateway();
+    now = () => answer(401, "Sign in", "text/html");
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_WATCH_MS);
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.SIGN_IN_EXPIRED);
+    now = gatewayLive;
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_AGAIN_MS[0]);
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+    close();
+  });
+
+  it("asks every 30 seconds while that page is open, however long an answer takes", async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const at = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        at.push(Date.now() - start);
+        return new Promise((resolve) => {
+          setTimeout(() => resolve(uiNoGateway()), 400);
+        });
+      }),
+    );
+    settleOmegaConsoleSwitch();
+    await vi.advanceTimersByTimeAsync(1000);
+    // Opened right after the answer: nothing to ask yet.
+    const close = watchGateway();
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_WATCH_MS * 4);
+    expect(at).toEqual([0, 31_000, 61_000, 91_000, 121_000]);
+    close();
+  });
+
+  it("asks nothing for that page when the switch is set", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("VITE_OMEGA_CONSOLE", "0");
+    const fetchMock = vi.fn(async () => gatewayLive());
+    vi.stubGlobal("fetch", fetchMock);
+    await settleOmegaConsoleSwitch();
+    const close = watchGateway();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchMock).not.toHaveBeenCalled();
+    close();
+  });
+
   it("asks a silent gateway ever more rarely, and not from a hidden tab", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () => answer(502, "", "text/html"));
@@ -399,6 +584,64 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
       }),
     ).resolves.toBe(GATEWAY_STATE.SIGN_IN_EXPIRED);
   });
+
+  // Holds every question asked before `wellAt` until its time is over, and
+  // answers the later ones after `takes`.
+  const hangsUntil = (wellAt, takes = 0) => {
+    const start = Date.now();
+    return vi.fn(
+      (_url, { signal }) =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+          if (Date.now() - start >= wellAt) {
+            setTimeout(() => resolve(gatewayLive()), takes);
+          }
+        }),
+    );
+  };
+
+  // The person presses "Try again" whenever the button lets them.
+  const opensAt = async (limit) => {
+    let free = true;
+    for (let second = 1; second <= limit; second += 1) {
+      await vi.advanceTimersByTimeAsync(1000);
+      if (gatewayProbeState() === GATEWAY_STATE.UP) return second;
+      if (free) {
+        free = false;
+        askGatewayNow().then(() => {
+          free = true;
+        });
+      }
+    }
+    return Infinity;
+  };
+
+  it.each([[20], [45], [80]])(
+    "opens soon after a hang of %s seconds when the person tries again",
+    async (seconds) => {
+      vi.useFakeTimers();
+      const fetchMock = hangsUntil(seconds * 1000);
+      vi.stubGlobal("fetch", fetchMock);
+      settleOmegaConsoleSwitch();
+      expect(await opensAt(200)).toBeLessThanOrEqual(seconds + 12);
+      const asked = fetchMock.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+      expect(fetchMock).toHaveBeenCalledTimes(asked);
+    },
+  );
+
+  it.each([[12], [25], [45]])(
+    "opens for a server that always needs %s seconds, however often the person tries again",
+    async (seconds) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", hangsUntil(0, seconds * 1000));
+      settleOmegaConsoleSwitch();
+      expect(await opensAt(200)).toBeLessThanOrEqual(150);
+    },
+  );
 
   it("opens UP instead of locking DOWN when sign-in returns between the two healthz looks", async () => {
     await expect(

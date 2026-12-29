@@ -53,6 +53,7 @@ import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
 import LoadingValue from "./LoadingValue";
+import { readOverview, sumTierUsage } from "./usage-overview";
 import UpdatedAgo from "./UpdatedAgo";
 import PrepaidUsagePanel from "./PrepaidUsagePanel";
 import StatementFamilies from "./StatementFamilies";
@@ -300,10 +301,12 @@ export function foldSimulationDimensions(dimensions) {
   );
   if (simDims.length === 0) return dimensions;
   // Older plans give Text and Voice Simulation separate free allowances; keep
-  // their own cards so those allowances and per-meter tiers stay visible.
+  // their own cards so those allowances and per-meter tiers stay visible. Only
+  // the new plans count model credits and simulate_text_tokens.
   const hasLegacyAllowances =
-    !simDims.some((d) => d.key === "rl_environment_model_usd") &&
-    simDims.some((d) => Number(d.free_allowance || 0) > 0);
+    !simDims.some((d) =>
+      ["rl_environment_model_usd", "simulate_text_tokens"].includes(d.key),
+    ) && simDims.some((d) => Number(d.free_allowance || 0) > 0);
   if (hasLegacyAllowances) return dimensions;
 
   const primary =
@@ -357,13 +360,14 @@ export function foldSimulationDimensions(dimensions) {
       free_allowance: 0,
       estimated_cost: totalCost,
       has_activity: hasActivity,
+      // Each kind is counted in its own unit.
       tier_breakdown: simDims.flatMap((d) =>
-        Array.isArray(d.tier_breakdown)
-          ? d.tier_breakdown.map((tier) => ({
-              ...tier,
-              display_unit: tier.display_unit || d.display_unit,
-            }))
-          : [],
+        (Array.isArray(d.tier_breakdown) ? d.tier_breakdown : []).map(
+          (tier) => ({
+            ...tier,
+            display_unit: tier.display_unit || d.display_unit,
+          }),
+        ),
       ),
       simulation_breakdown: subMetrics,
       source_dimensions: simDims,
@@ -409,6 +413,25 @@ function getFirstPaidTierRate(tierBreakdown = []) {
 
 function getPeriodAllowance(freeAllowance, periodMonthCount) {
   return (freeAllowance || 0) * periodMonthCount;
+}
+
+// Once something is billed, all the rest was free of charge. The tier rows are split
+// month by month, so a month without use does not add its free amount.
+function getUsedParts(dim) {
+  const rows = dim.tier_breakdown || [];
+  const isPaid = (tier) => parseTierRate(tier.rate) > 0;
+  const billed = sumTierUsage(rows.filter(isPaid));
+  if (billed <= 0) return undefined;
+  const free = sumTierUsage(rows.filter((tier) => !isPaid(tier)));
+  // Invoices keep four places, so a smaller difference is only their rounding.
+  // Without a free amount today nothing says that use beyond the rows was free.
+  const beyondRows = dim.free_allowance
+    ? (dim.current_usage || 0) - sumTierUsage(rows)
+    : 0;
+  return {
+    billed,
+    free: beyondRows < 0.001 ? free : Number((free + beyondRows).toFixed(6)),
+  };
 }
 
 // ── Usage Gauge (multi-segment bar) ───────────────────────────────────────
@@ -524,8 +547,9 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
     dim.projected_usage,
     dim.display_unit,
   );
+  const usedParts = dim.free_allowance > 0 ? getUsedParts(dim) : undefined;
   const freeAllowance = normalizeUsageValue(
-    periodFreeAllowance,
+    usedParts?.free ?? periodFreeAllowance,
     dim.display_unit,
   );
   const showExactCurrentUsage = isDiscreteUnit(dim.display_unit);
@@ -534,8 +558,10 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
     : dim.current_usage;
   const billableUsage = Math.max(
     0,
-    normalizeUsageValue(displayedCurrentUsage, dim.display_unit) -
-      freeAllowance,
+    normalizeUsageValue(
+      usedParts ? usedParts.free + usedParts.billed : displayedCurrentUsage,
+      dim.display_unit,
+    ) - freeAllowance,
   );
 
   const isWithinAllowance = freeAllowance > 0 && billableUsage <= 0;
@@ -552,8 +578,8 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
         .filter(Boolean),
     ),
   );
-  const tierHeaderUnit =
-    tierUnits.length === 1 ? tierUnits[0] : dim.display_unit;
+  // Rows in several units name them one by one, so the header names none.
+  const tierHeaderUnit = tierUnits.length === 1 ? tierUnits[0] : null;
 
   return (
     <Section variant="panel" sx={{ overflow: "hidden" }}>
@@ -1169,7 +1195,7 @@ export default function UsageSummaryV2({ credits = null }) {
       axios.get(endpoints.settings.v2.usageOverview, {
         params: periodParams,
       }),
-    select: (res) => res.data?.result,
+    select: readOverview,
     refetchInterval: 60000,
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },
@@ -1272,7 +1298,10 @@ export default function UsageSummaryV2({ credits = null }) {
       );
       const shared = sharedAllowanceFor(dim.key);
       const free = shared ? sharedLeft.get(shared.id) ?? allowance : allowance;
-      const freeUsed = Math.min(dim.current_usage || 0, free);
+      // The tier rows of a meter do not say what others took of a shared allowance.
+      const freeUsed =
+        (shared ? undefined : getUsedParts(dim)?.free) ??
+        Math.min(dim.current_usage || 0, free);
       if (shared) sharedLeft.set(shared.id, free - freeUsed);
       return freeUsed > 0 ? sum + freeUsed * paidTierRate : sum;
     }, 0);

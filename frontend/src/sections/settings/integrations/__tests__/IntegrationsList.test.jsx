@@ -583,3 +583,44 @@ describe("IntegrationsList Webhooks section", () => {
     );
   });
 });
+
+describe("IntegrationsList Slack for deployment messages", () => {
+  const LINK = { name: "Open Slack for deployment messages" };
+  const show = (features) => {
+    const client = new QueryClient();
+    client.setQueryData(["capabilities"], { data: { features } });
+    renderWithRouter(
+      <QueryClientProvider client={client}>
+        <IntegrationsList />
+      </QueryClientProvider>,
+      { route: "/dashboard/settings/integrations" },
+    );
+  };
+  const ADMITTED = { omega_deployments: { allowed: true } };
+
+  beforeEach(() => {
+    window.__FUTURE_AGI_CONFIG__ = { VITE_OMEGA_CONSOLE: "1" };
+  });
+  afterEach(() => {
+    delete window.__FUTURE_AGI_CONFIG__;
+  });
+
+  it("leads to its page where deployments are used", () => {
+    show(ADMITTED);
+    expect(screen.getByRole("link", LINK)).toHaveAttribute(
+      "href",
+      "/dashboard/settings/integrations/deployment-slack",
+    );
+  });
+
+  it("is not there without deployments", () => {
+    show({});
+    expect(screen.queryByRole("link", LINK)).toBeNull();
+  });
+
+  it("is not there when agents are turned off here", () => {
+    window.__FUTURE_AGI_CONFIG__ = { VITE_OMEGA_CONSOLE: "0" };
+    show(ADMITTED);
+    expect(screen.queryByRole("link", LINK)).toBeNull();
+  });
+});

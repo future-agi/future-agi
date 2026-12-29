@@ -28,11 +28,13 @@ from accounts.tests.omega_test_support import (
     ephemeral_signer,
     install_rollout,
 )
+from accounts.tests.test_webauthn_input import DEEPLY_NESTED_JSON, credential_envelope
 from accounts.views.step_up import (
     StepUpPasskeyOptionsView,
     StepUpPasskeyVerifyView,
     StepUpPasswordView,
 )
+from accounts.webauthn_input import INVALID_CREDENTIAL_MESSAGE
 from tfc.licensing.types import DenialReason
 from tfc.tests.sign_in import sign_in
 
@@ -202,7 +204,7 @@ def test_passkey_step_up_with_verified_assertion(client, user):
         response = client.post(
             "/accounts/step-up/passkey/verify/",
             {
-                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "credential": credential_envelope(),
                 "session_id": session_id,
             },
             format="json",
@@ -227,7 +229,7 @@ def test_passkey_step_up_refused_when_assertion_fails(client, user):
     ):
         response = client.post(
             "/accounts/step-up/passkey/verify/",
-            {"credential": {"id": "x"}, "session_id": session_id},
+            {"credential": credential_envelope(), "session_id": session_id},
             format="json",
         )
     assert response.status_code == 400
@@ -247,7 +249,7 @@ def test_passkey_challenge_of_another_user_is_refused(client, user):
     with patch("accounts.views.step_up.verify_authentication") as verify:
         response = client.post(
             "/accounts/step-up/passkey/verify/",
-            {"credential": {"id": "x"}, "session_id": session_id},
+            {"credential": credential_envelope(), "session_id": session_id},
             format="json",
         )
     assert response.status_code == 400
@@ -262,11 +264,76 @@ def test_user_without_passkey_gets_unavailable(client):
     assert response.json()["error_code"] == "step_up_unavailable"
     response = client.post(
         "/accounts/step-up/passkey/verify/",
-        {"credential": {"id": "x"}, "session_id": "s"},
+        {"credential": credential_envelope(), "session_id": "s"},
         format="json",
     )
     assert response.status_code == 400
     assert response.json()["error_code"] == "step_up_unavailable"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "path", ["/accounts/step-up/passkey/", "/accounts/step-up/passkey/verify/"]
+)
+@pytest.mark.parametrize(
+    "credential",
+    [
+        pytest.param(None, id="null"),
+        pytest.param([], id="list"),
+        pytest.param(1, id="number"),
+        pytest.param("text", id="not-json"),
+        pytest.param("[]", id="json-string-list"),
+        pytest.param({}, id="empty"),
+        pytest.param({"id": "dGVzdA"}, id="id-only"),
+        pytest.param({**credential_envelope(), "rawId": "%%%"}, id="bad-base64url"),
+        pytest.param({**credential_envelope(), "response": []}, id="bad-response"),
+        pytest.param(DEEPLY_NESTED_JSON, id="oversized-nested"),
+    ],
+)
+def test_malformed_passkey_credential_keeps_challenge_and_attempts(
+    client, user, path, credential
+):
+    _passkey(user)
+    session_id = client.post(
+        "/accounts/step-up/passkey/options/", {}, format="json"
+    ).json()["session_id"]
+    challenge_key = f"webauthn_auth_challenge:{session_id}"
+    challenge = cache.get(challenge_key)
+    assert challenge is not None
+
+    with patch("accounts.views.step_up.verify_authentication") as verify:
+        response = client.post(
+            path, {"credential": credential, "session_id": session_id}, format="json"
+        )
+
+    assert response.status_code == 400
+    assert response.json()["details"] == {"credential": [INVALID_CREDENTIAL_MESSAGE]}
+    verify.assert_not_called()
+    assert cache.get(challenge_key) == challenge
+    assert cache.get(f"step_up_failures:{user.pk}") is None
+    assert _stamp_of(client) is None
+
+
+@pytest.mark.django_db
+def test_passkey_step_up_accepts_a_json_string_credential(client, user):
+    _passkey(user)
+    session_id = client.post(
+        "/accounts/step-up/passkey/options/", {}, format="json"
+    ).json()["session_id"]
+    with patch(
+        "accounts.views.step_up.verify_authentication", return_value=(user, None)
+    ) as verify:
+        response = client.post(
+            "/accounts/step-up/passkey/verify/",
+            {
+                "credential": json.dumps(credential_envelope()),
+                "session_id": session_id,
+            },
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    assert verify.call_args.args[0] == credential_envelope()
+    assert _stamp_of(client) is not None
 
 
 # --------------------------------------------------------------------------- #
@@ -572,7 +639,7 @@ def test_passkey_step_up_embed_path_accepts_verified_assertion(client, user):
         response = client.post(
             "/accounts/step-up/passkey/",
             {
-                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "credential": credential_envelope(),
                 "session_id": session_id,
             },
             format="json",
@@ -595,7 +662,7 @@ def test_passkey_challenge_of_another_session_is_refused(client, user, workspace
         response = other.post(
             "/accounts/step-up/passkey/",
             {
-                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "credential": credential_envelope(),
                 "session_id": session_id,
             },
             format="json",
@@ -621,7 +688,7 @@ def test_passkey_challenge_verify_requires_delete_to_consume(client, user):
         response = client.post(
             "/accounts/step-up/passkey/",
             {
-                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "credential": credential_envelope(),
                 "session_id": session_id,
             },
             format="json",
@@ -723,7 +790,7 @@ def test_non_sso_step_up_clears_previous_sso_amr(client, user):
         pk_resp = client.post(
             "/accounts/step-up/passkey/verify/",
             {
-                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "credential": credential_envelope(),
                 "session_id": session_id,
             },
             format="json",
@@ -768,7 +835,7 @@ def test_known_reason_is_accepted_and_audited_across_methods(client, user):
         pk_resp = client.post(
             "/accounts/step-up/passkey/verify/",
             {
-                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "credential": credential_envelope(),
                 "session_id": session_id,
                 "reason": "commands.run",
             },
@@ -850,7 +917,7 @@ def test_other_step_up_endpoints_refuse_unknown_reason(client, user):
     assert (
         client.post(
             "/accounts/step-up/passkey/",
-            {"credential": {"id": "x"}, "session_id": "s", "reason": "x"},
+            {"credential": credential_envelope(), "session_id": "s", "reason": "x"},
             format="json",
         ).status_code
         == 400
@@ -858,7 +925,7 @@ def test_other_step_up_endpoints_refuse_unknown_reason(client, user):
     assert (
         client.post(
             "/accounts/step-up/passkey/verify/",
-            {"credential": {"id": "x"}, "session_id": "s", "reason": "x"},
+            {"credential": credential_envelope(), "session_id": "s", "reason": "x"},
             format="json",
         ).status_code
         == 400

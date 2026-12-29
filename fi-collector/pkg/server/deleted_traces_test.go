@@ -43,8 +43,9 @@ func (s *stubDeletedTraceLookup) DeletedTraces(_ context.Context, projectID stri
 }
 
 // drainDeletedTraces drains rows, with a curated trace row for each of their
-// traces, through a server with lookup. It returns the sorted ids of the
-// spans and of the traces it stored, and the server.
+// traces, through a server with lookup, 5 seconds after it parked them. It
+// returns the sorted ids of the spans and of the traces it stored, and the
+// server.
 func drainDeletedTraces(t *testing.T, lookup DeletedTraceLookup, rows []map[string]any) (spans, traces []string, s *Server) {
 	t.Helper()
 	var mu sync.Mutex
@@ -77,12 +78,15 @@ func drainDeletedTraces(t *testing.T, lookup DeletedTraceLookup, rows []map[stri
 	if err != nil {
 		t.Fatalf("chwriter.New: %v", err)
 	}
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	writer.SetClock(func() time.Time { return now })
 	s = New(Config{}, writer, nil, nil, nil, WithDeletedTraceLookup(lookup))
 	curated := curatedwriter.NewBatch()
 	for _, row := range rows {
 		curated.AddTrace(curatedwriter.Trace{ProjectID: deletedTracesProject, ID: row["trace_id"].(string), Name: "t"})
 	}
 	s.enqueue(rows, curated)
+	now = now.Add(5 * time.Second)
 	s.drainNow(context.Background())
 	mu.Lock()
 	defer mu.Unlock()
@@ -116,6 +120,9 @@ func TestDrainDropsSpansAndCuratedTracesForDeletedTraces(t *testing.T) {
 	}
 	if got := s.deletedTraceSpans.Load(); got != 2 {
 		t.Fatalf("counted %d spans left out, want 2", got)
+	}
+	if got := s.writer.MetricsSnapshot(); got.QueueDepth != 0 || got.IngestLagSeconds != 5 {
+		t.Fatalf("partial delete changed queue metrics %+v, want zero depth and preserved lag", got)
 	}
 }
 
@@ -187,6 +194,29 @@ func TestDrainKeepsOldTraceSentAgainAfterItsDeletion(t *testing.T) {
 				t.Fatalf("counted %d spans left out, stored=%v", s.deletedTraceSpans.Load(), tc.stored)
 			}
 		})
+	}
+}
+
+func TestDrainAllDeletedRowsClearsQueueLag(t *testing.T) {
+	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ch.Close()
+	writer, err := chwriter.New(chwriter.Config{URL: ch.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	writer.SetClock(func() time.Time { return now })
+	s := New(Config{}, writer, nil, nil, nil, WithDeletedTraceLookup(&stubDeletedTraceLookup{
+		deleted: map[string]map[string]time.Time{deletedTracesProject: {"deleted": now}},
+	}))
+	s.enqueue([]map[string]any{deletedTracesRow("deleted", "one", now.Add(-time.Hour))}, nil)
+	now = now.Add(5 * time.Second)
+	s.drainNow(context.Background())
+	if got := writer.MetricsSnapshot(); got.QueueDepth != 0 || got.IngestLagSeconds != 0 {
+		t.Fatalf("all deleted rows left queue metrics %+v, want zero depth and lag", got)
 	}
 }
 

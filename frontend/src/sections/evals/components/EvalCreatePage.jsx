@@ -495,7 +495,7 @@ function EvalCreateForm() {
   const handleTestResult = useCallback((success, result) => {
     // Stale result from a test that was invalidated by a mode switch — drop it.
     if (activeTestEpochRef.current !== testEpochRef.current) return;
-    setTestPassed(true);
+    setTestPassed(Boolean(success));
     setTestError(
       success
         ? null

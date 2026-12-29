@@ -14,6 +14,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "check",
         # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
         "check_billing_v2_env",
+        # Compares free amounts and price lists of negotiated plans; writes nothing.
+        "audit_custom_pricing_integrity",
         # Temporal health sentinel: reads queues and schedules, reports to Slack.
         "check_temporal_health",
         # Read-only deployment summary (mode, Stripe key mode, webhook signing
@@ -83,6 +85,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "ch_trace_retention",
         # Starts/steers the resumable Vapi recording backfill workflow.
         "backfill_vapi_minimal",
+        # Seats every active member below Admin who is in no workspace, such as
+        # those who made no request before an upgrade; only counts without --apply.
+        "backfill_default_workspace_access",
         # Re-stamps the project of trace_session queue items left NULL when
         # ClickHouse was unreachable during 0117; safe to re-run.
         "rebackfill_queueitem_session_project",
@@ -163,13 +168,24 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Pricing V2 / ee.cloud billing operator commands (hosted bootstrap/operator mode).
         "backfill_usage_summary",
         "create_stripe_products",
+        # Bills new products beside a company's older plan; shows only, without --execute.
+        "enable_custom_v2_dimensions",
         "generate_invoices",
         "grandfather_autoreload_consent",
         "ledger_legacy_backfill_repair",
+        # Leaves our own companies out of the invoices; shows only, without --execute.
+        "mark_internal_billing_exempt",
+        # Move companies off the older plans. Without --execute they only list.
+        "migrate_payg_to_team",
+        "migrate_startup_program",
+        # Tells Sales of contracts that end soon; shows only, without --execute.
+        "notify_expiring_contracts",
         # Lists payments in the older wallet; books one by name, with --book and --yes.
         "older_wallet_payments",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
+        # Puts usage events back that were set aside; shows only, without --execute.
+        "requeue_set_aside_usage_events",
         # Ties month rows to their own Stripe invoice (shows only, without --apply).
         "retie_month_invoices",
         # Only a list: rights that stayed after the Security Pack was removed.

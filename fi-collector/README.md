@@ -615,6 +615,12 @@ following process-wide series have no labels:
 | `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |
 | `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert ClickHouse answered with success |
 | `fi_collector_writer_rows_dead_lettered_total` | counter | always: span rows written to the dead-letter file |
+| `fi_collector_writer_batches_inserted_total` | counter | always: span batches whose insert completed successfully |
+| `fi_collector_writer_batches_retried_total` | counter | always: span batch retry attempts |
+| `fi_collector_writer_batches_failed_total` | counter | always: span batches that ended without a confirmed insert, including dead-letter write failures |
+| `fi_collector_writer_queue_depth` | gauge | always: span rows accepted and still waiting in the server's pending batch |
+| `fi_collector_writer_last_batch_flush_duration_seconds` | gauge | always: duration of the most recent span batch flush |
+| `fi_collector_writer_ingest_lag_seconds` | gauge | always: age in seconds of the oldest pending span row while rows are queued, or the age captured when the most recent non-empty flush began; 0 when idle or empty |
 | `fi_collector_auth_enabled` | gauge | always: 1 when the collector checks API keys, 0 when auth is disabled (the refusal counters below then stay 0) |
 | `fi_collector_auth_http_refused_invalid_key_total` | counter | always: HTTP requests refused with 401 at initial authentication because the presented key pair was not accepted for collector ingestion (unknown key, wrong secret, deleted or disabled key, or disallowed key type such as `coding_agent`). Expiry refusals are counted separately |
 | `fi_collector_auth_http_refused_expired_key_total` | counter | always: HTTP requests refused with 401 because the API key has expired |
@@ -678,11 +684,12 @@ without loss both keys are absent. The counters are totals since the process
 started, so the body stays degraded until the collector restarts.
 
 Lost rows never change the `/healthz` status code, which stays 200 unless more
-than half of over 100 span batches failed. A 503 for lost rows would take the
-pod out of service while ClickHouse is down, the time rows are most likely to
-be lost, and the remaining pods would refuse more data, not less. Alert on the
-counters instead, with one rule per counter (the expressions are separate
-rules, not one query):
+than half of over 100 span batches failed. `stats.BatchesFailed` includes batches
+whose dead-letter writes failed, while readiness excludes those batches through
+the writer health snapshot. A 503 for lost rows would take the pod out of service
+while ClickHouse is down, the time rows are most likely to be lost, and the
+remaining pods would refuse more data, not less. Alert on the counters instead,
+with one rule per counter (the expressions are separate rules, not one query):
 
 ```yaml
 - alert: FiCollectorRowsLost

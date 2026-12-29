@@ -481,13 +481,6 @@ export const useAgentPlaygroundStore = create(
         const isAgent = type === NODE_TYPES.AGENT;
         const isConditional = type === NODE_TYPES.CONDITIONAL;
         const isCodeExecution = type === NODE_TYPES.CODE_EXECUTION;
-        let outputDataSchema = getPromptResponseDataSchema(config);
-        if (type === NODE_TYPES.HTTP_REQUEST) {
-          // An HTTP step returns { status_code, headers, body }.
-          outputDataSchema = { type: "object" };
-        } else if (isCodeExecution) {
-          outputDataSchema = {};
-        }
         const ports =
           isAgent || isConditional
             ? undefined
@@ -499,7 +492,12 @@ export const useAgentPlaygroundStore = create(
                     ? "result"
                     : generateOutputLabel(nodes),
                   direction: PORT_DIRECTION.OUTPUT,
-                  data_schema: outputDataSchema,
+                  // Only a prompt's response format types its port. For other
+                  // nodes the server sets the type.
+                  data_schema:
+                    type === NODE_TYPES.LLM_PROMPT
+                      ? getPromptResponseDataSchema(config)
+                      : {},
                   required: true,
                 },
               ];

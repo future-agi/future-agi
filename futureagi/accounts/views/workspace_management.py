@@ -605,12 +605,19 @@ class WorkspaceInviteAPIView(APIView):
                 # Role is already a workspace-level role
                 workspace_role = role
 
-            if workspace_invite_has_deactivated_account(emails):
-                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
-
             from accounts.services.workspace_membership import workspace_role_and_level
 
             stored_ws_role, stored_ws_level = workspace_role_and_level(workspace_role)
+
+            # Below org Admin, only a workspace role below Workspace Admin may be
+            # given, as on the organization invite and workspace member endpoints.
+            if not has_org_permission and stored_ws_level >= Level.WORKSPACE_ADMIN:
+                return self._gm.forbidden_response(
+                    get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                )
+
+            if workspace_invite_has_deactivated_account(emails):
+                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
             # Preflight every address once (case-insensitively, covering both
             # primary-org and secondary-org memberships) before writing
@@ -618,6 +625,7 @@ class WorkspaceInviteAPIView(APIView):
             results = []
             errors = []
             resolved_batch: list[tuple[str, User | None]] = []
+            invited_accounts: list[User | None] = []
             first_workspace = workspaces.first()
 
             from accounts.services.invite_identity import (
@@ -628,7 +636,9 @@ class WorkspaceInviteAPIView(APIView):
             for raw_email in emails:
                 email = raw_email.strip().lower()
                 try:
-                    resolve_invite_account(raw_email, allow_new=True)
+                    invited_accounts.append(
+                        resolve_invite_account(raw_email, allow_new=True)
+                    )
                 except InviteAddressRefused:
                     errors.append(
                         {
@@ -745,11 +755,34 @@ class WorkspaceInviteAPIView(APIView):
                 # Batch-lock ALL existing target users -> org memberships ->
                 # workspace seats in canonical PK order before iterating so
                 # concurrent multi-user invites cannot deadlock AB-BA.
+                accounts_to_lock = [target for _, target in resolved_batch]
+                if stored_ws_level >= Level.WORKSPACE_ADMIN:
+                    # The caller's rows join the same ordered statements, so
+                    # their organization role stays as read below until the
+                    # writes commit. Invited accounts from other organizations
+                    # join too: the loop locks them, and every account row
+                    # comes before the first membership row.
+                    accounts_to_lock += [user, *invited_accounts]
                 locked_org_mems, _locked_seats = lock_accounts_memberships_and_seats(
                     organization,
-                    [target for _, target in resolved_batch if target is not None],
+                    accounts_to_lock,
                     workspace_ids=target_workspace_ids,
                 )
+                # Read the caller's account and organization role again under
+                # those locks and before the first write, so a change made
+                # since the check above is respected.
+                if stored_ws_level >= Level.WORKSPACE_ADMIN:
+                    caller = User.objects.filter(pk=user.pk, is_active=True).first()
+                    current_org_role = (
+                        resolve_org_role(caller, organization) if caller else None
+                    )
+                    if current_org_role not in [
+                        OrganizationRoles.OWNER,
+                        OrganizationRoles.ADMIN,
+                    ]:
+                        return self._gm.forbidden_response(
+                            get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                        )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
                         org_mem = locked_org_mems.get(target_user.pk)

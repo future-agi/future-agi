@@ -22,6 +22,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -694,14 +695,78 @@ const metaAccountPoolModel = "account_pool_model"
 // metaAccountPoolWait is how many seconds after an account's 429 the caller's next call can be served.
 const metaAccountPoolWait = "account_pool_wait"
 
-// releaseAccountPoolReservation drops the request's outstanding quota reservation, if any.
+// maxUnreportedAccountPoolTokens is the most tokens an answer without usage counts. The estimate
+// takes the output limit its caller asks for, and the account's counter must not overflow.
+const maxUnreportedAccountPoolTokens = int64(1) << 40
+
+// estimateUnreportedAccountPoolUsage is what an answer of a connected account that does not report
+// its usage counts against the account's caps: the counted prompt tokens plus the requested output
+// limit (max_completion_tokens, max_tokens, or native GenAI maxOutputTokens), or
+// accountPoolFallbackOutputCap when no output limit is set, and their price. It is taken once the
+// call has ended, so that calls in flight hold nothing of a cap.
+func (h *Handlers) estimateUnreportedAccountPoolUsage(rc *models.RequestContext) (int64, float64) {
+	req := rc.Request
+	if req == nil && rc.PassThrough != nil {
+		req, _ = rc.PassThrough.ChatRequest(context.Background())
+	}
+	if req == nil {
+		return 0, 0
+	}
+	model := rc.ResolvedModel
+	if model == "" {
+		model = rc.Model
+	}
+	if model == "" {
+		model = rc.Metadata[metaAccountPoolModel]
+	}
+	prompt := max(billing.EstimateInputTokens(req), 0)
+	output := 0
+	_, noChatAnswer := rc.PassThrough.(interface{ NoChatAnswer() })
+	noOutputAction := rc.Request == nil && (noChatAnswer || rc.EndpointType == "genai_embed")
+	if !noOutputAction {
+		if m := req.MaxCompletionTokens; m != nil && *m > 0 {
+			output = *m
+		} else if m := req.MaxTokens; m != nil && *m > 0 {
+			output = *m
+		} else {
+			output = h.accountPoolFallbackOutputCap(rc, model)
+		}
+	}
+	output = int(min(int64(output), maxUnreportedAccountPoolTokens))
+	usd := 0.0
+	if db := h.ModelDB(); db != nil {
+		calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{})
+		if !ok && rc.Model != "" && rc.Model != model {
+			calc, ok = db.CalculateCost(rc.Model, prompt, output, modeldb.CostOptions{})
+		}
+		if ok && calc > 0 && !math.IsNaN(calc) && !math.IsInf(calc, 0) {
+			usd = calc
+		}
+	}
+	return min(int64(prompt)+int64(output), maxUnreportedAccountPoolTokens), usd
+}
+
+// accountPoolFallbackOutputCap returns the output counted for a request without max_tokens or
+// maxOutputTokens: the model's output cap, at most managed.reserve_default_output_tokens, as
+// credit holds do (billing.DefaultMaxOut). Counting the whole model cap (128,000 tokens on some
+// models) would use up the account's caps with a few short answers.
+func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model string) int {
+	modelOut := h.modelMaxOutput(rc.Provider, model)
+	if modelOut <= 0 && rc.Model != "" && rc.Model != model {
+		modelOut = h.modelMaxOutput(rc.Provider, rc.Model)
+	}
+	return billing.DefaultMaxOut(modelOut, h.reserveDefaultOutputTokens)
+}
+
+// releaseAccountPoolReservation drops the request's outstanding quota reservation, if any. An
+// async job on a shared store may run on another replica than the one that made it.
 func (h *Handlers) releaseAccountPoolReservation(rc *models.RequestContext) {
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
 	if id := rc.Metadata[accountPoolReservationKey]; id != "" {
 		delete(rc.Metadata, accountPoolReservationKey)
-		h.accountPoolMgr.Quota().Release(id)
+		h.accountPoolMgr.Quota().ReleaseFor(rc.Metadata["account_pool_id"], id)
 	}
 }
 
@@ -1133,8 +1198,9 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
-	// The reservation is settled below by recording the actual usage; it is released on every path
-	// (success after the usage is recorded, error, cache hit, dry run).
+	// The reservation is settled below by recording the actual usage, or an estimate when the
+	// answer has none; it is released on every path (success after the usage is recorded, error,
+	// cache hit, dry run).
 	defer h.releaseAccountPoolReservation(rc)
 	if rc.Flags.AdmissionDryRun != nil || rc.Flags.CacheHit {
 		return
@@ -1218,9 +1284,15 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 		return
 	}
 
-	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], http.StatusOK, nil)
+	// 0 is a success with no status of its own.
+	observedStatus := explicitStatus
+	if observedStatus == 0 {
+		observedStatus = http.StatusOK
+	}
+	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], observedStatus, nil)
 
 	if rc.Response == nil || rc.Response.Usage == nil {
+		h.settleAccountPoolEstimate(rc, explicitStatus, 0)
 		return
 	}
 	u := rc.Response.Usage
@@ -1258,6 +1330,10 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 			}
 		}
 	}
+	// A usage object without tokens says as little about them as none does.
+	if totalTokens <= 0 && h.settleAccountPoolEstimate(rc, explicitStatus, usd) {
+		return
+	}
 	h.accountPoolMgr.RecordUsage(accountID, accountpool.CacheUsage{
 		PromptTokens:     int64(u.PromptTokens),
 		CacheReadTokens:  int64(u.PromptDetails.CachedTokens),
@@ -1265,6 +1341,36 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 		TotalTokens:      totalTokens,
 		USDUsed:          usd,
 	})
+}
+
+// settleAccountPoolEstimate counts an estimate against the account's caps as used, for an answer
+// of the account that does not say how many tokens it used: what rc reserved, or, as selection
+// reserves none, estimateUnreportedAccountPoolUsage. usd is the cost when that is known, else 0
+// and the estimated cost counts. It reports whether it settled the reservation: not for a status
+// outside 2xx (0 is a success with no status of its own), a request that a plugin answered before
+// any call, a token count, which uses no quota, or an account without caps, which has no
+// reservation.
+func (h *Handlers) settleAccountPoolEstimate(rc *models.RequestContext, status int, usd float64) bool {
+	if status != 0 && (status < http.StatusOK || status >= http.StatusMultipleChoices) {
+		return false
+	}
+	if rc.Flags.ShortCircuited || rc.EndpointType == "genai_count_tokens" {
+		return false
+	}
+	quota := h.accountPoolMgr.Quota()
+	id := rc.Metadata[accountPoolReservationKey]
+	tokens, reservedUSD, ok := quota.ReservationEstimate(id)
+	if !ok {
+		return false
+	}
+	if tokens <= 0 && reservedUSD <= 0 {
+		tokens, reservedUSD = h.estimateUnreportedAccountPoolUsage(rc)
+	}
+	if usd <= 0 {
+		usd = reservedUSD
+	}
+	quota.Settle(id, tokens, usd)
+	return true
 }
 
 func (s *Server) controlPlaneAccountPoolEndpoint() (string, string) {

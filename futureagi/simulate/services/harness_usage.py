@@ -2810,10 +2810,10 @@ SANDBOX_FINAL_TICK_GRACE_SECONDS = 120
 
 _V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
     "rl_environment_model_usd": Decimal("1"),
-    "sandbox_vcpu_hours": Decimal("0.048"),
-    "sandbox_ram_gib_hours": Decimal("0.015"),
-    "sandbox_vcpu_seconds": Decimal("0.048") / Decimal("3600"),
-    "sandbox_ram_gib_seconds": Decimal("0.015") / Decimal("3600"),
+    "sandbox_vcpu_hours": Decimal("0.030"),
+    "sandbox_ram_gib_hours": Decimal("0.008"),
+    "sandbox_vcpu_seconds": Decimal("0.030") / Decimal("3600"),
+    "sandbox_ram_gib_seconds": Decimal("0.008") / Decimal("3600"),
 }
 
 
@@ -2939,7 +2939,7 @@ def sandbox_compute_usd(
     org_id: str | None = None,
     config: Any | None = None,
 ) -> tuple[Decimal, dict[str, Decimal]]:
-    """Price hosted sandbox compute at active V2 catalog rates ($0.048/vCPU-hr + $0.015/GiB-hr)."""
+    """Price hosted sandbox compute at active V2 catalog rates ($0.030/vCPU-hr + $0.008/GiB-hr)."""
     usage = sandbox_compute_usage(job)
     if is_oss():
         return Decimal("0.0000"), usage

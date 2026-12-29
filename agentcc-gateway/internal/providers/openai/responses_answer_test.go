@@ -2,6 +2,7 @@ package openai
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -38,6 +39,34 @@ func TestResponsesAnswer(t *testing.T) {
 	}
 	if _, err := ResponsesAnswer([]byte("not json")); err == nil {
 		t.Error("a body that is not JSON was read")
+	}
+}
+
+// An answer of several messages is one choice with their joined text. The text of each is
+// beside it, for the checks alone: the choice's JSON does not have it.
+func TestResponsesAnswerKeepsTheTextOfEachMessage(t *testing.T) {
+	const first = `{"type":"message","content":[{"type":"output_text","text":"one "},{"type":"output_text","text":"two"}]}`
+	const empty = `{"type":"message","content":[{"type":"refusal","refusal":"no"}]}`
+	const second = `{"type":"message","content":[{"type":"output_text","text":"three"}]}`
+	for _, tc := range []struct {
+		output, text string
+		messages     []string
+	}{
+		{first + "," + empty + "," + second, "one twothree", []string{"one two", "three"}},
+		{empty + "," + first, "one two", nil},
+	} {
+		answer, err := ResponsesAnswer([]byte(`{"status":"completed","output":[` + tc.output + `]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(answer.Choices) != 1 || !slices.Equal(answer.Choices[0].MessageTexts, tc.messages) {
+			t.Errorf("choices %+v, want one with the messages %q", answer.Choices, tc.messages)
+		}
+		got, _ := json.Marshal(answer.Choices)
+		want := `[{"index":0,"message":{"role":"assistant","content":"` + tc.text + `"},"finish_reason":"stop"}]`
+		if string(got) != want {
+			t.Errorf("choices in JSON %s, want %s", got, want)
+		}
 	}
 }
 

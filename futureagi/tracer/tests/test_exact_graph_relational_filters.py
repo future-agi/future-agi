@@ -215,10 +215,29 @@ def test_has_annotation_with_no_configured_labels_is_exact(
         annotation_label_ids=[],
     )
 
-    assert plan.predicates == ("1 = 1",)
+    assert plan.predicates == ("0 = 1",)
     assert plan.required_matches == (wants_complete,)
     assert plan.match_condition_groups == (((0, wants_complete),),)
     assert plan.params == {}
+
+    query, _params = TimeSeriesQueryBuilder(
+        project_id=PROJECT_ID,
+        filters=[_time_filter(), has_annotation],
+        interval="day",
+        exact_snapshot=True,
+        observe_type=observe_type,
+        start_date=START,
+        end_date=END,
+        annotation_label_ids=[],
+    ).build()
+
+    assert "model_hub_score" not in query
+    assert "toUInt8(ifNull((0 = 1), 0))" in query
+    expected_flag = "1" if wants_complete else "0"
+    if observe_type == "trace":
+        assert f"HAVING graph_match_0 = {expected_flag}" in query
+    else:
+        assert f"graph_row_match_0 = {expected_flag}" in query
 
 
 @pytest.mark.unit

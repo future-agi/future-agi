@@ -106,22 +106,22 @@ describe("useAgentPlaygroundStore", () => {
       expect(result.ports[0].data_schema).toEqual({ type: "string" });
     });
 
-    it("gives an HTTP step an object response port and sends it", () => {
+    it("gives an HTTP step a response port with an empty schema for server template typing", () => {
       const result = useAgentPlaygroundStore
         .getState()
         .addOptimisticNode(NODE_TYPES.HTTP_REQUEST, null, null, "tpl-http");
 
-      // The step returns an object, and the engine validates it against this.
+      // The server types the HTTP step's response port from its node template (#17911).
       expect(result.ports).toHaveLength(1);
       expect(result.ports[0]).toMatchObject({
         key: "response",
         display_name: "response_1",
         direction: "output",
-        data_schema: { type: "object" },
       });
+      expect(result.ports[0].data_schema).toEqual({});
       const { nodes } = useAgentPlaygroundStore.getState();
       const [apiNode] = buildVersionPayload(nodes, []).nodes;
-      expect(apiNode.ports[0].data_schema).toEqual({ type: "object" });
+      expect(apiNode.ports[0].data_schema).toEqual({});
     });
 
     it("is blocked during workflow run", () => {
@@ -212,6 +212,61 @@ describe("useAgentPlaygroundStore", () => {
           display_name: "response_1",
           data_schema: { type: "object" },
         });
+      });
+    });
+
+    describe("response port of an API node", () => {
+      // The palette adds the node with no name, position or config.
+      function addApiNode() {
+        return useAgentPlaygroundStore
+          .getState()
+          .addOptimisticNode(
+            NODE_TYPES.HTTP_REQUEST,
+            undefined,
+            undefined,
+            "tpl-http",
+          );
+      }
+
+      it("leaves the port schema open for the response object", () => {
+        const result = addApiNode();
+
+        const [node] = useAgentPlaygroundStore.getState().nodes;
+        expect(node.data.ports).toHaveLength(1);
+        expect(node.data.ports[0]).toMatchObject({
+          key: "response",
+          display_name: "response_1",
+          direction: "output",
+        });
+        // toMatchObject would accept any schema for {}.
+        expect(node.data.ports[0].data_schema).toEqual({});
+        // useAddNodeOptimistic sends these ports when it creates the node.
+        expect(result.ports[0].data_schema).toEqual({});
+      });
+
+      it("sends the open port schema in the version payload", () => {
+        addApiNode();
+
+        const { nodes } = useAgentPlaygroundStore.getState();
+        const [apiNode] = buildVersionPayload(nodes, []).nodes;
+        expect(apiNode.node_template_id).toBe("tpl-http");
+        expect(apiNode.ports).toHaveLength(1);
+        expect(apiNode.ports[0]).toMatchObject({
+          key: "response",
+          display_name: "response_1",
+        });
+        expect(apiNode.ports[0].data_schema).toEqual({});
+      });
+
+      it("keeps a string port on a prompt added after it", () => {
+        addApiNode();
+        useAgentPlaygroundStore
+          .getState()
+          .addOptimisticNode(NODE_TYPES.LLM_PROMPT);
+
+        const [, prompt] = useAgentPlaygroundStore.getState().nodes;
+        expect(prompt.data.ports[0].display_name).toBe("response_2");
+        expect(prompt.data.ports[0].data_schema).toEqual({ type: "string" });
       });
     });
   });

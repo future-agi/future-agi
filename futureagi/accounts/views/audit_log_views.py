@@ -11,6 +11,7 @@ from accounts.models.audit_log import AuditLog
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
 from tfc.capabilities import service as capability_service
 from tfc.constants.levels import Level
 from tfc.ee_gating import EEFeature, check_ee_feature
@@ -76,7 +77,14 @@ class OrganizationAuditLogListAPIView(APIView):
     API keys, gateway keys, workspace membership changes) are never dropped.
     """
 
-    permission_classes = [IsAuthenticated]
+    # The same permissions as AuditLogListView: these events cover the whole
+    # organization, so a workspace-bound API key and a session support started
+    # for the user do not read them.
+    permission_classes = [
+        IsAuthenticated,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
     swagger_schema = None
     _gm = GeneralMethods()
 

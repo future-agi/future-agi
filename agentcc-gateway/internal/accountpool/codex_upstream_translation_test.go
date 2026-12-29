@@ -460,30 +460,169 @@ func TestCodexUpstream_IncompleteReplyEndsWithLengthAndKeepsUsage(t *testing.T) 
 	}
 }
 
-func TestCodexUpstream_EarlyStreamEOFDoesNotReturnStop(t *testing.T) {
-	allowInsecureLoopbackForTest.Store(true)
-	defer allowInsecureLoopbackForTest.Store(false)
+const codexHelloRequest = `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"Hello"}]}`
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, ev := range []string{
-			`{"type":"response.created","response":{"id":"resp_eof","model":"gpt-5.3-codex"}}`,
-			`{"type":"response.output_text.delta","delta":"partial answer"}`,
-		} {
-			_, _ = w.Write([]byte("data: " + ev + "\n\n"))
-		}
-	}))
-	defer srv.Close()
+// codexProviderAnswering returns a provider whose upstream answers with body and then
+// closes the stream cleanly. atEnd, when set, runs at the close and gives its error.
+func codexProviderAnswering(body string, atEnd func() error) *CodexUpstreamProvider {
+	return NewCodexUpstreamProvider("tok", "acct", "", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(&codexBody{text: strings.NewReader(body), atEnd: atEnd}),
+			Request:    r,
+		}, nil
+	})})
+}
 
-	provider := NewCodexUpstreamProvider("tok", "acct", srv.URL, srv.Client())
-	raw := `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"Hello"}]}`
+type codexBody struct {
+	text  *strings.Reader
+	atEnd func() error
+}
 
-	resp, err := provider.ChatCompletion(context.Background(), codexChatRequest(t, raw))
-	if err != nil {
-		t.Fatalf("ChatCompletion: %v", err)
+func (b *codexBody) Read(p []byte) (int, error) {
+	n, err := b.text.Read(p)
+	if err == io.EOF && b.atEnd != nil {
+		err = b.atEnd()
 	}
-	if len(resp.Choices) != 1 || resp.Choices[0].FinishReason == "stop" || resp.Choices[0].FinishReason != "" {
-		t.Fatalf("choices = %+v, want empty finish_reason (not stop) on early EOF", resp.Choices)
+	return n, err
+}
+
+// codexStreamed reads a stream to its end: its text, its finish_reason and its error.
+func codexStreamed(ctx context.Context, t *testing.T, provider *CodexUpstreamProvider) (text, finish string, err error) {
+	t.Helper()
+	chunks, errs := provider.StreamChatCompletion(ctx, codexChatRequest(t, codexHelloRequest))
+	for c := range chunks {
+		for _, ch := range c.Choices {
+			if ch.Delta.Content != nil {
+				text += *ch.Delta.Content
+			}
+			if ch.FinishReason != nil {
+				finish += *ch.FinishReason
+			}
+		}
+	}
+	return text, finish, <-errs
+}
+
+// A stream that closes without its terminal event may lack a part of the answer, so the
+// call fails, whole and as a stream.
+func TestCodexUpstream_AStreamWithoutATerminalEventFails(t *testing.T) {
+	const created = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_eof\",\"model\":\"gpt-5.3-codex\"}}\n\n"
+	const text = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial answer\"}\n\n"
+	const call = "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"f\",\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"f\"}}\n\n"
+	const done = "data: [DONE]\n\n"
+	for _, tc := range []struct{ name, body, text string }{
+		{"empty", "", ""},
+		{"accepted only", created, ""},
+		{"after text", created + text, "partial answer"},
+		{"after text and a done marker", created + text + done, "partial answer"},
+		{"after a call", created + call, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := func(err error) {
+				t.Helper()
+				var apiErr *models.APIError
+				if !errors.As(err, &apiErr) || !apiErr.StreamEnded() || apiErr.Status != http.StatusBadGateway {
+					t.Fatalf("error = %v, want a 502 of a stream that ended early", err)
+				}
+			}
+			provider := codexProviderAnswering(tc.body, nil)
+			resp, err := provider.ChatCompletion(t.Context(), codexChatRequest(t, codexHelloRequest))
+			if resp != nil {
+				t.Fatalf("response = %+v, want none", resp)
+			}
+			check(err)
+
+			got, finish, err := codexStreamed(t.Context(), t, provider)
+			if got != tc.text || finish != "" {
+				t.Fatalf("stream = %q with finish_reason %q, want %q without one", got, finish, tc.text)
+			}
+			check(err)
+		})
+	}
+}
+
+// Each terminal event ends the answer with its own finish_reason and without an error.
+func TestCodexUpstream_ATerminalEventEndsTheAnswer(t *testing.T) {
+	const text = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer\"}\n\n"
+	for _, tc := range []struct{ name, last, finish string }{
+		{"completed", `{"type":"response.completed","response":{"id":"resp_1"}}`, "stop"},
+		{"completed without a response", `{"type":"response.completed"}`, "stop"},
+		{"incomplete", `{"type":"response.incomplete","response":{"id":"resp_1","incomplete_details":{"reason":"max_output_tokens"}}}`, "length"},
+		{"filtered", `{"type":"response.incomplete","response":{"id":"resp_1","incomplete_details":{"reason":"content_filter"}}}`, "content_filter"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := codexProviderAnswering(text+"data: "+tc.last+"\n\n", nil)
+			resp, err := provider.ChatCompletion(t.Context(), codexChatRequest(t, codexHelloRequest))
+			if err != nil {
+				t.Fatalf("ChatCompletion: %v", err)
+			}
+			if len(resp.Choices) != 1 || resp.Choices[0].FinishReason != tc.finish {
+				t.Fatalf("choices = %+v, want one with finish_reason %q", resp.Choices, tc.finish)
+			}
+
+			got, finish, err := codexStreamed(t.Context(), t, provider)
+			if err != nil || got != "answer" || finish != tc.finish {
+				t.Fatalf("stream = %q with finish_reason %q and error %v, want %q and no error", got, finish, err, tc.finish)
+			}
+		})
+	}
+}
+
+// A connection that breaks after the terminal event does not fail the complete answer. One
+// that breaks before it does.
+func TestCodexUpstream_AReadErrorAfterTheTerminalEventIsIgnored(t *testing.T) {
+	const text = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer\"}\n\n"
+	reset := errors.New("connection reset by peer")
+	for _, tc := range []struct {
+		name, last, finish string
+		want               error
+	}{
+		{"completed", "data: {\"type\":\"response.completed\"}\n\n", "stop", nil},
+		{"incomplete", "data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n", "length", nil},
+		{"no terminal event", "", "", reset},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := codexProviderAnswering(text+tc.last, func() error { return reset })
+			resp, err := provider.ChatCompletion(t.Context(), codexChatRequest(t, codexHelloRequest))
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("ChatCompletion: %v, want %v", err, tc.want)
+			}
+			if tc.want == nil && (len(resp.Choices) != 1 || string(resp.Choices[0].Message.Content) != `"answer"` || resp.Choices[0].FinishReason != tc.finish) {
+				t.Fatalf("choices = %+v, want the answer with finish_reason %q", resp.Choices, tc.finish)
+			}
+
+			got, finish, err := codexStreamed(t.Context(), t, provider)
+			if !errors.Is(err, tc.want) || got != "answer" || finish != tc.finish {
+				t.Fatalf("stream = %q with finish_reason %q and error %v, want %q and %v", got, finish, err, tc.finish, tc.want)
+			}
+		})
+	}
+}
+
+// A call that its caller ended is not reported as a failure of the upstream.
+func TestCodexUpstream_ACancelledCallIsNotAStreamCutShort(t *testing.T) {
+	const text = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial answer\"}\n\n"
+	closing := func(cancel context.CancelFunc) func() error {
+		return func() error {
+			cancel()
+			return io.EOF
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	resp, err := codexProviderAnswering(text, closing(cancel)).ChatCompletion(ctx, codexChatRequest(t, codexHelloRequest))
+	if resp != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ChatCompletion = %+v, %v, want context.Canceled", resp, err)
+	}
+
+	streamCtx, cancelStream := context.WithCancel(t.Context())
+	defer cancelStream()
+	_, finish, err := codexStreamed(streamCtx, t, codexProviderAnswering(text, closing(cancelStream)))
+	if err != nil || finish != "" {
+		t.Fatalf("stream ended with finish_reason %q and error %v, want neither", finish, err)
 	}
 }
 

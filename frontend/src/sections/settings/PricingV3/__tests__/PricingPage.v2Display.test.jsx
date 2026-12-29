@@ -297,7 +297,7 @@ function v2Reply({
             free_by_plan: { developer: 100000, team: 1000000, business: 10000000 },
             free_pool: null,
             plan_usd: {},
-            tiers: [{ up_to: null, price_per_unit: 0.0000004 }],
+            tiers: [{ up_to: null, price_per_unit: 0.00000025 }],
           },
           memory_dreaming_tokens: {
             display_name: "Memory Dreaming Tokens",
@@ -315,7 +315,7 @@ function v2Reply({
             free_by_plan: {},
             free_pool: null,
             plan_usd: {},
-            tiers: [{ up_to: null, price_per_unit: 0.0000015 }],
+            tiers: [{ up_to: null, price_per_unit: 0.0000008 }],
           },
         },
       },
@@ -1097,9 +1097,9 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
     const drawer = await screen.findByTestId("usage-rates-drawer-body");
-    expect(drawer).toHaveTextContent("$0.0000004 / request ($0.40 per 1M)");
+    expect(drawer).toHaveTextContent("$0.00000025 / request ($0.25 per 1M)");
     expect(drawer).toHaveTextContent("$0.0000005 / token ($0.50 per 1M)");
-    expect(drawer).toHaveTextContent("$0.0000015 / command ($1.50 per 1M)");
+    expect(drawer).toHaveTextContent("$0.0000008 / command ($0.80 per 1M)");
     expect(drawer).not.toHaveTextContent("$0.00 / request");
     expect(drawer).not.toHaveTextContent("$0.000002 /");
   });

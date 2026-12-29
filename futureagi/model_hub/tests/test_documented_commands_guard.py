@@ -118,6 +118,8 @@ def test_what_only_reads_runs_in_a_running_container(monkeypatch, argv):
     "argv",
     [
         ["agentcc_siem_deliver"],
+        ["backfill_default_workspace_access"],
+        ["backfill_default_workspace_access", "--apply", "--backup-file", "seats.json"],
         ["encrypt_monitor_webhooks"],
         [EVIDENCE, "--workspace-id", SOME_ID],
         [MCP, "--apply"],
