@@ -555,6 +555,7 @@ import type {
   CreatePlanRequestApi,
   CreatePromptSimulationRequestApi,
   CreateReplaySessionApi,
+  CreateReplaySessionResponseApi,
   CreateRunTestApi,
   CreateScoreApi,
   CreateSecretKeyApi,
@@ -2075,6 +2076,7 @@ import type {
   RenewGroupingFeatureApi,
   ReplaySessionApi,
   ReplaySessionListApi,
+  ReplaySessionResponseApi,
   RerunCallsResponseApi,
   RerunOperationRequestApi,
   RerunOperationResponseApi,
@@ -165897,7 +165899,7 @@ export const tracerReplaySessionList = async (
 };
 
 export type tracerReplaySessionCreateResponse201 = {
-  data: CreateReplaySessionApi;
+  data: CreateReplaySessionResponseApi;
   status: 201;
 };
 
@@ -165927,8 +165929,10 @@ export const getTracerReplaySessionCreateUrl = () => {
  * Request body:
     project_id: uuid (required)
     replay_type: "session" or "trace" (default: "session")
-    ids: list of uuids (required if select_all=false)
+    ids: list of uuids (required if select_all=false; with
+        select_all, the rows left out)
     select_all: bool (default: false)
+    filters: the grid's filter list (required with a session select_all)
  * @summary Create a new replay session in INIT state.
  */
 export const tracerReplaySessionCreate = async (
@@ -166035,18 +166039,18 @@ export const tracerReplaySessionRead = async (
   );
 };
 
-export type tracerReplaySessionGenerateScenarioResponse201 = {
-  data: GenerateScenarioApi;
-  status: 201;
+export type tracerReplaySessionGenerateScenarioResponse200 = {
+  data: ReplaySessionResponseApi;
+  status: 200;
 };
 
 export type tracerReplaySessionGenerateScenarioResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type tracerReplaySessionGenerateScenarioResponseSuccess =
-  tracerReplaySessionGenerateScenarioResponse201 & {
+  tracerReplaySessionGenerateScenarioResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type tracerReplaySessionGenerateScenarioResponseError =

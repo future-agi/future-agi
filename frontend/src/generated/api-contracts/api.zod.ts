@@ -197119,23 +197119,104 @@ export const TracerReplaySessionListResponse = zod.array(
  * Request body:
     project_id: uuid (required)
     replay_type: "session" or "trace" (default: "session")
-    ids: list of uuids (required if select_all=false)
+    ids: list of uuids (required if select_all=false; with
+        select_all, the rows left out)
     select_all: bool (default: false)
+    filters: the grid's filter list (required with a session select_all)
  * @summary Create a new replay session in INIT state.
  */
 export const tracerReplaySessionCreateBodyReplayTypeDefault = `session`;
 export const tracerReplaySessionCreateBodyIdsDefault = [];
 export const tracerReplaySessionCreateBodySelectAllDefault = false;
+export const tracerReplaySessionCreateBodyFiltersItemGroupMin = 0;
+export const tracerReplaySessionCreateBodyFiltersItemGroupMax = 2147483647;
 
 export const TracerReplaySessionCreateBody = zod.object({
   project_id: zod.guid(),
   replay_type: zod
     .enum(["session", "trace"])
     .default(tracerReplaySessionCreateBodyReplayTypeDefault),
-  ids: zod.array(zod.guid()).default(tracerReplaySessionCreateBodyIdsDefault),
+  ids: zod
+    .array(zod.guid())
+    .default(tracerReplaySessionCreateBodyIdsDefault)
+    .describe(
+      "The picked ids; with select_all, the rows left out of the selection.",
+    ),
   select_all: zod
     .boolean()
     .default(tracerReplaySessionCreateBodySelectAllDefault),
+  filters: zod
+    .array(
+      zod.object({
+        column_id: zod
+          .string()
+          .describe(
+            "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+          ),
+        property_id: zod
+          .string()
+          .optional()
+          .describe("Optional stable namespaced Property Registry identity."),
+        display_name: zod
+          .string()
+          .optional()
+          .describe("Optional UI label for chips and saved views."),
+        source: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+          ),
+        output_type: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional metric output type metadata used by eval and annotation filters.",
+          ),
+        group: zod
+          .number()
+          .min(tracerReplaySessionCreateBodyFiltersItemGroupMin)
+          .max(tracerReplaySessionCreateBodyFiltersItemGroupMax)
+          .optional()
+          .describe(
+            "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+          ),
+        filter_config: zod.object({
+          filter_type: zod
+            .string()
+            .describe(
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
+            ),
+          filter_op: zod
+            .string()
+            .describe(
+              "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+            ),
+          filter_value: zod
+            .unknown()
+            .optional()
+            .describe(
+              "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+            ),
+          col_type: zod
+            .string()
+            .optional()
+            .describe(
+              "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+            ),
+          attribute_value_types: zod
+            .array(zod.enum(["string", "number", "boolean"]))
+            .optional()
+            .describe(
+              "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+            ),
+        }),
+      }),
+    )
+    .optional()
+    .describe(
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+    ),
 });
 
 /**
@@ -197387,6 +197468,20 @@ export const TracerReplaySessionGenerateScenarioBody = zod.object({
   generate_graph: zod
     .boolean()
     .default(tracerReplaySessionGenerateScenarioBodyGenerateGraphDefault),
+});
+
+export const TracerReplaySessionGenerateScenarioResponse = zod.object({
+  id: zod.guid().optional(),
+  project: zod.guid(),
+  replay_type: zod.enum(["session", "trace"]),
+  ids: zod.looseObject({}).optional(),
+  select_all: zod.boolean().optional(),
+  current_step: zod.enum(["init", "generating", "completed"]).optional(),
+  agent_definition_id: zod.guid().optional(),
+  agent_definition_latest_version_id: zod.string().optional(),
+  scenario_id: zod.guid().optional(),
+  run_test_id: zod.guid().optional(),
+  selected_count: zod.number().optional(),
 });
 
 export const tracerSavedSqlQueryListQueryOffsetDefault = 0;

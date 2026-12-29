@@ -30,6 +30,7 @@ import React, {
 import { useParams, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { Helmet } from "react-helmet-async";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -1057,10 +1058,17 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     const idsFromNodes = nodes
       .map((n) => n.data?.session_id || n.data?.id)
       .filter(Boolean);
-    const toggled =
-      Array.isArray(ssState.toggledNodes) && ssState.toggledNodes.length > 0
-        ? ssState.toggledNodes
-        : idsFromNodes;
+    // Under select-all toggledNodes are the rows left out, so an empty list
+    // must stay empty rather than fall back to the loaded rows.
+    let toggled = idsFromNodes;
+    if (ssState.selectAll) {
+      toggled = ssState.toggledNodes || [];
+    } else if (
+      Array.isArray(ssState.toggledNodes) &&
+      ssState.toggledNodes.length > 0
+    ) {
+      toggled = ssState.toggledNodes;
+    }
     useSessionsGridStore.setState({
       toggledNodes: toggled,
       selectAll: !!ssState.selectAll,
@@ -1146,11 +1154,13 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         setEvidenceAnchor(event?.currentTarget || null);
       } else if (action === REPLAY_ACTION_ID) {
         if (!observeId) return;
+        // Select-all sends the grid's filters; ids are then the rows left out.
         const replayData = {
           project_id: observeId,
           replay_type: REPLAY_MODULES.SESSIONS,
-          ids: toggledNodes,
+          ids: (toggledNodes || []).filter(Boolean),
           select_all: selectAll,
+          ...(selectAll ? { filters: toBackendFilters(finalFilters) } : {}),
         };
         createReplaySessions(replayData, {
           onSuccess: (data) => {
@@ -1158,8 +1168,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
             setReplayType(REPLAY_TYPES.NEW_GROUP);
             setOpenReplaySessionDrawer(REPLAY_MODULES?.SESSIONS, true);
           },
-          onError: () => {
-            enqueueSnackbar("Failed to start replay", { variant: "error" });
+          onError: (error) => {
+            enqueueSnackbar(
+              getSafeActionErrorMessage(error, "Failed to start replay"),
+              { variant: "error" },
+            );
           },
         });
       } else if (action === "annotation-queue") {
@@ -1177,6 +1190,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       observeId,
       toggledNodes,
       selectAll,
+      finalFilters,
       sessionFilterSelectionMode,
       createReplaySessions,
       setCreatedReplay,
