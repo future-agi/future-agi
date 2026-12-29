@@ -77836,6 +77836,8 @@ export interface TrendsTabResponseApi {
   events_over_time: EventsOverTimePointApi[];
   score_trends: ScoreTrendApi[];
   activity_heatmap: HeatmapCellApi[][];
+  /** @minLength 1 */
+  time_zone: string;
 }
 
 export interface TrendsTabApiResponseApi {
@@ -108018,6 +108020,11 @@ export type TracerFeedIssuesTrendsListParams = {
    * @maximum 90
    */
   days?: number;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  tz?: string;
 };
 
 export type TracerGetAnnotationLabelsListParams = {

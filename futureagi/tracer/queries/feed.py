@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import structlog
@@ -4448,6 +4449,8 @@ def _fetch_activity_heatmap(
     for ts in rows:
         if ts is None:
             continue
+        # The active zone's weekday and hour, as TruncDate buckets the series.
+        ts = timezone.localtime(ts)
         # Python: Monday=0..Sunday=6 → remap to Sun=0..Sat=6
         day = (ts.weekday() + 1) % 7
         hour = ts.hour
@@ -4460,24 +4463,30 @@ def _fetch_activity_heatmap(
 
 
 def get_trends_tab(
-    cluster_id: str, project_ids: list[str] | None = None, days: int = 14
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+    days: int = 14,
+    tz: ZoneInfo | None = None,
 ) -> TrendsTabResponse | None:
-    """Full Trends tab payload."""
+    """Full Trends tab payload, day and hour buckets cut in ``tz`` (UTC)."""
     cluster = _cluster_qs_for_access(cluster_id, project_ids).first()
     if not cluster:
         return None
     project_id = str(cluster.project_id)
+    zone = tz or ZoneInfo("UTC")
 
-    return TrendsTabResponse(
-        metrics=_fetch_trend_metrics(cluster_id, project_id, days),
-        events_over_time=_fetch_events_over_time_with_passing(
-            cluster_id, project_id, days
-        ),
-        score_trends=_fetch_score_trends(cluster, days, project_id=project_id),
-        activity_heatmap=_fetch_activity_heatmap(
-            cluster_id, days=max(days, 30), project_id=project_id
-        ),
-    )
+    with timezone.override(zone):
+        return TrendsTabResponse(
+            time_zone=zone.key,
+            metrics=_fetch_trend_metrics(cluster_id, project_id, days),
+            events_over_time=_fetch_events_over_time_with_passing(
+                cluster_id, project_id, days
+            ),
+            score_trends=_fetch_score_trends(cluster, days, project_id=project_id),
+            activity_heatmap=_fetch_activity_heatmap(
+                cluster_id, days=max(days, 30), project_id=project_id
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
