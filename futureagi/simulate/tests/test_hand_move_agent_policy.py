@@ -2,225 +2,217 @@
 
 from __future__ import annotations
 
-import uuid
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from simulate.models import AgentVersion
+from simulate.services.agent_versions import set_environment_policy, set_production
 from simulate.services.harness_agent_versions import (
     HAND_MOVE_KEY,
     POLICY_FOLLOW,
-    POLICY_KEY,
     POLICY_PINNED,
     environment_policy,
-    hand_move,
+    mirror_default_status,
 )
+from simulate.services.harness_versioning import validation
 from simulate.services.harness_versioning.versions import (
-    _move_agent_default,
     move_agent,
+    move_agent_default,
+)
+from simulate.tests.test_agent_lifecycle_fixes import (
+    _checked,
+    _major_change,
+    _outcomes,
+)
+from simulate.tests.test_agent_overview_api import _environment
+from simulate.tests.test_agent_setup_service import source_agent
+from simulate.tests.test_harness_connected_versions import (
+    _built_from,
+    _completed,
+    _following,
+    _passed,
+    _pinned,
+    _runtime,
+)
+from simulate.tests.test_harness_connected_versions import (
+    agent as agent,  # noqa: F401 - fixture
+)
+from simulate.tests.test_harness_connected_versions import (
+    versioning_on as versioning_on,  # noqa: F401 - fixture
 )
 
+pytestmark = pytest.mark.django_db
 
-def _mock_environment(*, policy: str, version_id: uuid.UUID):
-    env = MagicMock()
-    env.id = uuid.uuid4()
-    env.organization_id = uuid.uuid4()
-    env.agent_version_id = version_id
-    env.agent_version = SimpleNamespace(id=version_id, version_number=2)
-    env.environment_version = None
-    env.suite_version = None
-    env.payload = {"metadata": {POLICY_KEY: policy}}
-    return env
+NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
 
 
-class TestHandMovePolicyUnit:
-    def test_hand_move_to_non_production_switches_follow_to_pinned(self):
-        v2_id = uuid.uuid4()
-        v1 = SimpleNamespace(id=uuid.uuid4(), version_number=1)
-        env = _mock_environment(policy=POLICY_FOLLOW, version_id=v2_id)
-        user = SimpleNamespace(id=uuid.uuid4())
-
-        with (
-            patch(
-                "simulate.services.harness_versioning.versions._is_production_version",
-                return_value=False,
-            ),
-            patch(
-                "simulate.services.harness_agent_versions.mirror_default_status",
-            ),
-        ):
-            move_agent(env, v1, moved=hand_move(user, v1.id))
-
-        assert env.agent_version is v1
-        assert environment_policy(env) == POLICY_PINNED
-        assert env.payload["metadata"][POLICY_KEY] == POLICY_PINNED
-        assert env.payload["metadata"][HAND_MOVE_KEY]["to"] == str(v1.id)
-        env.save.assert_called_once()
-        assert "payload" in env.save.call_args.kwargs["update_fields"]
-
-    def test_hand_move_to_production_preserves_follow_policy(self):
-        v1_id = uuid.uuid4()
-        v2 = SimpleNamespace(id=uuid.uuid4(), version_number=2)
-        env = _mock_environment(policy=POLICY_FOLLOW, version_id=v1_id)
-        user = SimpleNamespace(id=uuid.uuid4())
-
-        with (
-            patch(
-                "simulate.services.harness_versioning.versions._is_production_version",
-                return_value=True,
-            ),
-            patch(
-                "simulate.services.harness_agent_versions.mirror_default_status",
-            ),
-        ):
-            move_agent(env, v2, moved=hand_move(user, v2.id))
-
-        assert env.agent_version is v2
-        assert environment_policy(env) == POLICY_FOLLOW
-        assert env.payload["metadata"][POLICY_KEY] == POLICY_FOLLOW
-        assert env.payload["metadata"][HAND_MOVE_KEY]["to"] == str(v2.id)
-
-    def test_automatic_production_move_leaves_follow_policy_intact(self):
-        v1_id = uuid.uuid4()
-        v2 = SimpleNamespace(id=uuid.uuid4(), version_number=2)
-        env = _mock_environment(policy=POLICY_FOLLOW, version_id=v1_id)
-
-        with (
-            patch(
-                "simulate.services.harness_versioning.versions._is_production_version",
-                return_value=False,
-            ),
-            patch(
-                "simulate.services.harness_agent_versions.mirror_default_status",
-            ),
-        ):
-            move_agent(env, v2, moved=None)
-
-        assert environment_policy(env) == POLICY_FOLLOW
-        assert HAND_MOVE_KEY not in env.payload["metadata"]
-
-    def test_hand_move_on_pinned_environment_to_production_stays_pinned(self):
-        v1_id = uuid.uuid4()
-        v2 = SimpleNamespace(id=uuid.uuid4(), version_number=2)
-        env = _mock_environment(policy=POLICY_PINNED, version_id=v1_id)
-        user = SimpleNamespace(id=uuid.uuid4())
-
-        with (
-            patch(
-                "simulate.services.harness_versioning.versions._is_production_version",
-                return_value=True,
-            ),
-            patch(
-                "simulate.services.harness_agent_versions.mirror_default_status",
-            ),
-        ):
-            move_agent(env, v2, moved=hand_move(user, v2.id))
-
-        assert environment_policy(env) == POLICY_PINNED
-
-    def test_keeping_non_production_default_by_hand_pins_follow_environment(self):
-        v1_id = uuid.uuid4()
-        env = _mock_environment(policy=POLICY_FOLLOW, version_id=v1_id)
-        user = SimpleNamespace(id=uuid.uuid4())
-
-        with (
-            patch(
-                "simulate.services.harness_agent_versions.require_agent_pick",
-            ),
-            patch(
-                "simulate.services.harness_versioning.validation.drop_waiting_moves",
-            ) as dropped,
-            patch(
-                "simulate.services.harness_versioning.versions._is_production_version",
-                return_value=False,
-            ),
-        ):
-            locked, validation = _move_agent_default(env, v1_id, v1_id, user)
-
-        assert locked is env
-        assert validation is None
-        dropped.assert_called_once_with(env, v1_id)
-        assert environment_policy(env) == POLICY_PINNED
-        assert env.payload["metadata"][HAND_MOVE_KEY]["to"] == str(v1_id)
-        env.save.assert_called_once_with(update_fields=["payload", "updated_at"])
-
-    def test_keeping_production_default_by_hand_preserves_follow_policy(self):
-        v2_id = uuid.uuid4()
-        env = _mock_environment(policy=POLICY_FOLLOW, version_id=v2_id)
-        user = SimpleNamespace(id=uuid.uuid4())
-
-        with (
-            patch(
-                "simulate.services.harness_agent_versions.require_agent_pick",
-            ),
-            patch(
-                "simulate.services.harness_versioning.validation.drop_waiting_moves",
-            ) as dropped,
-            patch(
-                "simulate.services.harness_versioning.versions._is_production_version",
-                return_value=True,
-            ),
-        ):
-            locked, validation = _move_agent_default(env, v2_id, v2_id, user)
-
-        assert locked is env
-        assert validation is None
-        dropped.assert_called_once_with(env, v2_id)
-        assert environment_policy(env) == POLICY_FOLLOW
-        env.save.assert_not_called()
+@pytest.fixture
+def older(agent):
+    return _passed(agent)
 
 
-@pytest.mark.django_db
-class TestHandMovePolicyIntegration:
-    def test_manual_default_to_older_version_pins_and_resists_next_promotion(
-        self, agent, user
-    ):
-        from simulate.services.harness_agent_versions import set_production
-        from simulate.services.harness_versioning.versions import move_agent_default
-        from simulate.tests.test_harness_connected_versions import (
-            _built_from,
-            _compatible_draft,
-            _completed,
-            _environment,
-            _following,
-            _passed,
-            _runtime,
-            source_agent,
+@pytest.fixture
+def production(agent, older):
+    version = _checked(agent, older, "b")
+    with patch(NUDGE):
+        set_production(version)
+    return version
+
+
+def _on(agent, version, built_from):
+    return _built_from(
+        _completed(_environment(agent, 1), version), built_from, source_agent()
+    )
+
+
+def _pick(environment, version, user):
+    with patch(NUDGE):
+        return move_agent_default(
+            environment,
+            version.id,
+            expected_default_id=environment.agent_version_id,
+            user=user,
         )
 
-        nudge = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
-        v1 = _passed(agent)
-        v2 = _compatible_draft(agent, v1)
-        with patch(nudge):
-            set_production(v2)
-        env = _following(
-            _built_from(_completed(_environment(agent, 1), v2), v1, source_agent())
+
+def _waiting(waiting):
+    def validating(caller, locked, version, **move):
+        waiting.append(validation.agent_move(caller, locked, version, **move))
+        return object()
+
+    return patch.object(validation, "gate_agent_move", side_effect=validating)
+
+
+def _land(environment, move):
+    with patch(NUDGE):
+        return validation.complete_move(
+            environment,
+            move,
+            pair=(environment.environment_version_id, environment.suite_version_id),
         )
-        assert environment_policy(env) == POLICY_FOLLOW
-        assert env.agent_version_id == v2.id
 
-        with patch(nudge):
-            moved, validation = move_agent_default(
-                env, v1.id, expected_default_id=v2.id, user=user
-            )
-        assert validation is None
-        moved.refresh_from_db()
-        assert moved.agent_version_id == v1.id
-        assert environment_policy(moved) == POLICY_PINNED
-        assert moved.payload["metadata"][POLICY_KEY] == POLICY_PINNED
 
-        v3 = _compatible_draft(agent, v2)
-        with patch(nudge):
-            moved_ids = set_production(v3)
+def _hand_moved_to(environment):
+    return (environment.payload["metadata"].get(HAND_MOVE_KEY) or {}).get("to")
 
-        moved.refresh_from_db()
-        assert str(moved.id) not in [str(one) for one in moved_ids]
-        assert moved.agent_version_id == v1.id
-        assert environment_policy(moved) == POLICY_PINNED
-        assert AgentVersion.objects.get(id=v3.id).status == "active"
-        report = _runtime(v3).preflight_report["activation"]
-        assert {entry["environment_id"]: entry["outcome"] for entry in report}[
-            str(moved.id)
-        ] == "pinned"
+
+def test_manual_default_to_older_version_pins_and_resists_next_promotion(
+    agent, user, older, production
+):
+    environment = _following(_on(agent, production, older))
+
+    _moved, started = _pick(environment, older, user)
+
+    assert started is None
+    environment.refresh_from_db()
+    assert environment.agent_version_id == older.id
+    assert environment_policy(environment) == POLICY_PINNED
+    assert _hand_moved_to(environment) == str(older.id)
+
+    newer = _checked(agent, production, "c")
+    assert newer.id != production.id
+    with patch(NUDGE):
+        moved = set_production(newer)
+
+    environment.refresh_from_db()
+    newer.refresh_from_db()
+    assert moved == []
+    assert newer.status == "active"
+    assert environment.agent_version_id == older.id
+    assert environment_policy(environment) == POLICY_PINNED
+    assert _outcomes(newer) == {str(environment.id): "pinned"}
+
+
+@pytest.mark.parametrize(
+    ("chosen", "expected"),
+    [(_following, POLICY_FOLLOW), (_pinned, POLICY_PINNED)],
+)
+def test_hand_move_to_production_preserves_the_policy(
+    agent, user, older, production, chosen, expected
+):
+    environment = chosen(_on(agent, older, older))
+
+    _pick(environment, production, user)
+
+    environment.refresh_from_db()
+    assert environment.agent_version_id == production.id
+    assert environment_policy(environment) == expected
+    assert _hand_moved_to(environment) == str(production.id)
+
+
+def test_automatic_move_leaves_follow_policy_intact(agent, older, production):
+    environment = _following(_on(agent, production, older))
+
+    move_agent(environment, older)
+
+    environment.refresh_from_db()
+    assert environment.agent_version_id == older.id
+    assert environment_policy(environment) == POLICY_FOLLOW
+    assert _hand_moved_to(environment) is None
+
+
+def test_follow_production_stays_on_follow_when_production_moves_while_it_waits(
+    agent, user, older, production
+):
+    environment = _pinned(_on(agent, older, older))
+    waiting = []
+    with patch(NUDGE), _waiting(waiting):
+        set_environment_policy(environment, policy=POLICY_FOLLOW, user=user)
+    newest = _checked(agent, production, "c", _major_change())
+    with patch(NUDGE):
+        set_production(newest)
+    production.refresh_from_db()
+    assert production.status == "archived"
+    [move] = waiting
+
+    assert _land(environment, move) == "activated"
+
+    environment.refresh_from_db()
+    assert environment.agent_version_id == production.id
+    assert environment_policy(environment) == POLICY_FOLLOW
+
+
+def test_a_hand_pick_of_a_non_production_version_pins_when_it_lands_after_waiting(
+    agent, user, older, production
+):
+    environment = _following(_on(agent, production, older))
+    waiting = []
+    with _waiting(waiting):
+        _pick(environment, older, user)
+    environment.refresh_from_db()
+    assert environment.agent_version_id == production.id
+    assert environment_policy(environment) == POLICY_FOLLOW
+    [move] = waiting
+
+    assert _land(environment, move) == "activated"
+
+    environment.refresh_from_db()
+    assert environment.agent_version_id == older.id
+    assert environment_policy(environment) == POLICY_PINNED
+
+
+def test_a_build_in_another_environment_never_pins_a_shared_agents_follower(
+    agent, user, older
+):
+    asked_for = _checked(agent, older, "b")
+    built_elsewhere = _checked(agent, asked_for, "c")
+    environment = _following(_on(agent, older, older))
+    for version in (older, asked_for):
+        runtime = _runtime(version)
+        runtime.agent_payload = {
+            **runtime.agent_payload,
+            "definition_owner": "environment",
+            "requested_by_environments": [str(environment.id)],
+        }
+        runtime.save(update_fields=["agent_payload", "updated_at"])
+    mirror_default_status(asked_for)
+    mirror_default_status(built_elsewhere)
+    asked_for.refresh_from_db()
+    assert asked_for.status == "archived"
+
+    _pick(environment, asked_for, user)
+
+    environment.refresh_from_db()
+    assert environment.agent_version_id == asked_for.id
+    assert _hand_moved_to(environment) == str(asked_for.id)
+    assert environment_policy(environment) == POLICY_FOLLOW

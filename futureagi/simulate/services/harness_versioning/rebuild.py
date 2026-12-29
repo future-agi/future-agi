@@ -992,16 +992,6 @@ def _agent_move_refusal(
     return None
 
 
-def _record_agent_move(locked: HostedHarnessJob, nudge: HarnessNudge) -> None:
-    from simulate.services.harness_agent_versions import (
-        _record_activation,
-        record_hand_move,
-    )
-
-    record_hand_move(locked, nudge.answered_by, nudge.trigger_agent_version_id)
-    _record_activation(nudge.trigger_agent_version_id, {str(locked.id): "activated"})
-
-
 def _no_change_move(locked: HostedHarnessJob, nudge: HarnessNudge) -> dict[str, Any]:
     """Nothing to change: the default agent moves to the trigger (unless moved by hand
     meanwhile) and the default environment version is recorded as fitting it."""
@@ -2256,6 +2246,11 @@ def _land(
     locked: HostedHarnessJob, nudge: HarnessNudge, proofs: Any, extra: dict
 ) -> dict[str, Any] | None:
     """Make the turn's draft the default; ``None`` when the pair can't be run."""
+    from simulate.services.harness_agent_versions import (
+        _record_activation,
+        hand_move,
+        record_hand_move,
+    )
     from simulate.services.harness_versioning import drafts
     from simulate.services.harness_versioning.validation import (
         can_validate,
@@ -2273,11 +2268,13 @@ def _land(
     held = trigger is not None and locked.agent_version_id == trigger.id
     held = held and values_move_waiting(locked)
     agent = trigger if reason is None and not held else None
+    picks = agent is not None and locked.agent_version_id != agent.id
     environment_before = locked.environment_version_id
     # The new pairing is validated before the agent moves; the draft lands for the
     # current agent.
     validate = agent is not None and can_validate(locked, agent.id)
     activated = None
+    recorded = False
     for moving in (agent, None) if agent is not None and not validate else (None,):
         try:
             with transaction.atomic():
@@ -2312,10 +2309,17 @@ def _land(
         if validation is None:
             try:
                 with transaction.atomic():
-                    move_agent(locked, agent)
+                    move_agent(
+                        locked,
+                        agent,
+                        moved=hand_move(nudge.answered_by, agent.id),
+                        may_pin=picks,
+                    )
             except HostedHarnessError:
                 locked.refresh_from_db()
                 reason = "not_prepared"
+            else:
+                recorded = True
         else:
             # Moved by the validation once the pairing passes.
             reason = "validating"
@@ -2344,7 +2348,9 @@ def _land(
         _validate(locked, nudge, version, proofs)
     if trigger is not None:
         if locked.agent_version_id == trigger.id and agent is not None:
-            _record_agent_move(locked, nudge)
+            if not recorded:
+                record_hand_move(locked, nudge.answered_by, trigger.id, may_pin=picks)
+            _record_activation(trigger.id, {str(locked.id): "activated"})
         summary["agent_default_moved"] = locked.agent_version_id == trigger.id
         if reason is not None and locked.agent_version_id != trigger.id:
             summary["agent_not_moved"] = reason

@@ -1957,18 +1957,12 @@ def _conflict(piece: str, current: Any) -> HostedHarnessError:
     )
 
 
-def _is_production_version(version: Any) -> bool:
-    from simulate.models import AgentVersion
-
-    return AgentVersion._base_manager.filter(
-        id=version.id,
-        status=AgentVersion.StatusChoices.ACTIVE,
-        deleted=False,
-    ).exists()
-
-
 def move_agent(
-    locked: HostedHarnessJob, version: Any, *, moved: Mapping[str, Any] | None = None
+    locked: HostedHarnessJob,
+    version: Any,
+    *,
+    moved: Mapping[str, Any] | None = None,
+    may_pin: bool = True,
 ) -> None:
     """Make ``version`` the locked environment's default agent.
 
@@ -2021,19 +2015,9 @@ def move_agent(
         locked.payload = payload
         update_fields.append("payload")
     if moved is not None:
-        from simulate.services.harness_agent_versions import (
-            HAND_MOVE_KEY,
-            POLICY_FOLLOW,
-            POLICY_KEY,
-            POLICY_PINNED,
-            environment_policy,
-        )
+        from simulate.services.harness_agent_versions import _note_hand_move
 
-        metadata[HAND_MOVE_KEY] = dict(moved)
-        if environment_policy(locked) == POLICY_FOLLOW and not _is_production_version(
-            version
-        ):
-            metadata[POLICY_KEY] = POLICY_PINNED
+        _note_hand_move(locked, metadata, moved, may_pin=may_pin)
         payload["metadata"] = metadata
         locked.payload = payload
         if "payload" not in update_fields:
@@ -2050,13 +2034,8 @@ def _move_agent_default(
 ) -> tuple[HostedHarnessJob, Validation | None]:
     from simulate.models import AgentVersion
     from simulate.services.harness_agent_versions import (
-        HAND_MOVE_KEY,
-        POLICY_FOLLOW,
-        POLICY_KEY,
-        POLICY_PINNED,
         _record_activation,
         _side_row,
-        environment_policy,
         hand_move,
         require_agent_pick,
     )
@@ -2078,16 +2057,6 @@ def _move_agent_default(
     if current is not None and current.id == version_id:
         # Kept by hand: a move still waiting on a validation never lands.
         drop_waiting_moves(locked, version_id)
-        if environment_policy(locked) == POLICY_FOLLOW and not _is_production_version(
-            current
-        ):
-            payload = dict(locked.payload or {})
-            metadata = dict(payload.get("metadata") or {})
-            metadata[POLICY_KEY] = POLICY_PINNED
-            metadata[HAND_MOVE_KEY] = hand_move(user, version_id)
-            payload["metadata"] = metadata
-            locked.payload = payload
-            locked.save(update_fields=["payload", "updated_at"])
         return locked, None
     if (current.id if current is not None else None) != expected_default_id:
         raise _conflict("agent", current)
