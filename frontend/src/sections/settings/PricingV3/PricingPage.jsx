@@ -999,8 +999,8 @@ export function formatCatalogUnitPrice(price) {
   if (num === 0) return "$0.00";
   const abs = Math.abs(num);
   // Below $1, keep four significant digits so sub-cent and per-token rates
-  // are exact: $0.048 stays $0.048 (not $0.05) and $0.0000004 stays
-  // $0.0000004 (not $0.00).
+  // are exact: $0.075 stays $0.075 (not $0.08) and $0.00000025 stays
+  // $0.00000025 (not $0.00).
   const places = Math.min(20, Math.ceil(-Math.log10(abs)) + 3);
   const fixed =
     abs >= 1 ? num.toFixed(2) : num.toFixed(places).replace(/0+$/, "");
@@ -1027,7 +1027,7 @@ export function buildPlatformSummaryRateRows(pricing) {
   const ramRate = firstPaid("sandbox_ram_gib_hours");
   const computeCombo =
     vcpuRate || ramRate
-      ? `${vcpuRate || "$0.048"}/vCPU-hr + ${ramRate || "$0.015"}/GiB-hr`
+      ? `${vcpuRate || "$0.03"}/vCPU-hr + ${ramRate || "$0.008"}/GiB-hr`
       : null;
 
   return PLATFORM_RATE_CARD_ROWS.map((row) => {
@@ -1072,7 +1072,7 @@ export function buildCatalogUsageRateRows(pricing) {
     const freeAllowance = Number(dim?.free_allowance || 0);
     const formattedUnitPrice = formatCatalogUnitPrice(firstPaid.price_per_unit);
     // Per-token and per-request rates also read per million, as the public
-    // pricing page quotes them ($0.0000004 / request = $0.40 per 1M).
+    // pricing page quotes them ($0.00000025 / request = $0.25 per 1M).
     const unitPrice = Number(firstPaid.price_per_unit);
     const perMillionHint =
       unitPrice < 0.0001
