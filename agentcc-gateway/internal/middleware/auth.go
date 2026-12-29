@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/httppath"
 	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -372,7 +373,7 @@ const (
 // isGenAIPath reports whether a request path is at or under GenAIRoot, judged
 // on its canonical form like isV1Path.
 func isGenAIRoot(path, root string) bool {
-	if path == root {
+	if root == GenAIRoot && path == root {
 		return true
 	}
 	if !strings.HasPrefix(path, root+"/models/") {
@@ -387,6 +388,24 @@ func isGenAIRoot(path, root string) bool {
 func isGenAIPath(p string) bool {
 	c := httppath.Canonical(p)
 	return isGenAIRoot(c, GenAIRoot) || isGenAIRoot(c, GenAIV1Root) || isGenAIRoot(c, GenAIV1AlphaRoot)
+}
+
+func isGenAIRequest(r *http.Request) bool {
+	c := httppath.Canonical(r.URL.Path)
+	if c == GenAIRoot || strings.HasPrefix(c, GenAIRoot+"/") {
+		return true
+	}
+	if r.Method != http.MethodPost {
+		return false
+	}
+	for _, root := range []string{GenAIV1Root, GenAIV1AlphaRoot} {
+		prefix := root + "/models/"
+		if strings.HasPrefix(c, prefix) {
+			_, _, err := genaifmt.ExtractModelFromPath(strings.TrimPrefix(c, prefix))
+			return err == nil
+		}
+	}
+	return false
 }
 
 // GenAIRequestAPIKey is the raw API key of a native Google GenAI request, in
@@ -463,7 +482,7 @@ func SpeechRequestAPIKey(r *http.Request) string {
 // Google API and the speech relays the one their handlers read, everywhere
 // else RequestAPIKey.
 func gatedAPIKey(r *http.Request) string {
-	if isGenAIPath(r.URL.Path) {
+	if isGenAIRequest(r) {
 		return GenAIRequestAPIKey(r)
 	}
 	if isSpeechRelayPath(r.URL.Path) {

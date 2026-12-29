@@ -228,7 +228,7 @@ func lookupOrgKeyBudget(budgets *tenant.BudgetsConfig, key *auth.APIKey) (string
 		if cand == "" {
 			continue
 		}
-		if cfg := budgets.Keys[cand]; cfg != nil && cfg.Limit > 0 {
+		if cfg := budgets.Keys[cand]; cfg != nil {
 			return cand, cfg
 		}
 	}
