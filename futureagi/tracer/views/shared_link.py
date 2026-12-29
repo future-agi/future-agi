@@ -1540,11 +1540,15 @@ def _serialize_shared_dashboard(dashboard):
     full saved query (project ids, filter values, eval and label ids), none of
     which a link holder needs.
     """
+    from tracer.sql_workbench.service import live_sql_widget_presentation
+
+    rows = list(
+        dashboard.widgets.filter(deleted=False).order_by("position", "created_at")
+    )
+    shown = live_sql_widget_presentation(rows)
     widgets = [
-        _serialize_shared_dashboard_widget(widget)
-        for widget in dashboard.widgets.filter(deleted=False).order_by(
-            "position", "created_at"
-        )
+        _serialize_shared_dashboard_widget(widget, *shown[str(widget.id)])
+        for widget in rows
     ]
     return {
         "name": dashboard.name,
@@ -1554,14 +1558,14 @@ def _serialize_shared_dashboard(dashboard):
     }
 
 
-def _serialize_shared_dashboard_widget(widget):
+def _serialize_shared_dashboard_widget(widget, name: str, chart: dict):
     from tracer.serializers.dashboard import (
         DASHBOARD_CHART_TYPES,
         DASHBOARD_TIME_RANGE_PRESETS,
     )
 
     query_config = _json_object(widget.query_config)
-    chart_config = _json_object(widget.chart_config)
+    chart_config = _json_object(chart)
     metrics = query_config.get("metrics")
     if not isinstance(metrics, list):
         metrics = []
@@ -1573,7 +1577,7 @@ def _serialize_shared_dashboard_widget(widget):
         DASHBOARD_TIME_RANGE_PRESETS,
     )
     return {
-        "name": widget.name,
+        "name": name,
         "description": widget.description,
         "width": widget.width,
         "height": widget.height,
@@ -1676,16 +1680,16 @@ def _get_shared_call_execution(resource_id, organization, workspace):
 
 
 def _serialize_shared_project(project):
+    """The project fields the read-only shared view renders, and no others.
+
+    The project's metadata, eval column config, session config, tags and
+    organization are never sent to a link holder.
+    """
     return {
         "id": str(project.id),
         "name": project.name,
         "trace_type": project.trace_type,
         "model_type": project.model_type,
-        "metadata": project.metadata,
-        "config": project.config,
-        "session_config": project.session_config,
-        "tags": project.tags,
-        "organization": str(project.organization_id),
         "workspace": str(project.workspace_id) if project.workspace_id else None,
         "created_at": str(project.created_at) if project.created_at else None,
         "updated_at": str(project.updated_at) if project.updated_at else None,

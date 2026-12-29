@@ -51,7 +51,6 @@ from django.db.models import F, TextField, Value, Window
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import MD5, Coalesce, RowNumber, TruncDay
 
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
@@ -94,9 +93,7 @@ def outcome_of(metric: dict) -> bool | None:
     except (KeyError, ValueError):
         return None
     if kind == measures.EVAL:
-        if metric.get("output") != PASS_FAIL or metric.get("reverse_output"):
-            return None
-        return True
+        return True if pairs.flips_on_pass(metric) else None
     if kind != measures.RATE or metric["id"] == "thumbs_down_rate":
         return None
     return bool(measures.higher_is_better(metric["id"]))
@@ -126,14 +123,14 @@ def _ranked(project, metric, start, end, kind, got, other) -> list[dict]:
     per cell."""
     if other is not None and not other:
         return []
-    peer_key = topic_compare.KEYS[topic_compare.other_lane(kind)]
     rows = (
         topic_series._facts(project, metric, start, end)
         .annotate(
             day=TruncDay("started_at", tzinfo=UTC),
-            level=KeyTextTransform(topic_compare.KEYS[kind], "attrs"),
+            level=topic_compare.level_of(kind),
+            name=KeyTextTransform(topic_compare.KEYS[kind], "attrs"),
             peer=Coalesce(
-                KeyTextTransform(peer_key, "attrs"),
+                topic_compare.peer_of(kind),
                 Value(""),
                 output_field=TextField(),
             ),
@@ -159,7 +156,7 @@ def _ranked(project, metric, start, end, kind, got, other) -> list[dict]:
             "side",
             "slot",
             "reading",
-            "level",
+            "name",
             "outcome",
             "broke_turn",
         )
@@ -504,7 +501,7 @@ def _example(project, metric: dict, rows: list[dict], good: bool, run):
             trace = _trace_of(text, unit, str(row["unit_id"]), turn)
             traces.append(trace)
             example[name] = {
-                "label": _label(row.get("level"), _words(project, metric, unit, row)),
+                "label": _label(row.get("name"), _words(project, metric, unit, row)),
                 "trace_id": trace,
                 "turns": _turns(messages, at),
                 "tools": _tools(messages),

@@ -280,9 +280,11 @@ def _scale(sample: Sample, day: date) -> float:
 
 def _current_topics(project, lens: str, unit_ids: list[str]) -> dict[str, tuple]:
     """{unit id: (topic id, name)} for the units' current topics of the lens,
-    following merges; units with no topic are left out (Other)."""
+    following merges; units in no topic or in one that reads as Other are
+    left out."""
     if not unit_ids:
         return {}
+    catch_all = set(store.catch_all_ids(project, lens))
     rows = store.assignments(project, lens, unit_ids=set(unit_ids))
     if hasattr(rows, "select_related"):
         rows = rows.select_related("topic")
@@ -292,6 +294,8 @@ def _current_topics(project, lens: str, unit_ids: list[str]) -> dict[str, tuple]
         if topic is None:
             continue
         topic = store.resolve_topic(topic)
+        if store.reads_as_other(topic, catch_all):
+            continue
         found[str(row.unit_id)] = (str(topic.id), topic.name)
     return found
 

@@ -4,6 +4,7 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { FURTHER } from "../trackModel";
+import { higherIsWorse } from "../topicPageModel";
 
 // What Close the loop says and creates on a live topic page: its three
 // steps, the goal line, the eval's question, which sessions went wrong, the
@@ -414,6 +415,30 @@ export const datasetColumns = (unit) => [
   ...(unit === "sessions" ? [column("session_id", "text")] : []),
   column("trace_id", "text"),
 ];
+
+/**
+ * Why Undo leaves a dataset alone, or null where it is as the step made it, as
+ * far as can be told. `seen` is the dataset as this page first read it, `now`
+ * as the topic has it (null: none), `columns` the names of its columns. The
+ * server does not say how many rows it was built with: rows that somebody
+ * added before the page read it are not noticed, so Undo says how many go.
+ */
+export function datasetKept({ seen, now, columns = [], unit }) {
+  if (!now) return "Not undone: the topic has no dataset any more.";
+  if (now.id !== seen.id)
+    return "Not undone: the topic has another dataset by now. Open Build tests to see it.";
+  if (now.filling)
+    return "Not undone: its rows are still coming in. Try again once they are there.";
+  const byHand = "Delete it in Datasets if nobody needs it.";
+  const had = seen.filling ? seen.expected_rows : seen.rows;
+  if (now.rows !== had)
+    return `Not undone: it had ${formatCount(had)} rows and has ${formatCount(now.rows)} by now, so somebody may be working with it. ${byHand}`;
+  const own = new Set(datasetColumns(unit).map(({ col_name: name }) => name));
+  const added = columns.filter((name) => !own.has(name));
+  if (added.length)
+    return `Not undone: it has columns that were added since it was built (${added.slice(0, 3).join(", ")}${added.length > 3 ? ", …" : ""}). ${byHand}`;
+  return null;
+}
 
 /**
  * "<topic> · cases from Dec 14": named for the day the window ends, and
@@ -924,11 +949,11 @@ export const othersOn = (alerts, shown) =>
 
 /**
  * How often an alert of this kind tells: a drop is told again while it lasts,
- * once the `days` it was judged on have passed, the others each time the line
- * is crossed.
+ * once the `days` it was judged on have passed, the others (and a way back
+ * below on a `measure` where higher is worse) each time the line is crossed.
  */
-export function tellsWhen(kind, days) {
-  if (kind !== "measure_below")
+export function tellsWhen(kind, days, measure) {
+  if (kind !== "measure_below" || higherIsWorse(measure))
     return "It sits in Alerts and tells you each time this happens, at most once a day.";
   const every = days > 1 ? `every ${days} days` : "every day";
   return `It sits in Alerts and tells you when it drops, then ${every} while it stays below.`;

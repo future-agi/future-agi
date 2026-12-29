@@ -30,7 +30,7 @@ from tracer.selectors.eval_tasks.row_resolver import (
     EvalTaskReadBudgetExceeded,
     EvalTaskSelectionRejected,
 )
-from tracer.services.clickhouse.v2.adapter import _OVERFLOW_KEY_PREFIXES
+from tracer.services.clickhouse.v2.adapter import _is_overflow_key
 from tracer.services.clickhouse.v2.query_service import get_v2_query_client
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryHydrationUnavailable,
@@ -1019,7 +1019,7 @@ class Command(BaseCommand):
                         or any(c in k for c in "<>&"),
                         "roles": sorted(v),
                         "class": "FORCED_OVERFLOW"
-                        if k.startswith(_OVERFLOW_KEY_PREFIXES)
+                        if _is_overflow_key(k)
                         else "POSSIBLE_OVERFLOW",
                     }
                     for k, v in sorted(roles.items())

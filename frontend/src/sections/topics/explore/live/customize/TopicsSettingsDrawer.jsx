@@ -6,6 +6,7 @@ import {
   Button,
   Checkbox,
   FormControlLabel,
+  InputAdornment,
   MenuItem,
   Radio,
   RadioGroup,
@@ -21,6 +22,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import {
+  capitalised,
   errorMessage,
   unitWords,
   useDisableTopics,
@@ -34,6 +36,12 @@ import {
   updateTopicAlert,
   useTopicAlerts,
 } from "../../api/alertsApi";
+import {
+  capToUsdInput,
+  creditsAsUsd,
+  isUsdInput,
+  usdInputToCap,
+} from "../creditUnit";
 import { useLiveRead } from "../liveApi";
 import CustomizeDrawer from "./CustomizeDrawer";
 import { AgentDescription, CountBars, InfoTip } from "./customizeParts";
@@ -154,7 +162,14 @@ export default function TopicsSettingsDrawer({
   const [wait, setWait] = useState(
     String(Math.max(1, Math.ceil((config.readiness_s ?? 600) / 60))),
   );
-  const [cap, setCap] = useState(String(config.credits?.cap ?? ""));
+  // In US dollars, as it is shown and typed (creditUnit); as it was when the
+  // drawer opened, though the settings may be read again meanwhile.
+  const [savedCap] = useState(() => capToUsdInput(config.credits?.cap));
+  const [cap, setCap] = useState(savedCap);
+  // The field says "" for text that is no number ("1e309", "-"), as it does
+  // where it is empty: that must not take the limit away.
+  const [capUnread, setCapUnread] = useState(false);
+  const capOK = !capUnread && isUsdInput(cap);
   const [consent, setConsent] = useState(false);
   const [alerts, setAlerts] = useState(null);
   const [error, setError] = useState("");
@@ -218,7 +233,7 @@ export default function TopicsSettingsDrawer({
     (all || within(sample, 1, 99)) &&
     within(wait, 1, 1440) &&
     onCount > 0 &&
-    (cap === "" || Number(cap) >= 0) &&
+    capOK &&
     (!alerts?.drop || within(alerts.dropPts, 1, 50)) &&
     (!alerts?.grow || within(alerts.growPct, 5, 500)) &&
     !noDestination &&
@@ -268,7 +283,11 @@ export default function TopicsSettingsDrawer({
         ...(lensesChanged(config, enabled)
           ? { lenses: lensesBody(config, enabled) }
           : {}),
-        ...(billed ? { credit_cap: cap === "" ? null : Number(cap) } : {}),
+        // A limit nobody changed is not written again, but the switch to AI
+        // always says it: left out, the server sets a limit of its own.
+        ...((billed && cap !== savedCap) || needsConsent
+          ? { credit_cap: usdInputToCap(cap) }
+          : {}),
       });
       if (result?.reading_mode && result.reading_mode !== mode)
         throw new Error("Reading mode was not confirmed. Refresh and retry.");
@@ -310,11 +329,11 @@ export default function TopicsSettingsDrawer({
   const unitChoices =
     config.unit === "calls" ? ["calls"] : ["sessions", "traces"];
   let weekText = "–";
-  if (basic) weekText = "0";
-  else if (billed && Number.isFinite(week)) weekText = formatCount(week);
-  let costHelp = `${formatCount(Math.round((perWeek ?? 0) * rate))} ${units.many} a week × ${formatCount(prices[model] ?? 0)} credits per 1,000.`;
+  if (basic) weekText = creditsAsUsd(0);
+  else if (billed && Number.isFinite(week)) weekText = creditsAsUsd(week);
+  let costHelp = `${formatCount(Math.round((perWeek ?? 0) * rate))} ${units.many} a week × ${creditsAsUsd(prices[model] ?? 0)} per 1,000.`;
   if (basic)
-    costHelp = "Basic sorting runs on local embeddings, so it uses no credits.";
+    costHelp = "Basic sorting runs on local embeddings, so it costs nothing.";
   else if (!billed)
     costHelp =
       "This deployment does not bill credits. Your model provider bills the reads.";
@@ -347,7 +366,7 @@ export default function TopicsSettingsDrawer({
             Coverage and cost
           </Typography>
           <Stack direction="row" alignItems="baseline" gap={1} sx={{ my: 1 }}>
-            {/* A deployment that bills nothing says so, not "– credits". */}
+            {/* A deployment that bills nothing says so, not "–". */}
             {!basic && !billed ? (
               <Typography
                 variant="m3"
@@ -368,11 +387,11 @@ export default function TopicsSettingsDrawer({
                   {weekText}
                 </Typography>
                 <Typography variant="s1" color="text.secondary">
-                  credits a week
+                  a week
                 </Typography>
               </>
             )}
-            <InfoTip title={costHelp} label="How the credits are counted" />
+            <InfoTip title={costHelp} label="How the cost is counted" />
           </Stack>
           <RadioGroup
             aria-label="Coverage"
@@ -450,7 +469,7 @@ export default function TopicsSettingsDrawer({
                         component="div"
                       >
                         {billed && Number.isFinite(prices[m.id])
-                          ? `${formatCount(prices[m.id])} credits per 1,000 ${units.many}`
+                          ? `${creditsAsUsd(prices[m.id])} per 1,000 ${units.many}`
                           : m.note}
                       </Typography>
                     </Box>
@@ -465,10 +484,15 @@ export default function TopicsSettingsDrawer({
               {billed && perWeek != null && (
                 <Box>
                   <Typography variant="s3" color="text.secondary">
-                    Credits a week by reading model
+                    Cost a week by reading model
                   </Typography>
                   <Box sx={{ mt: 0.75 }}>
-                    <CountBars items={bars} labelWidth={80} />
+                    <CountBars
+                      items={bars}
+                      labelWidth={80}
+                      valueWidth={88}
+                      format={creditsAsUsd}
+                    />
                   </Box>
                 </Box>
               )}
@@ -674,7 +698,7 @@ export default function TopicsSettingsDrawer({
               <Row
                 label={
                   <Stack direction="row" alignItems="center" gap={1}>
-                    <span>Topic grows</span>
+                    <span>{capitalised(units.many)} grow</span>
                     <TextField
                       size="small"
                       type="number"
@@ -727,13 +751,19 @@ export default function TopicsSettingsDrawer({
             <TextField
               size="small"
               type="number"
-              label="Credits a month"
+              label="US dollars a month"
               placeholder="Organization limit"
               value={cap}
-              error={cap !== "" && !(Number(cap) >= 0)}
+              error={!capOK}
+              onInput={(event) => setCapUnread(event.target.validity.badInput)}
               onChange={(event) => setCap(event.target.value)}
-              helperText={`Used this month: ${formatCount(Math.round(pricing.data?.cap?.used ?? 0))} credits.`}
-              inputProps={{ min: 0 }}
+              helperText={`Used this month: ${creditsAsUsd(pricing.data?.cap?.used ?? 0)}.`}
+              inputProps={{ min: 0, step: "any" }}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">$</InputAdornment>
+                ),
+              }}
             />
           </Section>
         )}

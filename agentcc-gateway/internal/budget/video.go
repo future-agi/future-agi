@@ -21,8 +21,19 @@ type LateSpendBackend interface {
 // GlobalBudgetHoldBackend is an optional extension of GlobalBudgetBackend that
 // coordinates atomic cross-replica pre-flight budget holds with bounded TTLs.
 type GlobalBudgetHoldBackend interface {
-	ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool) (total float64, allowed, ok bool)
+	ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool, modelAliases ...string) (total float64, allowed, ok bool)
 	ReleaseHold(org, level, key, period, model, holdID string) bool
+}
+
+// SpendLevel names one budget counter of an organization in the shared ledger.
+type SpendLevel struct{ Level, Key, Period string }
+
+// SpendReading is what the shared ledger answered for one SpendLevel. OK is
+// false when it did not answer, and the spend is then unknown, not zero.
+type SpendReading struct {
+	Total    float64
+	PerModel map[string]float64
+	OK       bool
 }
 
 // SetGlobalBudgetBackend is startup-only, before requests or workers start.

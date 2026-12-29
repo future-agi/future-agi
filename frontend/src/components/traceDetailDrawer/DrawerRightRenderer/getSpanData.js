@@ -1,6 +1,9 @@
 import { localProviderLogo } from "src/utils/localProviderLogo";
 import { groupFlattenedMessageAttrs } from "./flattenedMessageAttrs";
-import { parseNativeGenAIMessages } from "./nativeGenAIMessages";
+import {
+  nativeAttributeMessages,
+  parseNativeGenAIMessages,
+} from "./nativeGenAIMessages";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { serializeMessageValue } from "src/utils/message-text";
 
@@ -79,6 +82,17 @@ export function getPromptTemplateId(obj) {
   return obj?.prompt_template_id || obj?.promptTemplateId;
 }
 
+// The whole text of a column without content: nothing, `null`, an empty list,
+// or a placeholder such as `[redacted]` or `[REDACTED: could not be scanned]`.
+const NO_CONTENT_TEXT =
+  /^(?:null|\[\s*\]|\[redacted(?::[^\]]*)?\]|<redacted>)?$/i;
+
+// A present column that is null, empty or redacted. An absent one is undefined.
+function hasNoContent(column) {
+  if (typeof column === "string") return NO_CONTENT_TEXT.test(column.trim());
+  return column === null || (Array.isArray(column) && column.length === 0);
+}
+
 export function getLlmData(flatResponse = {}, type = "input") {
   if (!flatResponse || typeof flatResponse !== "object") {
     return type === "input"
@@ -89,16 +103,18 @@ export function getLlmData(flatResponse = {}, type = "input") {
   const attributes = getSpanAttributes(flatResponse);
   const data = flatResponse[type] || null;
 
-  // A present column is authoritative, even when empty or redacted. The
-  // unindexed native attribute is only read when the column is absent.
-  const nativeMessages = parseNativeGenAIMessages(
-    flatResponse[type] !== undefined
-      ? flatResponse[type]
-      : attributes[`gen_ai.${type}.messages`],
-  );
-  const message = nativeMessages.length
-    ? nativeMessages
-    : extractMessages(attributes, type);
+  // A present column is authoritative: the unindexed native attributes are only
+  // read when it is absent, and one without content reads no attribute at all.
+  // The flattened attributes still give the messages of any other column.
+  const column = flatResponse[type];
+  const nativeMessages =
+    column !== undefined
+      ? parseNativeGenAIMessages(column)
+      : nativeAttributeMessages(attributes, type);
+  const message =
+    nativeMessages.length || hasNoContent(column)
+      ? nativeMessages
+      : extractMessages(attributes, type);
 
   return type === "input"
     ? { inputMessage: message, input: data }

@@ -21,7 +21,7 @@ func TestTheSharedCopyFollowsTheExpiry(t *testing.T) {
 	}
 	t.Cleanup(func() { client.Close() })
 	store, ctx := NewSharedKeyStore(client, prefix), context.Background()
-	key := &auth.APIKey{ID: "k1", KeyHash: auth.HashKey("sk-shared"), Status: "active", AllowedModels: []string{"a", "b"}}
+	key := &auth.APIKey{ID: "k1", KeyHash: auth.HashKey("sk-shared"), Status: "active", KeyType: auth.KeyTypePlatformSandbox, AllowedModels: []string{"a", "b"}}
 	save := func(expires *time.Time) (*auth.APIKey, time.Duration) {
 		t.Helper()
 		key.ExpiresAt = expires
@@ -34,7 +34,7 @@ func TestTheSharedCopyFollowsTheExpiry(t *testing.T) {
 		}
 		return shared, rdb.TTL(ctx, store.key(key.KeyHash)).Val()
 	}
-	if shared, life := save(nil); shared == nil || shared.ExpiresAt != nil || life > auth.SharedKeyCopyLife || life < auth.SharedKeyCopyLife-time.Minute {
+	if shared, life := save(nil); shared == nil || shared.ExpiresAt != nil || shared.KeyType != auth.KeyTypePlatformSandbox || life > auth.SharedKeyCopyLife || life < auth.SharedKeyCopyLife-time.Minute {
 		t.Errorf("without an expiry: %+v for %s", shared, life)
 	}
 	soon := time.Now().Add(time.Minute)

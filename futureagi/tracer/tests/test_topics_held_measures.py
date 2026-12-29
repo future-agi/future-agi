@@ -48,7 +48,10 @@ world = reads.world
 HOUR = NOW.replace(minute=0, second=0) + timedelta(hours=1)
 WINDOW = (HOUR - timedelta(days=7), HOUR)
 BEFORE = (WINDOW[0] - timedelta(days=7), WINDOW[0])
-VOTES = "annotation.thumbs"
+VOTES = "user.thumbs_down"
+# A thumbs annotation's votes, as the annotate drawer stores them.
+WORDS = "annotation.thumbs"
+DOWN = {"down": 1, "up": 0}
 MEASURES = ("thumbs_down_rate", "attr:seats", f"eval:{EVAL_ID}")
 
 
@@ -219,7 +222,7 @@ def test_a_filters_units_are_read_alone(voted, monkeypatch, few):
 
 
 # ── The votes added up here ─────────────────────────────────────────────────
-def _readings(world, kinds):
+def _readings(world, kinds, under=VOTES):
     """``(topic, sub-topic, when, vote)`` of every live session with a vote,
     each under the topic that counts it: a merged topic's under the one it
     went into, a hidden topic's under none. The list's rows count a trace too
@@ -238,17 +241,19 @@ def _readings(world, kinds):
         project=world["project"], lens="want", fact__unit__in=kinds
     ).select_related("fact")
     for row in rows:
-        vote = row.fact.attrs.get(VOTES)
+        vote = row.fact.attrs.get(under)
         if vote is not None:
             topic_id = folds.get(str(row.topic_id)) if row.topic_id else None
             yield topic_id, str(row.sub_topic_id), row.started_at, vote
 
 
-def _rates(world, window, key, kinds=("sessions",)) -> dict:
+def _rates(world, window, key, kinds=("sessions",), under=VOTES, down=None) -> dict:
+    """The share of votes down per group; ``down`` maps a stored vote to 1
+    (down) or 0 (up) where it is not a yes/no whose true is down."""
     votes = defaultdict(list)
-    for topic_id, sub_id, when, vote in _readings(world, kinds):
+    for topic_id, sub_id, when, vote in _readings(world, kinds, under):
         if window[0] <= when < window[1]:
-            votes[key(topic_id, sub_id, when)].append(vote)
+            votes[key(topic_id, sub_id, when)].append(down[vote] if down else vote)
     return {group: sum(held) / len(held) for group, held in votes.items()}
 
 
@@ -292,6 +297,41 @@ def test_the_thumbs_down_rates_are_the_votes_added_up(voted, counted):
     assert part["measure"]["value"] == pytest.approx(value, abs=1e-4)
     assert part["measure"]["delta"] == pytest.approx(value - prior, abs=1e-4)
     assert page["measure_average"] == pytest.approx(everyone["all"], abs=1e-4)
+
+
+@pytest.fixture
+def worded(voted):
+    """The voted world with every vote a thumbs annotation's word instead."""
+    for row in store.facts(voted["project"]):
+        if VOTES in row.attrs:
+            attrs = dict(row.attrs)
+            attrs[WORDS] = "down" if attrs.pop(VOTES) else "up"
+            row.attrs = attrs
+            row.save(update_fields=["attrs"])
+    return voted
+
+
+def test_annotation_word_votes_read_the_same_on_every_page(worded, monkeypatch):
+    found = pages(worded, "thumbs_down_rate")
+    with monkeypatch.context() as patched:
+        from_every_unit(patched)
+        plain = pages(worded, "thumbs_down_rate")
+    for name, page in plain.items():
+        assert found[name] == page, name
+    assert analytics.window_votes(worded["project"], WINDOW) == f"thumbs:{WORDS}"
+
+    both = ("sessions", "traces")
+    now = _rates(
+        worded, WINDOW, lambda topic_id, sub_id, when: topic_id, both, WORDS, DOWN
+    )
+    assert len(now) >= 3
+    cache.clear()
+    listed = list_of(worded, "thumbs_down_rate")
+    for row in listed["topics"]:
+        assert row["measure"]["value"] == pytest.approx(now.get(row["id"]))
+    page = page_of(worded, "thumbs_down_rate")
+    refunds = str(worded["refunds"].id)
+    assert reads.cell(page, "measure")["value"] == pytest.approx(now[refunds], abs=1e-4)
 
 
 @pytest.mark.parametrize("name", [None, "refunds"], ids=["topics", "sub-topics"])
@@ -606,15 +646,17 @@ RELEASED = {
 }
 
 
-def _sides(world, days, key, down_on: int, down_off: int):
+def _sides(world, days, key, down_on: int, down_off: int, words: bool = False):
     """35 of Refunds' sessions on the release and 35 off it, ``days`` ago, the
-    first 30 of each with a vote under ``key``, that many of them down."""
+    first 30 of each with a vote under ``key``, that many of them down; as a
+    thumbs annotation's words when ``words``."""
     for version, down in (("v2.4", down_on), ("v2.3", down_off)):
         for n in range(35):
             row = fact(world["project"], world["refunds"], at(days=days, minutes=n))
             row.attrs = {"prompt_version": version}
             if n < 30:
-                row.attrs[key] = n < down
+                is_down = n < down
+                row.attrs[key] = ("down" if is_down else "up") if words else is_down
             row.save(update_fields=["attrs"])
 
 
@@ -666,6 +708,14 @@ def test_a_page_with_no_vote_yet_marks_what_its_days_show(released):
     assert marks(released, DAY) == found
     assert marks(released, WINDOW) == found
     cache.clear()
+    assert marks(released, WINDOW) == found
+
+
+def test_a_page_marks_releases_on_annotation_word_votes(released):
+    _sides(released, days=3, key=WORDS, down_on=8, down_off=1, words=True)
+    assert analytics.window_votes(released["project"], DAY) is None
+    found = "rate_gap", "Prompt v2.4"
+    assert marks(released, DAY) == found
     assert marks(released, WINDOW) == found
 
 

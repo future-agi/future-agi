@@ -1696,6 +1696,10 @@ class AutomationRuleEvaluateResultSerializer(serializers.Serializer):
     duplicates = serializers.IntegerField()
     truncated = serializers.BooleanField(required=False)
     error = serializers.CharField(required=False, allow_blank=True)
+    sampled = serializers.IntegerField(required=False)
+    failed = serializers.IntegerField(required=False)
+    deferred = serializers.IntegerField(required=False)
+    outcome = serializers.ChoiceField(choices=["complete", "partial"], required=False)
 
 
 class AutomationRuleEvaluateResponseSerializer(serializers.Serializer):
@@ -1708,6 +1712,13 @@ class QueueExportToDatasetResultSerializer(serializers.Serializer):
     dataset_name = serializers.CharField()
     rows_created = serializers.IntegerField()
     columns = serializers.ListField(child=serializers.CharField())
+    rows_refused = serializers.IntegerField(
+        help_text=(
+            "Items not written because their full input or output is "
+            "unavailable (only a preview is stored)."
+        )
+    )
+    refused_item_ids = serializers.ListField(child=serializers.UUIDField())
 
 
 class QueueExportToDatasetResponseSerializer(serializers.Serializer):

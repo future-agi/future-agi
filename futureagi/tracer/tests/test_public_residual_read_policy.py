@@ -177,7 +177,13 @@ def test_eval_actual_native_settings_and_transport(monkeypatch, family, fails):
         calls.append((sql, params))
         assert is_application_read()
         assert connection.send_receive_timeout is None and sock.timeout is None
-        assert all(kwargs["settings"][key] == 0 for key in UNLIMITED_STATEMENT_SETTINGS)
+        expected: dict[str, float] = dict.fromkeys(UNLIMITED_STATEMENT_SETTINGS, 0.0)
+        if family == "charts":
+            expected["max_execution_time"] = eval_list_charts.READ_TIMEOUT_MS / 1000
+        assert all(
+            kwargs["settings"][key] == expected[key]
+            for key in UNLIMITED_STATEMENT_SETTINGS
+        )
         assert kwargs["settings"]["max_memory_usage"] > 0
         assert kwargs["settings"]["max_threads"] == 2
         assert "LIMIT 1 BY id" in sql and params["organization_id"] == ID

@@ -17,8 +17,9 @@ import pytest
 from django.utils import timezone
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ee.agenthub.cluster_rca import falcon_bridge
 from ee.agenthub.cluster_rca.constants import Confidence
@@ -27,6 +28,8 @@ from ee.falcon_ai.models import Skill
 from ee.falcon_ai.tests.test_run_access import _open_socket
 from ee.falcon_ai.tests.test_workspace_memories import _conversation, _member
 from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import ClusterSource, TraceErrorGroup
 
@@ -47,6 +50,22 @@ def _linked_cluster():
         created_by=user,
         is_default=True,
         is_active=True,
+    )
+    # The run stores only for a user who may edit the workspace.
+    membership = OrganizationMembership._base_manager.create(
+        user=user,
+        organization=org,
+        is_active=True,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+    )
+    WorkspaceMembership._base_manager.create(
+        user=user,
+        workspace=workspace,
+        organization_membership=membership,
+        is_active=True,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
     )
     project = Project.objects.create(
         name="Rca Support Project",

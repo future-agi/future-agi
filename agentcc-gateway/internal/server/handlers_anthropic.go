@@ -305,6 +305,9 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		setReasoningEffort(canonicalReq, "")
 	}
 	rc.MessagesThinkingIntent = intent
+	if effort := anthropictrans.MessagesEffort(body); effort != "" {
+		rc.Metadata["messages_effort"] = effort
+	}
 	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
 	drops = append(drops, messagesLeftOut(body)...)
 	rc.TranslationDrops = drops
@@ -959,7 +962,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			models.StreamStarted(ctx)
 		}
 		usage.Write(ev.Raw)
-		output.Write(ev.Raw)
+		output.event(ev)
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// event, it would hide that event from the client's parser.
@@ -989,7 +992,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			settleHeldStream(held, rc, messagesErrorEvent(rc))
 			return
 		}
-		if anthropicTerminalEvent(ev.Name, ev.Data()) && (readErr == nil || json.Valid(ev.Data())) {
+		if !ev.TextDelta && anthropicTerminalEvent(ev.Name, ev.Data()) && (readErr == nil || json.Valid(ev.Data())) {
 			nativeReason = capbudget.NativeCompleted
 			ev = redactAnthropicRelayedEvent(ev, providerSecrets...)
 			answer.read(ev)
@@ -1020,7 +1023,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			held.failedWith(ev.Raw)
 			errs.failed()
-		} else {
+		} else if !ev.TextDelta { // that has only output, which keeps every byte
 			// Bytes that are not SSE framing (a raw JSON error body, plain
 			// text), and a frame that is not one of the stream's events, are
 			// relayed as sent too, their credentials removed.
@@ -1028,7 +1031,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		}
 		if len(ev.Raw) > 0 {
 			answer.read(ev)
-			ttft.Write(ev.Raw)
+			ttft.event(ev)
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
 				slog.Warn("error writing anthropic stream", "request_id", rc.RequestID, "error", writeErr)
 				markShutdownCut(ctx, rc, sawTerminal)

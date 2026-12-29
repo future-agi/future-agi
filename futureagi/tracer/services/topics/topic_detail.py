@@ -62,7 +62,7 @@ from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
 from tracer.services.topics import freshness, growth, measures, night, pg_memory
-from tracer.services.topics.alerts import ALERT_ORDER
+from tracer.services.topics.alerts import ALERT_ORDER, DEFAULT_MEASURE
 from tracer.services.topics.alerts import status_of as alert_status
 from tracer.services.topics.measures import error_q, signal_q
 from tracer.services.topics.stats import apart, fisher_p
@@ -2016,11 +2016,14 @@ def _alert(ctx):
     # a day, both under the page's measure: the measure line one leads, so
     # the chart draws "Alert below N%" and the alert view its goal mark,
     # whichever was saved last (newest first breaks ties).
+    # A row saved before the measure was stored reads as the default one.
+    def measure_of(monitor):
+        return (monitor.filters or {}).get("measure") or DEFAULT_MEASURE
+
     def rank(monitor):
-        filters = monitor.filters or {}
-        kind = filters.get("kind")
+        kind = (monitor.filters or {}).get("kind")
         return (
-            filters.get("measure") != ctx.measure_id,
+            measure_of(monitor) != ctx.measure_id,
             ALERT_ORDER.index(kind) if kind in ALERT_ORDER else len(ALERT_ORDER),
         )
 
@@ -2029,7 +2032,7 @@ def _alert(ctx):
     return {
         "id": str(chosen.id),
         "threshold": chosen.critical_threshold_value,
-        "measure": filters.get("measure"),
+        "measure": measure_of(chosen),
         "kind": filters.get("kind"),
         # on, muted, or disabled while the topic is hidden, merged or gone:
         # a muted alert is never read again, so the page must not call it on.
