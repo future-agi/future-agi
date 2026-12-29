@@ -1786,6 +1786,17 @@ def _session_rep_trace_map(session_ids: list[str], project_id: str) -> dict[str,
     }
 
 
+def _issue_eval_members(
+    cluster_id: str, project_id: str
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """``(trace_ids, session_ids, rep_map)`` the issue-wide eval score covers:
+    every member trace plus each session member's latest trace
+    (``rep_map``, ``_session_rep_trace_map``), and every member session."""
+    member_trace_ids, member_session_ids = _cluster_member_ids(cluster_id, project_id)
+    rep_map = _session_rep_trace_map(member_session_ids, project_id)
+    return member_trace_ids + list(rep_map.values()), member_session_ids, rep_map
+
+
 def _trace_ids_for_cluster(cluster_id: str, project_id: str) -> list[str]:
     """Navigable trace_ids for a cluster's members.
 
@@ -3804,18 +3815,31 @@ def _fetch_traces_aggregates(
     *,
     score_q: Q = _SPAN_EVAL_SCORE_Q,
     session_q: Q | None = None,
+    listed: tuple[list[str], dict[str, str]] | None = None,
 ) -> TracesAggregates:
     """Compute per-cluster aggregates for the Traces tab stat bar.
 
     ``avg_score`` and ``avg_turns`` are ``None`` when nothing was measured, so
-    the UI can show "no data" instead of a fake zero. They cover the traces
-    that get a row (``_member_traces_listed``), so ``total_traces`` is the
-    tab's unsearched ``total``.
+    the UI can show "no data" instead of a fake zero. The counts, latency and
+    turns cover the traces that get a row (``listed``, else
+    ``_member_traces_listed``), so ``total_traces`` is the tab's unsearched
+    ``total``; ``avg_score`` is the issue-wide score the sidebar shows
+    (``_issue_avg_eval_score`` over ``_issue_eval_members``).
     """
-    trace_ids, session_by_trace = _member_traces_listed(cluster_id, project_id)
+    score_trace_ids, score_session_ids, _ = _issue_eval_members(cluster_id, project_id)
+    avg_score = _issue_avg_eval_score(
+        score_trace_ids,
+        score_session_ids,
+        project_id=project_id,
+        score_q=score_q,
+        rows_q=session_q,
+    )
+    if avg_score is not None:
+        avg_score = round(avg_score, 4)
+
+    trace_ids, _ = listed or _member_traces_listed(cluster_id, project_id)
     if not trace_ids:
-        return TracesAggregates()
-    member_session_ids = list(dict.fromkeys(session_by_trace.values()))
+        return TracesAggregates(avg_score=avg_score)
 
     total_traces = len(trace_ids)
 
@@ -3829,14 +3853,6 @@ def _fetch_traces_aggregates(
     )
     failing = sum(1 for v in has_issues_map.values() if v is True)
     passing = sum(1 for v in has_issues_map.values() if v is False)
-
-    # Session clusters have no span evals on their member traces — their
-    # score lives on the session-target rows instead.
-    avg_score = _avg_eval_score(trace_ids, score_q, project_id=project_id)
-    if avg_score is None and member_session_ids:
-        avg_score = _avg_session_eval_score(
-            member_session_ids, project_id=project_id, rows_q=session_q
-        )
 
     # Latency percentiles: root-span latency per trace via CH batch helper.
     totals_by_trace = _get_trace_totals_batch(trace_ids, project_id)
@@ -3862,7 +3878,7 @@ def _fetch_traces_aggregates(
         total_traces=total_traces,
         failing_traces=failing,
         passing_traces=passing,
-        avg_score=round(avg_score, 4) if avg_score is not None else None,
+        avg_score=avg_score,
         p50_latency=p50,
         p95_latency=p95,
         avg_turns=avg_turns,
@@ -4055,8 +4071,12 @@ def _fetch_trace_rows(
     judge_q: Q | None = None,
     organization: Any = None,
     search: str = "",
+    listed: tuple[list[str], dict[str, str]] | None = None,
 ) -> tuple[list[TracesListRow], int, bool]:
     """``(rows, total, total_exact)``: a page of the cluster's traces.
+
+    ``listed`` is the caller's ``_member_traces_listed``, read here only
+    when unset and needed.
 
     Each row's input is served under the recording gate of the page's traces
     in ``organization`` (``_feed_recording_gate``): in strict mode, with no
@@ -4092,7 +4112,9 @@ def _fetch_trace_rows(
                 need=offset + limit + 1,
             )
         else:
-            matches, all_sessions = _member_traces_listed(cluster_id, project_id)
+            matches, all_sessions = listed or _member_traces_listed(
+                cluster_id, project_id
+            )
         total = len(matches)
         page_trace_ids = matches[offset : offset + limit]
         session_by_trace = {
@@ -4196,8 +4218,10 @@ def get_traces_tab(
     project_id = str(cluster.project_id)
     score_q = _cluster_eval_score_q(cluster)
     rows_q = eval_issue_rows_q(cluster)
+    # One read of the listed traces for the stat bar and the unsearched page.
+    listed = _member_traces_listed(cluster_id, project_id)
     aggregates = _fetch_traces_aggregates(
-        cluster_id, project_id, score_q=score_q, session_q=rows_q
+        cluster_id, project_id, score_q=score_q, session_q=rows_q, listed=listed
     )
     rows, total, total_exact = _fetch_trace_rows(
         cluster_id,
@@ -4208,6 +4232,7 @@ def get_traces_tab(
         judge_q=rows_q,
         organization=organization,
         search=search,
+        listed=listed,
     )
     return TracesTabResponse(
         aggregates=aggregates, traces=rows, total=total, total_exact=total_exact
@@ -4276,6 +4301,27 @@ def _avg_eval_score(
         .filter(score_q, trace_id__in=trace_ids)
         .aggregate(avg=Avg(EVAL_SCORE_EXPR))["avg"]
     )
+
+
+def _issue_avg_eval_score(
+    trace_ids: list[str],
+    session_ids: list[str],
+    *,
+    project_id: str | uuid.UUID | None,
+    score_q: Q,
+    rows_q: Q | None,
+) -> float | None:
+    """The issue-wide eval score of the Traces tab and the sidebar.
+
+    Session issues have no span evals on their traces; their score lives on
+    the session-target rows of ``session_ids`` instead.
+    """
+    score = _avg_eval_score(trace_ids, score_q, project_id=project_id)
+    if score is None and session_ids:
+        score = _avg_session_eval_score(
+            session_ids, project_id=project_id, rows_q=rows_q
+        )
+    return score
 
 
 # How long after it starts a trace may still arrive and count as arriving in the
@@ -4753,11 +4799,13 @@ def _fetch_sidebar_ai_metadata(
                 [selected_session_id], project_id=project_id, rows_q=rows_q
             )
     else:
-        eval_score = _avg_eval_score(trace_ids, score_q, project_id=project_id)
-        if eval_score is None and session_ids:
-            eval_score = _avg_session_eval_score(
-                session_ids, project_id=project_id, rows_q=rows_q
-            )
+        eval_score = _issue_avg_eval_score(
+            trace_ids,
+            session_ids or [],
+            project_id=project_id,
+            score_q=score_q,
+            rows_q=rows_q,
+        )
     if eval_score is not None:
         eval_score = round(eval_score, 4)
 
@@ -5042,10 +5090,8 @@ def get_sidebar(
         return None
 
     project_id = str(cluster.project_id)
-    member_trace_ids, member_session_ids = _cluster_member_ids(cluster_id, project_id)
-    rep_map = _session_rep_trace_map(member_session_ids, project_id)
+    trace_ids, member_session_ids, rep_map = _issue_eval_members(cluster_id, project_id)
     session_by_trace = {tid: sid for sid, tid in rep_map.items()}
-    trace_ids = member_trace_ids + list(rep_map.values())
 
     # Guardrail: only honor trace_id if it actually belongs to this cluster.
     selected_trace_id: str | None = None

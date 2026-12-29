@@ -882,7 +882,8 @@ def test_eval_traces_tab_total_traces_counts_the_listed_traces(
     observe_project, search_store
 ):
     """``aggregates.total_traces`` is the unsearched ``total``: a legacy
-    member with no root span and a session with no trace are in neither."""
+    member with no root span and a session with no trace are in neither.
+    The listed traces are read once for both."""
     cluster = _eval_cluster(observe_project, "EVAL-AGG-TOTAL")
     now = timezone.now()
     first, rootless, second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -896,9 +897,15 @@ def test_eval_traces_tab_total_traces_counts_the_listed_traces(
     for tid in (first, second):
         search_store.roots[str(tid)] = _root(tid, attrs={"input.value": "billing"})
 
-    with patch.object(feed, "_session_rep_trace_map", return_value={}):
+    with (
+        patch.object(feed, "_session_rep_trace_map", return_value={}),
+        patch.object(
+            feed, "_member_traces_listed", wraps=feed._member_traces_listed
+        ) as listed,
+    ):
         tab = feed.get_traces_tab(cluster.cluster_id, [str(observe_project.id)])
 
+    assert listed.call_count == 1
     assert (tab.aggregates.total_traces, tab.total) == (2, 2)
     assert [row.id for row in tab.traces] == [str(first), str(second)]
 
