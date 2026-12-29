@@ -1142,3 +1142,88 @@ class TestAgentTracingSetupUnit:
             "github_app_configured": False,
         }
         assert AgentTracingSetupSerializer(payload).data == payload
+
+
+@pytest.mark.unit
+class TestAgentWebsocketUrlSchemeValidation:
+    """Validate allowed URL schemes for websocket_url across create, edit, and model serializers."""
+
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "ftp://agent.example.com/chat",
+            "ftps://agent.example.com/chat",
+            "file:///etc/passwd",
+            "gopher://agent.example.com/chat",
+            "javascript:alert(1)",
+        ],
+    )
+    def test_rejects_disallowed_schemes_on_create_edit_and_model(self, bad_url):
+        from simulate.serializers.agent_definition import AgentDefinitionSerializer
+
+        create_serializer = AgentDefinitionCreateRequestSerializer(
+            data={
+                "agent_name": "Chat Agent",
+                "agent_type": "text",
+                "provider": "others",
+                "description": "Helpful assistant.",
+                "commit_message": "Initial version",
+                "websocket_url": bad_url,
+            }
+        )
+        assert not create_serializer.is_valid()
+        assert "websocket_url" in create_serializer.errors
+
+        edit_serializer = AgentDefinitionEditRequestSerializer(
+            data={"websocket_url": bad_url}
+        )
+        assert not edit_serializer.is_valid()
+        assert "websocket_url" in edit_serializer.errors
+
+        model_serializer = AgentDefinitionSerializer(
+            data={
+                "agent_name": "Chat Agent",
+                "agent_type": "text",
+                "provider": "others",
+                "websocket_url": bad_url,
+            }
+        )
+        assert not model_serializer.is_valid()
+        assert "websocket_url" in model_serializer.errors
+
+    @pytest.mark.parametrize(
+        ("url", "chat_transport"),
+        [
+            ("http://agent.example.com/chat", None),
+            ("https://agent.example.com/chat", None),
+            ("ws://agent.example.com/ws", {"transport": "websocket"}),
+            ("wss://agent.example.com/ws", {"transport": "websocket"}),
+        ],
+    )
+    def test_allows_http_and_websocket_schemes_on_create_and_edit(
+        self, url, chat_transport
+    ):
+        create_payload = {
+            "agent_name": "Chat Agent",
+            "agent_type": "text",
+            "provider": "others",
+            "description": "Helpful assistant.",
+            "commit_message": "Initial version",
+            "websocket_url": url,
+        }
+        if chat_transport is not None:
+            create_payload["chat_transport"] = chat_transport
+        create_serializer = AgentDefinitionCreateRequestSerializer(data=create_payload)
+        assert create_serializer.is_valid(), create_serializer.errors
+
+        edit_serializer = AgentDefinitionEditRequestSerializer(
+            data={"websocket_url": url}
+        )
+        assert edit_serializer.is_valid(), edit_serializer.errors
+
+    @pytest.mark.parametrize("empty_value", ["", None])
+    def test_edit_allows_blank_and_null_websocket_url(self, empty_value):
+        edit_serializer = AgentDefinitionEditRequestSerializer(
+            data={"websocket_url": empty_value}
+        )
+        assert edit_serializer.is_valid(), edit_serializer.errors

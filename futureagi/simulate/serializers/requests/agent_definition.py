@@ -1,7 +1,6 @@
 from typing import Any
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.core.validators import URLValidator
 from rest_framework import serializers
 
 from simulate.constants.agent_filters import (
@@ -25,6 +24,7 @@ from simulate.serializers.harness_job import (
 from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,
 )
+from simulate.serializers.websocket_fields import ChatEndpointUrlField
 from simulate.services.connected_agent_config import (
     PROCESS_NEEDS_CODE,
     ChatTransportError,
@@ -217,24 +217,6 @@ def _validate_credential_input(value: Any) -> Any:
     if has_encrypted_prefix(value):
         raise serializers.ValidationError(STORED_PREFIX_ERROR)
     return value
-
-
-class ChatEndpointUrlField(serializers.URLField):
-    """A URL field that also takes ws:// and wss:// (a WebSocket chat agent's URL); every
-    scheme it took before still passes."""
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.validators = [
-            validator
-            for validator in self.validators
-            if not isinstance(validator, URLValidator)
-        ] + [
-            URLValidator(
-                schemes=[*URLValidator.schemes, "ws", "wss"],
-                message=self.error_messages["invalid"],
-            )
-        ]
 
 
 class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
@@ -622,7 +604,7 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     knowledge_base = serializers.UUIDField(required=False, allow_null=True)
     model = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     model_details = serializers.JSONField(required=False, allow_null=True)
-    websocket_url = serializers.URLField(
+    websocket_url = ChatEndpointUrlField(
         required=False, allow_blank=True, allow_null=True
     )
     websocket_headers = serializers.JSONField(required=False, allow_null=True)
