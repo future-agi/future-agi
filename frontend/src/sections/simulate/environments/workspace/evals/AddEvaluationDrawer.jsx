@@ -8,6 +8,10 @@ import {
   serializeEvalConfig,
 } from "src/sections/common/EvalPicker";
 import {
+  initialEvalFromRow,
+  serializeEvalEdit,
+} from "src/sections/common/EvalPicker/savedSimulationEval";
+import {
   chatEvalColumns,
   extractMappedRecordingFields,
   getVoiceEvalColumnsForProvider,
@@ -248,17 +252,21 @@ export default function AddEvaluationDrawer({
   // is re-thrown. The name is locked while editing, so it is never a change and
   // is left out rather than sent back to the name-uniqueness check. The
   // environment's edit route refuses a template id outright: switching
-  // templates is a remove and an add, not an edit.
+  // templates is a remove and an add, not an edit. `required` is controlled by
+  // the requirement switch rather than the picker, so strip any stale copy from
+  // `config` and let the server keep its saved value.
   const saveEdit = async (config) => {
     const {
       name: _name,
       template_id: _templateId,
       ...sent
-    } = serializeEvalConfig(config);
+    } = serializeEvalEdit(config, editTarget);
+    const { required: _required, ...sentConfig } = sent.config || {};
+    const sentWithoutRequirement = { ...sent, config: sentConfig };
     const body =
       errorLocalizationAvailable && !agentEvalLocked
-        ? sent
-        : withRowErrorLocalizer(sent, editTarget);
+        ? sentWithoutRequirement
+        : withRowErrorLocalizer(sentWithoutRequirement, editTarget);
     if (!Object.keys(body.mapping || {}).length) {
       enqueueSnackbar(NO_INPUTS, { variant: "error" });
       throw new Error(NO_INPUTS);
@@ -279,31 +287,8 @@ export default function AddEvaluationDrawer({
     onEdited?.(updated);
   };
 
-  // `id` stays the template id — the picker loads the template by it — and
-  // `userEvalId` keys the picker per eval, so two evals of one template don't
-  // share a mounted form. An eval the environment was built with keeps its
-  // model and error localizer on the row itself, but the picker only reads
-  // them from `run_config`, so they are seeded there; anything already saved
-  // in `run_config` wins.
   const initialEval = useMemo(
-    () =>
-      editTarget
-        ? {
-            id: editTarget.template_id,
-            userEvalId: editTarget.id,
-            template_id: editTarget.template_id,
-            name: editTarget.name,
-            mapping: editTarget.mapping || {},
-            config: editTarget.config || {},
-            run_config: {
-              ...(editTarget.model && { model: editTarget.model }),
-              ...(typeof editTarget.error_localizer === "boolean" && {
-                error_localizer_enabled: editTarget.error_localizer,
-              }),
-              ...(editTarget.config?.run_config || {}),
-            },
-          }
-        : null,
+    () => initialEvalFromRow(editTarget),
     [editTarget],
   );
 
