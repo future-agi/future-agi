@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
+import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedEnvironment } from '../../lib/environment-seed';
 import { putEnvironmentOnAgent } from './environment-delete-live-list.seed';
@@ -61,7 +62,7 @@ test(
       steps: [
         'seed two finished environments that test one agent (lib/environment-seed.ts, environment-delete-live-list.seed.ts)',
         'sign in through the sign-in page, open Environments from the sidebar and search for the two',
-        'open Environments again in a second window with a modifier click on the sidebar link',
+        'open a second window, sign in through the sign-in page, open Environments from the sidebar and search for the two',
         'in the second window, delete one environment from its row menu',
         'without touching the first window, see that row leave its list',
         'in the second window, open the other environment and rename it',
@@ -78,10 +79,8 @@ test(
       ],
     }),
   },
-  async ({ page, actor, probe }, testInfo) => {
-    // Three docker exec seeds and the reads (60 s), then sign-in 2, the first list 2, the second window 2, the delete
-    // 1, the rename 2 and the agent 3, each x UI_READY, plus the live wait.
-    test.setTimeout(12 * UI_READY + LIVE_UPDATE + 60_000);
+  async ({ browser, page, actor, probe }, testInfo) => {
+    test.setTimeout(13 * UI_READY + LIVE_UPDATE + 60_000);
     const token = `e2e-agent38-${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const agentName = `${token}-agent`;
     const goneName = `${token}-gone`;
@@ -119,64 +118,69 @@ test(
       await socket;
     }, { timeout: 2 * UI_READY });
 
-    const second = await test.step('open Environments in a second window and find the same two', async () => {
-      const opened = page.context().waitForEvent('page', { timeout: UI_READY });
-      await page.getByRole('link', { name: NAV_ENVIRONMENTS, exact: true })
-        .click({ modifiers: ['ControlOrMeta'], timeout: UI_READY });
-      const other = await opened;
-      await searchEnvironments(other, token);
-      await expect(environmentRow(other, goneName)).toBeVisible({ timeout: UI_READY });
-      return other;
-    }, { timeout: 2 * UI_READY });
+    const secondContext = await browser.newContext({ baseURL: E2E.appUrl });
+    try {
+      const second = await test.step('open Environments in a second window and find the same two', async () => {
+        const other = await secondContext.newPage();
+        await signInThroughPage(other, actor, { timeout: UI_READY });
+        await expect(other).toHaveURL(/\/dashboard\//, { timeout: UI_READY });
+        await other.getByRole('link', { name: NAV_ENVIRONMENTS, exact: true }).click({ timeout: UI_READY });
+        await searchEnvironments(other, token);
+        await expect(environmentRow(other, goneName)).toBeVisible({ timeout: UI_READY });
+        return other;
+      }, { timeout: 3 * UI_READY });
 
-    await test.step('second window: delete one environment', async () => {
-      await environmentRow(second, goneName).getByRole('button', { name: ROW_ACTIONS, exact: true })
-        .click({ timeout: UI_READY });
-      await second.getByRole('menuitem', { name: DELETE, exact: true }).click({ timeout: UI_READY });
-      const dialog = second.getByRole('dialog').filter({ hasText: DELETE_TITLE });
-      await expect(dialog).toContainText(goneName, { timeout: UI_READY });
-      const deleted = second.waitForResponse((response) => response.request().method() === 'DELETE'
-        && new URL(response.url()).pathname === environmentPath(gone.environmentId), { timeout: UI_READY });
-      await dialog.getByRole('button', { name: DELETE, exact: true }).click({ timeout: UI_READY });
-      expect((await deleted).status()).toBe(204);
-    }, { timeout: UI_READY });
+      await test.step('second window: delete one environment', async () => {
+        await environmentRow(second, goneName).getByRole('button', { name: ROW_ACTIONS, exact: true })
+          .click({ timeout: UI_READY });
+        await second.getByRole('menuitem', { name: DELETE, exact: true }).click({ timeout: UI_READY });
+        const dialog = second.getByRole('dialog').filter({ hasText: DELETE_TITLE });
+        await expect(dialog).toContainText(goneName, { timeout: UI_READY });
+        const deleted = second.waitForResponse((response) => response.request().method() === 'DELETE'
+          && new URL(response.url()).pathname === environmentPath(gone.environmentId), { timeout: UI_READY });
+        await dialog.getByRole('button', { name: DELETE, exact: true }).click({ timeout: UI_READY });
+        expect((await deleted).status()).toBe(204);
+      }, { timeout: UI_READY });
 
-    await test.step('first window: the deleted row leaves the list with no action there', async () => {
-      await expect(environmentRow(page, goneName)).toHaveCount(0, { timeout: LIVE_UPDATE });
-      await expect(environmentRow(page, keptName)).toBeVisible();
-      await testInfo.attach('first-window', { body: await page.screenshot(), contentType: 'image/png' });
-    }, { timeout: LIVE_UPDATE + 10_000 });
+      await test.step('first window: the deleted row leaves the list with no action there', async () => {
+        await expect(environmentRow(page, goneName)).toHaveCount(0, { timeout: LIVE_UPDATE });
+        await expect(environmentRow(page, keptName)).toBeVisible();
+        await testInfo.attach('first-window', { body: await page.screenshot(), contentType: 'image/png' });
+      }, { timeout: LIVE_UPDATE + 10_000 });
 
-    await test.step('second window: rename the other environment', async () => {
-      await environmentRow(second, keptName).getByText(keptName, { exact: true }).click({ timeout: UI_READY });
-      await expect(second).toHaveURL(new RegExp(`/environments/${kept.environmentId}\\b`), { timeout: UI_READY });
-      await second.getByRole('button', { name: RENAME, exact: true }).click({ timeout: UI_READY });
-      const dialog = second.getByRole('dialog').filter({ hasText: RENAME });
-      await dialog.getByRole('textbox').fill(renamed, { timeout: UI_READY });
-      const saved = second.waitForResponse((response) => response.request().method() === 'PATCH'
-        && new URL(response.url()).pathname === environmentPath(kept.environmentId), { timeout: UI_READY });
-      await dialog.getByRole('button', { name: SAVE, exact: true }).click({ timeout: UI_READY });
-      const response = await saved;
-      expect(response.request().postDataJSON()).toEqual({ name: renamed });
-      expect(response.status(), await response.text()).toBe(200);
-      await expect(dialog).toHaveCount(0, { timeout: UI_READY });
-    }, { timeout: 2 * UI_READY });
+      await test.step('second window: rename the other environment', async () => {
+        await environmentRow(second, keptName).getByText(keptName, { exact: true }).click({ timeout: UI_READY });
+        await expect(second).toHaveURL(new RegExp(`/environments/${kept.environmentId}\\b`), { timeout: UI_READY });
+        await second.getByRole('button', { name: RENAME, exact: true }).click({ timeout: UI_READY });
+        const dialog = second.getByRole('dialog').filter({ hasText: RENAME });
+        await dialog.getByRole('textbox').fill(renamed, { timeout: UI_READY });
+        const saved = second.waitForResponse((response) => response.request().method() === 'PATCH'
+          && new URL(response.url()).pathname === environmentPath(kept.environmentId), { timeout: UI_READY });
+        await dialog.getByRole('button', { name: SAVE, exact: true }).click({ timeout: UI_READY });
+        const response = await saved;
+        expect(response.request().postDataJSON()).toEqual({ name: renamed });
+        expect(response.status(), await response.text()).toBe(200);
+        await expect(dialog).toHaveCount(0, { timeout: UI_READY });
+      }, { timeout: 2 * UI_READY });
 
-    await test.step('second window: the agent\'s Environments tab lists only the renamed environment', async () => {
-      await second.getByRole('navigation').getByRole('link', { name: NAV_AGENTS, exact: true }).click({ timeout: UI_READY });
-      await second.getByPlaceholder(AGENT_SEARCH).fill(agentName, { timeout: UI_READY });
-      await second.getByRole('row').filter({ hasText: agentName }).getByText(agentName, { exact: true })
-        .click({ timeout: UI_READY });
-      await second.getByRole('tab', { name: 'Environments 1', exact: true }).click({ timeout: UI_READY });
-      await expect(second).toHaveURL(
-        (url) => url.pathname.endsWith(`/agents/connected/${shared.agentDefinitionId}/environments`),
-        { timeout: UI_READY },
-      );
-      await expect(second.getByTestId(testing(kept.environmentId))).toHaveText('v1', { timeout: UI_READY });
-      await expect(second.getByText(renamed, { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect(second.getByTestId(testing(gone.environmentId))).toHaveCount(0);
-      await testInfo.attach('agent-environments', { body: await second.screenshot(), contentType: 'image/png' });
-    }, { timeout: 3 * UI_READY });
+      await test.step('second window: the agent\'s Environments tab lists only the renamed environment', async () => {
+        await second.getByRole('navigation').getByRole('link', { name: NAV_AGENTS, exact: true }).click({ timeout: UI_READY });
+        await second.getByPlaceholder(AGENT_SEARCH).fill(agentName, { timeout: UI_READY });
+        await second.getByRole('row').filter({ hasText: agentName }).getByText(agentName, { exact: true })
+          .click({ timeout: UI_READY });
+        await second.getByRole('tab', { name: 'Environments 1', exact: true }).click({ timeout: UI_READY });
+        await expect(second).toHaveURL(
+          (url) => url.pathname.endsWith(`/agents/connected/${shared.agentDefinitionId}/environments`),
+          { timeout: UI_READY },
+        );
+        await expect(second.getByTestId(testing(kept.environmentId))).toHaveText('v1', { timeout: UI_READY });
+        await expect(second.getByText(renamed, { exact: true })).toBeVisible({ timeout: UI_READY });
+        await expect(second.getByTestId(testing(gone.environmentId))).toHaveCount(0);
+        await testInfo.attach('agent-environments', { body: await second.screenshot(), contentType: 'image/png' });
+      }, { timeout: 3 * UI_READY });
+    } finally {
+      await secondContext.close();
+    }
 
     await test.step('storage and api: one environment is deleted, the other renamed and still the agent\'s', async () => {
       const rows = await probe.pg<JobRow>(
