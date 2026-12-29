@@ -36,15 +36,9 @@ vi.mock("src/api/simulate-environments/scenarios", () => ({
   getSourceChanges: vi.fn(),
 }));
 
-vi.mock("src/utils/axios", () => ({
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
-  endpoints: {
-    runTests: {
-      detail: (id) => `/simulate/run-tests/${id}/`,
-      addEvals: (id) => `/simulate/run-tests/${id}/eval-configs/`,
-      detailExecutions: (id) => `/simulate/run-tests/${id}/executions/`,
-    },
-  },
 }));
 
 const axios = (await import("src/utils/axios")).default;
@@ -62,7 +56,6 @@ const { amendScenarios, archiveScenario, bulkArchiveScenarios } = await import(
 );
 const {
   useDeleteEnvironment,
-  useDeleteEnvironments,
   useRenameEnvironment,
   useRemoveAppliedEvaluation,
   useBuildEnvironment,
@@ -84,12 +77,32 @@ const {
   useDiscardAgentVersion,
   useCreateAgentVersion,
   useSaveDrafts,
+  useLockVersion,
+  useUnlockVersion,
 } = await import("src/api/simulate-environments/versions");
 const {
   useAmendScenarios,
   useArchiveScenario,
   useBulkArchiveScenarios,
 } = await import("src/api/simulate-environments/scenariosHooks");
+const {
+  useApproveDesign,
+  useDiscardDesign,
+  useRemoveDesignSource,
+  useRetryDesignSources,
+} = await import("src/api/simulate-environments/designReview");
+const { designEditsKey, useApproveDesignWithEdits } = await import(
+  "src/api/simulate-environments/designEdits"
+);
+const { useCreateRunGroup } = await import(
+  "src/api/simulate-environments/runGroups"
+);
+const { useRerunCallsInRun, useRerunEvalsInRun, useResumeRun } = await import(
+  "src/api/simulate-environments/rerunScenarios"
+);
+const { LIVE_VIEW_FIXTURES } = await import(
+  "src/api/simulate-environments/__mocks__/liveView"
+);
 const { harnessEnvironmentKey } = await import(
   "src/api/simulate-environments/environment"
 );
@@ -149,35 +162,6 @@ describe("Environment Tab mutations -> Agent Tab cache invalidation", () => {
     expect(client.getQueryData(jobKey)).toBeUndefined();
     expect(client.getQueryData(otherEnvKey)).toEqual({ seeded: true });
     expectInvalidated(client, agentCacheKeys);
-  });
-
-  it("useDeleteEnvironments removes only fulfilled deleted env/job caches and invalidates agent caches", async () => {
-    deleteHarnessEnvironment
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("boom"));
-    const { client, Wrapper } = makeWrapper();
-    seedCaches(client, [
-      harnessEnvironmentKey("env-ok"),
-      harnessJobKeys.detail("env-ok"),
-      harnessEnvironmentKey("env-fail"),
-      agentKeys.environments("agent-1"),
-      agentKeys.detail("agent-1"),
-    ]);
-
-    const { result } = renderHook(() => useDeleteEnvironments(), {
-      wrapper: Wrapper,
-    });
-    await result.current.mutateAsync([{ id: "env-ok" }, { id: "env-fail" }]);
-
-    expect(client.getQueryData(harnessEnvironmentKey("env-ok"))).toBeUndefined();
-    expect(client.getQueryData(harnessJobKeys.detail("env-ok"))).toBeUndefined();
-    expect(client.getQueryData(harnessEnvironmentKey("env-fail"))).toEqual({
-      seeded: true,
-    });
-    expectInvalidated(client, [
-      agentKeys.environments("agent-1"),
-      agentKeys.detail("agent-1"),
-    ]);
   });
 
   it("useRenameEnvironment invalidates agent environments, runs, and detail", async () => {
@@ -439,4 +423,177 @@ describe("Environment Tab mutations -> Agent Tab cache invalidation", () => {
     await bulkHook.result.current.mutateAsync({ scenarioKeys: ["sc-1", "sc-2"] });
     expectInvalidated(bulkCtx.client, keys);
   });
+
+  it("approving a design invalidates my environments list and agent environments and detail", async () => {
+    axios.post.mockResolvedValue({ data: { status: "approved" } });
+    const { client, Wrapper } = makeWrapper();
+    const keys = [
+      [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+      agentKeys.environments("agent-1"),
+      agentKeys.detail("agent-1"),
+    ];
+    seedCaches(client, keys);
+
+    const { result } = renderHook(() => useApproveDesign("env-1"), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync("a".repeat(64));
+
+    expectInvalidated(client, keys);
+  });
+
+  it("approving a design with edits keeps the returned edits and invalidates the environment, job, and agent caches", async () => {
+    const approved = {
+      environment_id: "env-1",
+      status: "approved",
+      accepted: false,
+      question_id: "question-1",
+      proposal_digest: "digest-1",
+      max_rule_chars: 500,
+      edits: [],
+      revision: "b".repeat(64),
+      approved_at: "2026-12-29T06:00:00Z",
+      refused: null,
+    };
+    axios.post.mockResolvedValue({ data: approved });
+    const { client, Wrapper } = makeWrapper();
+    const keys = [
+      harnessEnvironmentKey("env-1"),
+      harnessJobKeys.detail("env-1"),
+      [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+      agentKeys.environments("agent-1"),
+      agentKeys.detail("agent-1"),
+    ];
+    seedCaches(client, keys);
+
+    const { result } = renderHook(
+      () => useApproveDesignWithEdits("env-1", "question-1"),
+      { wrapper: Wrapper },
+    );
+    await result.current.mutateAsync("a".repeat(64));
+
+    const editsKey = designEditsKey("env-1", "question-1");
+    expect(client.getQueryData(editsKey)).toEqual(approved);
+    expect(client.getQueryState(editsKey).isInvalidated).toBe(false);
+    expectInvalidated(client, keys);
+  });
+
+  it.each([
+    ["retrying", () => useRetryDesignSources("env-1"), undefined],
+    ["removing", () => useRemoveDesignSource("env-1"), "source-1"],
+  ])(
+    "%s a design source invalidates my environments list and agent environments and detail",
+    async (_action, hook, variables) => {
+      axios.post.mockResolvedValue({ data: { source_review_id: "review-1" } });
+      const { client, Wrapper } = makeWrapper();
+      const keys = [
+        [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+        agentKeys.environments("agent-1"),
+        agentKeys.detail("agent-1"),
+      ];
+      seedCaches(client, keys);
+
+      const { result } = renderHook(hook, { wrapper: Wrapper });
+      await result.current.mutateAsync(variables);
+
+      expectInvalidated(client, keys);
+    },
+  );
+
+  it("discarding a design removes the environment and job caches and invalidates agent caches", async () => {
+    axios.post.mockResolvedValue({ data: { status: "discarded" } });
+    const { client, Wrapper } = makeWrapper();
+    const envKey = harnessEnvironmentKey("env-1");
+    const jobKey = harnessJobKeys.detail("env-1");
+    const keys = [
+      [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+      agentKeys.connected,
+      agentKeys.detail("agent-1"),
+      agentKeys.environments("agent-1"),
+      agentKeys.runs("agent-1"),
+      agentKeys.versionList("agent-1"),
+    ];
+    seedCaches(client, [envKey, jobKey, ...keys]);
+
+    const { result } = renderHook(() => useDiscardDesign("env-1"), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync();
+
+    expect(client.getQueryData(envKey)).toBeUndefined();
+    expect(client.getQueryData(jobKey)).toBeUndefined();
+    expectInvalidated(client, keys);
+  });
+
+  it.each([
+    [
+      "launching in more environments",
+      () => useCreateRunGroup(),
+      { payload: LIVE_VIEW_FIXTURES.runGroupCreateRequest },
+      LIVE_VIEW_FIXTURES.runGroupCreateResponse,
+    ],
+    [
+      "resuming a run",
+      () => useResumeRun("exec-1"),
+      undefined,
+      { success_count: 1 },
+    ],
+    [
+      "re-running calls",
+      () => useRerunCallsInRun("exec-1"),
+      ["call-1"],
+      { success_count: 1 },
+    ],
+    [
+      "re-running evals",
+      () => useRerunEvalsInRun("exec-1"),
+      ["call-1"],
+      { success_count: 1 },
+    ],
+  ])(
+    "%s invalidates my environments list and agent runs, environments, and detail",
+    async (_action, hook, variables, data) => {
+      axios.post.mockResolvedValue({ data });
+      const { client, Wrapper } = makeWrapper();
+      const keys = [
+        [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+        [...agentKeys.runs("agent-1"), 5],
+        agentKeys.environments("agent-1"),
+        agentKeys.detail("agent-1"),
+      ];
+      seedCaches(client, keys);
+
+      const { result } = renderHook(hook, { wrapper: Wrapper });
+      await result.current.mutateAsync(variables);
+
+      expectInvalidated(client, keys);
+    },
+  );
+
+  it.each([
+    [
+      "locking",
+      () => useLockVersion("env-1"),
+      { environmentVersionId: "e2", suiteVersionId: "s3" },
+    ],
+    ["unlocking", () => useUnlockVersion("env-1"), { lockedVersionId: "l1" }],
+  ])(
+    "%s a version invalidates my environments list and agent environments",
+    async (_action, hook, variables) => {
+      axios.post.mockResolvedValue({
+        data: { environment: [], suite: [], agent: [], locked_versions: [] },
+      });
+      const { client, Wrapper } = makeWrapper();
+      const keys = [
+        [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+        agentKeys.environments("agent-1"),
+      ];
+      seedCaches(client, keys);
+
+      const { result } = renderHook(hook, { wrapper: Wrapper });
+      await result.current.mutateAsync(variables);
+
+      expectInvalidated(client, keys);
+    },
+  );
 });

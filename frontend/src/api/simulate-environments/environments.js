@@ -25,6 +25,11 @@ import {
   addRunEvaluation,
 } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
+import {
+  SIMULATE_ENVIRONMENTS_KEY,
+  myEnvironmentsListKey,
+  refreshEnvironmentViews,
+} from "src/api/simulate-environments/environmentViews";
 import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
 import { agentKeys } from "src/api/agents/agentKeys";
@@ -49,13 +54,7 @@ import {
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
 
-export const SIMULATE_ENVIRONMENTS_KEY = ["simulate-environments"];
-// The prefix every page of the list shares — invalidating it refetches whatever
-// page is currently shown.
-export const myEnvironmentsListKey = () => [
-  ...SIMULATE_ENVIRONMENTS_KEY,
-  "list",
-];
+export { SIMULATE_ENVIRONMENTS_KEY, myEnvironmentsListKey };
 // Keyed by the request it makes, so a filtered page and the unfiltered one
 // are separate cache entries and the poll refetches with the same filters.
 export const myEnvironmentsQueryKey = (
@@ -215,10 +214,8 @@ export const refreshAfterEnvironmentDelete = (queryClient, deletedIds = []) => {
     queryClient.removeQueries({ queryKey: harnessEnvironmentKey(id) });
     queryClient.removeQueries({ queryKey: harnessJobKeys.detail(id) });
   });
-  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  refreshEnvironmentViews(queryClient);
   queryClient.invalidateQueries({ queryKey: agentKeys.connected });
-  queryClient.invalidateQueries({ queryKey: agentKeys.details });
-  queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
   queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
   queryClient.invalidateQueries({ queryKey: agentKeys.allVersionLists });
 };
@@ -235,34 +232,6 @@ export function useDeleteEnvironment() {
   });
 }
 
-export function useDeleteEnvironments() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    meta: { errorHandled: true },
-    mutationFn: async (/** @type {{ id: string }[]} */ environments) => {
-      const results = await Promise.allSettled(
-        environments.map((env) => deleteHarnessEnvironment(env.id)),
-      );
-      const deleted = [];
-      const failed = [];
-      results.forEach((result, index) => {
-        const env = environments[index];
-        if (result.status === "fulfilled") {
-          deleted.push(env);
-        } else {
-          failed.push({ env, error: result.reason });
-        }
-      });
-      return { deleted, failed };
-    },
-    onSettled: (result) =>
-      refreshAfterEnvironmentDelete(
-        queryClient,
-        (result?.deleted ?? []).map((env) => env.id),
-      ),
-  });
-}
-
 // Rename. The only editable field is the name; the response is the full
 // environment detail with `overview.name` updated, so seed the detail cache from it
 // (no refetch) and invalidate the list so the row's name changes there too.
@@ -275,10 +244,8 @@ export function useRenameEnvironment() {
       renameHarnessEnvironment(id, name),
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-      queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
+      refreshEnvironmentViews(queryClient);
       queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
-      queryClient.invalidateQueries({ queryKey: agentKeys.details });
     },
   });
 }
@@ -494,10 +461,8 @@ export function useBuildEnvironment() {
       // must include it. The skip path minted a client-side id and created
       // nothing, so it leaves the list alone.
       if (!result.skipped) {
-        queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+        refreshEnvironmentViews(queryClient);
         queryClient.invalidateQueries({ queryKey: agentKeys.connected });
-        queryClient.invalidateQueries({ queryKey: agentKeys.details });
-        queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
       }
     },
   });

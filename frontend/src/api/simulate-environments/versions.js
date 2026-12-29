@@ -23,6 +23,10 @@ import {
   isDesignEnvId,
   readDesignAnswers,
 } from "src/api/simulate-environments/designDrafts";
+import {
+  myEnvironmentsListKey,
+  refreshEnvironmentViews,
+} from "src/api/simulate-environments/environmentViews";
 import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { agentKeys } from "src/api/agents/agentKeys";
 import {
@@ -1103,9 +1107,6 @@ export function useRunPlan(
   });
 }
 
-// Literal for environments.js's list prefix (environments.js imports harnessEnvironments.js which imports this module).
-const MY_ENVIRONMENTS_LIST_KEY = ["simulate-environments", "list"];
-
 const invalidateAgentVersionCaches = (queryClient) =>
   Promise.allSettled([
     queryClient.invalidateQueries({ queryKey: agentKeys.details }),
@@ -1125,9 +1126,7 @@ export const refreshFollowers = (queryClient, envId) =>
     queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) }),
     queryClient.invalidateQueries({ queryKey: ["harness-scenarios", envId] }),
     queryClient.invalidateQueries({ queryKey: ["harness-env-sources", envId] }),
-    queryClient.invalidateQueries({ queryKey: MY_ENVIRONMENTS_LIST_KEY }),
-    queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments }),
-    queryClient.invalidateQueries({ queryKey: agentKeys.details }),
+    refreshEnvironmentViews(queryClient),
     queryClient.invalidateQueries({ queryKey: agentKeys.allVersionLists }),
     queryClient.invalidateQueries({ queryKey: agentKeys.allVersionReads }),
   ]);
@@ -1151,9 +1150,7 @@ async function refreshAfterDraftSave(queryClient, envId, versions) {
   queryClient.invalidateQueries({
     queryKey: ["harness-evidence-imports", envId],
   });
-  queryClient.invalidateQueries({ queryKey: MY_ENVIRONMENTS_LIST_KEY });
-  queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
-  queryClient.invalidateQueries({ queryKey: agentKeys.details });
+  refreshEnvironmentViews(queryClient);
 }
 
 // The environment's readiness fix run; its outcome reads the fix's draft.
@@ -1230,7 +1227,7 @@ const useLockAction = (envId, action) => {
         queryKey: lockPreviewKey(envId),
         exact: true,
       });
-      queryClient.invalidateQueries({ queryKey: MY_ENVIRONMENTS_LIST_KEY });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
       queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
       invalidateRlTraining(queryClient, envId);
     },
@@ -1323,7 +1320,7 @@ const invalidateAgentChange = (queryClient, envId) => {
     queryKey: ["harness-environment", envId],
   });
   queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
-  queryClient.invalidateQueries({ queryKey: MY_ENVIRONMENTS_LIST_KEY });
+  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
   queryClient.invalidateQueries({ queryKey: agentKeys.connected });
   invalidateAgentVersionCaches(queryClient);
 };
@@ -1378,7 +1375,7 @@ export function useRefreshWhenChecked(envId, agentVersions) {
       queryClient.invalidateQueries({ queryKey: nudgesKey(envId) });
       // The lock preview plans with the default agent's bundle.
       queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
-      queryClient.invalidateQueries({ queryKey: MY_ENVIRONMENTS_LIST_KEY });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
       invalidateAgentVersionCaches(queryClient);
     }
     wasPending.current = pending;

@@ -3,7 +3,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { agentKeys } from "src/api/agents/agentKeys";
-import { myEnvironmentsListKey } from "./environments";
+import { refreshEnvironmentViews } from "./environmentViews";
 import { environmentVersionsKey } from "./versions";
 
 const retryPath = (envId) =>
@@ -33,10 +33,8 @@ export const invalidateBuildQueries = (queryClient, envId) =>
     queryClient.invalidateQueries({
       queryKey: ["harness-environment", envId],
     }),
-    queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() }),
+    refreshEnvironmentViews(queryClient),
     queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) }),
-    queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments }),
-    queryClient.invalidateQueries({ queryKey: agentKeys.details }),
     queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
   ]);
 
