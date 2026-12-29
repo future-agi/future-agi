@@ -61,6 +61,7 @@ from simulate.services.harness_releases import (
     design_world_outputs,
     index_suite_release_scenarios,
     register_release,
+    scenario_document_path,
 )
 from simulate.services.harness_storage import put_private, read_private
 from simulate.services.hosted_harness import HostedHarnessError
@@ -799,8 +800,11 @@ class DesignLaunch:
 ALLOWED_TTS_BACKENDS: frozenset[str] = frozenset(
     {"auto", "vertex", "gemini", "cartesia"}
 )
+HOSTED_RESOLVED_TTS_BACKENDS: frozenset[str] = frozenset(
+    {"cartesia", "vertex", "gemini"}
+)
 EXCLUDED_TTS_BACKENDS: frozenset[str] = frozenset(
-    {"elevenlabs", "eleven_labs", "eleven-labs", "11labs"}
+    {"elevenlabs", "eleven_labs", "eleven-labs", "11labs", "eleven", "xi"}
 )
 ELEVENLABS_REFUSAL_MESSAGE = "ElevenLabs is excluded due to Terms of Service prohibiting ML dataset/training use."
 TTS_EGRESS_HOST_BY_BACKEND: dict[str, str] = {
@@ -821,10 +825,31 @@ _VERTEX_TTS_OAUTH_SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/cloud-platform",
 )
 _TTS_META_MAX_LEN = 128
+_TTS_SECRET_ENV_VARS: tuple[str, ...] = (
+    "CARTESIA_API_KEY",
+    "SIMULATOR_CARTESIA_API_KEY",
+    "VERTEX_TTS_ACCESS_TOKEN",
+    "GOOGLE_CLOUD_TTS_ACCESS_TOKEN",
+    "GOOGLE_CLOUD_TTS_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+)
 
 
-def is_excluded_tts_backend(backend: str | None) -> bool:
-    """Return True if ``backend`` names an excluded TTS provider (ElevenLabs)."""
+def is_excluded_tts_backend(backend: Any) -> bool:
+    """Return True if ``backend`` (raw string or nested mapping/sequence) names an excluded TTS provider.
+
+    Operates on raw input BEFORE length or control-character filtering so oversized
+    strings, control characters (e.g. ``"eleven\\nlabs"``), aliases (``"eleven"``, ``"xi"``),
+    and nested structures (e.g. ``{"name": "elevenlabs"}``) are always refused.
+    """
+    if isinstance(backend, Mapping):
+        return any(
+            is_excluded_tts_backend(k) or is_excluded_tts_backend(v)
+            for k, v in backend.items()
+        )
+    if isinstance(backend, (list, tuple, set, frozenset)):
+        return any(is_excluded_tts_backend(item) for item in backend)
     if not isinstance(backend, str):
         return False
     cleaned = backend.strip().lower()
@@ -833,8 +858,9 @@ def is_excluded_tts_backend(backend: str | None) -> bool:
     normalized = re.sub(r"[^a-z0-9]", "", cleaned)
     return (
         cleaned in EXCLUDED_TTS_BACKENDS
+        or normalized in EXCLUDED_TTS_BACKENDS
         or "elevenlabs" in normalized
-        or normalized == "11labs"
+        or "11labs" in normalized
     )
 
 
@@ -926,16 +952,14 @@ def _has_vertex_tts_auth(env: Mapping[str, str]) -> bool:
 
 
 def _cartesia_tts_env() -> dict[str, str]:
-    """Resolve Cartesia API key from ``CARTESIA_API_KEY`` or ``SIMULATOR_CARTESIA_API_KEY``.
-
-    Matches Platform's simulated voice caller key plumbing and exports
+    """Resolve Cartesia API key from ``CARTESIA_API_KEY`` or ``SIMULATOR_CARTESIA_API_KEY``
+    environment variables (falling back to ``settings.CARTESIA_API_KEY``) and export
     ``CARTESIA_API_KEY`` into the child sandbox env.
     """
     key = (
         _env_or_setting("CARTESIA_API_KEY")
         or _env_or_setting("SIMULATOR_CARTESIA_API_KEY")
         or _env_or_setting("CARTESIA_API_KEY", "CARTESIA_API_KEY")
-        or _env_or_setting("SIMULATOR_CARTESIA_API_KEY", "SIMULATOR_CARTESIA_API_KEY")
     )
     return {"CARTESIA_API_KEY": key} if key else {}
 
@@ -1017,19 +1041,19 @@ def _requested_design_tts_backend(
     synth_cfg = design.get("synthesis")
     mat_cfg = _design_materialization_config(job)
 
-    candidates = [
-        _clean_tts_backend(
-            suite_materialization_config.get("tts_backend")
-            if isinstance(suite_materialization_config, Mapping)
-            else None
-        ),
-        _clean_tts_backend(
-            mat_cfg.get("tts_backend") if isinstance(mat_cfg, Mapping) else None
-        ),
-        _clean_tts_backend(
-            synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None
-        ),
+    raw_candidates = [
+        suite_materialization_config.get("tts_backend")
+        if isinstance(suite_materialization_config, Mapping)
+        else None,
+        mat_cfg.get("tts_backend") if isinstance(mat_cfg, Mapping) else None,
+        synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None,
     ]
+    for raw in raw_candidates:
+        if is_excluded_tts_backend(raw):
+            raise HostedHarnessError(
+                "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+            )
+    candidates = [_clean_tts_backend(raw) for raw in raw_candidates]
     for candidate in candidates:
         if candidate and candidate != "auto":
             return candidate
@@ -1049,14 +1073,24 @@ def platform_tts_env_and_egress(
     - Under ``"auto"``: forwards ALL configured TTS provider envs and egress hosts
       (Cartesia, Vertex when usable auth exists, and Gemini) with Cartesia-first
       ordering and ``ALK_SYNTH_TTS_PREFER="cartesia"`` whenever Cartesia is configured
-      (so speech designs—especially Indic/Hinglish locales—match simulated callers'
-      natural Sonic voices, while still letting ALK select or fall back to Vertex/Gemini).
+      (so speech designs—especially Indic/Hinglish locales—match natural Sonic voices,
+      while still letting ALK select or fall back to Vertex/Gemini).
     - Under an explicit non-``"auto"`` backend (``"cartesia"``, ``"vertex"``, ``"gemini"``):
       forwards only that provider and fails closed with
       ``HostedHarnessError("tts_backend_unavailable", ...)`` if credentials are absent.
     - Never includes ElevenLabs or OpenAI keys/hosts, and never forwards host filesystem
       paths (like ``GOOGLE_APPLICATION_CREDENTIALS``).
     """
+    if is_excluded_tts_backend(tts_backend):
+        raise HostedHarnessError(
+            "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+        )
+    if tts_backend is not None and not isinstance(tts_backend, str):
+        raise HostedHarnessError(
+            "invalid_tts_backend",
+            f"Unsupported tts_backend; expected one of {sorted(ALLOWED_TTS_BACKENDS)}.",
+            status_code=400,
+        )
     cleaned = str(tts_backend or "auto").strip().lower()
     if is_excluded_tts_backend(cleaned):
         raise HostedHarnessError(
@@ -1107,6 +1141,7 @@ def platform_tts_env_and_egress(
         )
 
     # Auto mode: forward ALL configured providers + egress hosts, prioritizing Cartesia first.
+    _ = languages  # Kept for explicit language-aware callers; Cartesia-first applies whenever configured.
     cartesia_env = _cartesia_tts_env()
     vertex_env = _vertex_tts_env()
     has_vertex_auth = _has_vertex_tts_auth(vertex_env)
@@ -1127,10 +1162,8 @@ def platform_tts_env_and_egress(
 
     if cartesia_env:
         # Prefer Cartesia Sonic whenever configured (critical for Indic/Hinglish locales
-        # and consistent with Platform's simulated voice callers across all speech designs).
+        # and consistent with natural Sonic voices across all speech designs).
         env[TTS_PREFER_ENV_VAR] = "cartesia"
-    elif prefers_cartesia_for_languages(languages) and has_vertex_auth:
-        env[TTS_PREFER_ENV_VAR] = "vertex"
 
     return env, hosts
 
@@ -1371,7 +1404,40 @@ def _design_failure(code: str, message: str) -> dict[str, Any]:
     }
 
 
-def _safe_tts_label(value: Any) -> str | None:
+def _tts_secret_values(attempt_id: Any = None) -> tuple[str, ...]:
+    """Collect active TTS env secrets and any cached attempt redaction values."""
+    secrets: list[str] = []
+    for env_name in _TTS_SECRET_ENV_VARS:
+        val = _env_or_setting(env_name)
+        if val:
+            secrets.append(val)
+    setting_key = _env_or_setting("CARTESIA_API_KEY", "CARTESIA_API_KEY")
+    if setting_key:
+        secrets.append(setting_key)
+    if attempt_id is not None:
+        from simulate.services.hosted_harness_diagnostics import (
+            cached_attempt_redaction_values,
+        )
+
+        cached = cached_attempt_redaction_values(attempt_id)
+        if cached:
+            secrets.extend(str(v) for v in cached if v)
+    # Exclude short non-secret strings (< 8 chars) and known TTS backend names so
+    # values like "cartesia" (length 8) in redaction caches do not mask backend names.
+    return tuple(
+        dict.fromkeys(
+            s
+            for s in secrets
+            if len(s) >= 8 and s.strip().lower() not in ALLOWED_TTS_BACKENDS
+        )
+    )
+
+
+def _contains_secret(text: str, secret_values: Iterable[str]) -> bool:
+    return any(secret and secret in text for secret in secret_values)
+
+
+def _safe_tts_label(value: Any, *, secret_values: Iterable[str] = ()) -> str | None:
     if not isinstance(value, str):
         return None
     cleaned = value.strip()
@@ -1379,13 +1445,20 @@ def _safe_tts_label(value: Any) -> str | None:
         return None
     if "\n" in cleaned or "\r" in cleaned or "\x00" in cleaned:
         return None
+    if _contains_secret(cleaned, secret_values):
+        return None
     return cleaned
 
 
 def _append_unique(
-    target: list[str], seen: set[str], value: Any, *, lower: bool = False
+    target: list[str],
+    seen: set[str],
+    value: Any,
+    *,
+    lower: bool = False,
+    secret_values: Iterable[str] = (),
 ) -> None:
-    cleaned = _safe_tts_label(value)
+    cleaned = _safe_tts_label(value, secret_values=secret_values)
     if not cleaned:
         return
     if lower:
@@ -1395,102 +1468,432 @@ def _append_unique(
         target.append(cleaned)
 
 
-def _read_suite_json_if_safe(suite_dir: Path, path: Path) -> Mapping[str, Any] | None:
-    if path.is_symlink() or not path.is_file():
-        return None
+def _path_has_symlink_under(root: Path, target: Path) -> bool:
+    try:
+        rel = target.relative_to(root)
+    except ValueError:
+        return True
+    current = root
+    if current.is_symlink():
+        return True
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def _load_suite_json_object(
+    suite_dir: Path, path: Path, *, label: str
+) -> Mapping[str, Any]:
+    """Strictly load a JSON object inside ``suite_dir``, failing closed on symlinks, escapes, or bad JSON."""
+    if _path_has_symlink_under(suite_dir, path) or not path.is_file():
+        raise HostedHarnessError(
+            "tts_fallback",
+            f"{label} is missing, symlinked, or unreadable.",
+            status_code=422,
+        )
     try:
         resolved_root = suite_dir.resolve()
         resolved_path = path.resolve()
         if not resolved_path.is_relative_to(resolved_root):
-            return None
+            raise HostedHarnessError(
+                "tts_fallback",
+                f"{label} resolves outside the sealed suite.",
+                status_code=422,
+            )
         loaded = json.loads(resolved_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except HostedHarnessError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise HostedHarnessError(
+            "tts_fallback",
+            f"{label} is not valid JSON.",
+            status_code=422,
+        ) from exc
+    if not isinstance(loaded, Mapping):
+        raise HostedHarnessError(
+            "tts_fallback",
+            f"{label} must be a JSON object.",
+            status_code=422,
+        )
+    return loaded
+
+
+def _validate_raw_tts_backend_request(raw: Any, *, source_label: str) -> str | None:
+    """Validate a requested ``tts_backend`` value from design or sealed materialization config."""
+    if raw is None:
         return None
-    return loaded if isinstance(loaded, Mapping) else None
+    if is_excluded_tts_backend(raw):
+        raise HostedHarnessError(
+            "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+        )
+    if not isinstance(raw, str):
+        raise HostedHarnessError(
+            "tts_fallback",
+            f"{source_label} specifies an invalid tts_backend.",
+            status_code=422,
+        )
+    cleaned = raw.strip()
+    if (
+        not cleaned
+        or len(cleaned) > _TTS_META_MAX_LEN
+        or "\n" in cleaned
+        or "\r" in cleaned
+        or "\x00" in cleaned
+    ):
+        raise HostedHarnessError(
+            "tts_fallback",
+            f"{source_label} specifies an invalid tts_backend.",
+            status_code=422,
+        )
+    normalized = cleaned.lower()
+    if is_excluded_tts_backend(normalized):
+        raise HostedHarnessError(
+            "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+        )
+    if normalized not in ALLOWED_TTS_BACKENDS:
+        raise HostedHarnessError(
+            "tts_fallback",
+            f"{source_label} specifies an unsupported tts_backend.",
+            status_code=422,
+        )
+    return normalized
 
 
-def _collect_tts_fields(
+def _validate_scenario_tts_backend(
+    meta: Mapping[str, Any],
+    *,
+    scenario_label: str,
+    secret_values: tuple[str, ...],
+) -> str:
+    """Validate a single sealed scenario's resolved TTS backend.
+
+    Runs ``is_excluded_tts_backend`` on raw values BEFORE length/control-char filtering
+    and requires the resolved backend to be in ``HOSTED_RESOLVED_TTS_BACKENDS``.
+    """
+    for raw_key in ("tts_backend", "tts_backend_resolved", "tts_backends_resolved"):
+        if raw_key in meta and is_excluded_tts_backend(meta.get(raw_key)):
+            raise HostedHarnessError(
+                "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+            )
+
+    def _parse_hosted_backend(raw: Any) -> str:
+        if is_excluded_tts_backend(raw):
+            raise HostedHarnessError(
+                "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+            )
+        cleaned = _safe_tts_label(raw, secret_values=secret_values)
+        if not cleaned:
+            raise HostedHarnessError(
+                "tts_fallback",
+                f"Scenario {scenario_label!r} has missing or invalid tts_backend metadata.",
+                status_code=422,
+            )
+        normalized = cleaned.lower()
+        if is_excluded_tts_backend(normalized):
+            raise HostedHarnessError(
+                "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+            )
+        if normalized not in HOSTED_RESOLVED_TTS_BACKENDS:
+            raise HostedHarnessError(
+                "tts_fallback",
+                f"Scenario {scenario_label!r} resolved an unsupported hosted tts_backend.",
+                status_code=422,
+            )
+        return normalized
+
+    primary_raw = (
+        meta["tts_backend"]
+        if "tts_backend" in meta
+        else meta.get("tts_backend_resolved")
+    )
+    resolved = _parse_hosted_backend(primary_raw)
+
+    if (
+        "tts_backend" in meta
+        and "tts_backend_resolved" in meta
+        and meta.get("tts_backend_resolved") is not None
+    ):
+        secondary = _parse_hosted_backend(meta.get("tts_backend_resolved"))
+        if secondary != resolved:
+            raise HostedHarnessError(
+                "tts_fallback",
+                f"Scenario {scenario_label!r} reported conflicting tts_backend values ({resolved!r} vs {secondary!r}).",
+                status_code=422,
+            )
+
+    raw_list = meta.get("tts_backends_resolved")
+    if raw_list is not None:
+        if not isinstance(raw_list, (list, tuple)) or not raw_list:
+            raise HostedHarnessError(
+                "tts_fallback",
+                f"Scenario {scenario_label!r} has invalid tts_backends_resolved metadata.",
+                status_code=422,
+            )
+        for item in raw_list:
+            if _parse_hosted_backend(item) != resolved:
+                raise HostedHarnessError(
+                    "tts_fallback",
+                    f"Scenario {scenario_label!r} reported conflicting tts_backends_resolved values.",
+                    status_code=422,
+                )
+
+    return resolved
+
+
+def _collect_tts_non_backend_fields(
     source: Mapping[str, Any],
     *,
-    backends: list[str],
-    backends_seen: set[str],
     voices: list[str],
     voices_seen: set[str],
     models: list[str],
     models_seen: set[str],
     languages: list[str],
     languages_seen: set[str],
+    secret_values: tuple[str, ...],
 ) -> None:
-    for key in ("tts_backend_resolved", "tts_backend"):
-        _append_unique(backends, backends_seen, source.get(key), lower=True)
-    raw_backends = source.get("tts_backends_resolved")
-    if isinstance(raw_backends, (list, tuple)):
-        for item in raw_backends:
-            _append_unique(backends, backends_seen, item, lower=True)
-
     for key in ("tts_voice", "voice", "voice_id"):
-        _append_unique(voices, voices_seen, source.get(key))
+        _append_unique(
+            voices, voices_seen, source.get(key), secret_values=secret_values
+        )
     for key in ("tts_voices", "voices", "speaker_voices"):
         raw_voices = source.get(key)
         if isinstance(raw_voices, (list, tuple)):
             for item in raw_voices:
-                _append_unique(voices, voices_seen, item)
+                _append_unique(
+                    voices, voices_seen, item, secret_values=secret_values
+                )
         elif isinstance(raw_voices, Mapping):
             for _speaker, item in sorted(raw_voices.items(), key=lambda kv: str(kv[0])):
-                _append_unique(voices, voices_seen, item)
+                _append_unique(
+                    voices, voices_seen, item, secret_values=secret_values
+                )
 
     for key in ("tts_model_id", "model_id"):
-        _append_unique(models, models_seen, source.get(key))
+        _append_unique(
+            models, models_seen, source.get(key), secret_values=secret_values
+        )
     raw_models = source.get("tts_models")
     if isinstance(raw_models, (list, tuple)):
         for item in raw_models:
-            _append_unique(models, models_seen, item)
+            _append_unique(models, models_seen, item, secret_values=secret_values)
 
     for key in ("tts_language", "language"):
         val = _normalize_language_tag(source.get(key))
         if val:
-            _append_unique(languages, languages_seen, val)
+            _append_unique(
+                languages, languages_seen, val, secret_values=secret_values
+            )
     raw_langs = source.get("tts_languages")
     if isinstance(raw_langs, (list, tuple)):
         for item in raw_langs:
             val = _normalize_language_tag(item)
             if val:
-                _append_unique(languages, languages_seen, val)
+                _append_unique(
+                    languages, languages_seen, val, secret_values=secret_values
+                )
+
+
+def _iter_sealed_suite_scenarios(suite_dir: Path) -> list[tuple[str, Path]]:
+    """Enumerate all sealed scenario.json paths from ``suite.json`` manifest and ``scenarios/``."""
+    if suite_dir.is_symlink():
+        raise HostedHarnessError(
+            "tts_fallback", "Sealed suite directory is a symlink.", status_code=422
+        )
+    if not suite_dir.is_dir():
+        return []
+
+    collected: list[tuple[str, Path]] = []
+    seen_rel: set[str] = set()
+
+    manifest_path = suite_dir / "suite.json"
+    if manifest_path.exists() or manifest_path.is_symlink():
+        manifest = _load_suite_json_object(
+            suite_dir, manifest_path, label="Sealed suite.json"
+        )
+        entries = manifest.get("scenarios")
+        if not isinstance(entries, list):
+            raise HostedHarnessError(
+                "tts_fallback",
+                "Sealed suite.json has an invalid scenarios list.",
+                status_code=422,
+            )
+        for idx, entry in enumerate(entries):
+            if not isinstance(entry, Mapping):
+                raise HostedHarnessError(
+                    "tts_fallback",
+                    f"Sealed suite.json scenario entry #{idx} must be an object.",
+                    status_code=422,
+                )
+            key = str(entry.get("key") or "").strip()
+            raw_path = entry.get("path")
+            if isinstance(raw_path, str) and raw_path.strip():
+                rel = scenario_document_path(entry)
+            elif key:
+                rel = f"scenarios/{key}/scenario.json"
+            else:
+                raise HostedHarnessError(
+                    "tts_fallback",
+                    f"Sealed suite.json scenario entry #{idx} is missing path and key.",
+                    status_code=422,
+                )
+            rel_path = Path(rel)
+            if rel_path.is_absolute() or ".." in rel_path.parts:
+                raise HostedHarnessError(
+                    "tts_fallback",
+                    f"Sealed suite.json scenario entry {key or idx!r} has an unsafe path.",
+                    status_code=422,
+                )
+            norm_rel = rel_path.as_posix()
+            if norm_rel not in seen_rel:
+                seen_rel.add(norm_rel)
+                collected.append((key or norm_rel, suite_dir / rel_path))
+
+    scenarios_dir = suite_dir / "scenarios"
+    if scenarios_dir.is_symlink():
+        raise HostedHarnessError(
+            "tts_fallback",
+            "Sealed suite scenarios directory is a symlink.",
+            status_code=422,
+        )
+    if scenarios_dir.is_dir():
+        for scenario_dir in sorted(scenarios_dir.iterdir(), key=lambda p: p.name):
+            if scenario_dir.is_symlink():
+                raise HostedHarnessError(
+                    "tts_fallback",
+                    f"Sealed scenario directory {scenario_dir.name!r} is a symlink.",
+                    status_code=422,
+                )
+            if not scenario_dir.is_dir():
+                continue
+            rel_path = Path("scenarios") / scenario_dir.name / "scenario.json"
+            norm_rel = rel_path.as_posix()
+            if norm_rel not in seen_rel:
+                seen_rel.add(norm_rel)
+                collected.append((scenario_dir.name, suite_dir / rel_path))
+
+    return collected
 
 
 def _extract_and_validate_design_tts_metadata(
     job: HostedHarnessJob,
     output: Path,
     result: Mapping[str, Any],
+    *,
+    attempt_id: Any = None,
 ) -> dict[str, Any]:
-    """Extract allowlisted public TTS metadata from design outputs and enforce explicit backend pinning.
+    """Extract allowlisted public TTS metadata from sealed suite files and enforce TTS policy.
 
-    Inspects ``result.json`` and sealed ``suite/materialization_config.json`` +
-    ``suite/scenarios/*/scenario.json``. Raises ``HostedHarnessError("tts_fallback")``
-    when an explicitly requested non-``"auto"`` backend was not honored (or could not
-    be verified), and ``HostedHarnessError("excluded_tts_backend")`` if ElevenLabs is
-    present. Never copies arbitrary keys or secrets.
+    - Never lets unsealed ``result.json["modality"]`` override trusted ``design["modality"]``.
+    - Gathers verification evidence strictly from sealed ``suite/`` files
+      (``suite.json``, ``materialization_config.json``, and every ``scenario.json``),
+      never from unsealed ``result.json``.
+    - Enforces ``is_excluded_tts_backend`` on raw values before length/control-char filtering.
+    - Requires every scenario in a ``speech_asr`` suite to report a valid hosted backend
+      in ``HOSTED_RESOLVED_TTS_BACKENDS`` (``cartesia``, ``vertex``, ``gemini``), and when
+      an explicit non-``"auto"`` backend is requested, requires every scenario to match it.
+    - Drops any metadata string matching an env secret or cached attempt redaction value.
     """
     design = design_of(job) or {}
-    effective_modality = str(
-        result.get("modality") or design.get("modality") or ""
-    ).strip()
+    trusted_modality = str(design.get("modality") or "").strip()
+    result_modality = str(result.get("modality") or "").strip()
     suite_dir = output / "suite"
-    suite_mat_cfg = (
-        _read_suite_json_if_safe(suite_dir, suite_dir / "materialization_config.json")
-        if suite_dir.is_dir() and not suite_dir.is_symlink()
-        else None
-    )
-    if not effective_modality and isinstance(suite_mat_cfg, Mapping):
-        effective_modality = str(suite_mat_cfg.get("modality") or "").strip()
 
-    has_result_tts_hint = any(
-        result.get(k) is not None
-        for k in ("tts_backend_resolved", "tts_backend", "tts_metadata")
+    mat_cfg_path = suite_dir / "materialization_config.json"
+    suite_mat_cfg: Mapping[str, Any] | None = None
+    suite_mat_cfg_present = (
+        suite_dir.is_dir()
+        and not suite_dir.is_symlink()
+        and (mat_cfg_path.exists() or mat_cfg_path.is_symlink())
     )
-    if effective_modality != SYNTHETIC_MODALITY_SPEECH_ASR and not has_result_tts_hint:
+    if suite_mat_cfg_present:
+        try:
+            suite_mat_cfg = _load_suite_json_object(
+                suite_dir, mat_cfg_path, label="Sealed materialization_config.json"
+            )
+        except HostedHarnessError:
+            if trusted_modality == SYNTHETIC_MODALITY_SPEECH_ASR:
+                raise
+            suite_mat_cfg = None
+
+    suite_modality = (
+        str(suite_mat_cfg.get("modality") or "").strip()
+        if isinstance(suite_mat_cfg, Mapping)
+        else ""
+    )
+
+    synth_cfg = design.get("synthesis")
+    mat_cfg = _design_materialization_config(job)
+    raw_request_sources: list[tuple[str, Any]] = [
+        (
+            "design.synthesis.tts_backend",
+            synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None,
+        ),
+        (
+            "design.materialization_config.tts_backend",
+            mat_cfg.get("tts_backend") if isinstance(mat_cfg, Mapping) else None,
+        ),
+        (
+            "suite/materialization_config.json tts_backend",
+            suite_mat_cfg.get("tts_backend")
+            if isinstance(suite_mat_cfg, Mapping)
+            else None,
+        ),
+    ]
+
+    # Always check raw request fields for excluded providers (even if modality is non-speech).
+    for _label, raw in raw_request_sources:
+        if is_excluded_tts_backend(raw):
+            raise HostedHarnessError(
+                "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+            )
+
+    has_explicit_request = any(
+        raw is not None and str(raw).strip().lower() not in ("", "auto")
+        for _label, raw in raw_request_sources
+    )
+    is_speech_design = (
+        trusted_modality == SYNTHETIC_MODALITY_SPEECH_ASR
+        or suite_modality == SYNTHETIC_MODALITY_SPEECH_ASR
+        or (not trusted_modality and result_modality == SYNTHETIC_MODALITY_SPEECH_ASR)
+        or has_explicit_request
+    )
+    if not is_speech_design:
         return {}
 
+    # Re-validate suite/materialization_config.json strictly if it was unreadable on an open-modality speech design.
+    if suite_mat_cfg_present and suite_mat_cfg is None:
+        _load_suite_json_object(
+            suite_dir, mat_cfg_path, label="Sealed materialization_config.json"
+        )
+
+    validated_requests: list[str] = []
+    for source_label, raw in raw_request_sources:
+        validated = _validate_raw_tts_backend_request(raw, source_label=source_label)
+        if validated and validated != "auto" and validated not in validated_requests:
+            validated_requests.append(validated)
+
+    if len(validated_requests) > 1:
+        raise HostedHarnessError(
+            "tts_fallback",
+            (
+                "Conflicting explicit tts_backend values across design and "
+                f"materialization_config: {', '.join(validated_requests)}."
+            ),
+            status_code=422,
+        )
+    expected: str | None = validated_requests[0] if validated_requests else None
+
+    scenario_entries = _iter_sealed_suite_scenarios(suite_dir)
+    if expected and not scenario_entries:
+        raise HostedHarnessError(
+            "tts_fallback",
+            f"Requested tts_backend {expected!r} could not be verified: no sealed scenarios found.",
+            status_code=422,
+        )
+
+    secret_values = _tts_secret_values(attempt_id)
     backends: list[str] = []
     backends_seen: set[str] = set()
     voices: list[str] = []
@@ -1500,104 +1903,39 @@ def _extract_and_validate_design_tts_metadata(
     languages: list[str] = []
     languages_seen: set[str] = set()
 
-    _collect_tts_fields(
-        result,
-        backends=backends,
-        backends_seen=backends_seen,
-        voices=voices,
-        voices_seen=voices_seen,
-        models=models,
-        models_seen=models_seen,
-        languages=languages,
-        languages_seen=languages_seen,
-    )
-    nested_tts = result.get("tts_metadata")
-    if isinstance(nested_tts, Mapping):
-        _collect_tts_fields(
-            nested_tts,
-            backends=backends,
-            backends_seen=backends_seen,
+    for scenario_label, scenario_path in scenario_entries:
+        scenario_doc = _load_suite_json_object(
+            suite_dir, scenario_path, label=f"Scenario {scenario_label!r}"
+        )
+        meta = scenario_doc.get("metadata")
+        if not isinstance(meta, Mapping):
+            raise HostedHarnessError(
+                "tts_fallback",
+                f"Scenario {scenario_label!r} is missing valid metadata.",
+                status_code=422,
+            )
+        resolved = _validate_scenario_tts_backend(
+            meta, scenario_label=scenario_label, secret_values=secret_values
+        )
+        if expected and resolved != expected:
+            raise HostedHarnessError(
+                "tts_fallback",
+                f"Requested tts_backend {expected!r}, but scenario {scenario_label!r} resolved {resolved!r}.",
+                status_code=422,
+            )
+        if resolved not in backends_seen:
+            backends_seen.add(resolved)
+            backends.append(resolved)
+        _collect_tts_non_backend_fields(
+            meta,
             voices=voices,
             voices_seen=voices_seen,
             models=models,
             models_seen=models_seen,
             languages=languages,
             languages_seen=languages_seen,
+            secret_values=secret_values,
         )
-
-    scenarios_dir = suite_dir / "scenarios"
-    if scenarios_dir.is_dir() and not scenarios_dir.is_symlink():
-        for scenario_dir in sorted(scenarios_dir.iterdir(), key=lambda p: p.name):
-            if scenario_dir.is_symlink() or not scenario_dir.is_dir():
-                continue
-            scenario_doc = _read_suite_json_if_safe(
-                suite_dir, scenario_dir / "scenario.json"
-            )
-            if not isinstance(scenario_doc, Mapping):
-                continue
-            meta = scenario_doc.get("metadata")
-            if isinstance(meta, Mapping):
-                _collect_tts_fields(
-                    meta,
-                    backends=backends,
-                    backends_seen=backends_seen,
-                    voices=voices,
-                    voices_seen=voices_seen,
-                    models=models,
-                    models_seen=models_seen,
-                    languages=languages,
-                    languages_seen=languages_seen,
-                )
-
-    synth_cfg = design.get("synthesis")
-    mat_cfg = _design_materialization_config(job)
-    raw_requests = [
-        _clean_tts_backend(
-            synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None
-        ),
-        _clean_tts_backend(
-            mat_cfg.get("tts_backend") if isinstance(mat_cfg, Mapping) else None
-        ),
-        _clean_tts_backend(
-            suite_mat_cfg.get("tts_backend")
-            if isinstance(suite_mat_cfg, Mapping)
-            else None
-        ),
-    ]
-    for candidate in (*raw_requests, *backends):
-        if is_excluded_tts_backend(candidate):
-            raise HostedHarnessError(
-                "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
-            )
-
-    explicit_requests: list[str] = []
-    for candidate in raw_requests:
-        if candidate and candidate != "auto" and candidate not in explicit_requests:
-            explicit_requests.append(candidate)
-
-    if explicit_requests:
-        if len(explicit_requests) > 1:
-            raise HostedHarnessError(
-                "tts_fallback",
-                (
-                    "Conflicting explicit tts_backend values across design and "
-                    f"materialization_config: {', '.join(explicit_requests)}."
-                ),
-                status_code=422,
-            )
-        expected = explicit_requests[0]
-        if not backends:
-            raise HostedHarnessError(
-                "tts_fallback",
-                f"Requested tts_backend {expected!r} could not be verified from design outputs.",
-                status_code=422,
-            )
-        if any(resolved != expected for resolved in backends):
-            raise HostedHarnessError(
-                "tts_fallback",
-                f"Requested tts_backend {expected!r}, but design resolved {', '.join(backends)!r}.",
-                status_code=422,
-            )
 
     out: dict[str, Any] = {}
     if backends:
@@ -1636,7 +1974,9 @@ def _register(
         return {}, _design_failure(
             "design_result_invalid", "result.json has no final status"
         )
-    tts_metadata = _extract_and_validate_design_tts_metadata(job, output, result)
+    tts_metadata = _extract_and_validate_design_tts_metadata(
+        job, output, result, attempt_id=attempt_id
+    )
     # Both digests are recomputed and every file checked before anything is stored; the
     # release is the organization's, never a system release.
     environment, suite = register_release(

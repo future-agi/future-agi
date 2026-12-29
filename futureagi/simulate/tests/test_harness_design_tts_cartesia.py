@@ -512,3 +512,335 @@ def test_register_rejects_elevenlabs_in_outputs_and_ignores_non_speech_modalitie
     assert failure is None
     assert "tts_backend_resolved" not in design_result
     assert "tts_voices" not in design_result
+
+
+# ---------------------------------------------------------------------------
+# 4. Audit Regression Tests: P1-1, P2-1, P2-2, P2-6
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad_s2_payload",
+    [
+        {"key": "s2", "metadata": {}},  # missing tts_backend
+        {"key": "s2", "metadata": {"tts_backend": 7}},  # non-string
+        {"key": "s2", "metadata": {"tts_backend": "vertex" + "x" * 130}},  # oversized
+        {"key": "s2", "metadata": {"tts_backend": "vertex\n"}},  # control char
+        {"key": "s2", "metadata": "not-a-dict"},  # non-object metadata
+        "__INVALID_JSON__",  # unparseable scenario.json
+    ],
+)
+@pytest.mark.django_db
+def test_p1_1_per_scenario_enforcement_rejects_mixed_valid_and_bad_scenario(
+    tmp_path: Path, monkeypatch, bad_s2_payload
+) -> None:
+    """P1-1: valid s1 ('cartesia') MUST NOT mask a missing/malformed/unparseable s2."""
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_speech_design_job(org, synthesis={"tts_backend": "cartesia"})
+    attempt_id = uuid4()
+
+    _write_completed_speech_output(
+        tmp_path,
+        attempt_id=attempt_id,
+        scenarios={
+            "s1": {"key": "s1", "metadata": {"tts_backend": "cartesia", "voice": "v1"}},
+        },
+    )
+    s2_dir = tmp_path / "suite" / "scenarios" / "s2"
+    s2_dir.mkdir(parents=True, exist_ok=True)
+    if bad_s2_payload == "__INVALID_JSON__":
+        (s2_dir / "scenario.json").write_text("{not valid json", encoding="utf-8")
+    else:
+        (s2_dir / "scenario.json").write_text(
+            json.dumps(bad_s2_payload), encoding="utf-8"
+        )
+    (tmp_path / "suite" / "suite.json").write_text(
+        json.dumps(
+            {
+                "name": "speech_suite",
+                "scenarios": [
+                    {"key": "s1", "path": "scenarios/s1/scenario.json"},
+                    {"key": "s2", "path": "scenarios/s2/scenario.json"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    register_mock = MagicMock(side_effect=AssertionError("must not register"))
+    monkeypatch.setattr(harness_designs, "register_release", register_mock)
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_designs._register(job, tmp_path, attempt_id)
+    assert exc_info.value.code == "tts_fallback"
+    register_mock.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_p1_1_suite_manifest_missing_scenario_file_fails_closed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_speech_design_job(org, synthesis={"tts_backend": "cartesia"})
+    attempt_id = uuid4()
+    _write_completed_speech_output(
+        tmp_path,
+        attempt_id=attempt_id,
+        scenarios={
+            "s1": {"key": "s1", "metadata": {"tts_backend": "cartesia", "voice": "v1"}},
+        },
+    )
+    (tmp_path / "suite" / "suite.json").write_text(
+        json.dumps(
+            {
+                "name": "speech_suite",
+                "scenarios": [
+                    {"key": "s1", "path": "scenarios/s1"},
+                    {"key": "s2_missing", "path": "scenarios/s2_missing"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_designs._register(job, tmp_path, attempt_id)
+    assert exc_info.value.code == "tts_fallback"
+
+
+@pytest.mark.parametrize(
+    "excluded_value",
+    [
+        "elevenlabs" + "_" * 130,
+        "eleven\nlabs",
+        "eleven",
+        "xi",
+        {"name": "elevenlabs"},
+        {"provider": "xi"},
+    ],
+)
+@pytest.mark.django_db
+def test_p1_1_excluded_tts_backend_checked_on_raw_value_before_filtering(
+    tmp_path: Path, excluded_value
+) -> None:
+    """P1-1: oversized, control-char, alias ('eleven'/'xi'), and dict ElevenLabs values are refused."""
+    assert harness_designs.is_excluded_tts_backend(excluded_value)
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_speech_design_job(org)
+
+    # 1. Rejected in scenario.json metadata
+    sc_dir = tmp_path / "scenario_case"
+    attempt_1 = uuid4()
+    _write_completed_speech_output(
+        sc_dir,
+        attempt_id=attempt_1,
+        scenarios={"s1": {"key": "s1", "metadata": {"tts_backend": excluded_value}}},
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_designs._register(job, sc_dir, attempt_1)
+    assert exc_info.value.code == "excluded_tts_backend"
+
+    # 2. Rejected in suite/materialization_config.json
+    mat_dir = tmp_path / "mat_case"
+    attempt_2 = uuid4()
+    _write_completed_speech_output(
+        mat_dir,
+        attempt_id=attempt_2,
+        suite_mat_config={
+            "modality": SYNTHETIC_MODALITY_SPEECH_ASR,
+            "tts_backend": excluded_value,
+        },
+        scenarios={"s1": {"key": "s1", "metadata": {"tts_backend": "cartesia"}}},
+    )
+    with pytest.raises(HostedHarnessError) as exc_info2:
+        harness_designs._register(job, mat_dir, attempt_2)
+    assert exc_info2.value.code == "excluded_tts_backend"
+
+    # 3. Rejected at launch time as well
+    with pytest.raises(HostedHarnessError) as exc_info3:
+        harness_designs.platform_tts_env_and_egress(excluded_value)  # type: ignore[arg-type]
+    assert exc_info3.value.code == "excluded_tts_backend"
+
+
+@pytest.mark.django_db
+def test_p2_1_unsealed_result_json_cannot_override_modality_or_spoof_backend(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """P2-1: result.json modality='ocr_document' cannot bypass speech_asr check, and
+    result.json tts_backend_resolved cannot satisfy verification without sealed suite evidence.
+    """
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_speech_design_job(org, synthesis={"tts_backend": "cartesia"})
+    register_mock = MagicMock(side_effect=AssertionError("must not register"))
+    monkeypatch.setattr(harness_designs, "register_release", register_mock)
+
+    # Case A: result.json lies modality="ocr_document" to try bypassing speech_asr gate
+    dir_a = tmp_path / "case_a"
+    attempt_a = uuid4()
+    _write_completed_speech_output(
+        dir_a,
+        attempt_id=attempt_a,
+        result_extra={"modality": SYNTHETIC_MODALITY_OCR_DOCUMENT},
+        scenarios={"s1": {"key": "s1", "metadata": {"tts_backend": "vertex"}}},
+    )
+    with pytest.raises(HostedHarnessError) as exc_a:
+        harness_designs._register(job, dir_a, attempt_a)
+    assert exc_a.value.code == "tts_fallback"
+
+    # Case B: result.json spoofs tts_backend_resolved="cartesia" while sealed suite has no scenarios
+    dir_b = tmp_path / "case_b"
+    attempt_b = uuid4()
+    _write_completed_speech_output(
+        dir_b,
+        attempt_id=attempt_b,
+        result_extra={"tts_backend_resolved": "cartesia"},
+        scenarios={},
+    )
+    with pytest.raises(HostedHarnessError) as exc_b:
+        harness_designs._register(job, dir_b, attempt_b)
+    assert exc_b.value.code == "tts_fallback"
+
+    # Case C: result.json spoofs tts_backend_resolved="cartesia" while sealed scenario used "vertex"
+    dir_c = tmp_path / "case_c"
+    attempt_c = uuid4()
+    _write_completed_speech_output(
+        dir_c,
+        attempt_id=attempt_c,
+        result_extra={"tts_backend_resolved": "cartesia"},
+        scenarios={"s1": {"key": "s1", "metadata": {"tts_backend": "vertex"}}},
+    )
+    with pytest.raises(HostedHarnessError) as exc_c:
+        harness_designs._register(job, dir_c, attempt_c)
+    assert exc_c.value.code == "tts_fallback"
+    register_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("disallowed_backend", ["openai", "kokoro_onnx", "stub"])
+@pytest.mark.django_db
+def test_p2_2_disallowed_hosted_resolved_backends_rejected_even_under_auto(
+    tmp_path: Path, monkeypatch, disallowed_backend: str
+) -> None:
+    """P2-2: hosted speech_asr designs only allow cartesia/vertex/gemini."""
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_speech_design_job(org, synthesis=None)  # auto mode
+    attempt_id = uuid4()
+
+    _write_completed_speech_output(
+        tmp_path,
+        attempt_id=attempt_id,
+        scenarios={
+            "s1": {"key": "s1", "metadata": {"tts_backend": disallowed_backend}}
+        },
+    )
+    monkeypatch.setattr(
+        harness_designs,
+        "register_release",
+        MagicMock(side_effect=AssertionError("must not register")),
+    )
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_designs._register(job, tmp_path, attempt_id)
+    assert exc_info.value.code == "tts_fallback"
+
+    # Explicit disallowed backend in suite/materialization_config.json is also rejected
+    mat_dir = tmp_path / "explicit_disallowed"
+    attempt_2 = uuid4()
+    _write_completed_speech_output(
+        mat_dir,
+        attempt_id=attempt_2,
+        suite_mat_config={
+            "modality": SYNTHETIC_MODALITY_SPEECH_ASR,
+            "tts_backend": disallowed_backend,
+        },
+        scenarios={
+            "s1": {"key": "s1", "metadata": {"tts_backend": disallowed_backend}}
+        },
+    )
+    with pytest.raises(HostedHarnessError) as exc_info2:
+        harness_designs._register(job, mat_dir, attempt_2)
+    assert exc_info2.value.code == "tts_fallback"
+
+
+@pytest.mark.django_db
+def test_p2_6_secret_values_in_tts_metadata_or_backend_never_leak(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """P2-6: voice/model metadata matching env or attempt redaction secrets is omitted,
+    and secret-bearing tts_backend strings fail closed without echoing the secret.
+    """
+    from simulate.services.hosted_harness_diagnostics import (
+        cache_attempt_redaction_values,
+        forget_attempt_redaction_values,
+    )
+
+    _clear_tts_env(monkeypatch)
+    env_secret = "sk-cartesia-env-secret-987654"
+    attempt_secret = "redacted-attempt-token-555555"
+    monkeypatch.setenv("CARTESIA_API_KEY", env_secret)
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_speech_design_job(org, synthesis={"tts_backend": "cartesia"})
+    attempt_id = uuid4()
+    cache_attempt_redaction_values(attempt_id, (attempt_secret, "cartesia"))
+    try:
+        # 1. Secret echoed into voice / model fields is stripped while valid fields stay.
+        dir_ok = tmp_path / "voice_secret"
+        _write_completed_speech_output(
+            dir_ok,
+            attempt_id=attempt_id,
+            scenarios={
+                "s1": {
+                    "key": "s1",
+                    "metadata": {
+                        "tts_backend": "cartesia",
+                        "voice": env_secret,
+                        "voices": [
+                            env_secret,
+                            attempt_secret,
+                            "faf0731e-45d2-4d30-a1f2-1b2c3d4e5f60",
+                        ],
+                        "model_id": attempt_secret,
+                    },
+                }
+            },
+        )
+        fake_env = SimpleNamespace(
+            id=uuid4(), digest="sha256:" + "a" * 64, name="asr_env"
+        )
+        fake_suite = SimpleNamespace(
+            id=uuid4(), digest="sha256:" + "b" * 64, name="asr_suite", personas=[]
+        )
+        monkeypatch.setattr(
+            harness_designs,
+            "register_release",
+            lambda *a, **kw: (fake_env, fake_suite),
+        )
+        design_result, failure = harness_designs._register(job, dir_ok, attempt_id)
+        assert failure is None
+        assert design_result["tts_backend_resolved"] == "cartesia"
+        assert design_result["tts_voices"] == ["faf0731e-45d2-4d30-a1f2-1b2c3d4e5f60"]
+        assert "tts_models" not in design_result
+        dumped = json.dumps(design_result)
+        assert env_secret not in dumped
+        assert attempt_secret not in dumped
+
+        # 2. Secret echoed into tts_backend fails closed and NEVER appears in error message.
+        dir_bad = tmp_path / "backend_secret"
+        _write_completed_speech_output(
+            dir_bad,
+            attempt_id=attempt_id,
+            scenarios={
+                "s1": {
+                    "key": "s1",
+                    "metadata": {"tts_backend": env_secret},
+                }
+            },
+        )
+        with pytest.raises(HostedHarnessError) as exc_info:
+            harness_designs._register(job, dir_bad, attempt_id)
+        assert exc_info.value.code == "tts_fallback"
+        assert env_secret not in exc_info.value.message
+        assert attempt_secret not in exc_info.value.message
+    finally:
+        forget_attempt_redaction_values(attempt_id)
