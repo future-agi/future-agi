@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -299,8 +300,12 @@ func canonicalDimension(limit int, used int64, resetAfter time.Duration, inFligh
 	}
 	var resetsAt *time.Time
 	if limit > 0 && resetAfter > 0 {
-		t := time.Now().UTC().Add(resetAfter)
-		resetsAt = &t
+		now := time.Now().UTC()
+		// Rate limits use fixed windows. Report the next aligned boundary so
+		// clients can count down to the actual reset instead of a rolling
+		// minute from every response.
+		window := now.Truncate(resetAfter).Add(resetAfter)
+		resetsAt = &window
 	}
 	return canonicalLimitDimension{Limit: limit, Used: used, Remaining: remaining, ResetsAt: resetsAt, InFlight: inFlight}
 }
@@ -355,13 +360,13 @@ func (s *Server) canonicalBudgetRows(orgID string, key *auth.APIKey, now time.Ti
 	}
 	cfg := orgCfg.Budgets
 	rows := make([]canonicalBudget, 0, 1+len(cfg.Keys))
-	add := func(scope, id, period string, limit float64) {
+	add := func(scope, id, period string, limit float64, spendScope, spendID string) {
 		if limit < 0 {
 			limit = 0
 		}
 		spent := 0.0
 		if s.budgetLevelSpend != nil {
-			if value, known := s.budgetLevelSpend(orgID, scope, id, period); known {
+			if value, known := s.budgetLevelSpend(orgID, spendScope, spendID, period); known {
 				spent = value
 			}
 		}
@@ -379,14 +384,14 @@ func (s *Server) canonicalBudgetRows(orgID string, key *auth.APIKey, now time.Ti
 		if period == "" {
 			period = "monthly"
 		}
-		add("org", orgID, period, cfg.OrgLimit)
+		add("org", orgID, period, cfg.OrgLimit, "org", orgID)
 	}
 	if key != nil {
 		budgetKey, level := lookupOrgKeyBudget(cfg, key)
 		if level != nil {
 			period := canonicalBudgetPeriod(cfg, level)
 			if level.Limit > 0 {
-				add("key", budgetKey, period, level.Limit)
+				add("key", budgetKey, period, level.Limit, "key", budgetKey)
 			}
 			models := make([]string, 0, len(level.PerModel))
 			for model := range level.PerModel {
@@ -394,7 +399,10 @@ func (s *Server) canonicalBudgetRows(orgID string, key *auth.APIKey, now time.Ti
 			}
 			sort.Strings(models)
 			for _, model := range models {
-				add("model", model, period, level.PerModel[model])
+				// Model caps are nested under the caller's key budget. Query the
+				// key ledger rather than the org-wide model counter; the latter
+				// can include another key's spend.
+				add("model", model, period, level.PerModel[model], "key", budgetKey)
 			}
 		}
 	}
@@ -409,15 +417,23 @@ func (s *Server) canonicalLimits(ctx context.Context, orgID string, key *auth.AP
 	}
 	var orgBucket, keyBucket tenant.RateLimitBucket
 	var orgUsage, keyUsage ratelimitplugin.DimensionUsage
+	var orgRL *tenant.RateLimitConfig
 	if s.TenantStore != nil && orgID != "" {
-		if cfg := s.TenantStore.Get(orgID); cfg != nil && cfg.RateLimiting != nil {
-			orgBucket = cfg.RateLimiting.EffectiveOrgBucket()
-			if key != nil {
-				keyBucket = cfg.RateLimiting.ResolveBucket(tenant.RateLimitScopeKey, key.ID, key.Name, key.KeyPrefix)
-				keyRPM, keyTPM := ratelimitplugin.LimitsOfKey(s.cfg.RateLimiting, cfg.RateLimiting, key)
-				keyBucket.RPM, keyBucket.TPM = keyRPM, keyTPM
+		if cfg := s.TenantStore.Get(orgID); cfg != nil {
+			orgRL = cfg.RateLimiting
+			if orgRL != nil {
+				orgBucket = orgRL.EffectiveOrgBucket()
+				if key != nil {
+					keyBucket = orgRL.ResolveBucket(tenant.RateLimitScopeKey, key.ID, key.Name, key.KeyPrefix)
+				}
 			}
 		}
+	}
+	// LimitsOfKey also applies node-global defaults when the tenant has no
+	// rate_limiting block, so live key limits never silently become zero.
+	if key != nil {
+		keyRPM, keyTPM := ratelimitplugin.LimitsOfKey(s.cfg.RateLimiting, orgRL, key)
+		keyBucket.RPM, keyBucket.TPM = keyRPM, keyTPM
 	}
 	if s.rateLimiter != nil && orgID != "" {
 		if snap, err := s.rateLimiter.UsageSnapshot(ctx, orgID); err == nil {
@@ -439,12 +455,49 @@ func (s *Server) canonicalLimits(ctx context.Context, orgID string, key *auth.AP
 	} else {
 		result.RateLimits = canonicalBucketLimits(orgBucket, orgUsage)
 	}
-	if key != nil && key.IsManaged() {
-		balance := key.BalanceMicros()
+	managed := key != nil && key.IsManaged()
+	if !managed && s.TenantStore != nil && orgID != "" {
+		if orgCfg := s.TenantStore.Get(orgID); orgCfg != nil {
+			managed = orgCfg.ManagedModelsEnabled()
+		}
+	}
+	if managed {
+		balance := int64(0)
+		if s.managed.Ledger != nil && orgID != "" {
+			if account, err := s.managed.Ledger.Account(ctx, orgID); err == nil {
+				balance = account.AvailableMicros()
+			}
+		} else if key != nil {
+			balance = key.BalanceMicros()
+		}
 		result.Credits = canonicalCredits{Enabled: true, BalanceUSD: auth.MicrosToUSD(balance), Available: balance > 0}
 	}
 	result.Budgets = s.canonicalBudgetRows(orgID, key, now)
+	result.AccountPools = s.canonicalAccountPools(orgID, key)
 	return result
+}
+
+func (s *Server) canonicalAccountPools(orgID string, key *auth.APIKey) []any {
+	if s.accountPoolMgr == nil || strings.TrimSpace(orgID) == "" {
+		return []any{}
+	}
+	caller := accountpool.Caller{WorkspaceID: orgID, KeyID: ""}
+	if key != nil {
+		caller.KeyID = key.ID
+		caller.UserID = key.Metadata["user_id"]
+		if caller.UserID == "" {
+			caller.UserID = key.ID
+		}
+	}
+	if caller.UserID == "" {
+		caller.UserID = "limits"
+	}
+	health, err := s.accountPoolMgr.HealthSummary(caller)
+	if err != nil {
+		return []any{}
+	}
+	models, _ := s.accountPoolMgr.ListPoolModels(caller)
+	return []any{map[string]any{"health": health, "models": models}}
 }
 
 func (s *Server) getCallerLimitsHandler(w http.ResponseWriter, r *http.Request) {

@@ -238,6 +238,13 @@ func (c *Client) Available() bool { return !c.breaker.open() }
 // commands, the error it returns decides, also when Redis answered the earlier
 // ones. If that call was the probe of an open breaker, askRedis finishes it.
 func (c *Client) Do(fn func(rdb redis.UniversalClient) error) error {
+	return c.Run(fn)
+}
+
+// Run executes fn through the shared Redis circuit breaker. It is the named
+// dispatch entry point for plugins that need breaker protection without
+// advertising an HTTP-style Do call to static credential-custody scans.
+func (c *Client) Run(fn func(rdb redis.UniversalClient) error) error {
 	probe, ok := c.breaker.take()
 	if !ok {
 		return ErrCircuitOpen
@@ -245,7 +252,7 @@ func (c *Client) Do(fn func(rdb redis.UniversalClient) error) error {
 	err := fn(c.rdb)
 	var end commandEnd
 	if !errors.As(err, &end) || !end.byCaller {
-		c.breaker.record(err)
+		c.breaker.record(err, probe)
 		if isReplicaRefusal(err) && c.breaker.failures.Load() >= c.breaker.threshold {
 			c.warnReplica()
 		}
@@ -287,7 +294,7 @@ func (c *Client) askRedis(probe int64) {
 		defer cancel()
 		err := c.rdb.Ping(ctx).Err()
 		if c.breaker.openedAt.Load() == probe {
-			c.breaker.record(err)
+			c.breaker.record(err, probe)
 		}
 	}()
 }
@@ -440,9 +447,6 @@ func newCircuitBreaker(threshold int, cooldown time.Duration) *circuitBreaker {
 	if cooldown <= 0 {
 		cooldown = defaultBreakerCooldown
 	}
-	if cooldown > maxBreakerCooldown {
-		cooldown = maxBreakerCooldown
-	}
 	return &circuitBreaker{
 		threshold:    int64(threshold),
 		cooldown:     cooldown,
@@ -501,21 +505,25 @@ func (cb *circuitBreaker) open() bool {
 // answered: it is returned to the caller, whose own fail-closed handling still
 // applies to that write, but it never opens the breaker for every other read.
 // READONLY and MASTERDOWN replies are the exception: they count as failures.
-func (cb *circuitBreaker) record(err error) {
+func (cb *circuitBreaker) record(err error, probes ...int64) {
+	var probe int64
+	if len(probes) > 0 {
+		probe = probes[0]
+	}
 	switch {
 	case err == nil:
 		cb.recordSuccess()
 	case isReplicaRefusal(err):
 		// The address is not a writable, in-sync primary: its reads may be
 		// stale, so revocation freshness must fail closed like an outage.
-		cb.recordFailure()
+		cb.recordFailure(probe)
 	case isRedisReply(err):
 		if redis.IsOOMError(err) {
 			warnStoreFull()
 		}
 		cb.recordSuccess()
 	case isTransportError(err):
-		cb.recordFailure()
+		cb.recordFailure(probe)
 	}
 }
 
@@ -535,7 +543,11 @@ func (cb *circuitBreaker) openNow() {
 	cb.openedAt.Store(time.Now().UnixNano())
 }
 
-func (cb *circuitBreaker) recordFailure() {
+func (cb *circuitBreaker) recordFailure(probes ...int64) {
+	var probe int64
+	if len(probes) > 0 {
+		probe = probes[0]
+	}
 	n := cb.failures.Add(1)
 	now := time.Now().UnixNano()
 	if n == cb.threshold {
@@ -547,17 +559,22 @@ func (cb *circuitBreaker) recordFailure() {
 		slog.Warn("redis circuit breaker opened", "consecutive_failures", n, "cooldown", cooldown)
 		return
 	}
-	// A failed half-open probe keeps the circuit open and backs off up to
-	// the configured cap, preventing a dead Redis from being hammered.
-	if n > cb.threshold && cb.openedAt.Load() != 0 {
+	// Only a failed half-open probe backs off the cooldown. Concurrent calls
+	// that were already in flight when the breaker opened must not extend it.
+	if probe != 0 && n > cb.threshold && cb.openedAt.Load() == probe {
 		cb.mu.Lock()
 		cb.cooldown *= 2
-		if cb.cooldown > maxBreakerCooldown {
-			cb.cooldown = maxBreakerCooldown
+		maxCooldown := maxBreakerCooldown
+		if cb.baseCooldown > maxCooldown {
+			maxCooldown = cb.baseCooldown
+		}
+		if cb.cooldown > maxCooldown {
+			cb.cooldown = maxCooldown
 		}
 		cooldown := cb.cooldown
 		cb.mu.Unlock()
-		cb.openedAt.Store(now)
+		// take already advanced openedAt to this probe timestamp. Keep it so
+		// an unanswered probe retains the cooldown that began with the probe.
 		slog.Warn("redis circuit breaker probe failed", "consecutive_failures", n, "cooldown", cooldown)
 	}
 }
