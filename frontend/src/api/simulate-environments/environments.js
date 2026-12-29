@@ -373,23 +373,34 @@ export function useEditAppliedEvaluation() {
 }
 
 // Add one eval with the person's own mapping, exactly as the simulation page
-// does. Refreshing the run test's list here is what moves the new eval out of
-// the picker's list and into its "Added evaluations" box.
+// does. Refreshing the run test's list moves the new eval out of the picker's
+// list and into its "Added evaluations" box, and refreshing the environment
+// detail updates the Evaluations tab's count and rows right away without
+// waiting on the drawer's close handler.
 export function useAddRunTestEval() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (
-      /** @type {{ runTestId: string, body: object }} */ { runTestId, body },
+      /** @type {{ runTestId: string, body: object, envId?: string }} */ {
+        runTestId,
+        body,
+      },
     ) =>
       axios.post(endpoints.runTests.addEvals(runTestId), {
         evaluations_config: [body],
       }),
-    onSuccess: (_data, { runTestId }) => {
-      queryClient.invalidateQueries({
-        queryKey: environmentRunTestKey(runTestId),
-      });
-    },
+    onSuccess: (_data, { runTestId, envId }) =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: environmentRunTestKey(runTestId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: envId
+            ? harnessEnvironmentKey(envId)
+            : ["harness-environment"],
+        }),
+      ]),
   });
 }
 

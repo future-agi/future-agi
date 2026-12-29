@@ -957,10 +957,14 @@ describe("useEnvironmentRunTest", () => {
 });
 
 describe("useAddRunTestEval", () => {
-  it("posts one config to the run test's add endpoint and refreshes its eval list", async () => {
+  it("posts one config to the run test's add endpoint and refreshes both the run test and environment detail", async () => {
     const axios = (await import("src/utils/axios")).default;
     axios.post.mockResolvedValue({ data: {} });
     const { queryClient, Wrapper } = makeWrapper();
+    queryClient.setQueryData(["harness-environment", "env-1"], { id: "env-1" });
+    queryClient.setQueryData(["harness-environment", "env-other"], {
+      id: "env-other",
+    });
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     const { result } = renderHook(() => useAddRunTestEval(), {
       wrapper: Wrapper,
@@ -970,7 +974,7 @@ describe("useAddRunTestEval", () => {
       name: "mine",
       mapping: { output: "call.transcript" },
     };
-    await result.current.mutateAsync({ runTestId: "rt-1", body });
+    await result.current.mutateAsync({ envId: "env-1", runTestId: "rt-1", body });
     expect(axios.post).toHaveBeenCalledWith(
       "/simulate/run-tests/rt-1/eval-configs/",
       { evaluations_config: [body] },
@@ -978,6 +982,37 @@ describe("useAddRunTestEval", () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: environmentRunTestKey("rt-1"),
     });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["harness-environment", "env-1"],
+    });
+    expect(
+      queryClient.getQueryState(["harness-environment", "env-1"])?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(["harness-environment", "env-other"])
+        ?.isInvalidated,
+    ).toBe(false);
+  });
+
+  it("falls back to invalidating all harness-environment details when envId is omitted", async () => {
+    const axios = (await import("src/utils/axios")).default;
+    axios.post.mockResolvedValue({ data: {} });
+    const { queryClient, Wrapper } = makeWrapper();
+    queryClient.setQueryData(["harness-environment", "env-1"], { id: "env-1" });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(() => useAddRunTestEval(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({
+      runTestId: "rt-1",
+      body: { template_id: "t1", name: "mine", mapping: { output: "call.transcript" } },
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["harness-environment"],
+    });
+    expect(
+      queryClient.getQueryState(["harness-environment", "env-1"])?.isInvalidated,
+    ).toBe(true);
   });
 
   it("suppresses the global error toast so the drawer's own refusal message is the only one shown", async () => {

@@ -205,8 +205,19 @@ describe("AddEvaluationDrawer — Evaluations tab", () => {
     expect(picker.props.excludeModels).toBeUndefined();
   });
 
-  it("adds through the run test's own endpoint with the picker's payload", async () => {
-    render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
+  it("adds through the run test's own endpoint with the picker's payload and invalidates environment detail immediately", async () => {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, retryDelay: 0 },
+        mutations: { retry: false },
+      },
+    });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    rtlRender(
+      <QueryClientProvider client={client}>
+        <AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
     fireEvent.click(await screen.findByText("save picked"));
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -215,6 +226,11 @@ describe("AddEvaluationDrawer — Evaluations tab", () => {
           evaluations_config: [serializeEvalConfig(PICKED)],
         },
       ),
+    );
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["harness-environment", "env-1"],
+      }),
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith("Evaluation added", {
