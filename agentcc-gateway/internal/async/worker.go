@@ -18,6 +18,10 @@ import (
 // DefaultResultTTL is the default time-to-live for completed job results.
 const DefaultResultTTL = 3600 * time.Second
 
+// MaxResultTTL is the longest time-to-live a request may ask for its job's
+// result: one year.
+const MaxResultTTL = 365 * 24 * time.Hour
+
 // DefaultMaxWorkers is the default number of concurrent async workers.
 const DefaultMaxWorkers = 10
 

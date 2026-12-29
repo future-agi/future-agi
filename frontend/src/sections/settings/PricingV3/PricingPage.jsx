@@ -13,6 +13,7 @@ import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
+import { ErrorBoundary } from "react-error-boundary";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   usePlansAndAddons,
@@ -58,6 +59,7 @@ import { formatUsdCents } from "src/sections/common/format/money";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
@@ -66,8 +68,8 @@ import BankPaymentNotice from "./BankPaymentNotice";
 import {
   endBankPayment,
   forgetBankPayment,
-  goToTheBank,
   useBankPayment,
+  waitForTheBank,
 } from "./bankPayment";
 import CardProblemNotice from "./CardProblemNotice";
 import LatePaymentNotice from "./LatePaymentNotice";
@@ -79,10 +81,14 @@ import {
 } from "./newSpendLimit";
 import {
   LATE_AFTER_MS,
+  forgetOpenCharge,
   forgetPurchase,
+  hasOpenCharge,
   isBoughtPlan,
+  isPlanUnread,
   isPurchaseOver,
   isPurchaseOvertaken,
+  noteOpenCharge,
   readPurchase,
   savePurchase,
   usePurchaseClock,
@@ -194,6 +200,12 @@ const CHARGED_ON_CONFIRM_IF_SAVED =
 const PLAN_UNKNOWN =
   "It is not known whether your plan was changed. Please check your plan here before you choose it again.";
 
+// The answer "unchanged" to a purchase that this person did not make before.
+const PLAN_IS_THERE =
+  "Your company already has this plan. You were not charged.";
+// The same answer when an earlier step of this person can have been charged.
+const PLAN_IS_ON = "Your company has this plan now.";
+
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
 const ADDON_CHARGE_ID = "addon-exact-charge";
@@ -209,13 +221,14 @@ const removeAddonRequest = (key) =>
   isWarmPoolAddonKey(key) ? { addon: key, target: 0 } : { plan: key };
 
 // The bank wants the customer to confirm the payment, so nothing has changed
-// yet. Sends them to the confirmation page, or passes on the server's message
-// when there is none. True when the reply was such a request.
+// yet. The page says so and offers the way there, or passes on the server's
+// message when there is none. True when the reply was such a request.
 function handlePaymentConfirmation(result, what) {
   if (result?.requires_action !== true) return false;
   const confirmUrl = result.checkout_url || result.hosted_invoice_url;
+  noteOpenCharge();
   if (confirmUrl) {
-    goToTheBank(confirmUrl, what);
+    waitForTheBank(confirmUrl, what);
   } else {
     enqueueSnackbar(
       result.message || "Your bank needs you to confirm this payment.",
@@ -223,6 +236,22 @@ function handlePaymentConfirmation(result, what) {
     );
   }
   return true;
+}
+
+// What a person reads after a yes to the Security Pack. The amount is the one that
+// they agreed to: the server charges exactly that, or nothing. When the plan had
+// the pack already, an earlier yes can have been charged, so no amount is named.
+function sayPackIsThere(action, name, agreed) {
+  if (action === "unchanged" || action === "included") {
+    enqueueSnackbar(`Your plan already has the ${name}.`, { variant: "info" });
+    return;
+  }
+  const cents = action === "added" ? agreed?.agreed_amount_cents : undefined;
+  const charged =
+    cents === undefined
+      ? ""
+      : ` Charged today: ${formatUsdCents(Math.max(cents, 0) / 100)}.`;
+  enqueueSnackbar(`${name} added.${charged}`, { variant: "success" });
 }
 
 function isV2AddonKey(key, pricingV2) {
@@ -561,6 +590,17 @@ V2PlanCard.propTypes = {
 // Loaded only when our team has set up a pack.
 const PackCards = lazyWithRetry(() => import("./PackCards"));
 
+const PACKS_NOT_LOADED = (
+  <Alert severity="warning" sx={{ mb: 4 }}>
+    More packs could not be loaded. Load the page again to see them.
+  </Alert>
+);
+
+const ADDON_ADMIN_ONLY =
+  "Only an organization Owner or Admin can add or remove an add-on.";
+const ADDON_PLAN_IS_ENDING =
+  "Your plan is set to end. Keep your plan first to add this.";
+
 const ADDON_ELIGIBLE_PLANS = [
   "payg",
   "boost",
@@ -579,6 +619,8 @@ function AddonCard({
   currentPlan,
   pendingCancel,
   endsWithPlan = false,
+  isPlanEnding = false,
+  canEdit = true,
   cancelAt,
   onAdd,
   onRemove,
@@ -609,6 +651,10 @@ function AddonCard({
     blockedReason = eligiblePlans
       ? `Available on ${planNames(eligiblePlans, plans)}.`
       : "Upgrade your plan to enable add-ons.";
+  } else if (!canEdit) {
+    blockedReason = ADDON_ADMIN_ONLY;
+  } else if (isPlanEnding) {
+    blockedReason = ADDON_PLAN_IS_ENDING;
   }
 
   return (
@@ -714,6 +760,7 @@ function AddonCard({
                 color="primary"
                 size="small"
                 fullWidth
+                disabled={!canEdit}
                 onClick={() => onReinstate(addon.key)}
               >
                 Reinstate add-on
@@ -725,6 +772,7 @@ function AddonCard({
               color="error"
               size="small"
               fullWidth
+              disabled={!canEdit}
               onClick={() => onRemove(addon.key)}
             >
               Remove add-on
@@ -766,6 +814,11 @@ function AddonCard({
             Add {addon.display_name}
           </Button>
         )}
+        {isCurrent && !canEdit && (
+          <Typography variant="caption" color="text.secondary">
+            {ADDON_ADMIN_ONLY}
+          </Typography>
+        )}
       </Box>
     </Section>
   );
@@ -785,6 +838,8 @@ AddonCard.propTypes = {
   currentPlan: PropTypes.string,
   pendingCancel: PropTypes.bool,
   endsWithPlan: PropTypes.bool,
+  isPlanEnding: PropTypes.bool,
+  canEdit: PropTypes.bool,
   cancelAt: PropTypes.string,
   onAdd: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
@@ -999,8 +1054,8 @@ export function formatCatalogUnitPrice(price) {
   if (num === 0) return "$0.00";
   const abs = Math.abs(num);
   // Below $1, keep four significant digits so sub-cent and per-token rates
-  // are exact: $0.048 stays $0.048 (not $0.05) and $0.0000004 stays
-  // $0.0000004 (not $0.00).
+  // are exact: $0.075 stays $0.075 (not $0.08) and $0.00000025 stays
+  // $0.00000025 (not $0.00).
   const places = Math.min(20, Math.ceil(-Math.log10(abs)) + 3);
   const fixed =
     abs >= 1 ? num.toFixed(2) : num.toFixed(places).replace(/0+$/, "");
@@ -1011,6 +1066,16 @@ export function formatCatalogUnitPrice(price) {
   const decimals = parts[1].length < 2 ? parts[1].padEnd(2, "0") : parts[1];
   return `$${parts[0]}.${decimals}`;
 }
+
+// What a dollar of direct model use costs, from the price list.
+const gatewayFactor = (pricing) =>
+  Number(pricing?.model_passthrough_usd?.tiers?.[0]?.price_per_unit) || 1;
+
+const gatewayMarkup = (pricing) =>
+  `${((gatewayFactor(pricing) - 1) * 100).toLocaleString("en-US", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 2,
+  })}% markup`;
 
 export function buildPlatformSummaryRateRows(pricing) {
   if (!pricing || typeof pricing !== "object") {
@@ -1025,10 +1090,14 @@ export function buildPlatformSummaryRateRows(pricing) {
   };
   const vcpuRate = firstPaid("sandbox_vcpu_hours");
   const ramRate = firstPaid("sandbox_ram_gib_hours");
-  const computeCombo =
-    vcpuRate || ramRate
-      ? `${vcpuRate || "$0.048"}/vCPU-hr + ${ramRate || "$0.015"}/GiB-hr`
-      : null;
+  // A rate that the price list does not have is left out.
+  const computeCombo = [
+    vcpuRate && `${vcpuRate}/vCPU-hr`,
+    ramRate && `${ramRate}/GiB-hr`,
+  ]
+    .filter(Boolean)
+    .join(" + ");
+  const callScoringRate = firstPaid("real_call_scoring_minutes");
 
   return PLATFORM_RATE_CARD_ROWS.map((row) => {
     if (row.key === "sandboxes_deployments" && computeCombo) {
@@ -1037,8 +1106,17 @@ export function buildPlatformSummaryRateRows(pricing) {
     if (row.key === "rl_environments" && computeCombo) {
       return {
         ...row,
-        rule: `Active sandbox time (${computeCombo}) + model credits + Evals · real-call scoring $0.02/min`,
+        rule: `Active sandbox time (${computeCombo}) + model credits + Evals${
+          callScoringRate ? ` · real-call scoring ${callScoringRate}/min` : ""
+        }`,
       };
+    }
+    if (row.key === "ai_gateway_direct") {
+      const factor = gatewayFactor(pricing).toLocaleString("en-US", {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 4,
+      });
+      return { ...row, rate: `${gatewayMarkup(pricing)} (${factor}×)` };
     }
     return row;
   });
@@ -1072,7 +1150,7 @@ export function buildCatalogUsageRateRows(pricing) {
     const freeAllowance = Number(dim?.free_allowance || 0);
     const formattedUnitPrice = formatCatalogUnitPrice(firstPaid.price_per_unit);
     // Per-token and per-request rates also read per million, as the public
-    // pricing page quotes them ($0.0000004 / request = $0.40 per 1M).
+    // pricing page quotes them ($0.00000025 / request = $0.25 per 1M).
     const unitPrice = Number(firstPaid.price_per_unit);
     const perMillionHint =
       unitPrice < 0.0001
@@ -1108,7 +1186,7 @@ export function buildCatalogUsageRateRows(pricing) {
   const coveredSurfaces = new Set(
     catalogRows.map((r) => String(r.surface || "").toLowerCase()),
   );
-  const supplement = PLATFORM_RATE_CARD_ROWS.filter((row) => {
+  const supplement = buildPlatformSummaryRateRows(pricing).filter((row) => {
     const surfaceCovered = coveredSurfaces.has(
       String(row.surface || "").toLowerCase(),
     );
@@ -1371,8 +1449,12 @@ export default function PricingPage() {
   // the limit of the purchase ends.
   const announceLimitOf = (result) => {
     if (!purchase) stopLooking();
-    announceNewSpendLimit(result);
+    announceNewSpendLimit(result, data?.hard_cap_usd);
   };
+
+  // The server decides; while the role is not known, nothing is switched off.
+  const role = useSafeAuthContext().user?.organization_role;
+  const canEditAddons = !role || ["Owner", "Admin"].includes(role);
 
   const [downgradeOpen, setDowngradeOpen] = useState(false);
   const [cardProblem, setCardProblem] = useState(null);
@@ -1505,7 +1587,7 @@ export default function PricingPage() {
         // Bought and changed again since: the page only shows the plan of now.
         const isChangedSince =
           isPurchaseOvertaken(bought, planData) ||
-          (bought.isDone && planData && !planData.plan_unavailable);
+          (bought.isDone && planData && !isPlanUnread(planData));
         if (isBought || isChangedSince) {
           endPurchase();
           // The query keeps the whole reply; its reader selects data.result.
@@ -1583,8 +1665,10 @@ export default function PricingPage() {
           if (result?.requires_action === true) {
             isAtTheBank = true;
             setPurchase(null);
+            const isKept = Boolean(readPurchase());
             // Only the billing period that was chosen, as before the card page.
-            if (readPurchase()) savePurchase({ ...bought, since: undefined });
+            if (isKept) savePurchase({ ...bought, since: undefined });
+            if (!cancelled || isKept) handlePaymentConfirmation(result, bought);
           } else {
             waitForPlan({
               ...bought,
@@ -1593,7 +1677,7 @@ export default function PricingPage() {
               isDone: !isPending,
             });
           }
-          if (cancelled) return;
+          if (cancelled || isAtTheBank) return;
           if (isPending) {
             waitOn(
               result?.message ||
@@ -1601,12 +1685,17 @@ export default function PricingPage() {
             );
             return;
           }
-          if (handlePaymentConfirmation(result, bought)) return;
           endBankPayment(result);
-          enqueueSnackbar("Plan upgraded successfully!", {
-            variant: "success",
-          });
-          isLimitSaid = announceNewSpendLimit(result);
+          // "unchanged" is the answer to a buyer whose plan was switched on before
+          // the page asked, and to one whose colleague had bought it. The reply
+          // does not say which, so nothing is said about a charge.
+          enqueueSnackbar(
+            result?.action === "unchanged"
+              ? PLAN_IS_ON
+              : "Plan upgraded successfully!",
+            { variant: "success" },
+          );
+          isLimitSaid = announceNewSpendLimit(result, bought.cap);
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
@@ -1755,9 +1844,19 @@ export default function PricingPage() {
       return result;
     },
     meta: { errorHandled: true },
-    onMutate: () => setCardProblem(null),
-    onSuccess: (result) => {
-      if (result?.checkout_url) return;
+    // Noted before the request leaves: the page can be loaded again before the
+    // answer. It stays after a refusal, because the bank can still wait then.
+    onMutate: () => {
+      setCardProblem(null);
+      const hadOpenCharge = hasOpenCharge();
+      noteOpenCharge();
+      return { hadOpenCharge };
+    },
+    onSuccess: (result, _choice, { hadOpenCharge }) => {
+      if (result?.checkout_url) {
+        if (result.requires_action === true) closeUpgradeDialog();
+        return;
+      }
       const bought = { plan: result?.plan, before: data?.plan_v2 };
       if (handlePaymentConfirmation(result, bought)) {
         closeUpgradeDialog();
@@ -1773,10 +1872,21 @@ export default function PricingPage() {
         closeUpgradeDialog();
         return;
       }
+      const isPaidByAnother =
+        result?.action === "unchanged" &&
+        !purchase &&
+        !bankPayment &&
+        !isPlanDue &&
+        !hadOpenCharge;
+      if (isPaidByAnother) forgetOpenCharge();
       // Chosen again, or another plan, while the page still waited.
       endPurchase();
       endBankPayment(result);
-      enqueueSnackbar("Plan updated successfully!", { variant: "success" });
+      if (isPaidByAnother) enqueueSnackbar(PLAN_IS_THERE, { variant: "info" });
+      else if (result?.action === "unchanged")
+        enqueueSnackbar(PLAN_IS_ON, { variant: "success" });
+      else
+        enqueueSnackbar("Plan updated successfully!", { variant: "success" });
       announceLimitOf(result);
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
@@ -1849,9 +1959,13 @@ export default function PricingPage() {
       endBankPayment(result);
       // The reply's own `plan` is the plan the add-on sits on.
       const addonName = data?.addons?.find((a) => a.key === plan)?.display_name;
-      enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
-        variant: "success",
-      });
+      if (plan === "security_pack") {
+        sayPackIsThere(result?.action, addonName || "Security Pack", agreed);
+      } else {
+        enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
+          variant: "success",
+        });
+      }
       if (result?.hard_cap_warning?.message) {
         enqueueSnackbar(result.hard_cap_warning.message, {
           variant: "warning",
@@ -2078,9 +2192,12 @@ export default function PricingPage() {
     forgetPurchase();
     setPurchase(null);
   }, [purchase, isPlanThere]);
-  // Bought by a colleague, or in another window, and not there yet.
-  const setUpByOthers = purchase ? null : data?.plan_being_set_up;
   const { payment: bankPayment, isPlanDue } = useBankPayment(data, plansReadAt);
+  // Bought by a colleague, or in another window, and not there yet. The plans can
+  // be from before the bank asked: then it is this person's own purchase.
+  const isOwnSetUp =
+    purchase || bankPayment?.plan === data?.plan_being_set_up?.plan;
+  const setUpByOthers = isOwnSetUp ? null : data?.plan_being_set_up;
   const isAnyPlanAwaited = Boolean(setUpByOthers || bankPayment || isPlanDue);
   useEffect(() => {
     if (!isAnyPlanAwaited) return undefined;
@@ -2101,7 +2218,11 @@ export default function PricingPage() {
     />
   ) : (
     bankPayment && (
-      <BankPaymentNotice url={bankPayment.url} onClose={forgetBankPayment} />
+      <BankPaymentNotice
+        payment={bankPayment}
+        onClose={forgetBankPayment}
+        isShownAtOnce
+      />
     )
   );
   // Off only while the page can expect the answer. After that the purchase can
@@ -2297,6 +2418,13 @@ export default function PricingPage() {
           scopedCredits={scopedCredits}
           compact
         />
+      )}
+
+      {data.billing_data_unread === true && (
+        <Alert severity="warning" sx={{ mb: 3 }} data-testid="billing-unread">
+          Billing data cannot be read at the moment. This is your last known
+          plan.
+        </Alert>
       )}
 
       {planSetupNotice}
@@ -2603,7 +2731,7 @@ export default function PricingPage() {
               </Box>
             )}
           </Stack>
-          <Stack direction="row" spacing={2} mb={4}>
+          <Stack direction={{ xs: "column", md: "row" }} spacing={2} mb={4}>
             {tiers.map((tier) => {
               // Honor explicit V2 is_current when present (e.g. expired Enterprise
               // must not falsely mark Pay-as-you-go as the current plan).
@@ -2637,7 +2765,7 @@ export default function PricingPage() {
                     pricingV2={data?.pricing_v2}
                     isCurrent={isActiveTier}
                     yearlyChange={
-                      isActiveTier
+                      isActiveTier && !isPlanUnread(data)
                         ? yearlyChangeOffer({
                             data,
                             hasYearlyPrice: Number(catalogPlan?.annual_usd) > 0,
@@ -2678,7 +2806,7 @@ export default function PricingPage() {
           <Typography variant="subtitle1" fontWeight={600} mb={2}>
             Add-ons
           </Typography>
-          <Stack direction="row" spacing={2} mb={4}>
+          <Stack direction={{ xs: "column", md: "row" }} spacing={2} mb={4}>
             {addons.map((addon) => {
               const planOrder = {
                 free: 0,
@@ -2722,6 +2850,8 @@ export default function PricingPage() {
                   currentPlan={planInForce}
                   pendingCancel={isAddonCurrent && !!data?.pending_cancel}
                   endsWithPlan={isAddonCurrent && planIsEnding}
+                  isPlanEnding={planIsEnding}
+                  canEdit={canEditAddons}
                   cancelAt={data?.cancel_at}
                   onAdd={handleAddAddon}
                   onRemove={handleRemoveAddon}
@@ -2731,9 +2861,11 @@ export default function PricingPage() {
             })}
           </Stack>
           {packs.length > 0 && (
-            <React.Suspense fallback={null}>
-              <PackCards packs={packs} plans={tiers} />
-            </React.Suspense>
+            <ErrorBoundary fallback={PACKS_NOT_LOADED}>
+              <React.Suspense fallback={null}>
+                <PackCards packs={packs} plans={tiers} />
+              </React.Suspense>
+            </ErrorBoundary>
           )}
         </Stack>
       )}
@@ -2773,8 +2905,9 @@ export default function PricingPage() {
           </Stack>
           <Typography variant="body2" color="text.secondary" mb={2}>
             All plans include free usage allowances. Direct AI Gateway model
-            calls pass through at 0.0% markup; RL Environments &amp; Simulate
-            bill active sandbox compute + model credits + Evals.
+            calls pass through at {gatewayMarkup(data?.pricing)}; RL
+            Environments &amp; Simulate bill active sandbox compute + model
+            credits + Evals.
           </Typography>
           {storageNote && (
             <Typography
@@ -3157,9 +3290,9 @@ export default function PricingPage() {
               All usage rates
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              1 credit = $1 USD · AI Gateway direct calls are 0.0% markup · RL
-              Environments &amp; Simulate bill active sandbox compute + model
-              credits + Evals.
+              1 credit = $1 USD · AI Gateway direct calls are{" "}
+              {gatewayMarkup(data?.pricing)} · RL Environments &amp; Simulate
+              bill active sandbox compute + model credits + Evals.
             </Typography>
           </Box>
           <IconButton

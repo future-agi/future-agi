@@ -1326,3 +1326,40 @@ def test_user_in_no_organization_is_refused_as_no_active_organization(
         with pytest.raises(PermissionDenied) as exc_info:
             auth_instance._set_workspace_context(request, user)
         assert exc_info.value.get_codes() == "no_active_organization"
+
+
+@pytest.mark.parametrize("deleted_in", ["home", "another"])
+def test_only_a_deleted_home_membership_ends_the_legacy_home_organization(
+    auth_instance, org_primary, org_invited, deleted_in
+):
+    """An account whose one membership, in its home organization, is soft-deleted
+    is in no organization. A soft-deleted one elsewhere, such as a cancelled
+    invite, leaves a legacy account in its home organization."""
+    user = User.objects.create_user(
+        email="deleted-membership@test.com",
+        password="testpass123",
+        name="Deleted Membership",
+        organization=org_primary,
+        organization_role=OrganizationRoles.MEMBER,
+        config={},
+    )
+    OrganizationMembership._base_manager.create(
+        user=user,
+        organization=org_primary if deleted_in == "home" else org_invited,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=False,
+        deleted=True,
+        deleted_at=timezone.now(),
+    )
+    account_page = _make_request(path="/accounts/organizations/")
+
+    if deleted_in == "another":
+        assert auth_instance._resolve_organization(account_page, user) == org_primary
+        return
+    auth_instance._set_workspace_context(account_page, user)
+    assert account_page.organization is None
+    assert account_page.workspace is None
+    with pytest.raises(PermissionDenied) as exc_info:
+        auth_instance._set_workspace_context(_make_request(), user)
+    assert exc_info.value.get_codes() == "no_active_organization"

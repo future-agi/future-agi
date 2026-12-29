@@ -1060,6 +1060,48 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
+def build_message_filter_predicate(
+    expression: str,
+    filter_op: str | None,
+    filter_value: Any,
+    *,
+    param_prefix: str,
+    params: dict[str, Any],
+) -> str:
+    """Compile a session first/last message filter for a trusted aggregate alias.
+
+    Shared by the session list and session graph HAVING clauses; unsupported
+    operators and value shapes fail closed.
+    """
+
+    op = normalize_filter_op(filter_op)
+    if op == "is_null":
+        return f"({expression} IS NULL OR {expression} = '')"
+    if op == "is_not_null":
+        return f"({expression} IS NOT NULL AND {expression} != '')"
+
+    if op in LIST_OPS:
+        if not isinstance(filter_value, (list, tuple)):
+            return "0 = 1"
+        values = tuple(str(value) for value in filter_value)
+        if not values:
+            return "1 = 1" if op == "not_in" else "0 = 1"
+        params[param_prefix] = values
+        sql_op = "NOT IN" if op == "not_in" else "IN"
+        return f"{expression} {sql_op} %({param_prefix})s"
+
+    if op in ("equals", "not_equals"):
+        params[param_prefix] = filter_value
+        sql_op = "=" if op == "equals" else "!="
+        return f"{expression} {sql_op} %({param_prefix})s"
+    if op in _LITERAL_TEXT_MATCH_OPS:
+        params[param_prefix] = filter_value
+        return build_literal_text_predicate(
+            expression, param_prefix, op, case_insensitive=True
+        )
+    return "0 = 1"
+
+
 def thumbs_vote_sql_expr(col: str = "s.value") -> str:
     """Normalize a wrapped {'value': vote} or bare vote: 'up'/'down' or JSON Bool."""
     # Booleans first: JSONExtractString reads a JSON Bool as 'true'/'false'.
@@ -1874,11 +1916,10 @@ class ClickHouseFilterBuilder:
         )
         # ``annotation_label_ids=[]`` historically meant "metadata was not
         # supplied", so has_annotation fell back to a simple score-existence
-        # check.  Org residual branches resolve each project's label set
-        # authoritatively and need to distinguish a known empty set from that
-        # legacy unknown state.  For a known empty set, completeness over all
-        # configured labels is vacuously true and must never widen to scores
-        # from an unrelated/legacy label.
+        # check.  Callers that resolve a project's label set authoritatively
+        # distinguish a known empty set from that legacy unknown state: with no
+        # active labels, no row is annotated (``0 = 1`` for true, ``1 = 1`` for
+        # false) and the query never widens to unrelated/legacy Score rows.
         self.annotation_label_set_known = bool(annotation_label_set_known)
         # Eval-task population proofs can compile hundreds of finite batches.
         # ``None`` retains the legacy per-compiler ORM resolution for public
@@ -5621,7 +5662,7 @@ class ClickHouseFilterBuilder:
         label_ids = self.annotation_label_ids
         if not label_ids:
             if self.annotation_label_set_known:
-                return "1 = 1" if wants_annotation else "0 = 1"
+                return "0 = 1" if wants_annotation else "1 = 1"
             # Fallback: simple existence check
             return self._score_membership_condition(negate=not wants_annotation)
 

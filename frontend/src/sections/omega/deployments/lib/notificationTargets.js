@@ -32,7 +32,7 @@ export const NOTIFICATION_KINDS = [
     reasons: {
       not_connected: "Slack is not available: no Slack workspace is connected.",
       channels_not_listed:
-        "Slack did not send its list of channels. Reload the page to try again.",
+        "Slack did not send its list of channels. Look again in a moment.",
     },
     list: "channels",
     unsaid: "The server did not say whether Slack is available.",
@@ -87,6 +87,20 @@ const isSlackWaiting = (targetKinds) => {
     : row.reason !== "not_connected";
 };
 
+/** The server says that no Slack workspace is connected. */
+export const isSlackMissing = (targetKinds) => {
+  const row = rowOf(targetKinds, "slack");
+  return row?.state === "unavailable" && row.reason === "not_connected";
+};
+
+/** Whether another look may show channels that are not there now. */
+export const canSlackCome = (targetKinds) => {
+  const row = rowOf(targetKinds, "slack");
+  return row?.state === "ready"
+    ? !row.channels?.length
+    : row?.reason === "not_connected" || row?.reason === "channels_not_listed";
+};
+
 /** Why nothing of a kind can be chosen. */
 export function whyNothing(targetKinds, kind) {
   const { none, off, reasons, list, unsaid, unlisted } =
@@ -138,9 +152,7 @@ export function nothingToChooseWords(targetKinds, rules) {
       ? "Nobody can be told yet."
       : "There is nobody to choose for a new rule.",
     ...why,
-    slackWaits
-      ? "The app has no page yet to add a webhook subscription."
-      : "The app has no page yet to connect Slack for these messages or to add a webhook subscription.",
+    "The app has no page yet to add a webhook subscription.",
   ].join(" ");
 }
 

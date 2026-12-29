@@ -5039,11 +5039,20 @@ function ValuePicker({
         : matchValue.toLowerCase() === customSearchValue.toLowerCase(),
     ),
   );
+  // Native session filters bind against ClickHouse UUID columns; never offer
+  // `+ Specify` for display labels or while suggestions are still loading.
+  const isSessionUuidField =
+    metricType === "system_metric" &&
+    (filterValueMetricName === "session" ||
+      propertyId === "session_id" ||
+      propertyId === "trace_session_id");
   const showCustomValueRow = Boolean(
     property?.allowCustomValue !== false &&
+      !isLoading &&
       customSearchValue &&
       !customSearchValueTooLong &&
-      !searchMatchesExistingOption,
+      !searchMatchesExistingOption &&
+      (!isSessionUuidField || isUuid(customSearchValue)),
   );
 
   // What the closed trigger says while nothing is chosen. A closed Skills

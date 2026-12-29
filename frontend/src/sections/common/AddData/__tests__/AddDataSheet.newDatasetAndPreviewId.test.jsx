@@ -89,46 +89,78 @@ describe("AddDataSheet new dataset creation and preview row IDs", () => {
     cleanup();
   });
 
-  it("enables New dataset for sessions in mounted SheetBody, renders session IDs, and submits bulk_sync with session_ids", async () => {
-    mocks.post.mockImplementation((url) => {
-      if (url === "/tracer/dataset/preview_sources/") {
-        return Promise.resolve({
-          data: {
-            result: {
-              items: [
-                {
-                  span_id: "span-s1-a",
-                  trace_id: "trace-s1-a",
-                  session_id: "sess-alpha-101",
-                  name: "support-agent",
-                },
-                {
-                  span_id: "span-s2-a",
-                  trace_id: "trace-s2-a",
-                  session_id: "sess-beta-202",
-                  name: "billing-agent",
-                },
-              ],
-              limited: false,
+  // The served imports route (`model-hub/datasets/imports/`): one reply per op.
+  const IMPORTS = "/model-hub/datasets/imports/";
+  const servedImports = ({ preview, done }) =>
+    mocks.post.mockImplementation((url, body) => {
+      if (url !== IMPORTS) return Promise.resolve({ data: { result: {} } });
+      return Promise.resolve({
+        data: { result: body.op === "commit" ? done : preview },
+      });
+    });
+  const calls = (op) =>
+    mocks.post.mock.calls.filter(
+      ([url, body]) => url === IMPORTS && body.op === op,
+    );
+
+  it("creates a New dataset from sessions through the imports route: one row per session, with its turns previewed", async () => {
+    servedImports({
+      preview: {
+        preview_id: "preview-sessions",
+        columns: [
+          { name: "input", data_type: "text" },
+          { name: "output", data_type: "text" },
+          { name: "session_id", data_type: "text" },
+          { name: "conversation", data_type: "json" },
+        ],
+        items: [
+          {
+            temp_id: "0",
+            status: "new",
+            session_id: "sess-alpha-101",
+            cells: {
+              input: "Where is my refund?",
+              output: "It was sent on Monday.",
+              session_id: "sess-alpha-101",
+              conversation: {
+                turns: [
+                  { input: "Where is my refund?", output: "Let me check." },
+                  { input: "Any news?", output: "It was sent on Monday." },
+                ],
+              },
             },
           },
-        });
-      }
-      if (url === "/tracer/dataset/add_to_new_dataset/") {
-        return Promise.resolve({
-          data: {
-            result: {
-              dataset_id: "ds-new-sessions",
-              dataset_name: "Support Prod · sessions",
-              status: "completed",
-              added: 2,
-              skipped: 0,
-              rows_created: 2,
+          {
+            temp_id: "1",
+            status: "new",
+            session_id: "sess-beta-202",
+            cells: {
+              input: "Cancel my plan",
+              output: "Done.",
+              session_id: "sess-beta-202",
+              conversation: {
+                turns: [{ input: "Cancel my plan", output: "Done." }],
+              },
             },
           },
-        });
-      }
-      return Promise.resolve({ data: { result: {} } });
+        ],
+        total: 2,
+        summary: { add: 2, skip_duplicates: 0, needs_review: 2, rejected: 0 },
+      },
+      done: {
+        job_id: "job-1",
+        state: "done",
+        dataset_id: "ds-new-sessions",
+        done: 2,
+        total: 2,
+        error: null,
+        result: {
+          dataset_id: "ds-new-sessions",
+          dataset_name: "Support Prod · sessions",
+          rows_created: 2,
+          added: 2,
+        },
+      },
     });
 
     openAddData({
@@ -155,70 +187,100 @@ describe("AddDataSheet new dataset creation and preview row IDs", () => {
     expect(newOption).not.toHaveTextContent(/not available here yet/i);
     fireEvent.click(newOption);
 
-    // Wait for preview rows and confirm session IDs render on each row.
+    // One preview row per session, with what was said, never an empty card.
     const rowIds = await screen.findAllByTestId("add-data-preview-row-id");
+    expect(rowIds).toHaveLength(2);
     expect(rowIds.map((el) => el.textContent)).toEqual(
       expect.arrayContaining([
         expect.stringContaining("sess-alpha-101"),
         expect.stringContaining("sess-beta-202"),
       ]),
     );
+    expect(screen.getByText("Where is my refund?")).toBeInTheDocument();
+    expect(screen.getByText(/^2 turns/)).toBeInTheDocument();
+    expect(screen.queryByText("No conversation recorded")).toBeNull();
+    expect(screen.queryByText("Untitled conversation")).toBeNull();
 
     const commitBtn = screen.getByTestId("add-data-commit");
     await waitFor(() => expect(commitBtn).toBeEnabled());
+    // The button promises what the preview lists: two rows, one per session.
+    expect(commitBtn).toHaveTextContent("Create dataset with 2 rows");
     fireEvent.click(commitBtn);
 
-    await waitFor(() => {
-      expect(mocks.post).toHaveBeenCalledWith(
-        "/tracer/dataset/add_to_new_dataset/",
-        expect.objectContaining({
-          project: "proj-1",
-          new_dataset_name: "Support Prod · sessions",
-          bulk_sync: true,
-          source_kind: "session",
+    await waitFor(() => expect(calls("commit")).toHaveLength(1));
+    const [, committed] = calls("commit")[0];
+    expect(committed).toEqual(
+      expect.objectContaining({
+        op: "commit",
+        preview_id: "preview-sessions",
+        temp_ids: ["0", "1"],
+        source: {
+          kind: "sessions",
+          project_id: "proj-1",
           session_ids: ["sess-alpha-101", "sess-beta-202"],
-        }),
-      );
-    });
-    expect(mocks.navigate).toHaveBeenCalledWith(
-      "/dashboard/develop/ds-new-sessions?tab=data",
+        },
+        target: {
+          new: { name: "Support Prod · sessions", kind: "conversations" },
+        },
+        dedupe: "source_session_id",
+      }),
+    );
+    // The same route previewed it; the tracer routes are not used.
+    expect(calls("preview").length).toBeGreaterThan(0);
+    expect(
+      mocks.post.mock.calls.some(([url]) => url.includes("add_to_new_dataset")),
+    ).toBe(false);
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith(
+        "/dashboard/develop/ds-new-sessions?tab=data",
+      ),
+    );
+    expect(mocks.snackbar).toHaveBeenCalledWith(
+      'Created "Support Prod · sessions" with 2 rows',
+      { variant: "success" },
     );
   });
 
-  it("enables New dataset for traces in mounted SheetBody, renders trace IDs, and submits bulk_sync with span_ids", async () => {
-    mocks.post.mockImplementation((url) => {
-      if (url === "/tracer/dataset/preview_sources/") {
-        return Promise.resolve({
-          data: {
-            result: {
-              items: [
-                {
-                  span_id: "span-t1",
-                  trace_id: "7e001122-3344-5566-7788-99aabbcc4006",
-                  session_id: null,
-                  name: "qa-root",
-                },
-              ],
-              limited: false,
+  it("creates a New dataset from traces through the imports route, and renders trace IDs", async () => {
+    servedImports({
+      preview: {
+        preview_id: "preview-traces",
+        columns: [
+          { name: "input", data_type: "text" },
+          { name: "output", data_type: "text" },
+          { name: "trace_id", data_type: "text" },
+          { name: "session_id", data_type: "text" },
+        ],
+        items: [
+          {
+            temp_id: "0",
+            status: "new",
+            trace_id: "7e001122-3344-5566-7788-99aabbcc4006",
+            cells: {
+              input: "Hello",
+              output: "Hi there",
+              trace_id: "7e001122-3344-5566-7788-99aabbcc4006",
+              session_id: null,
             },
           },
-        });
-      }
-      if (url === "/tracer/dataset/add_to_new_dataset/") {
-        return Promise.resolve({
-          data: {
-            result: {
-              dataset_id: "ds-new-traces",
-              dataset_name: "Trace Eval Set",
-              status: "completed",
-              added: 1,
-              skipped: 0,
-              rows_created: 1,
-            },
-          },
-        });
-      }
-      return Promise.resolve({ data: { result: {} } });
+        ],
+        total: 1,
+        summary: { add: 1, skip_duplicates: 0, needs_review: 1, rejected: 0 },
+      },
+      done: {
+        job_id: "job-2",
+        state: "done",
+        dataset_id: "ds-new-traces",
+        done: 1,
+        total: 1,
+        error: null,
+        result: {
+          dataset_id: "ds-new-traces",
+          dataset_name: "Trace Eval Set",
+          rows_created: 1,
+          added: 1,
+        },
+      },
     });
 
     openAddData({
@@ -239,20 +301,131 @@ describe("AddDataSheet new dataset creation and preview row IDs", () => {
     await waitFor(() => expect(commitBtn).toBeEnabled());
     fireEvent.click(commitBtn);
 
-    await waitFor(() => {
-      expect(mocks.post).toHaveBeenCalledWith(
-        "/tracer/dataset/add_to_new_dataset/",
-        expect.objectContaining({
-          project: "proj-1",
-          new_dataset_name: "Trace Eval Set",
-          bulk_sync: true,
-          source_kind: "trace",
-          span_ids: ["span-t1"],
-        }),
-      );
+    await waitFor(() => expect(calls("commit")).toHaveLength(1));
+    expect(calls("commit")[0][1]).toEqual(
+      expect.objectContaining({
+        preview_id: "preview-traces",
+        temp_ids: ["0"],
+        source: {
+          kind: "traces",
+          project_id: "proj-1",
+          trace_ids: ["7e001122-3344-5566-7788-99aabbcc4006"],
+        },
+        target: { new: { name: "Trace Eval Set", kind: "rows" } },
+        dedupe: "source_trace_id",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith(
+        "/dashboard/develop/ds-new-traces?tab=data",
+      ),
+    );
+  });
+
+  it("does not preview again while the new dataset is being named, and creates it under the typed name", async () => {
+    servedImports({
+      preview: {
+        preview_id: "preview-rename",
+        columns: [{ name: "input", data_type: "text" }],
+        items: [
+          {
+            temp_id: "0",
+            status: "new",
+            trace_id: "7e001122-3344-5566-7788-99aabbcc4006",
+            cells: { input: "Hello" },
+          },
+        ],
+        total: 1,
+        summary: { add: 1, skip_duplicates: 0, needs_review: 1, rejected: 0 },
+      },
+      done: {
+        job_id: "job-3",
+        state: "done",
+        dataset_id: "ds-renamed",
+        done: 1,
+        total: 1,
+        error: null,
+        result: { dataset_id: "ds-renamed", rows_created: 1, added: 1 },
+      },
     });
-    expect(mocks.navigate).toHaveBeenCalledWith(
-      "/dashboard/develop/ds-new-traces?tab=data",
+
+    openAddData({
+      source: {
+        kind: "traces",
+        project_id: "proj-1",
+        trace_ids: ["7e001122-3344-5566-7788-99aabbcc4006"],
+      },
+      target: { new: { name: "First name", kind: "rows" } },
+    });
+
+    render(<AddDataSheet />);
+
+    await screen.findAllByTestId("add-data-preview-row-id");
+    const previews = calls("preview").length;
+    fireEvent.change(screen.getByDisplayValue("First name"), {
+      target: { value: "Second name" },
+    });
+    const commitBtn = screen.getByTestId("add-data-commit");
+    await waitFor(() => expect(commitBtn).toBeEnabled());
+    // Longer than the preview debounce: a rename would have read again by now.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(calls("preview")).toHaveLength(previews);
+    fireEvent.click(commitBtn);
+
+    await waitFor(() => expect(calls("commit")).toHaveLength(1));
+    expect(calls("commit")[0][1].target).toEqual({
+      new: { name: "Second name", kind: "rows" },
+    });
+  });
+
+  it("offers the served windows and reads the one picked, for the count and the preview", async () => {
+    servedImports({
+      preview: {
+        preview_id: "preview-window",
+        columns: [{ name: "input", data_type: "text" }],
+        items: [],
+        total: 0,
+        summary: { add: 0, skip_duplicates: 0, needs_review: 0, rejected: 0 },
+      },
+      done: {},
+    });
+
+    openAddData({
+      source: { kind: "sessions", project_id: "proj-1" },
+      target: { dataset_id: "ds-1" },
+    });
+
+    render(<AddDataSheet />);
+
+    await waitFor(() => expect(calls("preview").length).toBeGreaterThan(0));
+    // The default week is the route's own default: no window is sent.
+    expect(calls("preview")[0][1].source).toEqual({
+      kind: "sessions",
+      project_id: "proj-1",
+    });
+
+    fireEvent.click(await screen.findByTestId("add-data-filter-window"));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByText(/Custom range/)).toBeNull();
+    fireEvent.click(within(menu).getByText("Last 30 days"));
+
+    await waitFor(() =>
+      expect(calls("preview").at(-1)[1].source).toEqual({
+        kind: "sessions",
+        project_id: "proj-1",
+        window: "30d",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        "/tracer/dataset/preview_sources/",
+        {
+          project: "proj-1",
+          source_kind: "sessions",
+          failures_only: false,
+          window: "30d",
+        },
+      ),
     );
   });
 

@@ -319,12 +319,12 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
         usage_rates={
             "sandbox_vcpu_hours": SimpleNamespace(
                 plan_usd={},
-                usd=Decimal("0.048"),
+                usd=Decimal("0.030"),
                 tiers=(),
             ),
             "sandbox_ram_gib_hours": SimpleNamespace(
                 plan_usd={},
-                usd=Decimal("0.015"),
+                usd=Decimal("0.008"),
                 tiers=(),
             ),
         }
@@ -338,8 +338,8 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
 
     assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0")
-    assert harness_usage.dimension_unit_usd("sandbox_vcpu_hours") == Decimal("0.048")
-    assert harness_usage.dimension_unit_usd("sandbox_ram_gib_hours") == Decimal("0.015")
+    assert harness_usage.dimension_unit_usd("sandbox_vcpu_hours") == Decimal("0.030")
+    assert harness_usage.dimension_unit_usd("sandbox_ram_gib_hours") == Decimal("0.008")
 
     # Sandbox runtime emission produces idempotent vCPU-hours and GiB-hours events
     emitted = []

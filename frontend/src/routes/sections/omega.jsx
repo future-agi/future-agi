@@ -34,8 +34,10 @@ const ConsoleFramePage = lazyWithRetry(
 // again once it answers (routes/sections/index.jsx), as it does for Falcon
 // AI's "pending". With the switch off ("0", or unset and no gateway), the same
 // paths stay registered with the not-enabled page, so a deep link says why
-// instead of a 404; only sign-in's landing ("home") stays Future AGI's. (On
-// hosted that page is the one of ProductGate: request access, or the 404.)
+// instead of a 404; only sign-in's landing ("home") stays Future AGI's: it
+// leads to the usual page, also when the gateway was too slow for the load
+// that starts there. (On hosted the not-enabled page is the one of ProductGate:
+// request access, or the 404.)
 // Each product route also renders only when the server admits the org and
 // workspace to that product (READINESS 3.13): otherwise the standard 404, or
 // the paused copy for an admitted org whose product is paused (ProductGate).
@@ -173,12 +175,15 @@ export function omegaDashboardRoutes({
   // Where sign-in lands (DEMO-FIX-2 item 8): Console Chat for a workspace
   // admitted to the Console, else Future AGI's usual page. Not gated itself:
   // it reads the same rollout answer and fails closed to the usual page. With
-  // the switch off it is not registered: sign-in never lands on the
-  // not-enabled page.
+  // the switch off it is not registered. Where the gateway decides, a load that
+  // starts here (sign-in's reload, a bookmark) may find it slow or gone: the
+  // route stays, and leads to the usual page, never to the not-enabled page.
+  const home = { path: "home", element: <PostLoginLanding /> };
   const landing =
-    enabled || pending ? [{ path: "home", element: <PostLoginLanding /> }] : [];
-  return switched(enabled, pending, [
-    ...landing,
+    enabled || pending || gatewayProbeState() !== GATEWAY_STATE.IDLE
+      ? [pending && !enabled ? holdRoute(home) : home]
+      : [];
+  const products = switched(enabled, pending, [
     // "studio/*" lets the Studio tab mirror the framed Studio's own route.
     ...[
       { path: "studio", element: <StudioPage /> },
@@ -212,6 +217,7 @@ export function omegaDashboardRoutes({
       element: <Navigate to={paths.dashboard.console.root} replace />,
     },
   ]);
+  return [...landing, ...products];
 }
 
 // Children of the "settings" route (inside SettingsLayout): Settings → Sandboxes.

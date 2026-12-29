@@ -1018,11 +1018,15 @@ class APIKeyAuthentication(BaseAuthentication):
             return None
 
         # 5. Legacy fallback: user.organization FK (for old accounts without membership records)
-        # Only use if user has no memberships at all (truly legacy account)
+        # Only use if user has no memberships at all (truly legacy account). A
+        # soft-deleted one in that organization counts, as it does in
+        # User.get_membership_level: that organization would refuse every
+        # request, the accept of a new invite to it included.
         if (
             user.organization
-            and not OrganizationMembership.no_workspace_objects.filter(
-                user=user
+            and not OrganizationMembership._base_manager.filter(
+                Q(deleted=False) | Q(organization_id=user.organization_id),
+                user=user,
             ).exists()
         ):
             logger.debug(

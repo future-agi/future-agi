@@ -180,6 +180,13 @@ def test_agentcc_gateway_and_webhook_endpoints_have_response_contracts():
         assert _response_ref(_operation(path, method)) == definition_name
 
 
+def test_gateway_webhook_endpoints_declare_their_error_statuses():
+    for path in ("/agentcc/webhook/logs/", "/agentcc/webhook/shadow-results/"):
+        operation = _operation(path, "POST")
+        for status_code in ("400", "401", "500", "503"):
+            assert _response_ref(operation, status_code) == "AgentccErrorResponse"
+
+
 def test_agentcc_guardrail_policy_generated_routes_have_contracts():
     expected_bodies = {
         ("POST", "/agentcc/guardrail-policies/"): "AgentccGuardrailPolicy",

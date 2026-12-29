@@ -86,6 +86,24 @@ let securityPack;
 let warmPoolOnSale;
 let packs;
 let packStatus;
+let isEnding;
+let mockRole;
+let packCardsFail;
+
+vi.mock("src/auth/hooks/use-auth-context", async (load) => ({
+  ...(await load()),
+  useSafeAuthContext: () => ({ user: { organization_role: mockRole } }),
+}));
+
+vi.mock("../PackCards", async (load) => {
+  const { default: PackCards } = await load();
+  return {
+    default: (props) => {
+      if (packCardsFail) throw new Error("not loaded");
+      return <PackCards {...props} />;
+    },
+  };
+});
 
 function reply(url) {
   if (url === "/packs") {
@@ -98,6 +116,7 @@ function reply(url) {
         current_plan: plan,
         plan_v2: plan,
         security_pack_enabled: securityPack,
+        pending_cancel: isEnding,
         hard_cap_usd: 450,
         tiers: Object.entries(NAMES).map(([key, display_name]) => ({
           key,
@@ -153,6 +172,9 @@ beforeEach(() => {
   warmPoolOnSale = true;
   packs = [];
   packStatus = PACK_STATUS;
+  isEnding = false;
+  mockRole = "Owner";
+  packCardsFail = false;
 });
 
 describe("add-ons on Plans & Pricing", () => {
@@ -195,6 +217,92 @@ describe("add-ons on Plans & Pricing", () => {
         name: "Add Dedicated Warm Pool",
       }),
     ).toBeEnabled();
+  });
+
+  it("offers no add-on to a Member, who would be refused", async () => {
+    mockRole = "Member";
+    await openPage();
+    const reason =
+      "Only an organization Owner or Admin can add or remove an add-on.";
+
+    expect(
+      card("security_pack").getByRole("button", { name: "Add Security Pack" }),
+    ).toBeDisabled();
+    expect(card("security_pack").getByText(reason)).toBeVisible();
+  });
+
+  it("lets no Member remove an add-on, and says who can", async () => {
+    mockRole = "Member";
+    securityPack = true;
+    await openPage();
+
+    expect(
+      card("security_pack").getByRole("button", { name: "Remove add-on" }),
+    ).toBeDisabled();
+    expect(card("security_pack").getByText(/Owner or Admin/)).toBeVisible();
+  });
+
+  it("offers no add-on on a plan that is set to end, and says what to do", async () => {
+    isEnding = true;
+    await openPage();
+
+    for (const [key, name] of [
+      ["security_pack", "Add Security Pack"],
+      ["sandbox_burst", "Add Dedicated Warm Pool"],
+    ]) {
+      expect(card(key).getByRole("button", { name })).toBeDisabled();
+      expect(card(key).getByText(/Keep your plan first/)).toBeVisible();
+    }
+  });
+
+  // The window reads the server's refusal before a yes is possible.
+  it.each([
+    [402, "Add a payment method before adding an add-on."],
+    [400, "Choose the Team or Business plan before adding an add-on."],
+  ])(
+    "gives the reason before the yes when the server refuses with %s",
+    async (statusCode, result) => {
+      mockPost.mockRejectedValue({ statusCode, result });
+      await openPage();
+      fireEvent.click(
+        card("security_pack").getByRole("button", {
+          name: "Add Security Pack",
+        }),
+      );
+      const dialog = within(await screen.findByRole("dialog"));
+
+      expect(await dialog.findByText(result)).toBeVisible();
+      expect(dialog.getByRole("button", { name: /^Add for/ })).toBeDisabled();
+      expect(mockPost).not.toHaveBeenCalledWith(
+        "/add-addon",
+        expect.anything(),
+      );
+    },
+  );
+
+  // Side by side on a phone, a card is one word wide.
+  it("puts the cards one below the other on a narrow page", async () => {
+    await openPage();
+    const directions = (element) =>
+      Array.from(document.styleSheets)
+        .flatMap((sheet) => Array.from(sheet.cssRules))
+        .filter((rule) => rule.cssRules)
+        .flatMap((media) =>
+          Array.from(media.cssRules)
+            .filter((rule) => element.matches(rule.selectorText))
+            .map((rule) => [
+              media.conditionText ?? media.media.mediaText,
+              rule.style.getPropertyValue("flex-direction"),
+            ]),
+        )
+        .filter(([, direction]) => direction);
+
+    for (const testId of ["v2-plan-card-team", "addon-card-security_pack"]) {
+      expect(directions(screen.getByTestId(testId).parentElement)).toEqual([
+        [expect.stringMatching(/min-width:\s*0px/), "column"],
+        [expect.stringMatching(/min-width:\s*[1-9]/), "row"],
+      ]);
+    }
   });
 
   it("says that an add-on is part of the plan", async () => {
@@ -244,6 +352,26 @@ describe("add-ons on Plans & Pricing", () => {
 describe("packs of our team on Plans & Pricing", () => {
   beforeEach(() => {
     packs = [PACK];
+  });
+
+  it("keeps the page when the cards of the packs cannot be loaded", async () => {
+    packCardsFail = true;
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    mockGet.mockImplementation(reply);
+    const { default: PricingPage } = await import("../PricingPage");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PricingPage />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText(/More packs could not be loaded/),
+    ).toBeVisible();
+    expect(screen.getByText("Choose your tier")).toBeVisible();
+    consoleErrorSpy.mockRestore();
   });
 
   it("asks for no pack when there is none", async () => {

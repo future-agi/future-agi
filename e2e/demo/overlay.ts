@@ -13,11 +13,18 @@ export function overlayInit() {
     document.documentElement.appendChild(style);
     const cur = document.createElement('div'); cur.id = '__demo_cursor';
     document.documentElement.appendChild(cur);
-    try {
+    const framed = window !== window.top;
+    if (!framed) try {
       const pos = sessionStorage.getItem('__demo_cursor');
       if (pos) { const [x, y] = JSON.parse(pos); cur.style.left = `${x}px`; cur.style.top = `${y}px`; }
     } catch { /* storage unavailable */ }
+    // Over a framed page the pointer is drawn by that page's own copy of this script.
+    const show = (on: boolean) => { cur.style.visibility = on ? 'visible' : 'hidden'; };
+    window.addEventListener('mouseover', (e) => show((e.target as Element | null)?.tagName !== 'IFRAME'), true);
+    document.documentElement.addEventListener('mouseleave', () => show(false));
+    if (framed) show(false);
     window.addEventListener('mousemove', (e) => { cur.style.left = `${e.clientX}px`; cur.style.top = `${e.clientY}px`;
+      if (framed) return;
       try { sessionStorage.setItem('__demo_cursor', JSON.stringify([e.clientX, e.clientY])); } catch { /* ignore */ } }, true);
     window.addEventListener('mousedown', () => cur.classList.add('down'), true);
     window.addEventListener('mouseup', () => cur.classList.remove('down'), true);
@@ -50,6 +57,7 @@ export function cardHtml(title: string, subtitle: string, foot: string) {
   p{margin:0;font-size:22px;color:#c9c9d6;max-width:900px;line-height:1.5}
   .foot{position:fixed;left:0;right:0;bottom:40px;text-align:center;font-size:17px;color:#a2a2b8;line-height:1.6}
   .bar{width:120px;height:4px;border-radius:4px;background:linear-gradient(90deg,#7c5cff,#3fd0c9)}
+  @media (max-width:600px){.wrap{padding:0 24px;box-sizing:border-box}h1{font-size:32px}p{font-size:17px}.foot{font-size:13px;padding:0 24px}}
   </style></head><body><div class="wrap"><div class="badge">Future AGI</div><h1>${esc(title)}</h1><div class="bar"></div><p>${esc(subtitle)}</p></div>
   <div class="foot">${foot.split('\n').map(esc).join('<br>')}</div></body></html>`;
 }

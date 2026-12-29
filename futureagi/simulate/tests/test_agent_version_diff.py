@@ -4,7 +4,7 @@ Unit and API integration tests for Agent Version Diff and Changelog.
 Tests cover:
 - compute_prompt_diff (unified diff, structured line chunks, added/removed counts)
 - compute_parameter_diff (modified, added, removed parameters)
-- compute_performance_delta (score, pass_rate, test_count deltas)
+- compute_performance_delta (score, pass_rate, test_count and per-template deltas)
 - generate_change_summary (human-readable bullet points)
 - compare_agent_versions (full comparison service)
 - get_agent_changelog (full changelog generation across versions)
@@ -21,7 +21,18 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-from simulate.models import AgentDefinition, AgentVersion
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    CallExecution,
+    RunTest,
+    Scenarios,
+    SimulateEvalConfig,
+    TestExecution,
+)
+from simulate.serializers.response.agent_version_diff import TemplateDeltaSerializer
 from simulate.services.agent_version_diff import (
     compute_parameter_diff,
     compute_performance_delta,
@@ -152,6 +163,112 @@ def test_compute_performance_delta():
     assert deltas["test_count"]["delta"] == 15
 
 
+def _summary(template_id, output_type, value, name=None):
+    """A template summary with the keys ``_calculate_template_summary`` returns."""
+    total_key = {
+        "Pass/Fail": "total_pass_rate",
+        "score": "total_avg",
+        "choices": "total_choices_avg",
+    }[output_type]
+    return {
+        "name": f"{template_id} name" if name is None else name,
+        "id": template_id,
+        "output_type": output_type,
+        "result": [],
+        total_key: value,
+    }
+
+
+def _delta_row(template_id, base, target, delta, name=None):
+    return {
+        "template_id": template_id,
+        "template_name": name or f"{template_id} name",
+        "base_average_score": base,
+        "target_average_score": target,
+        "score_delta": delta,
+    }
+
+
+def _template_deltas(base_summary, target_summary):
+    version = MagicMock(score=None, pass_rate=None, test_count=0)
+    with patch(
+        "simulate.services.agent_version_diff._get_version_eval_summary",
+        side_effect=[base_summary, target_summary],
+    ):
+        return compute_performance_delta(version, version)["template_deltas"]
+
+
+@pytest.mark.parametrize(
+    ("output_type", "base", "target", "delta"),
+    [
+        ("score", 62.5, 80.0, 17.5),
+        ("score", 80.1, 79.9, -0.2),
+        ("Pass/Fail", 66.67, 100.0, 33.33),
+        ("Pass/Fail", 50.0, 50.0, 0.0),
+        # Zero is a figure, not a missing one.
+        ("Pass/Fail", 0.0, 100.0, 100.0),
+        ("score", 40.0, 0.0, -40.0),
+        # Nothing graded in a version leaves its figure and the delta null.
+        ("score", None, 80.0, None),
+        ("Pass/Fail", 0.0, None, None),
+        ("Pass/Fail", None, None, None),
+    ],
+)
+def test_template_delta_of_a_shared_template(output_type, base, target, delta):
+    rows = _template_deltas(
+        [_summary("t1", output_type, base)], [_summary("t1", output_type, target)]
+    )
+
+    assert rows == [_delta_row("t1", base, target, delta)]
+
+
+def test_template_deltas_list_removed_and_added_templates():
+    """Rows keep the base order, then the templates only the target has."""
+    rows = _template_deltas(
+        [_summary("removed", "score", 70.0), _summary("kept", "Pass/Fail", 50.0)],
+        [_summary("added", "score", 90.0), _summary("kept", "Pass/Fail", 75.0)],
+    )
+
+    assert rows == [
+        _delta_row("removed", 70.0, None, None),
+        _delta_row("kept", 50.0, 75.0, 25.0),
+        _delta_row("added", None, 90.0, None),
+    ]
+
+
+def test_template_deltas_when_one_version_has_no_summaries():
+    summary = [_summary("t1", "score", 70.0)]
+
+    assert _template_deltas(summary, []) == [_delta_row("t1", 70.0, None, None)]
+    assert _template_deltas([], summary) == [_delta_row("t1", None, 70.0, None)]
+    assert _template_deltas([], []) == []
+
+
+def test_template_deltas_of_a_choices_template_have_no_average():
+    """Label shares are not an average, and leave the other rows in place."""
+    rows = _template_deltas(
+        [_summary("mood", "choices", {"warm": 100.0}), _summary("t1", "score", 60.0)],
+        [_summary("mood", "choices", None), _summary("t1", "score", 70.0)],
+    )
+
+    assert rows == [
+        _delta_row("mood", None, None, None),
+        _delta_row("t1", 60.0, 70.0, 10.0),
+    ]
+
+
+def test_template_delta_name_prefers_the_target_and_falls_back_to_the_id():
+    rows = _template_deltas(
+        [_summary("t1", "score", 1.0, "Old"), _summary("t2", "score", 1.0, "")],
+        [_summary("t1", "score", 1.0, "New"), _summary("t2", "score", 1.0, "")],
+    )
+
+    assert rows == [
+        _delta_row("t1", 1.0, 1.0, 0.0, "New"),
+        _delta_row("t2", 1.0, 1.0, 0.0, "t2"),
+    ]
+
+
 def test_generate_change_summary():
     prompt_diff = {"has_changes": True, "added_lines": 3, "removed_lines": 1}
     param_diff = [
@@ -270,6 +387,107 @@ def test_agent_version_diff_api_success(org_and_user, agent_with_two_versions):
 
     # Verify summary
     assert len(data["summary"]) > 0
+
+
+def _make_builtin_template(name, output_type_normalized):
+    template = EvalTemplate.no_workspace_objects.create(
+        name=name,
+        owner=OwnerChoices.SYSTEM.value,
+        output_type_normalized=output_type_normalized,
+    )
+    # Pin the built-in shape, whatever a save fills in from the context.
+    EvalTemplate._base_manager.filter(pk=template.pk).update(
+        organization=None, workspace=None
+    )
+    return template
+
+
+@pytest.mark.django_db
+def test_agent_version_diff_api_returns_template_deltas(
+    org_and_user, agent_with_two_versions
+):
+    """The rows come from the graded calls of each version."""
+    org, user, workspace = org_and_user
+    agent, v1, v2 = agent_with_two_versions
+    run_test = RunTest.no_workspace_objects.create(
+        name="Diff run", agent_definition=agent, organization=org, workspace=workspace
+    )
+    scenario = Scenarios.no_workspace_objects.create(
+        name="Diff scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=org,
+        workspace=workspace,
+    )
+    gate, accuracy, mood = (
+        SimulateEvalConfig.objects.create(
+            name=name,
+            eval_template=_make_builtin_template(name, output_type),
+            run_test=run_test,
+        )
+        for name, output_type in [
+            ("diff_gate", "pass_fail"),
+            ("diff_accuracy", "percentage"),
+            ("diff_mood", "deterministic"),
+        ]
+    )
+    graded = {
+        v1: [("Passed", 0.8), ("Failed", 0.4)],
+        v2: [("Passed", 0.9), ("Passed", 0.7)],
+    }
+    for version, cells in graded.items():
+        execution = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            agent_definition=agent,
+            agent_version=version,
+        )
+        for verdict, score in cells:
+            outputs = [
+                (gate, verdict, "Pass/Fail"),
+                (accuracy, score, "score"),
+                (mood, "warm", "choices"),
+            ]
+            CallExecution.objects.create(
+                test_execution=execution,
+                scenario=scenario,
+                agent_version=version,
+                status="completed",
+                eval_outputs={
+                    str(config.id): {
+                        "name": config.name,
+                        "status": "completed",
+                        "output": output,
+                        "output_type": output_type,
+                    }
+                    for config, output, output_type in outputs
+                },
+            )
+
+    request = APIRequestFactory().get(
+        f"/simulate/agent-definitions/{agent.id}/versions/diff/",
+        {"base_version_id": str(v1.id), "target_version_id": str(v2.id)},
+    )
+    force_authenticate(request, user=user)
+    request.organization = org
+    response = AgentVersionDiffView.as_view()(request, agent_id=agent.id)
+
+    assert response.status_code == status.HTTP_200_OK
+    rows = response.data["result"]["performance_delta"]["template_deltas"]
+    expected = [
+        (gate, 50.0, 100.0, 50.0),
+        (accuracy, 60.0, 80.0, 20.0),
+        (mood, None, None, None),
+    ]
+    assert sorted(rows, key=lambda row: row["template_name"]) == sorted(
+        (
+            _delta_row(str(config.eval_template_id), base, target, delta, config.name)
+            for config, base, target, delta in expected
+        ),
+        key=lambda row: row["template_name"],
+    )
+    serializer = TemplateDeltaSerializer(data=rows, many=True)
+    assert serializer.is_valid(), serializer.errors
 
 
 @pytest.mark.django_db
