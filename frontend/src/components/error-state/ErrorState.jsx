@@ -12,6 +12,33 @@ import { statusColors } from "src/utils/runStatus";
 // status.danger, a plain-language title, the detail in tertiary text and a
 // Retry action when a retry function exists (disabled while `retrying`).
 
+export function RetryButton({ onClick, retrying = false }) {
+  return (
+    <Button
+      variant="outlined"
+      color="inherit"
+      size="small"
+      aria-busy={retrying ? "true" : undefined}
+      startIcon={
+        retrying ? (
+          <CircularProgress size={14} color="inherit" />
+        ) : (
+          <Iconify icon="solar:refresh-linear" width={14} />
+        )
+      }
+      onClick={onClick}
+      disabled={retrying}
+    >
+      {retrying ? "Retrying…" : "Retry"}
+    </Button>
+  );
+}
+
+RetryButton.propTypes = {
+  onClick: PropTypes.func.isRequired,
+  retrying: PropTypes.bool,
+};
+
 /**
  * @param {{
  *   title?: import("react").ReactNode,
@@ -40,23 +67,7 @@ export default function ErrorState({
       action={
         action ??
         (onRetry ? (
-          <Button
-            variant="outlined"
-            color="inherit"
-            size="small"
-            aria-busy={retrying ? "true" : undefined}
-            startIcon={
-              retrying ? (
-                <CircularProgress size={14} color="inherit" />
-              ) : (
-                <Iconify icon="solar:refresh-linear" width={14} />
-              )
-            }
-            onClick={onRetry}
-            disabled={retrying}
-          >
-            {retrying ? "Retrying…" : "Retry"}
-          </Button>
+          <RetryButton onClick={onRetry} retrying={retrying} />
         ) : undefined)
       }
       sx={sx}
