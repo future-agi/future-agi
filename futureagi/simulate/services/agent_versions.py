@@ -1809,6 +1809,7 @@ def set_environment_policy(
                 target.id,
                 expected_default_id=locked.agent_version_id,
                 user=user,
+                may_pin=policy != POLICY_FOLLOW,
             )
         elif policy == POLICY_PINNED:
             record_hand_move(locked, user, locked.agent_version_id)

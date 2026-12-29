@@ -4372,13 +4372,39 @@ def hand_move(user: Any, version_id: Any) -> dict[str, Any]:
     }
 
 
-def record_hand_move(locked: HostedHarnessJob, user: Any, version_id: Any) -> None:
+def _outside_production(version_id: Any) -> bool:
+    version = AgentVersion._base_manager.filter(id=version_id).first()
+    return (
+        version is not None
+        and (version.deleted or version.status != AgentVersion.StatusChoices.ACTIVE)
+        and not environment_owned(version.agent_definition_id)
+    )
+
+
+def _note_hand_move(
+    environment: HostedHarnessJob,
+    metadata: dict[str, Any],
+    moved: Mapping[str, Any],
+    *,
+    may_pin: bool,
+) -> None:
+    metadata[HAND_MOVE_KEY] = dict(moved)
+    if (
+        may_pin
+        and environment_policy(environment) == POLICY_FOLLOW
+        and _outside_production(moved["to"])
+    ):
+        metadata[POLICY_KEY] = POLICY_PINNED
+
+
+def record_hand_move(
+    locked: HostedHarnessJob, user: Any, version_id: Any, *, may_pin: bool = False
+) -> None:
     """Record on the locked environment that ``version_id`` is its default by hand."""
     payload = dict(locked.payload or {})
-    payload["metadata"] = {
-        **(payload.get("metadata") or {}),
-        HAND_MOVE_KEY: hand_move(user, version_id),
-    }
+    metadata = dict(payload.get("metadata") or {})
+    _note_hand_move(locked, metadata, hand_move(user, version_id), may_pin=may_pin)
+    payload["metadata"] = metadata
     locked.payload = payload
     locked.save(update_fields=["payload", "updated_at"])
 

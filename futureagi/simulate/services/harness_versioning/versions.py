@@ -2023,7 +2023,11 @@ def _conflict(piece: str, current: Any) -> HostedHarnessError:
 
 
 def move_agent(
-    locked: HostedHarnessJob, version: Any, *, moved: Mapping[str, Any] | None = None
+    locked: HostedHarnessJob,
+    version: Any,
+    *,
+    moved: Mapping[str, Any] | None = None,
+    may_pin: bool = True,
 ) -> None:
     """Make ``version`` the locked environment's default agent.
 
@@ -2076,9 +2080,9 @@ def move_agent(
         locked.payload = payload
         update_fields.append("payload")
     if moved is not None:
-        from simulate.services.harness_agent_versions import HAND_MOVE_KEY
+        from simulate.services.harness_agent_versions import _note_hand_move
 
-        metadata[HAND_MOVE_KEY] = dict(moved)
+        _note_hand_move(locked, metadata, moved, may_pin=may_pin)
         payload["metadata"] = metadata
         locked.payload = payload
         if "payload" not in update_fields:
@@ -2091,7 +2095,12 @@ def move_agent(
 
 
 def _move_agent_default(
-    locked: HostedHarnessJob, version_id: Any, expected_default_id: Any, user: Any
+    locked: HostedHarnessJob,
+    version_id: Any,
+    expected_default_id: Any,
+    user: Any,
+    *,
+    may_pin: bool,
 ) -> tuple[HostedHarnessJob, Validation | None]:
     from simulate.models import AgentVersion
     from simulate.services.harness_agent_versions import (
@@ -2128,12 +2137,12 @@ def _move_agent_default(
         organization_id=locked.organization_id, agent_version_id=version_id
     )
     version = AgentVersion.no_workspace_objects.get(id=version_id)
-    validation = gate_agent_move("hand", locked, version, user=user)
+    validation = gate_agent_move("hand", locked, version, user=user, may_pin=may_pin)
     if validation is not None:
         # Moved by the validation once the pairing passes; shown on the version.
         _record_activation(version.id, {str(locked.id): "validating"})
         return locked, validation
-    move_agent(locked, version, moved=hand_move(user, version.id))
+    move_agent(locked, version, moved=hand_move(user, version.id), may_pin=may_pin)
     report = getattr(_side_row(version.id), "preflight_report", None)
     if _activation_outcome(report, locked.id) == "validating":
         # An earlier pick of this version that waited here was replaced by this one:
@@ -2330,6 +2339,7 @@ def move_agent_default(
     *,
     expected_default_id: Any,
     user: Any = None,
+    may_pin: bool = True,
 ) -> tuple[HostedHarnessJob, Validation | None]:
     """Make an agent version the environment's default by hand.
 
@@ -2359,7 +2369,7 @@ def move_agent_default(
         if not stopped_first_build:
             require_not_busy(locked, "agent")
         moved, validation = _move_agent_default(
-            locked, version_id, expected_default_id, user
+            locked, version_id, expected_default_id, user, may_pin=may_pin
         )
         if stopped_first_build and validation is None:
             follow_default(moved, user=user)
@@ -2373,6 +2383,7 @@ def move_default(
     *,
     expected_default_id: Any,
     user: Any = None,
+    may_pin: bool = True,
 ) -> HostedHarnessJob:
     """Make an agent, environment or suite version the environment's default.
 
@@ -2387,7 +2398,11 @@ def move_default(
 
     if piece == "agent":
         return move_agent_default(
-            environment, version_id, expected_default_id=expected_default_id, user=user
+            environment,
+            version_id,
+            expected_default_id=expected_default_id,
+            user=user,
+            may_pin=may_pin,
         )[0]
     model = HarnessEnvironmentVersion if piece == "environment" else HarnessSuiteVersion
     with transaction.atomic():
