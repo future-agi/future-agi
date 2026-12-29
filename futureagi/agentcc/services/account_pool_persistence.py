@@ -568,21 +568,21 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
         )
 
     oauth_client_configs: list[dict[str, object]] = []
-    for cfg in AgentccAccountPoolOAuthConfig.objects.filter(deleted=False):
-        secret = _decrypt_payload(cfg.encrypted_client_secret)
+    for oauth_cfg in AgentccAccountPoolOAuthConfig.objects.filter(deleted=False):
+        secret = _decrypt_payload(oauth_cfg.encrypted_client_secret)
         oauth_client_configs.append(
             {
-                "workspace_id": str(cfg.organization_id),
+                "workspace_id": str(oauth_cfg.organization_id),
                 "config": {
-                    "provider": cfg.provider,
-                    "client_id": cfg.client_id,
+                    "provider": oauth_cfg.provider,
+                    "client_id": oauth_cfg.client_id,
                     "client_secret": secret.get("client_secret", "")
                     if isinstance(secret, dict)
                     else "",
-                    "redirect_uri": cfg.redirect_uri,
-                    "auth_url": cfg.auth_url,
-                    "token_url": cfg.token_url,
-                    "scopes": list(cfg.scopes or []),
+                    "redirect_uri": oauth_cfg.redirect_uri,
+                    "auth_url": oauth_cfg.auth_url,
+                    "token_url": oauth_cfg.token_url,
+                    "scopes": list(oauth_cfg.scopes or []),
                 },
             }
         )

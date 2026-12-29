@@ -127,7 +127,8 @@ class ClientRef:
             except Exception:  # noqa: BLE001 - fail closed on secret access
                 return None
         try:
-            return decrypt_token(self._encrypted_secret)
+            value = decrypt_token(self._encrypted_secret)
+            return value if isinstance(value, str) else None
         except Exception:  # noqa: BLE001 - never leak ciphertext or plaintext in frames
             return None
 

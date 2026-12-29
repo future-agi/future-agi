@@ -55,7 +55,7 @@ class AccountPoolUsageSnapshotSerializer(serializers.Serializer):
 
     id = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
-    label = serializers.CharField(required=False, allow_blank=True)
+    label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     status = serializers.CharField(required=False, allow_blank=True)
     paused = serializers.BooleanField(required=False)
     quota = serializers.DictField(required=False, allow_null=True)
