@@ -826,6 +826,26 @@ def native_evaluator_version(
         if recorded is not None
         else EvalTemplateVersion.objects.resolve_for_metric(metric)
     )
+    # System evaluators are seeded as templates and, on older installations,
+    # may predate the EvalTemplateVersion migration.  They are still valid
+    # native evaluators: materialize the template row as its first immutable
+    # version at admission so the run can record an exact evaluator identity.
+    # Keep custom/tenant templates fail-closed; a missing version there is a
+    # configuration error and must not be silently synthesized.
+    if pin is None and recorded is None and system and not template.deleted:
+        from model_hub.services.eval_template_as_of import save_row_as_first_version
+
+        try:
+            pin = save_row_as_first_version(template)
+        except ValueError as exc:
+            # Another admission may have materialized the same legacy system
+            # template while this transaction was waiting on its row lock.
+            # Re-resolve the now-live version instead of losing the run.
+            if "already has a live version" not in str(exc):
+                raise RunWriteError(
+                    "native evaluator version is unavailable in this tenant"
+                ) from exc
+            pin = EvalTemplateVersion.objects.resolve_for_metric(metric)
     if (
         pin is None
         or (pin.deleted and not retired_ok)

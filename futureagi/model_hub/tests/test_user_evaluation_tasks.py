@@ -368,6 +368,27 @@ class TestProcessEvaluationSingleTask:
 
         mock_process.assert_called_once_with(mock_eval)
 
+    @patch("model_hub.tasks.user_evaluation.close_old_connections")
+    def test_dispatches_stored_run_evaluation_by_run_id(self, mock_close, monkeypatch):
+        """Stored external runs do not have a UserEvalMetric/eval_id payload."""
+        from model_hub.tasks import user_evaluation
+
+        process_stored = MagicMock(return_value={"status": "completed"})
+        monkeypatch.setattr(
+            "model_hub.services.external_run_evaluations.process_stored_run_evaluation",
+            process_stored,
+        )
+
+        result = user_evaluation.process_evaluation_single_task(
+            {"type": "stored_run", "run_id": "run-123"}
+        )
+
+        assert result == {"status": "completed"}
+        process_stored.assert_called_once_with("run-123")
+        # The activity wrapper also closes the connection around the function;
+        # at least the branch's entry/finally cleanup must always run.
+        assert mock_close.call_count >= 2
+
     @patch("model_hub.tasks.user_evaluation.process_experiment_evaluation")
     @patch("model_hub.tasks.user_evaluation.UserEvalMetric")
     @patch("model_hub.tasks.user_evaluation.close_old_connections")

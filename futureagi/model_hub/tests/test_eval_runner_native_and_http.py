@@ -6,6 +6,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.test import override_settings
 
 from model_hub.serializers.eval_runner import (
     EvalPlayGroundSerializer,
@@ -101,6 +102,43 @@ class TestEvalRunnerSerializers:
 
 
 class TestEvalRunnerHelpersAndHttpCells:
+    @override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=0)
+    def test_pinned_dataset_eval_forwards_resolved_version_when_switch_is_off(
+        self, monkeypatch
+    ):
+        """A persisted dataset pin must reach the engine on the legacy path."""
+        runner = EvaluationRunner.__new__(EvaluationRunner)
+        version = SimpleNamespace(id=uuid.uuid4(), version_number=2)
+        runner.eval_template = SimpleNamespace()
+        runner.user_eval_metric = SimpleNamespace(
+            pinned_version_id=version.id, config={}
+        )
+        runner._resolved_version = version
+        runner.version_number = 2
+        runner.futureagi_eval = False
+        runner.optimize = None
+        runner.dataset = None
+        runner.organization_id = None
+        runner.workspace_id = None
+        runner.actor_user_id = None
+        runner.use_working_copy = False
+        runner.eval_class = None
+        runner._prepare_template = lambda template: template
+        runner._get_effective_eval_config = lambda: {"eval_type_id": "llm"}
+
+        captured = {}
+
+        def fake_create_eval_instance(**kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(), None
+
+        monkeypatch.setattr(
+            "evaluations.engine.instance.create_eval_instance", fake_create_eval_instance
+        )
+        runner._create_eval_instance(config={}, eval_class=object)
+
+        assert captured["resolved_version"] is version
+
     def test_version_choice_config_reads_template_and_version_snapshot(self):
         tpl = SimpleNamespace(
             choice_scores={"yes": 1.0, "no": 0.0},

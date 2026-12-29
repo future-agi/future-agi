@@ -255,6 +255,12 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_projection,
 )
 from model_hub.services.dataset_collab_translate import role as column_role
+from model_hub.services.dataset_failed_filters import apply_collab_filter
+from model_hub.services.dataset_splits import (
+    filter_split_rows,
+    project_split_membership,
+    validate_split_filter,
+)
 from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
@@ -2487,6 +2493,8 @@ class GetDatasetTableView(APIView):
         error_messages,
         columns_map,
         *,
+        dataset=None,
+        user_id=None,
         strict: bool = False,
     ):
         # Apply filters if any
@@ -2502,6 +2510,20 @@ class GetDatasetTableView(APIView):
 
                 if strict and str(column_id) not in columns_map:
                     raise ValueError(f"Unknown filter column: {column_id}")
+
+                # System filters operate on row metadata/collaboration records,
+                # so they must run before the physical-cell filter path.
+                if column_id == "system:splits":
+                    if dataset is None:
+                        raise ValueError("Dataset split filters require a dataset.")
+                    validate_split_filter(filter_config, dataset)
+                    rows = filter_split_rows(rows, filter_config)
+                    continue
+                if column_id in {"system:open_comments", "system:assigned_to"}:
+                    if dataset is None or user_id is None:
+                        raise ValueError("Collaboration filters require a scoped user.")
+                    rows = apply_collab_filter(rows, filter_item, dataset, user_id)
+                    continue
 
                 filter_type = filter_config.get("filter_type")
                 filter_op = filter_config.get("filter_op")
@@ -3161,7 +3183,13 @@ class GetDatasetTableView(APIView):
 
             if filters:
                 rows = self._apply_filters(
-                    cells, rows, filters, error_messages, columns_map
+                    cells,
+                    rows,
+                    filters,
+                    error_messages,
+                    columns_map,
+                    dataset=dataset,
+                    user_id=getattr(request.user, "id", None),
                 )
             search_results = {}
             if search:
@@ -3630,6 +3658,22 @@ class GetDatasetTableView(APIView):
                 exact_has_more = False
             row_ids = [row.id for row in paginated_rows]
 
+            # Keep live split membership alongside each row so the grid and
+            # row-data reader render the same split chips as the split APIs.
+            row_split_ids = {}
+            if paginated_rows and not snapshot_bound:
+                projected = [{"row_id": str(row.id)} for row in paginated_rows]
+                project_split_membership(
+                    projected,
+                    dataset,
+                    request,
+                    lambda **kwargs: exact_checkpoint(**kwargs),
+                )
+                row_split_ids = {
+                    item["row_id"]: item.get("row_meta", {}).get("split_ids", [])
+                    for item in projected
+                }
+
             # Fetch cells only for paginated rows
             column_ids = list(columns_map.keys())
             all_cells = Cell.objects.filter(
@@ -3675,6 +3719,10 @@ class GetDatasetTableView(APIView):
                     return None
 
                 row_data = {"row_id": str(row.id), "order": row.order}
+                if not snapshot_bound:
+                    row_data["row_meta"] = {
+                        "split_ids": row_split_ids.get(str(row.id), [])
+                    }
                 row_cells = cells_by_row.get(row.id, [])
 
                 for cell in row_cells:
@@ -4135,8 +4183,13 @@ class GetRowDataView(APIView):
                     for item in [*filters, *sort_configs]
                     if item.get("column_id")
                 }
+                system_filter_ids = {
+                    "system:splits",
+                    "system:open_comments",
+                    "system:assigned_to",
+                }
                 unknown_column_ids = sorted(
-                    requested_column_ids - set(columns_map.keys())
+                    requested_column_ids - set(columns_map.keys()) - system_filter_ids
                 )
                 if unknown_column_ids:
                     return self._gm.bad_request(
@@ -4151,7 +4204,13 @@ class GetRowDataView(APIView):
                 error_messages = []
                 if filters:
                     rows = GetDatasetTableView()._apply_filters(
-                        cells, rows, filters, error_messages, columns_map
+                        cells,
+                        rows,
+                        filters,
+                        error_messages,
+                        columns_map,
+                        dataset=dataset,
+                        user_id=getattr(request.user, "id", None),
                     )
                 if search:
                     deadline.before_query()
@@ -4225,6 +4284,14 @@ class GetRowDataView(APIView):
 
                 row_data_array = {"next": {"row_id": next_row_ids or []}}
                 row_data = {"row_id": str(row_id)}
+                projected = [{"row_id": str(row_id)}]
+                project_split_membership(
+                    projected,
+                    dataset,
+                    request,
+                    lambda **kwargs: deadline.before_query(),
+                )
+                row_data["row_meta"] = projected[0].get("row_meta", {})
                 for cell in current_cells:
                     deadline.checkpoint()
                     response_time_ms = None
@@ -5104,10 +5171,7 @@ class AddColumnsView(APIView):
                 )
 
             dataset = get_object_or_404(
-                Dataset,
-                id=dataset_id,
-                organization=_request_organization(request),
-                deleted=False,
+                _request_dataset_queryset(request), id=dataset_id
             )
 
             if any(
@@ -5179,6 +5243,8 @@ class AddColumnsView(APIView):
 
             else:
                 return self._gm.success_response("Column Already Exists")
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in adding column: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -6162,7 +6228,12 @@ class AddDataRowsView(APIView):
             if not rows:
                 return self._gm.bad_request(get_error_message("DATA_MISSING"))
 
-            dataset = get_object_or_404(Dataset, id=dataset_id)
+            # Scope writes to the authenticated organization and workspace.
+            # An unscoped lookup previously let an Org B request reach Org A's
+            # dataset and then fail later with a generic 500.
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
 
             columns = list(
                 Column.objects.filter(dataset=dataset, deleted=False).exclude(
@@ -6304,6 +6375,8 @@ class AddDataRowsView(APIView):
 
             return self._gm.success_response(f"Successfully added {len(rows)} row(s)")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in adding data to rows: {str(e)}")
             return self._gm.internal_server_error_response(

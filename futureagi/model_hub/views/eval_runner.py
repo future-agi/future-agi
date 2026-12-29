@@ -3813,8 +3813,6 @@ class EvaluationRunner:
         """
         from evaluations.engine.instance import create_eval_instance
         from evaluations.engine.registry import get_eval_class
-        from evaluations.engine.version_switch import build_from_version_enabled
-        from model_hub.services.eval_template_as_of import is_template_version_copy
 
         if self.eval_template is not None:
             self.eval_template = self._prepare_template(self.eval_template)
@@ -3866,10 +3864,16 @@ class EvaluationRunner:
             "managed_judge_billing": managed_judge_billing,
             "use_working_copy": getattr(self, "use_working_copy", False),
         }
+        # Explicit dataset pins must be handed to the engine even while the
+        # version-build rollout is off.  The old gate only passed a resolved
+        # version for version-copy templates, causing pinned dataset evals to
+        # execute the mutable V1/template definition on the legacy path.
         if (
-            build_from_version_enabled()
-            and not getattr(self, "use_working_copy", False)
-            and is_template_version_copy(self.eval_template)
+            not getattr(self, "use_working_copy", False)
+            and getattr(self, "_resolved_version", None) is not None
+            and getattr(
+                getattr(self, "user_eval_metric", None), "pinned_version_id", None
+            ) is not None
         ):
             create_kwargs["resolved_version"] = self._resolved_version
 

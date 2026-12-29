@@ -286,6 +286,67 @@ def test_deleted_dataset_keeps_definition_readable_without_rows(auth_client, sou
     assert auth_client.delete(detail(board)).status_code == 200
 
 
+def test_deleted_source_can_be_renamed_and_removed(auth_client, source):
+    board = create(auth_client, source)
+    Dataset.no_workspace_objects.filter(pk=source[0].id).update(deleted=True)
+
+    renamed = auth_client.patch(
+        detail(board), {"name": "Retired release"}, format="json"
+    )
+    assert renamed.status_code == 200, renamed.data
+    assert renamed.data["result"]["definition"]["name"] == "Retired release"
+    assert renamed.data["result"]["definition"]["dataset_ids"] == [
+        str(source[0].id)
+    ]
+    assert renamed.data["result"]["unavailable_dataset_count"] == 1
+
+    # Removing the unavailable source is still a valid edit, even though the
+    # source was the only one that advertised the board's ranking metric.
+    replacement = Dataset.no_workspace_objects.create(
+        name="Empty replacement",
+        organization=source[0].organization,
+        workspace=source[0].workspace,
+        user=source[0].user,
+    )
+    with patch("model_hub.services.leaderboards.list_results_runs") as catalog:
+        catalog.return_value = {
+            "results": [],
+            "metric_defs": [],
+            "count": 0,
+            "has_more": False,
+            "next": None,
+            "baseline_run_id": None,
+        }
+        removed = auth_client.patch(
+            detail(board), {"dataset_ids": [str(replacement.id)]}, format="json"
+        )
+    assert removed.status_code == 200, removed.data
+    assert removed.data["result"]["definition"]["dataset_ids"] == [
+        str(replacement.id)
+    ]
+    assert removed.data["result"]["unavailable_dataset_count"] == 0
+
+
+def test_duplicate_leaderboard_columns_are_rejected(auth_client, source):
+    response = auth_client.post(
+        URL,
+        {
+            "name": "Duplicate columns",
+            "dataset_ids": [str(source[0].id)],
+            "columns": [{"key": KEY}, {"key": KEY}],
+        },
+        format="json",
+    )
+    assert response.status_code == 400, response.data
+    assert "columns" in response.data["result"]["errors"]
+
+
+def test_delete_rejects_unknown_query_fields(auth_client, source):
+    board = create(auth_client, source)
+    response = auth_client.delete(detail(board), {"bogus": "1"})
+    assert response.status_code == 400, response.data
+
+
 def test_unauthenticated_requests_are_refused(api_client):
     assert api_client.get(URL).status_code in {401, 403}
 

@@ -417,6 +417,20 @@ class TestEvalTemplateUpdateAPI:
         assert isinstance(user_template.choices, list)
         assert "good" in user_template.choices
 
+    @pytest.mark.parametrize(
+        "choices",
+        [{"Yes": 1.0, "yes": 0.0}, {"Yes": 1.0, "Yes ": 0.0}, {"Only": 1.0}],
+    )
+    def test_update_rejects_duplicate_or_single_choices(
+        self, auth_client, user_template, choices
+    ):
+        response = auth_client.put(
+            self._url(user_template.id),
+            {"output_type": "deterministic", "choice_scores": choices},
+            format="json",
+        )
+        assert response.status_code == 400
+
     def test_update_invalid_threshold(self, auth_client, user_template):
         response = auth_client.put(
             self._url(user_template.id),

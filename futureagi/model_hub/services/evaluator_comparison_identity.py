@@ -22,6 +22,11 @@ def _identity(metric, version):
     return {
         "schema": 1,
         "template_id": str(metric.template_id),
+        # The template is reusable, while the user metric is created once per
+        # experiment.  Keep the display/eval name in the immutable identity so
+        # two differently named bindings of the same template do not collapse
+        # into one comparison column.
+        "eval_name": (metric.name or "").strip(),
         "evaluator_version_id": str(version.id),
         "version_number": version.version_number,
         "definition_hash": native_evaluator_definition(metric, version),
@@ -54,31 +59,32 @@ def with_comparison_identity(pin, metric, version, dataset):
     from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
 
     identity = _identity(metric, version)
-    key = str(metric.id)
-    if metric.dataset_id != dataset.id:
-        matches = []
-        candidates = UserEvalMetric.no_workspace_objects.select_related(
-            "template", "pinned_version"
-        ).filter(
-            Q(organization_id=dataset.organization_id)
-            | Q(organization_id__isnull=True),
-            Q(workspace_id=dataset.workspace_id) | Q(workspace_id__isnull=True),
-            dataset=dataset,
-            template_id=metric.template_id,
-            deleted=False,
-        )
-        for source in candidates:
-            resolved = EvalTemplateVersion.objects.resolve_for_metric(source)
-            if (
-                resolved is not None
-                and resolved.id == version.id
-                and _identity(source, resolved) == identity
-            ):
-                matches.append(str(source.id))
-                if len(matches) > 1:
-                    break
-        if len(matches) == 1:
-            key = matches[0]
+    # Every experiment gets its own UserEvalMetric row, even when it points at
+    # the same template, name and runtime configuration.  Resolve one stable
+    # source metric across the tenant so those rows share a comparison column.
+    # The identity contains the pinned version and all execution-affecting
+    # settings, so genuinely different evaluator versions/configurations remain
+    # separate.  Ordering by UUID makes the choice deterministic when several
+    # equivalent experiment bindings already exist.
+    candidates = UserEvalMetric.no_workspace_objects.select_related(
+        "template", "pinned_version"
+    ).filter(
+        Q(organization_id=dataset.organization_id)
+        | Q(organization_id__isnull=True),
+        Q(workspace_id=dataset.workspace_id) | Q(workspace_id__isnull=True),
+        template_id=metric.template_id,
+        deleted=False,
+    ).order_by("id")
+    matches = []
+    for source in candidates:
+        resolved = EvalTemplateVersion.objects.resolve_for_metric(source)
+        if (
+            resolved is not None
+            and resolved.id == version.id
+            and _identity(source, resolved) == identity
+        ):
+            matches.append(str(source.id))
+    key = matches[0] if matches else str(metric.id)
     return {**pin, "comparison": {"metric_id": key, "identity": identity}}
 
 

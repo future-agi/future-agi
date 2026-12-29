@@ -181,11 +181,18 @@ def status_of(run):
     return status
 
 
-def prepare(data, sources):
+def prepare(
+    data,
+    sources,
+    *,
+    preserve_dataset_ids=False,
+    allow_missing_columns=False,
+):
     datasets, runs, definitions = sources
-    data = {**data, "dataset_ids": [d["id"] for d in datasets]}
+    if not preserve_dataset_ids:
+        data = {**data, "dataset_ids": [d["id"] for d in datasets]}
     missing = [c["key"] for c in data["columns"] if c["key"] not in definitions]
-    if missing:
+    if missing and not allow_missing_columns:
         raise BoardInvalid("columns", f"These datasets have no {', '.join(missing)}.")
     column = data["columns"][0]["key"]
     sort = data.get("sort") or {

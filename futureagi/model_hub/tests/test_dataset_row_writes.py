@@ -4,11 +4,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import DatabaseError
+from rest_framework import status
 
 from ai_tools.base import ToolContext
 from ai_tools.registry import registry as falcon_registry
 from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
 from mcp_server.generated_registry import registry as mcp_registry
+from accounts.models import Organization, User
+from accounts.models.workspace import Workspace
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
@@ -229,6 +232,86 @@ def test_bulk_add_rows_uses_bounded_query_count(
         .order_by("order")
         .values_list("order", flat=True)
     ) == list(range(26))
+
+
+def test_add_columns_rejects_missing_column_fields_without_500(auth_client, dataset):
+    response = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/add_columns/",
+        {"new_columns_data": [{}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+def test_add_rows_rejects_dataset_from_another_organization(
+    auth_client, user, billing
+):
+    foreign_org = Organization.objects.create(name="Foreign row-write org")
+    foreign_user = User.objects.create_user(
+        email="foreign-row-write@example.com",
+        password="testpassword123",
+        name="Foreign Row Writer",
+        organization=foreign_org,
+    )
+    foreign_workspace = Workspace.objects.create(
+        name="Foreign row-write workspace",
+        organization=foreign_org,
+        is_default=True,
+        is_active=True,
+        created_by=foreign_user,
+    )
+    foreign_dataset = Dataset.objects.create(
+        name="Foreign dataset",
+        organization=foreign_org,
+        workspace=foreign_workspace,
+        user=foreign_user,
+    )
+
+    response = auth_client.post(
+        f"/model-hub/develops/{foreign_dataset.id}/add_rows/",
+        {"rows": [{"cells": []}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert Row.objects.filter(dataset=foreign_dataset).count() == 0
+
+
+def test_add_columns_rejects_dataset_from_another_organization(auth_client):
+    foreign_org = Organization.objects.create(name="Foreign column-write org")
+    foreign_user = User.objects.create_user(
+        email="foreign-column-write@example.com",
+        password="testpassword123",
+        name="Foreign Column Writer",
+        organization=foreign_org,
+    )
+    foreign_workspace = Workspace.objects.create(
+        name="Foreign column-write workspace",
+        organization=foreign_org,
+        is_default=True,
+        is_active=True,
+        created_by=foreign_user,
+    )
+    foreign_dataset = Dataset.objects.create(
+        name="Foreign column dataset",
+        organization=foreign_org,
+        workspace=foreign_workspace,
+        user=foreign_user,
+    )
+
+    response = auth_client.post(
+        f"/model-hub/develops/{foreign_dataset.id}/add_columns/",
+        {
+            "new_columns_data": [
+                {"name": "blocked", "data_type": DataTypeChoices.TEXT.value}
+            ]
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert not Column.objects.filter(dataset=foreign_dataset).exists()
 
 
 @pytest.mark.django_db(transaction=True)

@@ -39,6 +39,33 @@ from tracer.serializers.filters import (
     parse_filter_list_payload,
 )
 
+
+def _validate_eval_choice_labels(value):
+    """Validate evaluator choices by their user-visible labels.
+
+    Choice labels are persisted as JSON keys, so Django's normal field
+    validators cannot enforce uniqueness.  Treat labels case-insensitively and
+    ignore surrounding whitespace to prevent ambiguous evaluators such as
+    ``Yes``/``yes`` or ``Yes``/``Yes ``.  A choice evaluator needs at least two
+    distinct labels to produce a meaningful result.
+    """
+
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("choice_scores must be an object.")
+    labels = list(value.keys())
+    if len(labels) < 2:
+        raise serializers.ValidationError(
+            "At least two distinct choices are required."
+        )
+    normalized = [str(label).strip().casefold() for label in labels]
+    if any(not label for label in normalized):
+        raise serializers.ValidationError("Choices must not be blank.")
+    if len(normalized) != len(set(normalized)):
+        raise serializers.ValidationError(
+            "Choices must be unique ignoring case and surrounding whitespace."
+        )
+    return value
+
 _EVAL_LOG_DEFAULT_PAGE_SIZE = settings.EVAL_LOG_DEFAULT_PAGE_SIZE
 _EVAL_LOG_MAX_PAGE_SIZE = settings.INTERACTIVE_READ_DEFAULT_MAX_PAGE_SIZE
 _EVAL_METRIC_MAX_WINDOW_DAYS = settings.EVAL_METRIC_MAX_WINDOW_DAYS
@@ -1965,6 +1992,23 @@ class ExperimentDatasetTableQuerySerializer(StrictInputSerializer):
         default=0,
         min_value=0,
     )
+    # Published SDKs expose the conventional one-based ``page`` argument.
+    # Keep accepting it at the API boundary while the internal grid contract
+    # remains zero-based ``current_page_index``.
+    page = serializers.IntegerField(required=False, min_value=1, write_only=True)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # ``current_page_index`` has a default, so inspect the raw request to
+        # distinguish an omitted value from an explicit one.  Explicit modern
+        # callers always win when both aliases are supplied.
+        if (
+            "page" in attrs
+            and "current_page_index" not in self.initial_data
+        ):
+            attrs["current_page_index"] = max(0, int(attrs["page"]) - 1)
+        attrs.pop("page", None)
+        return attrs
 
 
 class ExperimentTableRowsQuerySerializer(ExperimentDatasetTableQuerySerializer):
@@ -2759,7 +2803,9 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
         default="pass_fail",
     )
     pass_threshold = serializers.FloatField(required=False, min_value=0, max_value=1)
-    choice_scores = serializers.JSONField(required=False, allow_null=True)
+    choice_scores = serializers.JSONField(
+        required=False, allow_null=True, validators=[_validate_eval_choice_labels]
+    )
     description = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, trim_whitespace=False
     )
@@ -2882,7 +2928,9 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
         min_value=0,
         max_value=1,
     )
-    choice_scores = serializers.JSONField(required=False, allow_null=True)
+    choice_scores = serializers.JSONField(
+        required=False, allow_null=True, validators=[_validate_eval_choice_labels]
+    )
     multi_choice = serializers.BooleanField(required=False, allow_null=True)
     description = serializers.CharField(
         required=False,
@@ -3631,8 +3679,24 @@ class ManualDatasetCreateRequestSerializer(ManualDatasetSchemaRequestSerializer)
     pass
 
 
+class DatasetAddColumnRequestSerializer(serializers.Serializer):
+    """One column in a dataset-column mutation.
+
+    ``JSONField`` used to accept an empty object here.  The view then indexed
+    the missing ``data_type`` key inside its broad exception handler, turning a
+    client validation error into a 500 response.  Keep the wire format the
+    same, but validate the required fields before the view is called.
+    """
+
+    name = serializers.CharField(required=True, allow_blank=False, trim_whitespace=True)
+    data_type = serializers.CharField(required=True, allow_blank=False, trim_whitespace=True)
+    source = serializers.CharField(required=False, allow_blank=True)
+
+
 class DatasetAddColumnsRequestSerializer(serializers.Serializer):
-    new_columns_data = serializers.ListField(child=serializers.JSONField())
+    new_columns_data = serializers.ListField(
+        child=DatasetAddColumnRequestSerializer(), allow_empty=False
+    )
 
 
 class DatasetAddEmptyColumnsRequestSerializer(serializers.Serializer):
@@ -3789,6 +3853,11 @@ class UserEvalMutationRequestSerializer(serializers.Serializer):
     run = serializers.BooleanField(required=False, default=False)
     save_as_template = serializers.BooleanField(required=False, default=False)
     experiment_id = serializers.UUIDField(required=False)
+    # Explicit dataset-eval version selection (UUID or the ``latest`` alias).
+    # Resolution is performed after the template is scoped to the caller.
+    pinned_version_id = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
     composite_weight_overrides = serializers.JSONField(
         required=False,
         allow_null=True,
@@ -3816,7 +3885,11 @@ class UserEvalUpdateRequestSerializer(serializers.Serializer):
         allow_null=True,
         default=None,
     )
-    pinned_version_id = serializers.UUIDField(required=False, allow_null=True)
+    # UUID string or the ``latest`` selector; the view validates ownership and
+    # template membership before mutating the binding.
+    pinned_version_id = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
 
 
 class StartEvalsProcessRequestSerializer(serializers.Serializer):

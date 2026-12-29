@@ -7,6 +7,25 @@ from model_hub.serializers.experiments import EvalMetricEntrySerializer
 from tfc.utils.serializer_fields import JsonValueField
 
 
+def _validate_legacy_choice_labels(value):
+    """Reject ambiguous or underspecified legacy ``choices_map`` payloads."""
+
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("choices_map must be an object.")
+    labels = [str(label).strip().casefold() for label in value]
+    if len(labels) < 2:
+        raise serializers.ValidationError(
+            "At least two distinct choices are required."
+        )
+    if any(not label for label in labels):
+        raise serializers.ValidationError("Choices must not be blank.")
+    if len(labels) != len(set(labels)):
+        raise serializers.ValidationError(
+            "Choices must be unique ignoring case and surrounding whitespace."
+        )
+    return value
+
+
 class EvalTemplateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=50)
     owner = serializers.ChoiceField(
@@ -163,6 +182,12 @@ class UserEvalSerializer(serializers.Serializer):
     template_id = serializers.CharField(max_length=500)
     config = serializers.JSONField()
     kb_id = serializers.UUIDField(required=False)
+    # A dataset binding may run a specific immutable template version.  Keep
+    # this as a string because the API also accepts the ``latest`` selector;
+    # the view resolves and validates the UUID against the selected template.
+    pinned_version_id = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
     error_localizer = serializers.BooleanField(default=False)
     # Blank is valid: code evals have no judge model, and the eval picker sends
     # "" when no model applies (as UserEvalMutationRequestSerializer allows).
@@ -340,7 +365,11 @@ class UpdateEvalTemplateSerializer(serializers.Serializer):
     multi_choice = serializers.BooleanField(default=False)
     function_eval = serializers.BooleanField(default=False)
     choices_map = serializers.DictField(
-        child=serializers.CharField(), required=False, allow_null=True, default=dict
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+        default=dict,
+        validators=[_validate_legacy_choice_labels],
     )
     config = serializers.JSONField(default=dict)
     model = serializers.CharField(max_length=100, required=False)

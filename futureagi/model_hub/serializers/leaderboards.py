@@ -48,12 +48,23 @@ class BoardWriteSerializer(StrictInputSerializer):
     def validate(self, attrs):
         if "columns" in attrs and any("key" not in c for c in attrs["columns"]):
             raise s.ValidationError({"columns": "Every column needs a key."})
+        if "columns" in attrs:
+            keys = [column["key"] for column in attrs["columns"]]
+            if len(keys) != len(set(keys)):
+                raise s.ValidationError({"columns": "Column keys must be unique."})
         if attrs.get("sort") is not None and set(attrs["sort"]) != {"column", "dir"}:
             raise s.ValidationError({"sort": "Sort needs a column and direction."})
         return attrs
 
 
 class BoardPatchSerializer(BoardWriteSerializer):
+    # A source can be soft-deleted after the board is created. PATCH must be
+    # able to remove that last unavailable source from the definition.
+    dataset_ids = s.ListField(
+        child=s.UUIDField(),
+        min_length=0,
+        max_length=20,
+    )
     updated_at = s.DateTimeField(
         required=False,
         help_text=(
