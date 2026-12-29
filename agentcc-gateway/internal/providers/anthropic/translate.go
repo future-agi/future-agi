@@ -234,9 +234,12 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		// together preserves parallel tool calls and avoids adjacent user turns,
 		// which Anthropic rejects.
 		if am.Role == "user" && len(ar.Messages) > 0 && ar.Messages[len(ar.Messages)-1].Role == "user" {
-			if merged, ok := mergeAnthropicUserMessages(ar.Messages[len(ar.Messages)-1], am); ok {
-				ar.Messages[len(ar.Messages)-1] = merged
-				continue
+			previous := ar.Messages[len(ar.Messages)-1]
+			if canMergeAnthropicUserMessages(previous, am) {
+				if merged, ok := mergeAnthropicUserMessages(previous, am); ok {
+					ar.Messages[len(ar.Messages)-1] = merged
+					continue
+				}
 			}
 		}
 		ar.Messages = append(ar.Messages, am)
@@ -338,6 +341,32 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 // A quoted legacy string is promoted to a text block so a tool result can still
 // be coalesced without changing its visible content. Unknown content is left as
 // separate messages rather than being discarded.
+func canMergeAnthropicUserMessages(left, right anthropicMessage) bool {
+	// Preserve explicit prompt-cache boundaries between ordinary user turns.
+	// Tool results still merge across those boundaries, and ordinary adjacent
+	// turns without cache markers are coalesced for Anthropic's role contract.
+	if hasAnthropicCacheControl(left) || hasAnthropicCacheControl(right) {
+		return hasAnthropicToolResult(left) || hasAnthropicToolResult(right)
+	}
+	return true
+}
+
+func hasAnthropicCacheControl(msg anthropicMessage) bool {
+	blocks, ok := anthropicContentBlocks(msg.Content)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(blocks, func(block anthropicContentBlock) bool { return len(block.CacheControl) > 0 })
+}
+
+func hasAnthropicToolResult(msg anthropicMessage) bool {
+	blocks, ok := anthropicContentBlocks(msg.Content)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(blocks, func(block anthropicContentBlock) bool { return block.Type == "tool_result" })
+}
+
 func mergeAnthropicUserMessages(left, right anthropicMessage) (anthropicMessage, bool) {
 	leftBlocks, ok := anthropicContentBlocks(left.Content)
 	if !ok {
