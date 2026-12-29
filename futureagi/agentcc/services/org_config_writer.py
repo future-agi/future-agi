@@ -29,7 +29,11 @@ from agentcc.contracts.gateway_admin import BudgetsConfig
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cost_tracking_config
 from agentcc.services import cap_ledger_status, config_push, guardrail_urls
-from agentcc.services.budget_periods import effective_budget_periods
+from agentcc.services.budget_periods import (
+    PERIOD_RANK,
+    canonical_period,
+    effective_budget_periods,
+)
 from agentcc.services.budget_validation import budget_hard_limit_error
 from agentcc.services.byok_unpriced_consent import (
     audit_unpriced_change,
@@ -162,7 +166,10 @@ def _is_hosted_gateway() -> bool:
 
 
 def _refuse_hosted_budget_period_change(
-    active: AgentccOrgConfig | None, config: AgentccOrgConfig
+    active: AgentccOrgConfig | None,
+    config: AgentccOrgConfig,
+    *,
+    allow_tightening: bool = False,
 ) -> None:
     if active is None or not _is_hosted_gateway():
         return
@@ -174,7 +181,18 @@ def _refuse_hosted_budget_period_change(
     if not before:
         return
     after = effective_budget_periods(config.budgets)
-    if any(before[level] != after[level] for level in before.keys() & after.keys()):
+    for level in before.keys() & after.keys():
+        if before[level] == after[level]:
+            continue
+        # Two budgets that a key replacement or rename merges into one can have
+        # different periods. The longer one is allowed: with the lower of both
+        # limits, the merged budget admits no more than either did.
+        if (
+            allow_tightening
+            and PERIOD_RANK[canonical_period(after[level])]
+            >= PERIOD_RANK[canonical_period(before[level])]
+        ):
+            continue
         raise BudgetPeriodChangeRefused()
 
 
@@ -270,6 +288,7 @@ def write_config_version_with(
     push: Push | None = None,
     ledger_status: str | None = None,
     sent_budgets: Any = None,
+    allow_budget_period_tightening: bool = False,
 ) -> tuple[AgentccOrgConfig, list[ConfigWarning]]:
     """Write a new active version that ``updater`` edits in place.
 
@@ -341,7 +360,9 @@ def write_config_version_with(
         config_push.validate_org_config(
             config, stored_routing=_stored_section(active, "routing")
         )
-        _refuse_hosted_budget_period_change(active, config)
+        _refuse_hosted_budget_period_change(
+            active, config, allow_tightening=allow_budget_period_tightening
+        )
         require_unpriced_admin(active, config, user)
         require_cap_ledger_for_activation(active, config, ledger_status=ledger_status)
         stamp_cap_activation(config)

@@ -513,3 +513,73 @@ def test_a_merged_sessions_readable_root_wins_a_tie_with_a_gone_one(
             "full hi",
             False,
         )
+
+
+# Past the excerpt cut in bytes, and byte 6000 is inside an "é".
+LONG_NON_ASCII = "a" + "é" * 4000
+
+
+def _insert_roots(project, inputs):
+    """One root span per input, each its own trace and session, all starting
+    at the same instant. Returns ``(session, trace, span)`` ids per input."""
+    start = W0 + timedelta(hours=1)
+    spans, ids = [], []
+    for text in inputs:
+        sid, trace, span = uuid.uuid4(), str(uuid.uuid4()), str(uuid.uuid4())
+        spans.append(
+            [uuid.UUID(project), "agent", start, start + timedelta(seconds=1)]
+            + [trace, span, "", "turn", sid, None, "", "OK", text, {}, 0]
+        )
+        ids.append((str(sid), trace, span))
+    _client().insert("spans", spans, column_names=COLUMNS)
+    return ids
+
+
+def _drop_project(project):
+    _client().command(
+        "ALTER TABLE spans DELETE WHERE project_id = %(p)s SETTINGS mutations_sync=2",
+        parameters={"p": project},
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize("row_type", ["sessions", "traces", "spans"])
+def test_a_long_non_ascii_input_is_cut_by_characters(row_type):
+    """The excerpt source is cut by characters, so a cut never splits one and
+    the read gives text rather than failing on raw bytes."""
+    project = str(uuid.uuid4())
+    try:
+        (ids,) = _insert_roots(project, [LONG_NON_ASCII])
+        rid = ids[("sessions", "traces", "spans").index(row_type)]
+        got = rows.read_facets(project, row_type, [rid], start=W0, end=W1)
+        excerpt = got[rid]["excerpt"]
+        # A span's excerpt starts with its kind and name.
+        assert isinstance(excerpt, str) and "aé" in excerpt
+        assert "\ufffd" not in excerpt
+    finally:
+        _drop_project(project)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_merged_session_compares_a_long_non_ascii_root_as_text(monkeypatch):
+    """Two parts of one session whose roots start at the same instant: the
+    tie on the excerpt source compares text, so the first one in order wins."""
+    project = str(uuid.uuid4())
+    try:
+        (first, *_), (second, *_) = _insert_roots(project, [LONG_NON_ASCII, "b" * 7000])
+        monkeypatch.setattr(
+            rows,
+            "_resolve",
+            lambda kind, ids: (
+                {second: [first, second]},
+                {first: second, second: second},
+            ),
+        )
+        got = rows.read_facets(project, "sessions", [first, second], start=W0, end=W1)
+        for asked in (first, second):
+            assert got[asked]["turns"] == 2
+            assert got[asked]["excerpt"].startswith("aé")
+    finally:
+        _drop_project(project)
