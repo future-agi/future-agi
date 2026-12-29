@@ -1916,11 +1916,10 @@ class ClickHouseFilterBuilder:
         )
         # ``annotation_label_ids=[]`` historically meant "metadata was not
         # supplied", so has_annotation fell back to a simple score-existence
-        # check.  Org residual branches resolve each project's label set
-        # authoritatively and need to distinguish a known empty set from that
-        # legacy unknown state.  For a known empty set, completeness over all
-        # configured labels is vacuously true and must never widen to scores
-        # from an unrelated/legacy label.
+        # check.  Callers that resolve a project's label set authoritatively
+        # distinguish a known empty set from that legacy unknown state: with no
+        # active labels, no row is annotated (``0 = 1`` for true, ``1 = 1`` for
+        # false) and the query never widens to unrelated/legacy Score rows.
         self.annotation_label_set_known = bool(annotation_label_set_known)
         # Eval-task population proofs can compile hundreds of finite batches.
         # ``None`` retains the legacy per-compiler ORM resolution for public
@@ -5652,7 +5651,7 @@ class ClickHouseFilterBuilder:
         label_ids = self.annotation_label_ids
         if not label_ids:
             if self.annotation_label_set_known:
-                return "1 = 1" if wants_annotation else "0 = 1"
+                return "0 = 1" if wants_annotation else "1 = 1"
             # Fallback: simple existence check
             return self._score_membership_condition(negate=not wants_annotation)
 

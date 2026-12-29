@@ -293,11 +293,11 @@ def _compile_annotation_filter(
         required = parse_boolean_meta_filter(column_id, filter_value, filter_op)
         if annotation_label_ids is not None:
             if not annotation_label_ids:
-                # Completeness across an authoritative empty label set is
-                # vacuously true.  Keep this as a normal graph predicate so
-                # the existing required-match algebra yields all rows for
-                # ``true`` and no rows for ``false`` without touching Score.
-                return [("1 = 1", required, {})]
+                # A project with no active annotation labels has no annotated
+                # rows.  Keep this as a normal graph predicate so the existing
+                # required-match algebra yields no rows for ``true`` and all
+                # rows for ``false`` without touching Score.
+                return [("0 = 1", required, {})]
             requirements: list[tuple[str, bool, dict[str, Any]]] = []
             for label_id in annotation_label_ids:
                 label_params = {
