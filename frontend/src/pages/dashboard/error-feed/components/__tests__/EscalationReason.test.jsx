@@ -94,9 +94,89 @@ describe("escalation explanation", () => {
     );
     expect(container).toBeEmptyDOMElement();
   });
+  it("explains a failed automatic check that has no evidence yet", () => {
+    render(
+      <EscalationReason
+        issue={{
+          status: "for_review",
+          status_origin: "system",
+          escalation: null,
+          escalation_error: "evidence_unavailable",
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "The latest automatic check could not count this issue's occurrences; it will retry.",
+      ),
+    ).toBeVisible();
+  });
+  it("keeps the last evidence and adds the failed check after it", () => {
+    render(
+      <EscalationReason
+        issue={{
+          status: "for_review",
+          status_origin: "system",
+          escalation_error: "calculation_failed",
+          escalation: {
+            current_count: 3,
+            affected_trace_count: 2,
+            baseline: 0,
+            entry_threshold: 20,
+            unit: "findings",
+          },
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "3 findings across 2 traces in the evaluated hour; no occurrences in the baseline; escalation threshold 20. The latest automatic check failed; it will retry.",
+      ),
+    ).toBeVisible();
+  });
+  it("shows no failure for a manual status", () => {
+    render(
+      <EscalationReason
+        issue={{
+          status: "for_review",
+          status_origin: "manual",
+          escalation_error: "evidence_unavailable",
+        }}
+      />,
+    );
+    expect(screen.getByText("Set by a user")).toBeVisible();
+    expect(screen.queryByText(/will retry/)).not.toBeInTheDocument();
+  });
   it("does not label an unknown status Escalating", () => {
     render(<ErrorStatusChip status="unknown" />);
     expect(screen.queryByText("Escalating")).not.toBeInTheDocument();
     expect(screen.getByText("For review")).toBeVisible();
+  });
+});
+
+describe("escalation reason in the issue header", () => {
+  it("takes only the space the chips leave (TH-16385)", () => {
+    render(
+      <EscalationReason
+        inline
+        issue={{
+          status: "escalating",
+          status_origin: "system",
+          escalation: {
+            current_count: 20,
+            affected_trace_count: 8,
+            baseline: 5,
+            entry_threshold: 20,
+            unit: "findings",
+          },
+        }}
+      />,
+    );
+    const reason = screen.getByText(/20/);
+    const style = getComputedStyle(reason);
+    expect(style.flexBasis).toBe("0px");
+    expect(style.flexGrow).toBe("1");
+    expect(style.minWidth).toBe("0");
+    expect(style.whiteSpace).toBe("nowrap");
   });
 });

@@ -55,6 +55,7 @@ from rest_framework.viewsets import ModelViewSet
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from model_hub.utils.eval_list import derive_output_type
 from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
@@ -92,11 +93,13 @@ from tracer.serializers.filters import (
     ObserveGraphDataResponseSerializer,
     PageDepthExceededErrorSerializer,
 )
-from tracer.serializers.topics_assignments import TraceSessionListTopicQuerySerializer
+from tracer.serializers.topics_assignments import (
+    TraceSessionExportTopicQuerySerializer,
+    TraceSessionListTopicQuerySerializer,
+)
 from tracer.serializers.trace import TraceSessionListResponseSerializer
 from tracer.serializers.trace_session import (
     TraceSessionDetailResponseSerializer,
-    TraceSessionExportQuerySerializer,
     TraceSessionFilterValuesQuerySerializer,
     TraceSessionGraphDataRequestSerializer,
     TraceSessionRetrieveQuerySerializer,
@@ -144,6 +147,10 @@ from tracer.services.clickhouse.query_builders.eval_status import (
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
+)
+from tracer.services.clickhouse.query_builders.trace_list import (
+    choice_labels,
+    per_choice_from_str_lists,
 )
 from tracer.services.clickhouse.query_builders.trace_usage import (
     capture_coverage_from_counts,
@@ -208,12 +215,14 @@ from tracer.services.simulation_recordings import (
     strict_mode_payload,
 )
 from tracer.services.topics.observe_filter import (
+    TOPIC_NOT_APPLIED_MESSAGE,
     TopicTooLarge,
     apply_topic_filter,
     attach_topic_meta,
     chart_topic_filters,
     holds_topic,
     project_of_query,
+    topic_not_applied,
 )
 from tracer.services.user_filter_capabilities import is_native_user_id_filter
 from tracer.utils.bounded_csv import (
@@ -759,6 +768,19 @@ def _count_session_evals(
 
 
 _MAX_EVIDENCE_PAGE_SESSIONS = 500
+
+
+def _asked_question(config: Any) -> dict[str, Any] | None:
+    """The question an Instant eval's answer belongs to, or None for any other
+    eval. Its score says which answer was given, not that one passed; only
+    ``problem_answer``, where the question names one, says which is bad."""
+    meta = (config.config or {}).get("instant_eval") if config else None
+    if not isinstance(meta, dict) or not meta.get("question"):
+        return None
+    return {
+        "question": meta["question"],
+        "problem_answer": meta.get("problem_answer") or None,
+    }
 
 
 def _merge_trace_evidence(parts: list[TraceEvidence]) -> TraceEvidence:
@@ -2096,6 +2118,14 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         eval_map = {}
         if eval_configs and trace_ids:
             config_ids = [str(c.id) for c in eval_configs]
+            # Pass/Fail, reason and numeric evaluators also write
+            # output_str_list: only choice templates read it as choices.
+            output_types = {
+                str(c.id): (
+                    derive_output_type(c.eval_template) if c.eval_template else None
+                )
+                for c in eval_configs
+            }
             eval_rows = analytics.get_trace_eval_scores_ch(
                 trace_ids,
                 config_ids,
@@ -2103,7 +2133,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
             for row in eval_rows:
                 key = (row["trace_id"], row["config_id"])
-                if row.get("float_count", 0) > 0:
+                # Choices first, as the trace list does: a CHOICES row can
+                # carry a coerced 0 bool/float that is not its result.
+                per_choice = per_choice_from_str_lists(
+                    row.get("str_lists") or [], output_types.get(row["config_id"])
+                )
+                if per_choice:
+                    eval_map[key] = {
+                        "score": choice_labels(per_choice),
+                        "type": "choices",
+                    }
+                elif row.get("float_count", 0) > 0:
                     eval_map[key] = {"score": row["float_score"], "type": "float"}
                 elif row.get("bool_count", 0) > 0:
                     eval_map[key] = {"score": row["bool_score"], "type": "bool"}
@@ -2161,7 +2201,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 config_id_str = str(config.id)
                 key = (trace_id_str, config_id_str)
                 data = eval_map.get(key)
-                if data and data["type"] in ("float", "bool"):
+                if data and data["type"] in ("float", "bool", "choices"):
                     eval_metrics[config_id_str] = {
                         "score": data["score"],
                         "name": config.name,
@@ -2988,7 +3028,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         {
                             "metadata": {"total_rows": 0},
                             "table": [],
-                            "config": get_default_project_session_config(),
+                            "config": ensure_project_session_property_identities(
+                                get_default_project_session_config()
+                            ),
                         }
                     )
                 session_ids = TraceSession.objects.filter(
@@ -4051,6 +4093,12 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 raise UnsupportedFilterShapeError(
                     "session filter configuration is invalid"
                 )
+            if degraded_error_code == "unsupported_filter_modifiers":
+                return self._gm.custom_error_response(
+                    drf_status.HTTP_400_BAD_REQUEST,
+                    "This sort can't be combined with the current filters. Clear the sort or the filter.",
+                    code="unsupported_sort_filter_combination",
+                )
             return self._gm.custom_error_response(
                 drf_status.HTTP_503_SERVICE_UNAVAILABLE,
                 "This session filter or sort is temporarily unavailable. Please retry shortly.",
@@ -4941,7 +4989,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         return configs
 
     @validated_request(
-        query_serializer=TraceSessionExportQuerySerializer,
+        query_serializer=TraceSessionExportTopicQuerySerializer,
         responses={
             200: openapi.Response(
                 "Bounded CSV export; a terminal comment row discloses truncation.",
@@ -4960,10 +5008,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         """
         try:
             validated_data = request.validated_query_data
+            topic = validated_data.get("topic")
             response = self.list_sessions(request, bounded_export=True)
 
             if response.status_code != 200:
                 return response
+            if topic_not_applied(topic, response):
+                return self._gm.bad_request(TOPIC_NOT_APPLIED_MESSAGE)
 
             project_id = str(validated_data["project_id"])
             project = _project_queryset_for_request(request).get(id=project_id)
@@ -5059,6 +5110,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 eval_logger_source,
                 eval_logger_version_column,
             )
+            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+                _parse_output_str_list,
+            )
 
             analytics = V2AnalyticsQueryService()
             read_deadline = ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS)
@@ -5094,6 +5148,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         output_bool,
                         output_float,
                         output_str,
+                        output_str_list,
                         error,
                         error_message,
                         eval_explanation,
@@ -5109,6 +5164,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             eval_scan.output_bool,
                             eval_scan.output_float,
                             eval_scan.output_str,
+                            eval_scan.output_str_list,
                             eval_scan.error,
                             eval_scan.error_message,
                             eval_scan.eval_explanation,
@@ -5188,7 +5244,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         score_val = None
                         status = "success"
                     else:
-                        result_label = ""
+                        # A choice that has no score is stored in this list alone.
+                        result_label = ", ".join(
+                            _parse_output_str_list(log.get("output_str_list"))
+                        )
                         score_val = None
                         status = "success"
 
@@ -5232,6 +5291,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             "eval_id": str(config.id) if config else None,
                             "eval_name": config.name if config else None,
                             "model": config.model if config else None,
+                            "asked": _asked_question(config),
                             "detail": {
                                 "eval_name": config.name if config else None,
                                 "model": config.model if config else None,

@@ -64,6 +64,10 @@ class UserAlertMonitorListQuerySerializer(serializers.Serializer):
         child=serializers.ChoiceField(choices=["triggered", "healthy"]), required=False
     )
     metric_type = serializers.ListField(child=serializers.CharField(), required=False)
+    eval_template_id = serializers.UUIDField(
+        required=False,
+        help_text="Only evaluation monitors on a config of this eval template.",
+    )
     sort_by = serializers.CharField(required=False)
     sort_direction = serializers.ChoiceField(choices=["asc", "desc"], required=False)
 
@@ -609,6 +613,18 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                     {"dynatrace_api_token": "Dynatrace API token is required."}
                 )
 
+        # Switching to a metric type that takes no metric: clear the stored
+        # eval/derived values the request left out. Sent values are still
+        # validated below.
+        if self.instance and full_data.get("metric_type") not in (
+            MonitorMetricTypeChoices.EVALUATION_METRICS.value,
+            MonitorMetricTypeChoices.DERIVED_METRIC.value,
+        ):
+            for field in ("metric", "threshold_metric_value"):
+                if field not in data:
+                    full_data[field] = None
+                    validated_data[field] = None
+
         # Enabling a muted row can reuse a destination saved before validation.
         if self.instance and self.instance.is_mute and data.get("is_mute") is False:
             try:
@@ -642,8 +658,15 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         )
         if self._validate_metric_type(full_data, choice_from_row=choice_from_row):
             validated_data["threshold_metric_value"] = None
-        check_threshold_order = self.instance is None or bool(
-            _THRESHOLD_ORDER_FIELDS.intersection(data)
+        # A stored non-finite Warning cannot be compared or shown as a number,
+        # so an update that leaves it out keeps it instead of failing.
+        keeps_non_finite_warning = (
+            self.instance is not None
+            and "warning_threshold_value" not in data
+            and threshold_words(self.instance.warning_threshold_value) is not None
+        )
+        check_threshold_order = not keeps_non_finite_warning and (
+            self.instance is None or bool(_THRESHOLD_ORDER_FIELDS.intersection(data))
         )
         self._validate_threshold_type(full_data, check_order=check_threshold_order)
         if "filters" in validated_data and filters:

@@ -1,4 +1,10 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { startOfDay, subDays } from "date-fns";
 import axios, { endpoints } from "src/utils/axios";
 import { rlTrainingKeys } from "./keys";
 import { useRlAccess } from "./rlAccess";
@@ -20,8 +26,10 @@ export const rlTrainingUrl = (key, id, ...rest) =>
 export const RUNS_PAGE_SIZE = 10;
 
 // A decimal string, or null on a stack with no prices: null stays null ("Not priced"), never 0.
+/** @param {string | null | undefined} value */
 export const creditsFromApi = (value) => (value == null ? null : Number(value));
 
+/** @param {import("src/generated/api-contracts/api.schemas").RlUiHeldOutSummaryApi | import("src/generated/api-contracts/api.schemas").RlUiRunHeldOutItemApi | null | undefined} heldOut */
 const heldOutSummaryFromApi = (heldOut) =>
   heldOut
     ? {
@@ -36,6 +44,7 @@ const heldOutSummaryFromApi = (heldOut) =>
     : null;
 
 // One lock as a screen names it (rl_ui_runs.lock_ref).
+/** @param {import("src/generated/api-contracts/api.schemas").RlUiLockRefApi | null | undefined} lock */
 export const lockRefFromApi = (lock) =>
   lock
     ? {
@@ -46,6 +55,7 @@ export const lockRefFromApi = (lock) =>
       }
     : null;
 
+/** @param {Partial<Pick<import("src/generated/api-contracts/api.schemas").RlUiRunRowApi, "run_ref" | "kind" | "trains" | "name" | "state" | "lock">>} row */
 const runBaseFromApi = (row) => ({
   id: row.run_ref,
   // labelled | hosted | untagged
@@ -58,6 +68,7 @@ const runBaseFromApi = (row) => ({
   lock: lockRefFromApi(row.lock),
 });
 
+/** @param {import("src/generated/api-contracts/api.schemas").RlUiRunRowApi | null | undefined} row */
 export const runFromApi = (row) =>
   row
     ? {
@@ -77,12 +88,17 @@ export const runFromApi = (row) =>
           scored: row.scored ?? null,
         },
         heldOut: heldOutSummaryFromApi(row.held_out),
+        rewardVersions: row.reward_versions ?? [],
         trend: row.trend ?? [],
+        compareWith: row.compare_with
+          ? { id: row.compare_with.run_ref, name: row.compare_with.name }
+          : null,
       }
     : null;
 
 // The untagged bucket is a row of its own (kind "untagged"), counted in count and first on
 // page 1; run counts on screen use namedCount, the named runs only.
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiRunListApi>} [data] */
 export const runsFromApi = (data = {}) => ({
   count: data.count ?? 0,
   namedCount: data.named_count ?? 0,
@@ -90,6 +106,7 @@ export const runsFromApi = (data = {}) => ({
   results: (data.results ?? []).map(runFromApi),
 });
 
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiRunDetailApi>} [data] */
 export const runDetailFromApi = (data = {}) => ({
   ...runBaseFromApi(data),
   attempts: data.tiles?.attempts ?? null,
@@ -106,13 +123,8 @@ export const runDetailFromApi = (data = {}) => ({
   heldOut: (data.held_out ?? []).map(heldOutSummaryFromApi),
 });
 
-const trainingScoredOf = (data, runRef) =>
-  (data.scenarios ?? [])
-    .flatMap((row) => row.by_run ?? [])
-    .filter((cell) => cell.run_ref === runRef)
-    .reduce((total, cell) => total + (cell.scored ?? 0), 0);
-
 // Baseline is the first run sent, the target the last; headline and counts compare those two.
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiCompareApi>} [data] */
 export const compareFromApi = (data = {}) => {
   const runs = (data.runs ?? []).map((run) => ({
     id: run.run_ref,
@@ -120,24 +132,24 @@ export const compareFromApi = (data = {}) => {
     isBaseline: run.run_ref === data.headline?.baseline,
     trainingRate: run.training_pass_rate ?? null,
     heldOutRate: run.held_out?.pass_rate ?? null,
+    rewardVersions: run.reward_versions ?? [],
   }));
   return {
     runs,
+    rewardVersionsDiffer: Boolean(data.reward_versions_differ),
     headline: {
       // "held_out" or "training"
       basis: data.headline?.basis ?? null,
       delta: data.headline?.delta ?? null,
       // improved | worse | "not enough to tell" | no_held_out
       verdict: data.headline?.verdict ?? null,
+      verdictReason: data.headline?.verdict_reason ?? null,
       // The training change and its own call, whichever the basis.
       training: {
         delta: data.headline?.training?.delta ?? null,
         // improved | worse | "not enough to tell"
         verdict: data.headline?.training?.verdict ?? null,
-        fewestScored: Math.min(
-          trainingScoredOf(data, runs[0]?.id),
-          trainingScoredOf(data, runs.at(-1)?.id),
-        ),
+        verdictReason: data.headline?.training?.verdict_reason ?? null,
       },
     },
     counts: {
@@ -157,16 +169,34 @@ export const compareFromApi = (data = {}) => {
   };
 };
 
+const targetOf = (row) => {
+  const isReady = Boolean(row.suite_release_id) && !row.environment_id;
+  return {
+    isReady,
+    environmentId: isReady
+      ? `${READY_RL_PREFIX}${row.suite_release_id}`
+      : row.environment_id,
+  };
+};
+
 // workspace/runs/ (rl_ui_runs.list_workspace_runs) sends one row per run, newest first
 // across environments and ready releases, plus a row with run null for an environment with
 // none. The page's rows are grouped by target here, in the order each first shows.
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiWorkspaceRunListApi>} [data] */
 export const workspaceRunsFromApi = (data = {}) => {
+  /**
+   * @type {Map<string, {
+   *   environmentId: string | null,
+   *   suiteReleaseId: string | null,
+   *   isReady: boolean,
+   *   environmentName: string,
+   *   lock: ReturnType<typeof lockRefFromApi>,
+   *   runs: ReturnType<typeof runFromApi>[],
+   * }>}
+   */
   const groups = new Map();
   (data.results ?? []).forEach((row) => {
-    const isReady = Boolean(row.suite_release_id) && !row.environment_id;
-    const environmentId = isReady
-      ? `${READY_RL_PREFIX}${row.suite_release_id}`
-      : row.environment_id;
+    const { isReady, environmentId } = targetOf(row);
     if (!groups.has(environmentId)) {
       groups.set(environmentId, {
         environmentId,
@@ -175,13 +205,79 @@ export const workspaceRunsFromApi = (data = {}) => {
         environmentName: row.environment_name,
         // The environment's active lock, or null when it isn't locked.
         lock: lockRefFromApi(row.active_lock),
+        runCount: row.environment_run_count ?? null,
         runs: [],
       });
     }
     if (row.run) groups.get(environmentId).runs.push(runFromApi(row.run));
   });
-  return { count: data.count ?? 0, groups: [...groups.values()] };
+  return {
+    count: data.count ?? 0,
+    groups: [...groups.values()],
+    environments:
+      data.environments?.map((row) => ({
+        id: targetOf(row).environmentId,
+        name: row.name,
+        runCount: row.run_count,
+      })) ?? null,
+    statusCounts: data.status_counts ?? null,
+    namedCount: data.named_count ?? 0,
+    deletableCount: data.deletable_count ?? 0,
+  };
 };
+
+const STARTED_RANGES = {
+  today: (today) => ({ started_after: today }),
+  last7: (today) => ({ started_after: subDays(today, 6) }),
+  last30: (today) => ({ started_after: subDays(today, 29) }),
+  older: (today) => ({ started_before: subDays(today, 29) }),
+};
+
+const environmentParam = (id) =>
+  isReadyEnvId(id)
+    ? { suite_release_id: readyReleaseId(id) }
+    : { environment_id: id };
+
+const runFilterParams = ({
+  search,
+  environment,
+  status,
+  trains,
+  started,
+} = {}) => {
+  const range = STARTED_RANGES[started]?.(startOfDay(new Date())) ?? {};
+  return {
+    ...(search && { search }),
+    ...(environment && environmentParam(environment)),
+    ...(status && { status }),
+    ...(trains && { trains }),
+    ...Object.fromEntries(
+      Object.entries(range).map(([name, date]) => [name, date.toISOString()]),
+    ),
+  };
+};
+
+export const workspaceRunsParams = ({ page, pageSize, sort, filters }) => ({
+  page,
+  page_size: pageSize,
+  ...(sort && { ordering: sort }),
+  ...runFilterParams(filters),
+});
+
+export const deleteRunsBody = ({
+  runIds,
+  exceptRunIds,
+  expectedCount,
+  filters,
+}) =>
+  exceptRunIds
+    ? {
+        select_all: true,
+        run_refs: exceptRunIds,
+        expected_count: expectedCount,
+        ...runFilterParams(filters),
+      }
+    : { run_refs: runIds };
 
 const NO_RUNS = { count: 0, named_count: 0, results: [] };
 
@@ -189,6 +285,17 @@ const NO_RUNS = { count: 0, named_count: 0, results: [] };
 // runs stay with those locks. With no active lock there are none, so nothing is read.
 // lockId reads one given lock's runs instead (an earlier lock's). keepPage keeps the page
 // on screen while another page or size of the same lock loads (isPlaceholderData).
+/**
+ * @param {string | undefined} envId
+ * @param {{
+ *   page?: number,
+ *   pageSize?: number,
+ *   enabled?: boolean,
+ *   refetchInterval?: import("@tanstack/react-query").UseQueryOptions<import("src/generated/api-contracts/api.schemas").RlUiRunListApi>["refetchInterval"],
+ *   lockId?: string,
+ *   keepPage?: boolean,
+ * }} [options]
+ */
 export const useTrainingRuns = (
   envId,
   {
@@ -216,11 +323,12 @@ export const useTrainingRuns = (
   const lock = isReady ? "" : lockId ?? activeLock;
   return useQuery({
     queryKey: rlTrainingKeys.runs(envId, page, lock, pageSize),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       lock === null
         ? NO_RUNS
         : (
             await axios.get(rlTrainingUrl("runs", envId), {
+              signal,
               params: {
                 page,
                 page_size: pageSize,
@@ -243,30 +351,45 @@ export const useTrainingRuns = (
   });
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} runRef
+ * @param {{ enabled?: boolean }} [options]
+ */
 export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.run(envId, runRef),
-    queryFn: async () =>
-      (await axios.get(rlTrainingUrl("run", envId, runRef))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(rlTrainingUrl("run", envId, runRef), { signal })).data,
     select: runDetailFromApi,
     enabled: Boolean(envId && runRef) && enabled,
     meta: { errorHandled: true },
   });
 
+/**
+ * @param {{
+ *   page?: number,
+ *   pageSize?: number,
+ *   sort?: string,
+ *   filters?: Parameters<typeof runFilterParams>[0],
+ *   enabled?: boolean,
+ *   refetchInterval?: import("@tanstack/react-query").UseQueryOptions<import("src/generated/api-contracts/api.schemas").RlUiWorkspaceRunListApi>["refetchInterval"],
+ * }} [options]
+ */
 export const useWorkspaceRuns = ({
   page = 1,
   pageSize,
+  sort,
+  filters,
   enabled = true,
   refetchInterval,
-} = {}) =>
-  useQuery({
-    queryKey: rlTrainingKeys.workspaceRuns(page, pageSize),
-    queryFn: async () =>
-      (
-        await axios.get(endpoints.rlTraining.workspaceRuns, {
-          params: { page, page_size: pageSize },
-        })
-      ).data,
+} = {}) => {
+  const params = workspaceRunsParams({ page, pageSize, sort, filters });
+  return useQuery({
+    queryKey: rlTrainingKeys.workspaceRuns(params),
+    queryFn: async ({ signal }) =>
+      (await axios.get(endpoints.rlTraining.workspaceRuns, { signal, params }))
+        .data,
     select: workspaceRunsFromApi,
     enabled,
     refetchInterval,
@@ -274,15 +397,22 @@ export const useWorkspaceRuns = ({
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },
   });
+};
 
 // refs in order: the first is the baseline, the last the run it is measured against.
-export const useCompare = (envId, refs = [], { enabled = true } = {}) =>
+/**
+ * @param {string | null | undefined} envId
+ * @param {string[]} [refs]
+ * @param {{ enabled?: boolean, lockId?: string | null }} [options]
+ */
+export const useCompare = (envId, refs = [], { enabled = true, lockId } = {}) =>
   useQuery({
-    queryKey: rlTrainingKeys.compare(envId, refs),
-    queryFn: async () =>
+    queryKey: rlTrainingKeys.compare(envId, refs, lockId),
+    queryFn: async ({ signal }) =>
       (
         await axios.get(rlTrainingUrl("compare", envId), {
-          params: { runs: refs.join(",") },
+          signal,
+          params: { runs: refs.join(","), ...(lockId && { lock: lockId }) },
         })
       ).data,
     select: compareFromApi,
@@ -291,3 +421,44 @@ export const useCompare = (envId, refs = [], { enabled = true } = {}) =>
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },
   });
+
+export const useDeleteTrainingRun = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ envId, runRef }) =>
+      axios.delete(rlTrainingUrl("run", envId, runRef)),
+    onSuccess: (_, { envId, runRef }) =>
+      queryClient.removeQueries({
+        queryKey: rlTrainingKeys.run(envId, runRef),
+      }),
+    onSettled: (_, error, { envId }) => {
+      queryClient.invalidateQueries({ queryKey: rlTrainingKeys.access(envId) });
+      const listsAreFresh = queryClient.invalidateQueries({
+        queryKey: rlTrainingKeys.all,
+      });
+      return error ? undefined : listsAreFresh;
+    },
+  });
+};
+
+export const useDeleteTrainingRuns = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (chosen) =>
+      (
+        await axios.post(
+          endpoints.rlTraining.deleteWorkspaceRuns,
+          deleteRunsBody(chosen),
+        )
+      ).data,
+    onSettled: (_, error) => {
+      queryClient.invalidateQueries({ queryKey: rlTrainingKeys.anyAccess });
+      const listsAreFresh = queryClient.invalidateQueries({
+        queryKey: rlTrainingKeys.all,
+      });
+      return error ? undefined : listsAreFresh;
+    },
+  });
+};

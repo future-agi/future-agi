@@ -87,6 +87,11 @@ const VIRTUAL = {
   output: "Run output",
   prompt_chain: "Prompt chain",
 };
+// The same two on the sample row, which can hold neither: no run is there yet.
+const FROM_THE_RUN = {
+  output: "Produced by each run",
+  prompt_chain: "The prompt each run sends",
+};
 // L7c g7 (wiz:card-mapping-preview): a mapping that names no dataset
 // column is not sent as written: the one scorer reads it as unmapped. A
 // context input reads the policy knowledge base (and the row's expected
@@ -620,12 +625,12 @@ const EvalCard = ({
           }}
         >
           {Object.entries(mapping).map(([key, v]) => {
-            const isColumn =
-              v === OUTPUT ||
-              Boolean(VIRTUAL[v]) ||
-              (columns ?? []).some((c) => c.id === String(v).split("::")[0]);
+            const perRun = FROM_THE_RUN[v];
+            const isColumn = (columns ?? []).some(
+              (c) => c.id === String(v).split("::")[0],
+            );
             const value =
-              v === OUTPUT || !isColumn ? null : mappedValueOnRow(sampleRow, v);
+              perRun || !isColumn ? null : mappedValueOnRow(sampleRow, v);
             return (
               <React.Fragment key={key}>
                 <Typography
@@ -650,26 +655,18 @@ const EvalCard = ({
                   >
                     {NO_COLUMN_CHOSEN}
                   </Typography>
-                ) : isColumn &&
-                  v !== OUTPUT &&
-                  value &&
-                  checksOf(value).length ? (
+                ) : value && checksOf(value).length ? (
                   <ChecksValue value={value} />
                 ) : (
                   <Typography
                     typography="s2"
-                    color={
-                      v === OUTPUT || !value
-                        ? "text.disabled"
-                        : "text.secondary"
-                    }
+                    color={value ? "text.secondary" : "text.disabled"}
                     noWrap
                   >
-                    {v === OUTPUT
-                      ? "Produced by each run"
-                      : !isColumn
-                        ? literalMappingNoteOf(key)
-                        : value || `empty on ${sampleRowLabel || "this row"}`}
+                    {perRun ??
+                      (isColumn
+                        ? value || `empty on ${sampleRowLabel || "this row"}`
+                        : literalMappingNoteOf(key))}
                   </Typography>
                 )}
               </React.Fragment>

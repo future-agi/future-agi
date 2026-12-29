@@ -193,7 +193,12 @@ def test_every_exact_route_counts_the_exact_window(
 
             for resolve, expected in (
                 (True, filtered_traffic),
-                (False, raw_filtered_traffic),
+                (
+                    False,
+                    RAW_LANE_TRACES[window]
+                    if observe_type == "trace"
+                    else raw_filtered_traffic,
+                ),
             ):
                 builder = _builder(
                     filtered, observe_type, resolve_span_versions=resolve
@@ -373,7 +378,9 @@ def test_repeated_summary_usage_fence_uses_the_exact_window(
             observe_type=observe_type,
         )
         assert graph["data"][0]["value"] == mean_cost, observe_type
-        assert _graph_traffic(graph) == traffic, observe_type
+        # Parent and child are one trace, which began with the parent.
+        began = 1 if observe_type == "trace" else traffic
+        assert _graph_traffic(graph) == began, observe_type
 
 
 def test_frozen_default_window_counts_both_fractional_edges(

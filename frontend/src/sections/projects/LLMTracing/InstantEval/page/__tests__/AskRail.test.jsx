@@ -47,6 +47,7 @@ import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 import { setWhyExplainerOverride } from "src/sections/topics/why/whyExplainerFlag";
 import AskRail from "../AskRail";
+import { NO_COLOR, YES_COLOR } from "../../results/answerColors";
 import { historyRun } from "../../useInstantEval";
 
 const theme = createTheme({ palette: palette("light") });
@@ -421,13 +422,92 @@ describe("the rail's cards inside the hub", () => {
       ...extra,
     });
 
-  it("leads with a sample's size and age, and its Yes count", () => {
+  it("leads with a sample's size and age, and the count its red part stands for", () => {
     history.runs = [done({ isSample: true, population: 184230 })];
     renderRail(vi.fn(), {}, true);
     const card = screen.getByRole("link", { name: "Open the run: Resolved?" });
     const meta = within(card).getByText("Random 1,000 · just now");
     expect(meta).toHaveAttribute("title", "A random 1,000 of 184,230 sessions");
+    expect(within(card).getByText("292 No")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["cancelled", "Stopped"],
+    ["paused", "Paused"],
+  ])("says how far a %s run got", (status, words) => {
+    history.runs = [
+      done({
+        status,
+        isSample: true,
+        answered: 100,
+        counts: { q1: { Yes: 42, No: 58 } },
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const card = screen.getByRole("link", { name: "Open the run: Resolved?" });
+    expect(within(card).getByText(words)).toBeInTheDocument();
+    expect(
+      within(card).getByText(/^Sessions · 100 of 1,000 answered/),
+    ).toBeInTheDocument();
+    // The rows never answered stay grey: the bar is not full.
+    expect(within(card).getByTestId("rail-pending")).toHaveStyle({
+      width: "90%",
+    });
+  });
+
+  it("folds the runs that topics' evals started under one line, by their short names", () => {
+    const evalRun = (taskId) =>
+      done({
+        taskId,
+        items: [
+          {
+            ...item().items[0],
+            name: "Avoided: Said it was done but the tool failed",
+            question:
+              "Did the agent avoid “Said it was done but the tool failed” in this session? It passes when: The session does not show it.",
+          },
+        ],
+      });
+    history.runs = [evalRun("e1"), done(), evalRun("e2")];
+    renderRail(vi.fn(), {}, true);
+    expect(screen.getAllByRole("link", { name: /^Open the run/ })).toHaveLength(
+      1,
+    );
+    const fold = screen.getByRole("button", { name: "Topic evals · 2" });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(fold);
+    const cards = screen.getAllByRole("link", {
+      name: "Open the run: Avoided: Said it was done but the tool failed",
+    });
+    expect(cards).toHaveLength(2);
+    // Yes is its good answer, whatever its topic's name says.
+    expect(within(cards[0]).getByText("292 No")).toBeInTheDocument();
+  });
+
+  it("hints at a question only where its card cuts it", () => {
+    history.runs = [done()];
+    renderRail(vi.fn(), {}, true);
+    const question = screen.getByText("Resolved?");
+    fireEvent.mouseEnter(question);
+    expect(question.title).toBe("");
+    Object.defineProperty(question, "scrollHeight", { value: 60 });
+    Object.defineProperty(question, "clientHeight", { value: 40 });
+    fireEvent.mouseEnter(question);
+    expect(question.title).toBe("Resolved?");
+  });
+
+  it("keeps a neutral question's own colours, and its Yes count", () => {
+    history.runs = [
+      done({
+        items: [{ ...item().items[0], question: "Is it a repeat customer?" }],
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const card = screen.getByRole("link", { name: /repeat customer/ });
     expect(within(card).getByText("708 Yes")).toBeInTheDocument();
+    const [yes, no] = within(card).getByRole("img").children;
+    expect(yes).toHaveStyle({ backgroundColor: YES_COLOR });
+    expect(no).toHaveStyle({ backgroundColor: NO_COLOR });
   });
 
   it("marks the answer you want less of in red and the other grey, from the question's words", () => {
@@ -464,6 +544,108 @@ describe("the rail's cards inside the hub", () => {
     const [claimed, matched] = bar(/^Open the run: Did the agent say/);
     expect(claimed).toHaveStyle(danger);
     expect(matched).toHaveStyle(grey);
+  });
+
+  // The answer a topic's hand-over names is saved with its question, and "Did
+  // the user get “…” done?" says it itself.
+  it.each([
+    ["Did the user get “Cancel subscription” done?", undefined, "24 No", "No"],
+    ["Does this session show “Tool failed”?", "Yes", "25 Yes", "Yes"],
+  ])(
+    "marks the bad answer of a topic's question: %s",
+    (question, named, count, bad) => {
+      history.runs = [
+        done({
+          items: [
+            {
+              configId: "q1",
+              question,
+              labels: ["Yes", "No"],
+              answerType: "yes_no",
+              ...(named ? { problemAnswer: named } : {}),
+            },
+          ],
+          counts: { q1: { Yes: 25, No: 24 } },
+        }),
+      ];
+      renderRail(vi.fn(), {}, true);
+      expect(screen.getByText(count)).toBeInTheDocument();
+      const [yes, no] = screen.getByRole("img", { name: /^Answers:/ }).children;
+      expect(bad === "Yes" ? yes : no).toHaveStyle({
+        backgroundColor: theme.palette.status.danger.solid,
+      });
+      expect(bad === "Yes" ? no : yes).toHaveStyle({
+        backgroundColor: theme.palette.text.disabled,
+      });
+    },
+  );
+
+  // Its evaluator, saved before, names no answer or the other one: the run's
+  // origin does, and the page passes it on.
+  it.each([undefined, "Yes"])(
+    "marks the open run's bad answer as its page does (saved with %s)",
+    (named) => {
+      const [asked] = item().items;
+      history.runs = [
+        done({
+          items: [
+            {
+              ...asked,
+              question: "Is it a repeat customer?",
+              ...(named ? { problemAnswer: named } : {}),
+            },
+          ],
+        }),
+      ];
+      const openProgress = {
+        taskId: "done-task",
+        settled: 1000,
+        total: 1000,
+        counts: { q1: { Yes: 708, No: 292 } },
+        status: "done",
+        problem: "No",
+      };
+      renderRail(vi.fn(), { selectedId: "done-task", openProgress }, true);
+      expect(screen.getByText("292 No")).toBeInTheDocument();
+      const [yes, no] = screen.getByRole("img", { name: /^Answers:/ }).children;
+      expect(no).toHaveStyle({
+        backgroundColor: theme.palette.status.danger.solid,
+      });
+      expect(yes).toHaveStyle({
+        backgroundColor: theme.palette.text.disabled,
+      });
+    },
+  );
+
+  // The origin names its answer for the run's first question only.
+  it("marks the origin's bad answer on the first question's card alone", () => {
+    const [asked] = item().items;
+    const [first, second] = ["Is it a repeat customer?", "Is it a trial?"];
+    history.runs = [
+      done({
+        items: [
+          { ...asked, question: first },
+          { ...asked, configId: "q2", question: second },
+        ],
+      }),
+    ];
+    const counts = { Yes: 708, No: 292 };
+    const openProgress = {
+      taskId: "done-task",
+      settled: 1000,
+      total: 1000,
+      counts: { q1: counts, q2: counts },
+      status: "done",
+      problem: "Yes",
+    };
+    renderRail(vi.fn(), { selectedId: "done-task", openProgress }, true);
+    const yes = (question) =>
+      within(
+        screen.getByRole("link", { name: `Open the run: ${question}` }),
+      ).getByRole("img", { name: /^Answers:/ }).children[0];
+    const red = { backgroundColor: theme.palette.status.danger.solid };
+    expect(yes(first)).toHaveStyle(red);
+    expect(yes(second)).not.toHaveStyle(red);
   });
 
   it("counts a whole view's rows by their noun", () => {

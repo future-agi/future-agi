@@ -119,7 +119,7 @@ function SessionTimeline({
           const label = [
             `Turn ${turn.index + 1}`,
             tag?.text,
-            at.toLocaleTimeString("en-GB"),
+            at.toLocaleTimeString(),
             turn.latencyMs && lasted(turn.latencyMs),
             hits && count(hits, "match", "matches"),
           ]

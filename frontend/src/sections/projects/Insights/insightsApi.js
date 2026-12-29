@@ -7,7 +7,11 @@ import {
   errorStatus,
 } from "src/sections/projects/requestErrors";
 import { collectPopulation } from "src/sections/projects/observePopulation";
-import { isRunActive } from "./insightsLenses";
+import {
+  creditsFrom,
+  fetchReportUnits,
+  isRunActive,
+} from "src/api/project/insightReports";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
 // Reads and writes of the Insights endpoints. Every response is
@@ -70,22 +74,12 @@ export const fetchRun = async (runId, signal, options = {}) =>
   );
 
 // `url` lets a report kept elsewhere (a simulation run's) read its own units.
-export const fetchUnits = async (
+export const fetchUnits = (
   runId,
   params = {},
   signal,
   url = endpoints.project.insightsRunUnits(runId),
-) =>
-  result(
-    await readQuery(url, {
-      params: Object.fromEntries(
-        Object.entries(params).filter(
-          ([, value]) => value !== undefined && value !== null && value !== "",
-        ),
-      ),
-      signal,
-    }),
-  ) || { units: [], total: 0 };
+) => fetchReportUnits(url, params, signal);
 
 export const startRun = async (body, signal) =>
   result(await axios.post(endpoints.project.insightsRuns(), body, { signal }));
@@ -273,20 +267,6 @@ export function failedRunNext(run, { cloud = false } = {}) {
   };
 }
 
-// Also read by the simulation run page's Insights, which prices its own
-// requests.
-export const creditsFrom = (data) =>
-  data?.credits_estimate != null
-    ? {
-        estimate: data.credits_estimate,
-        limited: Boolean(data.credit_limited),
-        unavailable: Boolean(data.credit_check_unavailable),
-        left: data.credits_left ?? null,
-        maxSample: data.credit_max_sample ?? null,
-        message: data.credit_message || null,
-      }
-    : null;
-
 export const actionCreditsBlocked = (query) =>
   !query.isSuccess ||
   query.isFetching ||
@@ -373,10 +353,15 @@ export function useInsightsRun(runId) {
   const previous = useRef(status);
   useEffect(() => {
     if (isRunActive(previous.current) && status && !isRunActive(status)) {
-      if (configId)
+      if (configId) {
         queryClient.invalidateQueries({
           queryKey: insightsKeys.config(configId),
         });
+        queryClient.invalidateQueries({
+          queryKey: ["insights", "run"],
+          predicate: (q) => q.state.data?.config_id === configId,
+        });
+      }
       queryClient.invalidateQueries({ queryKey: ["insights", "configs"] });
     }
     previous.current = status;

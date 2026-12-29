@@ -139,6 +139,7 @@ def test_code_sandbox_cause_is_wired_in_run_entry_eval_utils_and_trace_detail():
     trace_detail_src = TRACE_DETAIL_PATH.read_text(encoding="utf-8")
     assert "code_sandbox_error_code" in trace_detail_src
     assert (
-        "**_eval_error_fields(row, explanation, is_errored=is_errored)"
-        in trace_detail_src
-    )
+        "**_eval_error_fields(\n"
+        "                        display_row, explanation, is_errored=is_errored\n"
+        "                    ),"
+    ) in trace_detail_src

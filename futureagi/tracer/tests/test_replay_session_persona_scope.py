@@ -13,6 +13,14 @@ from tracer.models.replay_session import ReplaySession, ReplaySessionStep
 REPLAY_SESSION_PATH = "/tracer/replay-session/"
 
 
+@pytest.fixture(autouse=True)
+def _allow_synthetic_data(monkeypatch):
+    monkeypatch.setattr(
+        "tracer.views.replay_session.check_ee_feature",
+        lambda *_args, **_kwargs: None,
+    )
+
+
 def _persona(persona_type, organization=None, workspace=None):
     if persona_type == Persona.PersonaType.SYSTEM:
         from tfc.middleware.workspace_context import (

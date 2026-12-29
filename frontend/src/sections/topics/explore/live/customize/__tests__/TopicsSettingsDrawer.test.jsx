@@ -295,6 +295,15 @@ describe("Topics settings", () => {
     expect(h.save.mock.calls[0][0].environment).toBe("production");
   });
 
+  it("names the growth alert by the project's unit, not a topic", () => {
+    setup({ ...CONFIG, unit_label: { one: "call", many: "calls" } });
+    expect(screen.getByText("Calls grow")).toBeInTheDocument();
+    expect(screen.queryByText("Topic grows")).toBeNull();
+    expect(
+      screen.getByRole("checkbox", { name: "Alert on growth" }),
+    ).toBeInTheDocument();
+  });
+
   it("asks for a webhook before any request when an alert has nowhere to go", () => {
     setup();
     fireEvent.click(
@@ -405,6 +414,20 @@ describe("settingsModel", () => {
       "Topics alerts are sent when a new topic appears, or a measure drops by more than 10 points. They are listed under Observe › Alerts.",
     );
     expect(alertsText([], "sessions")).toMatch(/^No Topics alerts are on/);
+    // The project-wide growth alert counts all units, not one topic.
+    const second = [
+      alerts[0],
+      alerts[1],
+      { kind: "volume_jump", topic_id: "t1", status: "off", threshold: 20 },
+      { kind: "volume_jump", topic_id: null, status: "on", threshold: 50 },
+    ];
+    expect(alertsText(second, "sessions")).toBe(
+      "Topics alerts are sent when a new topic appears, or a measure drops by more than 10 points, or sessions grow more than 50% in a day. They are listed under Observe › Alerts.",
+    );
+    expect(alertsText(second, "sessions")).not.toContain("a topic grows");
+    expect(alertsText([second[3]], "calls")).toContain(
+      "calls grow more than 50% in a day",
+    );
   });
 
   it("lists the project's environments, the saved one kept, unset left out", () => {

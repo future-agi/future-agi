@@ -12,14 +12,18 @@ const CATEGORY_LABELS = {
 
 function formatCategory(raw) {
   if (!raw) return null;
-  const key = String(raw).trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const key = String(raw)
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
   return CATEGORY_LABELS[key] || String(raw).trim();
 }
 
 function categoryColor(label) {
   const lower = String(label || "").toLowerCase();
   if (lower.includes("adversarial") || lower.includes("safety")) return "error";
-  if (lower.includes("resilience") || lower.includes("curveball")) return "warning";
+  if (lower.includes("resilience") || lower.includes("curveball"))
+    return "warning";
   if (lower.includes("file") || lower.includes("cross-app")) return "secondary";
   return "info";
 }
@@ -38,8 +42,8 @@ function perturbationColor(label) {
 }
 
 export default function SurfaceTaskChips({
-  surfaceTask = null,
-  worldSurface = null,
+  surfaceTask,
+  worldSurface,
   compact = false,
 }) {
   if (!surfaceTask) return null;

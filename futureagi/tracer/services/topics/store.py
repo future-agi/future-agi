@@ -18,6 +18,7 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import cast
 
@@ -682,11 +683,12 @@ def took_note(origin_ref) -> dict | None:
     return note if isinstance(note, dict) else None
 
 
-def note_took(origin_ref, moves: dict, now) -> dict:
+def note_took(origin_ref, moves: dict, now, *, at_most: int | None = None) -> dict:
     """``origin_ref`` with ``moves`` added to what its topic took: {unit id:
     (topic id, sub-topic id, placed by, distance)} of where each session was
-    (placed by UNPLACED: it had no place). A session noted already keeps its
-    first place."""
+    (placed by UNPLACED: it had no place), of ``at_most`` sessions (MAX_NOTED
+    unless given). A session noted already keeps its first place."""
+    at_most = MAX_NOTED if at_most is None else at_most
     ref = dict(origin_ref) if isinstance(origin_ref, dict) else {}
     note = took_note(ref) or {}
     groups: list[dict] = [
@@ -706,7 +708,7 @@ def note_took(origin_ref, moves: dict, now) -> dict:
         unit_id = str(raw_id)
         if unit_id in seen:
             continue
-        if len(seen) >= MAX_NOTED:
+        if len(seen) >= at_most:
             break
         seen.add(unit_id)
         key = (topic_id or None, sub_id or None, by or UNPLACED)
@@ -878,6 +880,13 @@ def _expand_merged(project, lens: str, topic_ids) -> list[str]:
     return sorted(wanted)
 
 
+def in_topics(project, lens: str, topic_ids) -> Q:
+    """Units in the given topics, as topic or subtopic, with every topic
+    merged into them."""
+    ids = _expand_merged(project, lens, topic_ids)
+    return Q(topic_id__in=ids) | Q(sub_topic_id__in=ids)
+
+
 def assignments(
     project,
     lens: str,
@@ -899,8 +908,7 @@ def assignments(
     if unit_ids is not None and _narrows(unit_ids, window):
         qs = of_units(qs, unit_ids)
     if topic_ids is not None:
-        ids = _expand_merged(project, lens, topic_ids)
-        qs = qs.filter(Q(topic_id__in=ids) | Q(sub_topic_id__in=ids))
+        qs = qs.filter(in_topics(project, lens, topic_ids))
     if not include_other:
         qs = qs.filter(topic__isnull=False)
     return qs
@@ -913,6 +921,20 @@ def catch_all_ids(project, lens: str) -> list[str]:
         project_id=_pid(project), lens=lens, parent__isnull=True, name__iexact=OTHER
     ).values_list("id", "name")
     return [str(pk) for pk, name in rows if name.strip().casefold() == "other"]
+
+
+def reads_as_other(
+    topic: Topic | None, catch_all: Collection[str] = frozenset()
+) -> bool:
+    """Whether a unit in ``topic`` (already resolved through merges) counts as
+    Other: no topic, deleted, hidden, still merged (target gone), or one of
+    ``catch_all`` (``catch_all_ids``)."""
+    return (
+        topic is None
+        or bool(topic.deleted)
+        or topic.status in (TopicStatus.HIDDEN, TopicStatus.MERGED)
+        or str(topic.pk) in catch_all
+    )
 
 
 def mark_suggestion(project, lens: str, fact_ids, review_id) -> int:
@@ -1074,11 +1096,7 @@ def topics_for_units(
         topic = row.topic
         if topic is not None and str(topic.pk) in merged:
             topic = targets.get(merged[str(topic.pk)])
-        if (
-            topic is None
-            or topic.deleted
-            or topic.status in (TopicStatus.HIDDEN, TopicStatus.MERGED)
-        ):
+        if topic is None or reads_as_other(topic):
             entry = _other_entry(row.lens)
         else:
             entry = {
@@ -1115,8 +1133,8 @@ def _coverage_total(
         default=str,
     )
     digest = hashlib.sha256(identity.encode()).hexdigest()[:24]
-    ends = int(window[1].timestamp())
-    key = f"topics-coverage-started:{_pid(project)}:{digest}:{ends}"
+    asked = "-".join(str(int(at.timestamp())) for at in window)
+    key = f"topics-coverage-started:{_pid(project)}:{digest}:{asked}"
     kept = cache.get(key)
     if isinstance(kept, dict) and kept["read"] <= read_count:
         held: int | None = kept["total"]
@@ -1191,19 +1209,20 @@ def coverage(project) -> dict:
     the last was read (ISO), and the progress of a sort under way (else None).
 
     The total is the read ones and those not read that began before this hour:
-    one that began since waits to be over, so nothing is missing yet."""
+    one that began since waits to be over, so nothing is missing yet. The 7
+    days end on the next whole hour, as the page's reads do, so both count the
+    same sessions."""
     config = config_for(project)
     unit = getattr(config, "unit", None) or SESSIONS
     now = timezone.now()
     until = now.replace(minute=0, second=0, microsecond=0)
-    week = timedelta(days=COVERAGE_DAYS)
-    counts = facts(project, unit=unit, window=(until - week, now)).aggregate(
-        read=Count("id", filter=Q(started_at__gte=now - week)),
+    ends = until if until == now else until + timedelta(hours=1)
+    since = ends - timedelta(days=COVERAGE_DAYS)
+    counts = facts(project, unit=unit, window=(since, ends)).aggregate(
+        read=Count("id"),
         before=Count("id", filter=Q(started_at__lt=until)),
     )
-    total = _coverage_total(
-        project, config, unit, (until - week, until), counts["before"]
-    )
+    total = _coverage_total(project, config, unit, (since, until), counts["before"])
     last = TopicSessionFact.no_workspace_objects.filter(
         project_id=_pid(project)
     ).aggregate(latest=Max("read_at"))["latest"]
