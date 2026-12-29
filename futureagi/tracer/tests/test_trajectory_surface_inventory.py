@@ -462,12 +462,14 @@ CONTENT_NAMED_HANDLING: dict[str, str] = {
         "and never read"
     ),
     "tracer/services/clickhouse/v2/query_builders/session_detail.py": (
-        "each trace's message pair (its root, or its first LLM span with "
-        "content) is packed with the pointer columns once readable; the session "
-        "detail view (tracer/views/trace_session.py) builds the SQL under one "
-        "read_state_snapshot and hydrates with hydrate_span_dicts, and a side "
-        "that cannot be rebuilt is marked content_unavailable; the only content "
-        "predicates are emptiness tests, which a preview answers exactly"
+        "each trace's message pair (its root, or its earliest LLM span with "
+        "input paired with its latest LLM span with output) is packed with the "
+        "pointer columns once readable; the session detail view "
+        "(tracer/views/trace_session.py) builds the SQL under one "
+        "read_state_snapshot and hydrates with hydrate_session_detail_rows, "
+        "and a side that cannot be rebuilt is marked content_unavailable; the "
+        "only content predicates are emptiness tests, which a preview answers "
+        "exactly"
     ),
     "tracer/services/clickhouse/v2/query_builders/span_list.py": (
         "build_content_query selects input, output and attributes_extra from a "
