@@ -9683,7 +9683,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # A row of a trace linked, by any span of it, to a simulation call
         # whose run keeps no recordings is served in strict mode, as the trace
         # detail serves its header (``_withhold_trace_rows``). Where the gate
-        # fails or does not finish within its wall, the list is unavailable.
+        # fails or does not finish within its wall, every row of the page is
+        # served in strict mode, with no URL at all, instead of no page.
         # The whole request runs under one wall: the page's Postgres reads, on
         # the connection they are routed to, are stopped at what is left of
         # it (``page_read_alias``), and the gate gets no more than what is
@@ -9696,11 +9697,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         try:
             self._withhold_trace_rows(request, rows, read_deadline=read_deadline)
         except TraceRowRecordingsUnavailable:
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Trace data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
+            # No verdict: fail closed by withholding every row, not the page.
+            for row in rows or ():
+                if isinstance(row, dict):
+                    strict_mode_payload(row)
         _serve_trace_rows_without_attachments(rows)
         return response
 
@@ -9815,8 +9815,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         store is served in strict mode too. No Postgres lookup starts after
         the wall, and each runs under its own statement timeout. A read that
         fails or runs out of time, or a gate that ends past the wall, raises
-        ``TraceRowRecordingsUnavailable``: no row is served then. Changes the
-        rows in place.
+        ``TraceRowRecordingsUnavailable``: no verdict is reached, so the
+        caller serves the rows in strict mode or not at all. Changes the rows
+        in place.
         """
         from tracer.services.simulation_recordings import (
             request_organization,
@@ -9853,7 +9854,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             deadline.remaining_ms(floor_ms=1)
         except Exception as exc:  # noqa: BLE001 - re-raised unless unavailable
             if not (
-                isinstance(exc, (DatabaseError, TraceEvidenceUnavailable))
+                isinstance(
+                    exc,
+                    (DatabaseError, TraceEvidenceUnavailable, ReadDeadlineExceeded),
+                )
                 or is_clickhouse_api_read_unavailable_error(exc)
             ):
                 raise

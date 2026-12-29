@@ -11,7 +11,8 @@ every span of each, with the evidence read (a size probe, then the evidence
 statement), under a wall of its own: each statement goes to the store with
 its own settings and what is left of the wall as its server-side cap, none is
 sent once the wall has run out, and a page whose gate fails or ends past the
-wall is unavailable (503), as is a trace comparison whose gate fails.
+wall is served with no URL at all in any row; a trace comparison whose gate
+fails is unavailable (503).
 
 The trace detail serves a withheld trace without recordings in every part
 of each span entry, its eval scores, annotations and eval rollup included,
@@ -42,7 +43,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from clickhouse_driver.errors import NetworkError
+from clickhouse_driver.errors import NetworkError, ServerException
 from django.db import OperationalError
 from rest_framework import status
 
@@ -314,6 +315,18 @@ def assert_unavailable(response):
         assert url not in served
 
 
+def assert_served_strict(response):
+    """No verdict was reached: the page is still served, every row with no
+    URL at all and the rest of it as stored."""
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    rows = body.get("result", body)["results"]
+    assert rows
+    for row in rows:
+        _assert_no_url(row)
+        assert row["metadata"]["note"] == "kept"
+
+
 def _fail_lookups(monkeypatch):
     """Make the lookup of the linked calls' levels fail as a lost database
     connection does."""
@@ -447,18 +460,18 @@ def test_the_trace_row_list_serves_unmarked_traces_as_stored_without_calls(
     [ReadDeadlineExceeded("read deadline"), NetworkError("store unavailable")],
     ids=["deadline", "network"],
 )
-def test_the_trace_row_list_is_unavailable_where_its_resource_mark_probe_fails(
+def test_the_trace_row_list_serves_strict_where_its_resource_mark_probe_fails(
     auth_client, observe_project, store, error
 ):
     # No simulation call in the organization, so nothing but the probe could
     # start a read: where it fails the page is not served as if no trace were
-    # marked.
+    # marked, but with no URL at all.
     _add_trace(observe_project, store, "plain", [{"call.status": "ended"}])
     store.error = error
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
 
 
 def test_the_trace_row_list_sends_each_trace_read_with_a_server_cap(
@@ -489,7 +502,7 @@ def test_the_trace_row_list_sends_each_trace_read_with_a_server_cap(
         assert cap <= trace_views.TRACE_ROW_RECORDING_GATE_WALL_MS
 
 
-def test_the_trace_row_list_is_unavailable_where_its_gate_runs_out_of_time(
+def test_the_trace_row_list_serves_strict_where_its_gate_runs_out_of_time(
     auth_client, observe_project, organization, workspace, store, monkeypatch
 ):
     from tracer.views import trace as trace_views
@@ -501,7 +514,7 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_runs_out_of_time(
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
     # No statement is sent past the wall.
     assert store.calls == []
 
@@ -511,7 +524,7 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_runs_out_of_time(
     [ReadDeadlineExceeded("read deadline"), NetworkError("store unavailable")],
     ids=["deadline", "network"],
 )
-def test_the_trace_row_list_is_unavailable_where_its_trace_read_fails(
+def test_the_trace_row_list_serves_strict_where_its_trace_read_fails(
     auth_client, observe_project, organization, workspace, store, error
 ):
     call = _call_with_own_urls(organization, workspace, "traces")
@@ -520,10 +533,10 @@ def test_the_trace_row_list_is_unavailable_where_its_trace_read_fails(
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
 
 
-def test_the_trace_row_list_is_unavailable_where_a_recording_lookup_fails(
+def test_the_trace_row_list_serves_strict_where_a_recording_lookup_fails(
     auth_client, observe_project, organization, workspace, store, monkeypatch
 ):
     call = _call_with_own_urls(organization, workspace, "traces")
@@ -532,10 +545,10 @@ def test_the_trace_row_list_is_unavailable_where_a_recording_lookup_fails(
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
 
 
-def test_the_trace_row_list_is_unavailable_where_its_gate_ends_past_its_wall(
+def test_the_trace_row_list_serves_strict_where_its_gate_ends_past_its_wall(
     auth_client, observe_project, organization, workspace, store, monkeypatch
 ):
     from tracer.views import trace as trace_views
@@ -554,11 +567,59 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_ends_past_its_wall(
 
     response = _trace_list_response(auth_client, observe_project)
 
-    assert_unavailable(response)
+    assert_served_strict(response)
     # The evidence read of the page's one trace: its size probe, then its
     # evidence statement.
     assert len(store.calls) == 2
     assert store.statements() == ["probe", "evidence"]
+
+
+BUSY_PAGE_ROWS = 20
+
+
+def _busy_page(project, store, organization, workspace):
+    """A page every row of which holds a URL that names no recording, in an
+    organization with a simulation call: every trace needs a verdict."""
+    linked_call(organization, workspace, "full")
+    for index in range(BUSY_PAGE_ROWS):
+        _add_trace(
+            project, store, f"docs-{index}", [{"call.status": "ended"}], _docs_row()
+        )
+
+
+def test_the_trace_row_list_serves_a_busy_page_of_plain_urls_as_stored(
+    auth_client, observe_project, organization, workspace, store
+):
+    _busy_page(observe_project, store, organization, workspace)
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert len(rows) == BUSY_PAGE_ROWS
+    for row in rows.values():
+        assert_served_as_stored(row, _docs_row())
+    # One read for the whole page, not one per row.
+    assert store.statements() == ["probe", "evidence"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ServerException("Timeout exceeded", code=159),
+        NetworkError("store unavailable"),
+    ],
+    ids=["clickhouse-timeout", "network"],
+)
+def test_the_trace_row_list_serves_a_busy_page_strict_where_its_read_fails(
+    auth_client, observe_project, organization, workspace, store, error
+):
+    _busy_page(observe_project, store, organization, workspace)
+    store.error = error
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_served_strict(response)
+    body = response.json()
+    assert len(body.get("result", body)["results"]) == BUSY_PAGE_ROWS
 
 
 # --- Trace row list: rows strict mode leaves as they are ---------------------------
