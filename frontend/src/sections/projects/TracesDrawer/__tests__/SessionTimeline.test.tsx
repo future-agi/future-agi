@@ -95,10 +95,10 @@ describe("SessionTimeline", () => {
       [4000, null],
     ]);
     const labels = attrs("aria-label");
-    expect(labels[0]).toMatch(/^Turn 1, \d{2}:\d{2}:\d{2}, 500 ms$/);
-    expect(labels[1]).toMatch(/^Turn 2, \d{2}:\d{2}:\d{2}, 1.5 s$/);
+    expect(labels[0]).toMatch(/^Turn 1, [\d:]{7,8}(\s[AP]M)?, 500 ms$/);
+    expect(labels[1]).toMatch(/^Turn 2, [\d:]{7,8}(\s[AP]M)?, 1.5 s$/);
     // How long the last one took is not known, which is not 0.
-    expect(labels[2]).toMatch(/^Turn 3, \d{2}:\d{2}:\d{2}$/);
+    expect(labels[2]).toMatch(/^Turn 3, [\d:]{7,8}(\s[AP]M)?$/);
     expect(screen.queryByRole("tooltip")).toBeNull();
     fireEvent.mouseOver(bars()[0]);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -149,7 +149,15 @@ describe("SessionTimeline", () => {
       // One's own time zone, as the ends are said in it.
       "2026-12-01T23:59:00",
     );
-    expect(ends()).toEqual(["23:59", "00:01"]);
+    // And in the browser's own language, as the lists around it.
+    expect(ends()).toEqual(
+      ["2026-12-01T23:59:00", "2026-12-02T00:01:00"].map((at) =>
+        new Date(at).toLocaleTimeString(undefined, {
+          hour: "numeric",
+          minute: "2-digit",
+        }),
+      ),
+    );
   });
 
   it("ends in days for a session of several", () => {
@@ -157,7 +165,14 @@ describe("SessionTimeline", () => {
       [0, 1000],
       [2 * 86_400_000, 1000],
     ]);
-    expect(ends()).toEqual(["1 Dec", "3 Dec"]);
+    expect(ends()).toEqual(
+      ["2026-12-01T12:00:00", "2026-12-03T12:00:00"].map((at) =>
+        new Date(at).toLocaleDateString(undefined, {
+          day: "numeric",
+          month: "short",
+        }),
+      ),
+    );
   });
 
   it("shows where the search found something", () => {

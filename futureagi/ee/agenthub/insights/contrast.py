@@ -11,7 +11,8 @@ The stage has three parts, so each can be checked on its own:
 - ``measure`` counts, in code: each category's share of either group, and
   inside a category each outcome rate of either group, each difference with a
   Fisher exact test, Benjamini-Hochberg corrected over all of them. The
-  largest ones become the differences, each with evidence from both groups:
+  largest that hold (``notable``) become the differences, a category or its
+  subcategory for one fact, each with evidence from both groups:
   units of the group the difference is about that show it, and units of the
   other group that don't.
 - ``write`` asks the thinking model once to say each difference in plain
@@ -82,7 +83,7 @@ HEADLINE_WORDS = 10
 WHAT_WORDS = HEADLINE_WORDS - 7
 UNIT_WORDS = {"traces": "traces", "sessions": "sessions", "users": "users"}
 # The stage's outcome: the model said the differences, the numbers did, or
-# there was nothing to compare.
+# there was no difference to say.
 WRITTEN, MEASURED, EMPTY = "written", "measured", "empty"
 
 _SYSTEM = (
@@ -282,13 +283,36 @@ def measure(units: list[dict], categories: list[dict], compared: dict) -> dict:
     for test, q in zip(tests, adjusted, strict=True):
         test["q"] = round(float(q), 4)
         test["notable"] = q < Q_THRESHOLD
+    # A gap chance alone gives is no difference: 2 of 10 against 22 of 30 can
+    # be the same agent. It stays out of the statements; the shares show it.
+    held = [t for t in tests if t["notable"] and abs(t["delta"]) >= MIN_POINTS]
+    held = _once(sorted(held, key=lambda t: (t["p"], t["id"])), rows)
+    held.sort(key=lambda t: (-abs(t["delta"]), t["id"]))
+    for test in held:
         del test["p"]
-    differences = sorted(
-        (t for t in tests if abs(t["delta"]) >= MIN_POINTS),
-        key=lambda t: (not t["notable"], -abs(t["delta"]), t["id"]),
-    )[:MAX_DIFFERENCES]
     rows.sort(key=lambda r: (-abs(r["delta"]), r["name"]))
-    return {"groups": groups, "rows": rows, "differences": differences}
+    return {"groups": groups, "rows": rows, "differences": held[:MAX_DIFFERENCES]}
+
+
+def _once(differences: list[dict], rows: list[dict]) -> list[dict]:
+    """``differences``, the surest first, with one fact told once: a
+    subcategory's units are its category's too, so when the same share or rate
+    moved the same way in both only the surer one stays. That is the
+    subcategory when it carries the change alone, else the category. A
+    subcategory's says which category it is in (``parent``)."""
+    by_id = {row["id"]: row for row in rows}
+    kept: list[dict] = []
+    seen: set[tuple] = set()
+    for d in differences:
+        cid, what = d["category_id"], (d.get("rate") or d["kind"], d["delta"] > 0)
+        parent = by_id[cid]["parent_id"]
+        children = {row["id"] for row in rows if row["parent_id"] == cid}
+        if any((what, kin) in seen for kin in {parent, *children}):
+            continue
+        seen.add((what, cid))
+        named = by_id.get(parent)
+        kept.append({**d, "parent": named["name"]} if named else d)
+    return kept
 
 
 def _count(side: dict) -> str:
@@ -314,12 +338,13 @@ def draft(differences: list[dict], groups: dict, unit: str) -> list[dict]:
     statements = []
     for d in differences:
         other = f"vs {_pct(d['b']['value'])}"
+        where = f"{d['parent']} › {d['category']}" if d.get("parent") else d["category"]
         if d["kind"] == "share":
             what = f"in {_cut(d['category'], WHAT_WORDS - 1)}"
             headline = f"{_count(d['a'])} · {what} {other}"
             detail = (
                 f"{d['a']['k']} of {d['a']['n']} {a} {noun} are in "
-                f"{d['category']}, against {d['b']['k']} of {d['b']['n']} in {b}."
+                f"{where}, against {d['b']['k']} of {d['b']['n']} in {b}."
             )
         else:
             rate = str(RATE_NOUNS.get(str(d.get("rate")), d["words"]))
@@ -327,7 +352,7 @@ def draft(differences: list[dict], groups: dict, unit: str) -> list[dict]:
             what = f"{_cut(d['category'], room)} {rate}"
             headline = f"{_count(d['a'])} · {what} {other}"
             detail = (
-                f"In {d['category']}, {d['a']['k']} of {d['a']['n']} {a} {noun} "
+                f"In {where}, {d['a']['k']} of {d['a']['n']} {a} {noun} "
                 f"{d['words']}, against {d['b']['k']} of {d['b']['n']} in {b}."
             )
         statements.append(
@@ -345,7 +370,7 @@ def draft(differences: list[dict], groups: dict, unit: str) -> list[dict]:
 def _allowed(difference: dict, names: list[str]) -> set[str]:
     """The numbers a statement about ``difference`` may write: its counts and
     rates, the points between them, and any number in the groups' or its
-    category's names ("Prompt v2.4")."""
+    categories' names ("Prompt v2.4")."""
     numbers: set[str] = set()
     for side in (difference["a"], difference["b"]):
         numbers.update({str(side["k"]), str(side["n"])})
@@ -353,7 +378,8 @@ def _allowed(difference: dict, names: list[str]) -> set[str]:
         numbers.update({f"{value:.0f}", f"{value:.1f}".rstrip("0").rstrip(".")})
     points = abs(float(difference["delta"])) * 100
     numbers.update({f"{points:.0f}", f"{points:.1f}".rstrip("0").rstrip(".")})
-    for name in [*names, difference.get("category") or ""]:
+    own = (difference.get("category") or "", difference.get("parent") or "")
+    for name in [*names, *own]:
         for found in _NUMBER.findall(str(name)):
             numbers.add(found.replace(",", ""))
     return numbers
@@ -476,7 +502,8 @@ def contrast(
     """The run's ``result["contrast"]``: the groups and their sizes, each
     category's share of either group, the differences with their evidence,
     and a statement per difference (``status``: written by the model,
-    measured when the numbers alone say it, empty with nothing to compare)."""
+    measured when the numbers alone say it, empty with nothing to compare or
+    no difference that holds)."""
     measured = measure(units, result.get("categories") or [], compared)
     groups, differences = measured["groups"], measured["differences"]
     drafts = draft(differences, groups, run.unit)

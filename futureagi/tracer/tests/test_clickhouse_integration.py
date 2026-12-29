@@ -24,7 +24,7 @@ import json
 import os
 import time
 import uuid
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -765,7 +765,8 @@ class TestSimulationEvalMetricParity:
             port=int(os.environ.get("CH_TEST_PORT", "18123")),
             database=_TEST_DATABASE,
         )
-        now = datetime.now(UTC)
+        # The end bound is sent as whole seconds; seed before the current one.
+        now = datetime.now(UTC) - timedelta(seconds=5)
         now_str = now.strftime("%Y-%m-%d %H:%M:%S")
         agent_version_id = str(uuid.uuid4())
         agent_def_id = str(uuid.uuid4())

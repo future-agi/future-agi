@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import ObserveHeader from "../ObserveHeader";
+import { topicParamOf } from "src/sections/topics/explore/topicFilterStore";
 import {
   FOCUS_LIST_REFRESH_MIN_GAP_MS,
   OBSERVE_LIST_REFRESH_EVENT,
@@ -638,6 +639,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     "exports a bounded CSV for %s honoring active local filters and disclosing row-limit truncation",
     async (text, pathname, expectedEndpoint, filterProps, expectedFilters) => {
       h.pathname = pathname;
+      h.projectDetail = { source: "simulator" };
       axios.get.mockResolvedValueOnce({
         data: "id,name\n1,demo\n# truncated: narrow filters for remaining rows\n",
       });
@@ -686,7 +688,21 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     },
   );
 
+  // The Trace page's toolbar exports every row; a voice project's has none.
+  it.each([
+    ["traces", 0],
+    ["simulator", 1],
+  ])("on the Trace page of a %s project offers %i export", (source, count) => {
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = { source };
+    renderHeader();
+    expect(
+      screen.queryAllByRole("button", { name: "Export CSV (bounded)" }),
+    ).toHaveLength(count);
+  });
+
   it("falls back to URL primaryTraceFilter when local filter props are absent", async () => {
+    h.projectDetail = { source: "simulator" };
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
     const urlFilters = [
       {
@@ -741,6 +757,79 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     }
   });
 
+  it.each([
+    [
+      "Sessions",
+      undefined,
+      "/dashboard/observe/project-1/sessions",
+      "/tracer/trace-session/get_trace_session_export_data/",
+      true,
+    ],
+    [
+      "LLM Tracing",
+      "trace",
+      "/dashboard/observe/project-1/llm-tracing",
+      "/tracer/trace/get_trace_export_data/",
+      true,
+    ],
+    [
+      "LLM Tracing",
+      "spans",
+      "/dashboard/observe/project-1/llm-tracing",
+      "/tracer/observation-span/get_spans_export_data/",
+      false,
+    ],
+  ])(
+    "the %s (%s) export sends the address's topic only where its list takes one",
+    async (text, selectedTab, pathname, expectedEndpoint, sendsTopic) => {
+      h.pathname = pathname;
+      // The header offers this export on LLM Tracing only for a voice project.
+      h.projectDetail = { source: "simulator" };
+      window.history.replaceState(
+        {},
+        "",
+        `${pathname}?topic=${encodeURIComponent("want:0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e")}`,
+      );
+      const topic = topicParamOf(window.location.search);
+      expect(topic).toBeTruthy();
+      axios.get.mockResolvedValueOnce({ data: "id\n1\n" });
+      const origCreate = URL.createObjectURL;
+      const origRevoke = URL.revokeObjectURL;
+      URL.createObjectURL = vi.fn(() => "blob:topic");
+      URL.revokeObjectURL = vi.fn();
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
+
+      try {
+        render(
+          <ObserveHeader
+            text={text}
+            selectedTab={selectedTab}
+            refreshData={vi.fn()}
+          />,
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: "Export CSV (bounded)" }),
+        );
+        await waitFor(() =>
+          expect(axios.get).toHaveBeenCalledWith(expectedEndpoint, {
+            params: {
+              project_id: "project-1",
+              ...(sendsTopic && { topic }),
+            },
+            responseType: "text",
+          }),
+        );
+      } finally {
+        clickSpy.mockRestore();
+        URL.createObjectURL = origCreate;
+        URL.revokeObjectURL = origRevoke;
+        window.history.replaceState({}, "", "/");
+      }
+    },
+  );
+
   it("keeps the Users export control hidden", () => {
     h.pathname = "/dashboard/observe/project-1/users";
     render(<ObserveHeader text="Users" refreshData={vi.fn()} />);
@@ -791,7 +880,11 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     const setAttrSpy = vi.spyOn(HTMLAnchorElement.prototype, "setAttribute");
 
     try {
-      h.projectDetail = { id: "project-1", name: "billing-prod", source: "traces" };
+      h.projectDetail = {
+        id: "project-1",
+        name: "billing-prod",
+        source: "simulator",
+      };
       render(
         <ObserveHeader
           text="LLM Tracing"

@@ -122,6 +122,8 @@ def test_cloud_existing_email_returns_uniform_response_without_enumeration():
         ),
         patch("accounts.views.signup._refund_signup_slots") as refund_slots,
         patch("accounts.views.signup.first_signup") as first_signup,
+        # The value checks read the database; these values pass them.
+        patch("accounts.views.signup.check_signup_values"),
     ):
         response = user_signup(_signup_request(email="existing@example.com"))
 
@@ -156,6 +158,7 @@ def test_closed_oss_non_uniform_existing_email_refunds_reserved_slots():
         ),
         patch("accounts.views.signup._refund_signup_slots") as refund_slots,
         patch("accounts.views.signup.first_signup") as first_signup,
+        patch("accounts.views.signup.check_signup_values"),
     ):
         response = user_signup(_signup_request(email="existing@example.com"))
 
@@ -182,6 +185,7 @@ def test_oss_explicit_public_signup_opt_in_still_hides_email_existence():
         patch("accounts.views.signup.verify_recaptcha", return_value=True),
         patch("accounts.views.signup.User.objects.using", return_value=user_qs),
         patch("accounts.views.signup.first_signup") as first_signup,
+        patch("accounts.views.signup.check_signup_values"),
     ):
         response = user_signup(_signup_request(email="existing@example.com"))
 
@@ -189,6 +193,90 @@ def test_oss_explicit_public_signup_opt_in_still_hides_email_existence():
     message = (response.data.get("result") or response.data).get("message", "")
     assert "already exists" not in message.lower()
     assert message == "User Created Successfully, Please Check your email to proceed"
+    first_signup.assert_not_called()
+
+
+@pytest.mark.unit
+def test_refused_value_for_a_taken_address_returns_the_field_error_and_slots():
+    filter_qs = MagicMock()
+    filter_qs.exists.return_value = True
+    user_qs = MagicMock()
+    user_qs.exists.return_value = True
+    user_qs.filter.return_value = filter_qs
+
+    with (
+        patch.dict(
+            "os.environ",
+            {"ENV_TYPE": "production", "ALLOW_ANY_EMAIL": "true"},
+            clear=False,
+        ),
+        patch("accounts.views.signup.is_oss", return_value=True),
+        patch("accounts.views.signup._oss_public_signup_open", return_value=True),
+        patch("accounts.views.signup.verify_recaptcha", return_value=True),
+        patch("accounts.views.signup.User.objects.using", return_value=user_qs),
+        patch(
+            "accounts.views.signup._reserve_signup_slots",
+            return_value=(None, ["slot-ip", "slot-domain"]),
+        ),
+        patch("accounts.views.signup._refund_signup_slots") as refund_slots,
+        patch("accounts.views.signup.first_signup") as first_signup,
+        patch("accounts.utils.is_blocked_email_domain", return_value=False),
+        patch("accounts.utils.is_work_email", return_value=False) as work_email,
+    ):
+        response = user_signup(
+            _signup_request(email="existing@example.com", password="12345678")
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.data["result"]["error_code"] == "SIGNUP_VALIDATION_FAILED"
+    assert response.data["result"]["field_errors"]["password"]
+    refund_slots.assert_called_once_with(["slot-ip", "slot-domain"])
+    # The work address check runs where any address is accepted, and its result
+    # refuses nothing there: the field error is the password's.
+    work_email.assert_called_once_with(
+        "existing@example.com", refuse_saml_members=False
+    )
+    # A refused value means that the address is not looked up.
+    user_qs.filter.assert_not_called()
+    first_signup.assert_not_called()
+
+
+@pytest.mark.unit
+def test_refused_domain_spelling_for_a_taken_address_returns_the_slots():
+    address = "existing@\N{LATIN SMALL LETTER LONG S}ample.example"
+    # The lookup is mocked, so this holds whatever the database upper-cases.
+    filter_qs = MagicMock()
+    filter_qs.exists.return_value = True
+    user_qs = MagicMock()
+    user_qs.exists.return_value = True
+    user_qs.filter.return_value = filter_qs
+
+    with (
+        patch.dict(
+            "os.environ",
+            {"ENV_TYPE": "production", "ALLOW_ANY_EMAIL": "true"},
+            clear=False,
+        ),
+        patch("accounts.views.signup.is_oss", return_value=True),
+        patch("accounts.views.signup._oss_public_signup_open", return_value=True),
+        patch("accounts.views.signup.verify_recaptcha", return_value=True),
+        patch("accounts.views.signup.User.objects.using", return_value=user_qs),
+        patch(
+            "accounts.views.signup._reserve_signup_slots",
+            return_value=(None, ["slot-ip", "slot-domain"]),
+        ),
+        patch("accounts.views.signup._refund_signup_slots") as refund_slots,
+        patch("accounts.views.signup.first_signup") as first_signup,
+        patch("accounts.utils.is_blocked_email_domain", return_value=False),
+        patch("accounts.utils.is_work_email", return_value=False) as work_email,
+    ):
+        response = user_signup(_signup_request(email=address))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "An error occurred during signup." in str(response.data)
+    work_email.assert_called_once_with(address, refuse_saml_members=False)
+    refund_slots.assert_called_once_with(["slot-ip", "slot-domain"])
+    user_qs.filter.assert_not_called()
     first_signup.assert_not_called()
 
 
@@ -207,6 +295,7 @@ def test_oss_first_owner_signup_succeeds_when_no_users_exist():
         patch("accounts.views.signup.verify_recaptcha", return_value=True),
         patch("accounts.views.signup.User.objects.using", return_value=user_qs),
         patch("accounts.views.signup.first_signup", return_value=created_user),
+        patch("accounts.views.signup.check_signup_values"),
         patch(
             "accounts.views.signup._login_payload",
             return_value={"access": "a", "refresh": "r", "new_org": True},

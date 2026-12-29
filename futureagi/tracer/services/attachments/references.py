@@ -1,6 +1,6 @@
 """Reference-only fi.attachments.v1 admission. This module never reads media.
 
-Projection validity is not association authority. Capture-session carriers are
+Projection validity is not association authority. The attachment namespace is
 consumed by the authenticated binding boundary and never persisted as attributes.
 """
 
@@ -170,27 +170,61 @@ def extract_projection(attributes):
     return Projection(refs, session, nonce)
 
 
-def normalize_attributes(attributes):
-    """Strip invalid projections and all client authority claims; keep other attrs.
+def is_attachment_key(key):
+    """Whether a span attribute key is in the attachment namespace.
 
-    Valid refs remain a non-authoritative display hint. Lookup always uses the
-    authorized occurrence store, never these attributes, URLs or a blob ID.
+    The key is matched as it is stored and read back: NUL characters are removed
+    first, because COPY drops them from jsonb keys, and surrounding space and case
+    are ignored. Keep it in step with ``IsAttachmentKey`` in
+    fi-collector/pkg/normalization/attachments.go.
     """
-    result = {
-        key: value
-        for key, value in attributes.items()
-        if not str(key).startswith(PREFIX)
+    return str(key).replace("\x00", "").strip().lower().startswith(PREFIX)
+
+
+def normalize_attributes(attributes):
+    """A span's generic attributes: everything outside the attachment namespace.
+
+    References live in the attachment control plane only. The authenticated upload
+    records each one there, and the binding hook reads the span as it was sent.
+    Lookup always uses the authorized occurrence store, never span attributes,
+    URLs or a blob ID.
+    """
+    return {
+        key: value for key, value in attributes.items() if not is_attachment_key(key)
     }
+
+
+# A row's attributes may be JSON text, and that text may itself be quoted JSON
+# text. The span store reads through this many layers (``v2/adapter.adapt``).
+_TEXT_LAYERS = 3
+
+
+def attributes_as_sent(attributes):
+    """``normalize_attributes`` for a stored row's attributes, in the form sent.
+
+    A row may hold its attributes as an object or as JSON text of one, read as the
+    span store reads it. An object stays an object and text stays text; a value
+    with no attachment key is returned unchanged.
+    """
+    decoded = attributes
+    for _ in range(_TEXT_LAYERS):
+        if not isinstance(decoded, str):
+            break
+        try:
+            decoded = json.loads(decoded)
+        except (ValueError, RecursionError):
+            return attributes
+    if not isinstance(decoded, dict) or not any(map(is_attachment_key, decoded)):
+        return attributes
+    kept = normalize_attributes(decoded)
+    if isinstance(attributes, dict):
+        return kept
+    encoded = json.dumps(kept, ensure_ascii=False)
     try:
-        projection = extract_projection(attributes)
-    except InvalidReference:
-        return result
-    if projection is not None:
-        result[SCHEMA] = 1
-        result[REFS] = json.dumps(
-            projection.refs, separators=(",", ":"), sort_keys=True
-        )
-    return result
+        encoded.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(kept)
+    return encoded
 
 
 def is_attachment_media(value):

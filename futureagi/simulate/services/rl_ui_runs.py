@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import cache
 from typing import Any
 
 from django.conf import settings
-from django.db.models import Prefetch, prefetch_related_objects
+from django.db.models import (
+    CharField,
+    Exists,
+    OuterRef,
+    Prefetch,
+    Q,
+    prefetch_related_objects,
+)
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast
 from django.utils import timezone
 
 from accounts.models.user import OrgApiKey
@@ -54,6 +63,10 @@ def _refuse(
     details: dict[str, Any] | None = None,
 ) -> HostedHarnessError:
     return HostedHarnessError(code, message, status_code=status_code, details=details)
+
+
+def _not_locked() -> HostedHarnessError:
+    return _refuse("not_locked", "This environment has no active lock.", 409)
 
 
 _PASS_REWARD_THRESHOLD = 1.0
@@ -164,7 +177,7 @@ def resolve_ui_target(
         )
         if lock is None:
             if require_lock:
-                raise _refuse("not_locked", "This environment has no active lock.", 409)
+                raise _not_locked()
             return _environment_target(environment, None)
         return _environment_target(
             environment, lock, playable=rl_sessions.Playable.of(lock)
@@ -237,6 +250,10 @@ def paginate_queryset(qs, page: int, page_size: int) -> tuple[int, int, int, lis
     return total, page, page_size, list(qs[start : start + page_size])
 
 
+# A deleted training run is hidden: its attempts and held-out results show nowhere.
+OF_SHOWN_RUN = Q(training_run__isnull=True) | Q(training_run__deleted=False)
+
+
 def target_sessions_qs(
     target: UiTarget,
     *,
@@ -244,6 +261,7 @@ def target_sessions_qs(
 ):
     """Every RlSession read filters test_evaluation__isnull=True, split='train', and task!=''."""
     base = RlSession.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         organization=target.organization,
         test_evaluation__isnull=True,
         split=TaskSplit.TRAIN,
@@ -256,7 +274,7 @@ def target_sessions_qs(
         return base.none()
     release_qs = (
         target.ready_sessions.filter(
-            test_evaluation__isnull=True, split=TaskSplit.TRAIN
+            OF_SHOWN_RUN, test_evaluation__isnull=True, split=TaskSplit.TRAIN
         ).exclude(task="")
         if target.ready_sessions is not None
         else base.filter(
@@ -287,10 +305,24 @@ _EPISODES = Prefetch(
 
 
 def _train_hosted_jobs():
-    """Every train-split hosted run, less blind test evaluations, with what a row reads."""
+    """Every train-split hosted run, less blind test evaluations and the hosted runs of a
+    deleted training run (named in the payload, so matched as text), with what a row reads."""
+    deleted_run = (
+        RlTrainingRun.all_objects.filter(
+            deleted=True, organization=OuterRef("organization")
+        )
+        .annotate(ref=Cast("id", CharField()))
+        .filter(ref=OuterRef("training_run_ref"))
+    )
     return (
         rl_runs._path_b_runs()
         .exclude(payload__metadata__has_key="rl_test_eval")
+        .annotate(
+            training_run_ref=KeyTextTransform(
+                "training_run_id", KeyTransform("metadata", "payload")
+            )
+        )
+        .exclude(Exists(deleted_run))
         .prefetch_related("attempts", _EPISODES)
     )
 
@@ -630,6 +662,7 @@ def _fetch_run_inputs(
     else:
         eval_keys = [target.target_key]
     eval_qs = RlEvaluation.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         organization=target.organization,
         target_key__in=eval_keys,
     )
@@ -670,6 +703,7 @@ def _fetch_workspace_run_inputs(
     sessions_by_env: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
     for s in (
         RlSession.no_workspace_objects.filter(
+            OF_SHOWN_RUN,
             organization__in=organizations,
             test_evaluation__isnull=True,
             split=TaskSplit.TRAIN,
@@ -718,7 +752,9 @@ def _fetch_workspace_run_inputs(
     }
     evals_by_env: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
     for ev in RlEvaluation.no_workspace_objects.filter(
-        organization__in=organizations, target_key__in=env_of_eval_key.keys()
+        OF_SHOWN_RUN,
+        organization__in=organizations,
+        target_key__in=env_of_eval_key.keys(),
     ).order_by("-created_at"):
         environment_id = env_of_eval_key[ev.target_key]
         if ev.organization_id == org_of[environment_id]:
@@ -898,6 +934,24 @@ def _entries_from(
 
     entries.sort(key=lambda e: e["started_at"], reverse=True)
 
+    # Each run is compared with the one started just before it with the same kind on the
+    # same lock. A ready release has no lock; a built run with no attempt yet has none.
+    latest: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for entry in reversed(entries):
+        lock_id = entry["lock"]["id"] if entry["lock"] else None
+        entry["compare_with"] = None
+        if entry["kind"] == "untagged" or not (lock_id or target.environment is None):
+            continue
+        previous = latest.get((entry["trains"], lock_id))
+        if previous is not None:
+            entry["compare_with"] = {
+                "run_ref": previous["run_ref"],
+                "name": previous["name"],
+                "basis": "previous",
+                "lock_id": lock_id,
+            }
+        latest[(entry["trains"], lock_id)] = entry
+
     for entry in entries:
         pts: list[_AttemptPoint] = entry["points"]
         attempts = len(pts)
@@ -964,9 +1018,22 @@ def _run_row(
         "credits_partial": e["credits_partial"],
         "held_out": _eval_summary(latest, view_of(latest)) if latest else None,
         "reward_versions": sorted(reward_versions),
+        "compare_with": e["compare_with"],
         "started_at": e["started_at"].isoformat(),
         "ended_at": e["ended_at"].isoformat() if e["ended_at"] else None,
     }
+
+
+def _lock_of(target: UiTarget, lock_id: uuid.UUID) -> HarnessLockedVersion:
+    """One of the environment's locks, active or not. A ready release has none."""
+    lock = None
+    if target.environment is not None:
+        lock = HarnessLockedVersion.no_workspace_objects.filter(
+            id=lock_id, environment=target.environment
+        ).first()
+    if lock is None:
+        raise _refuse("lock_not_found", "No such lock on this environment.", 404)
+    return lock
 
 
 def list_runs(
@@ -977,14 +1044,7 @@ def list_runs(
     page: int = 1,
     page_size: int = 50,
 ) -> dict[str, Any]:
-    lock = None
-    if lock_id is not None:
-        if target.environment is not None:
-            lock = HarnessLockedVersion.no_workspace_objects.filter(
-                id=lock_id, environment=target.environment
-            ).first()
-        if lock is None:
-            raise _refuse("lock_not_found", "No such lock on this environment.", 404)
+    lock = _lock_of(target, lock_id) if lock_id is not None else None
     entries = _build_run_entries(target, lock=lock, all_locks=lock is None)
     # The untagged bucket heads page 1 whatever its oldest attempt's date, so it never
     # sinks to a later page; the named runs keep their newest-first order after it. The
@@ -1049,6 +1109,7 @@ def _ready_workspace_rows(
         runs_by_suite[sid].append(tr)
     sessions_by_suite: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
     s_qs = RlSession.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         **scope,
         locked_version__isnull=True,
         suite_release__isnull=False,
@@ -1093,7 +1154,7 @@ def _ready_workspace_rows(
     eval_keys = {f"release:{sid}": sid for sid in visible}
     evals_by_suite: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
     for ev in RlEvaluation.no_workspace_objects.filter(
-        **scope, target_key__in=eval_keys
+        OF_SHOWN_RUN, **scope, target_key__in=eval_keys
     ).order_by("-created_at"):
         evals_by_suite[eval_keys[ev.target_key]].append(ev)
     names = ready_names(visible)
@@ -1135,13 +1196,141 @@ def _ready_workspace_rows(
     return rows
 
 
+_WorkspaceRow = tuple[dict[str, Any], dict[str, Any] | None]
+
+_RUN_FILTERS = (
+    "search",
+    "environment_id",
+    "suite_release_id",
+    "status",
+    "trains",
+    "started_after",
+    "started_before",
+)
+_ENVIRONMENT_FILTERS = {"search", "environment_id", "suite_release_id"}
+
+
+def _run_filters(query: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The filters a query turns on; a blank ``search`` is none."""
+    found = {name: (query or {}).get(name) for name in _RUN_FILTERS}
+    if isinstance(found["search"], str):
+        found["search"] = found["search"].strip().casefold()
+    return {name: value for name, value in found.items() if value not in (None, "")}
+
+
+def _row_matches(
+    shown: dict[str, Any], entry: dict[str, Any] | None, filters: dict[str, Any]
+) -> bool:
+    """Whether a row passes every filter. An environment with no run passes only
+    _ENVIRONMENT_FILTERS."""
+    search = filters.get("search")
+    names = [shown["environment_name"], *([entry["name"]] if entry else [])]
+    if search and not any(search in name.casefold() for name in names):
+        return False
+    for field in ("environment_id", "suite_release_id"):
+        if field in filters and shown[field] != str(filters[field]):
+            return False
+    if entry is None:
+        return filters.keys() <= _ENVIRONMENT_FILTERS
+    if "status" in filters and entry["state"] != filters["status"]:
+        return False
+    if "trains" in filters and entry["trains"] != filters["trains"]:
+        return False
+    if "started_after" in filters and entry["started_at"] < filters["started_after"]:
+        return False
+    if "started_before" in filters and entry["started_at"] >= filters["started_before"]:
+        return False
+    return True
+
+
+def _listed_environments(
+    rows: list[tuple[dict[str, Any], dict[str, Any] | None]],
+) -> list[dict[str, Any]]:
+    """Each environment of the unfiltered list once, by name: the Environment filter."""
+    found: dict[tuple[str | None, str | None], dict[str, Any]] = {}
+    for shown, _ in rows:
+        found.setdefault(
+            (shown["environment_id"], shown["suite_release_id"]),
+            {
+                "environment_id": shown["environment_id"],
+                "suite_release_id": shown["suite_release_id"],
+                "name": shown["environment_name"],
+            },
+        )
+    return sorted(
+        found.values(),
+        key=lambda one: (
+            one["name"].casefold(),
+            one["environment_id"] or one["suite_release_id"],
+        ),
+    )
+
+
+def _environment_key(shown: dict[str, Any]) -> tuple[str | None, str | None]:
+    return shown["environment_id"], shown["suite_release_id"]
+
+
+def _named_rows(rows: list[_WorkspaceRow]) -> list[_WorkspaceRow]:
+    return [row for row in rows if row[1] and row[1]["kind"] != "untagged"]
+
+
+def _runs_per_environment(rows: list[_WorkspaceRow]) -> Counter:
+    return Counter(_environment_key(shown) for shown, _ in _named_rows(rows))
+
+
+def _deletable_runs(rows: list[_WorkspaceRow]) -> list[RlTrainingRun]:
+    return [
+        entry["training_run"]
+        for _, entry in rows
+        if entry
+        and entry["kind"] == "labelled"
+        and entry["state"] != "running"
+        and not any(
+            ev.state in rl_evaluations.UNFINISHED_STATES for ev in entry["evals"]
+        )
+    ]
+
+
+def _latest_held_out_rate(entry: dict[str, Any]) -> float | None:
+    evals = entry["evals"]
+    return rl_evaluations.held_out_pass_rate(evals[0]) if evals else None
+
+
+_RUN_SORT_VALUES: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "name": lambda entry: entry["name"].casefold(),
+    "started_at": lambda entry: entry["started_at"],
+    "attempts": lambda entry: entry["attempts"],
+    "training_pass_rate": lambda entry: entry["training_pass_rate"],
+    "held_out": _latest_held_out_rate,
+    "status": lambda entry: entry["state"],
+}
+RUN_ORDERINGS = [f"{sign}{field}" for field in _RUN_SORT_VALUES for sign in ("", "-")]
+
+
+def _ordered(rows: list[_WorkspaceRow], ordering: str) -> list[_WorkspaceRow]:
+    sort_value = _RUN_SORT_VALUES[ordering.removeprefix("-")]
+    valued: list[tuple[Any, _WorkspaceRow]] = [
+        (sort_value(row[1]) if row[1] else None, row) for row in rows
+    ]
+    present = [pair for pair in valued if pair[0] is not None]
+    present.sort(key=lambda pair: pair[0], reverse=ordering.startswith("-"))
+    unscored = [row for value, row in valued if value is None and row[1]]
+    without_run = [row for row in rows if not row[1]]
+    return [row for _, row in present] + unscored + without_run
+
+
 def list_workspace_runs(
-    request, *, page: int = 1, page_size: int = 50
+    request,
+    *,
+    page: int = 1,
+    page_size: int = 50,
+    query: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The runs of every built environment and active ready release of the caller's
     workspace, newest first. An environment with no run yet is one row with ``run`` null,
     dated by its latest lock, or by its creation when it was never locked (``active_lock``
-    null too); unused ready releases are omitted.
+    null too); unused ready releases are omitted. ``query`` filters the rows (see
+    _row_matches); ``environments`` lists every environment whatever the filters or page.
 
     Cost: a fixed number of queries however many environments the workspace has, plus the
     held-out summary of each shown run that has one (two queries for a finished policy-only
@@ -1151,13 +1340,77 @@ def list_workspace_runs(
     a rated one is found: that one's trials name the versions. The runs of every ever-locked
     environment are read together, one query per kind, then grouped, sorted and paged in
     memory; a never-locked one has no run, since a run needs a lock. Only the page's runs
-    become rows, so only they summarise a held-out result."""
+    become rows, so only they summarise a held-out result, unless sorted by held_out."""
+    rows, matching = _workspace_rows(request, query)
+    ordering = (query or {}).get("ordering")
+    paged = paginate_items(
+        _ordered(matching, ordering) if ordering else matching, page, page_size
+    )
+    run_counts = _runs_per_environment(rows)
+    states = Counter(entry["state"] for _, entry in _named_rows(rows) if entry)
+    matching_counts = _runs_per_environment(matching)
+    runs = _run_rows([entry for _, entry in paged["results"] if entry is not None])
+    return {
+        **paged,
+        "status_counts": {state: states[state] for state in RlTrainingRun.State.values},
+        "named_count": matching_counts.total(),
+        "deletable_count": len(_deletable_runs(matching)),
+        "environments": [
+            {**one, "run_count": run_counts[_environment_key(one)]}
+            for one in _listed_environments(rows)
+        ],
+        "results": [
+            {
+                **shown,
+                "environment_run_count": matching_counts[_environment_key(shown)],
+                "run": runs.pop(0) if entry is not None else None,
+            }
+            for shown, entry in paged["results"]
+        ],
+    }
+
+
+def delete_workspace_runs(
+    request,
+    *,
+    run_refs: list[str],
+    select_all: bool,
+    expected_count: int | None,
+    filters: Mapping[str, Any],
+) -> dict[str, int]:
+    _, matching = _workspace_rows(request, filters)
+    named = set(run_refs)
+    chosen = [
+        row
+        for row in matching
+        if row[1] and (row[1]["run_ref"] in named) is not select_all
+    ]
+    deletable = _deletable_runs(chosen)
+    if select_all and len(deletable) != expected_count:
+        raise HostedHarnessError(
+            "runs_changed",
+            "The runs on this list changed, so none were deleted. Check the list and try again.",
+            status_code=409,
+        )
+    now = timezone.now()
+    deleted = (
+        RlTrainingRun.no_workspace_objects.filter(id__in=[run.id for run in deletable])
+        .exclude(state=RlTrainingRun.State.RUNNING)
+        .update(deleted=True, deleted_at=now, updated_at=now)
+    )
+    asked = len(chosen) if select_all else len(named)
+    return {"deleted": deleted, "skipped": asked - deleted}
+
+
+def _workspace_rows(
+    request, query: Mapping[str, Any] | None
+) -> tuple[list[_WorkspaceRow], list[_WorkspaceRow]]:
     org, workspace = (
         rl_sessions.request_organization(request),
         _request_workspace(request),
     )
     if org is None:
-        return paginate_items([], page, page_size)
+        return [], []
     locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(
         list
     )
@@ -1217,15 +1470,11 @@ def list_workspace_runs(
 
     dated_rows.extend(_ready_workspace_rows(request, org, workspace))
     dated_rows.sort(key=lambda dated: dated[0], reverse=True)
-    paged = paginate_items(
-        [(shown, entry) for _, shown, entry in dated_rows], page, page_size
-    )
-    runs = _run_rows([entry for _, entry in paged["results"] if entry is not None])
-    results = []
-    for shown, entry in paged["results"]:
-        results.append({**shown, "run": runs.pop(0) if entry is not None else None})
-    paged["results"] = results
-    return paged
+    rows = [(shown, entry) for _, shown, entry in dated_rows]
+    # Filters are applied to the rows already read, so they cost no query.
+    filters = _run_filters(query)
+    matching = [row for row in rows if _row_matches(*row, filters)] if filters else rows
+    return rows, matching
 
 
 def _find_entry(entries: list[dict[str, Any]], run_ref: str) -> dict[str, Any]:
@@ -1280,6 +1529,7 @@ def list_held_out(
     page_size: int = 50,
 ) -> dict[str, Any]:
     qs = RlEvaluation.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         organization=target.organization,
         target_key=target.target_key,
     )
@@ -1310,6 +1560,7 @@ def list_held_out(
 
 def get_held_out(request, target: UiTarget, evaluation_id: uuid.UUID) -> dict[str, Any]:
     qs = RlEvaluation.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         id=evaluation_id,
         organization=target.organization,
         target_key=target.target_key,
@@ -1507,8 +1758,35 @@ def compare_runs(
     runs_param: str | None = None,
     checkpoints_param: str | None = None,
     run_param: str | None = None,
+    lock_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    entries = _build_run_entries(target)
+    """``lock_id`` compares on that lock, active or not: its attempts, held-out scores and
+    scenarios only. Without it the active lock is used, as before."""
+    refs = [r.strip() for r in (runs_param or "").split(",") if r.strip()]
+    if lock_id is not None:
+        lock = _lock_of(target, lock_id)
+        if target.lock is None or target.lock.id != lock.id:
+            target = replace(
+                target,
+                lock=lock,
+                target_key=f"lock:{lock.id}",
+                roster=rl_sessions.locked_version_splits(lock.id).splits,
+            )
+        entries = _build_run_entries(target, lock=lock)
+    else:
+        entries = _build_run_entries(target)
+        # Runs first played on different locks share no lock to compare on.
+        first_locks = {
+            e["lock"]["id"] for e in entries if e["run_ref"] in refs and e["lock"]
+        }
+        if len(first_locks) > 1:
+            raise _refuse(
+                "runs_on_different_locks",
+                "These runs were played on different locks. Compare runs of one lock.",
+                400,
+            )
+        if target.environment is not None and target.lock is None:
+            raise _not_locked()
 
     compared: list[dict[str, Any]] = []
     if checkpoints_param:
@@ -1548,7 +1826,6 @@ def compare_runs(
                 }
             )
     else:
-        refs = [r.strip() for r in (runs_param or "").split(",") if r.strip()]
         if len(refs) < 2 or len(refs) > 5:
             raise _refuse("compare_invalid", "Provide 2 to 5 runs to compare.", 400)
         selected = [_find_entry(entries, ref) for ref in refs]

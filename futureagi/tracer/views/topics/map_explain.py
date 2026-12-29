@@ -12,8 +12,8 @@ no credits; each answer is kept for 10 minutes.
 A read that carries its target in a POST body, so Viewers may call it. It
 needs the topics entitlement, answers 404 while Topics or the map is off for
 the caller's organization (or for a project the caller can't read), 409
-while Topics is not live for the project, and 429 past 120 fresh look-ups an
-hour per organization.
+while Topics is neither live nor paused for credits for the project, and 429
+past 120 fresh look-ups an hour per organization.
 """
 
 import hashlib
@@ -87,17 +87,24 @@ def _map_gated(handler):
 
 
 def cache_key(
-    project_id, lens: str, layout_version: str, window: str, target: dict, now=None
+    project_id,
+    lens: str,
+    layout_version: str,
+    window: str,
+    target: dict,
+    now=None,
+    *,
+    edits: str = "",
 ) -> str:
-    """One entry per project, grouping, layout, window and target, renewed
-    every 10 minutes."""
+    """One entry per project, grouping, layout, window, target and state of
+    the grouping's edits (``edits``), renewed every 10 minutes."""
     now = now or timezone.now()
     bucket = int(now.timestamp() // CACHE_BUCKET_SECONDS)
     digest = hashlib.sha1(
         json.dumps(target, sort_keys=True, default=str).encode("utf-8"),
         usedforsecurity=False,
     ).hexdigest()
-    return f"{CACHE_PREFIX}:{project_id}:{lens}:{layout_version or ''}:{window}:{bucket}:{digest}"
+    return f"{CACHE_PREFIX}:{project_id}:{lens}:{layout_version or ''}:{window}:{bucket}:{edits}:{digest}"
 
 
 # A read: it describes what the map already holds and writes nothing, so it
@@ -127,7 +134,7 @@ class TopicMapExplainView(TopicsLicenseRequired, APIView):
         if project is None:
             return self._gm.not_found("Project not found")
         config = TopicConfig.objects.filter(project=project).first()
-        refused = topics_off(self._gm, config)
+        refused = topics_off(self._gm, config, read_only=True)
         if refused is not None:
             return refused
 
@@ -139,8 +146,15 @@ class TopicMapExplainView(TopicsLicenseRequired, APIView):
         if "unit_ids" in target:
             target["unit_ids"] = [str(unit_id) for unit_id in target["unit_ids"]]
         window = data.get("window") or "this"
+        from tracer.services.topics import map_read
+
         key = cache_key(
-            project.id, lens, data.get("layout_version") or "", window, target
+            project.id,
+            lens,
+            data.get("layout_version") or "",
+            window,
+            target,
+            edits=map_read._edits(project, lens),
         )
         cached = cache.get(key)
         if cached is not None:

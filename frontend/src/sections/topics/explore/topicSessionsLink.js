@@ -1,3 +1,5 @@
+import { formatDate } from "src/utils/report-utils";
+
 // The way from a topic into Observe's list of its sessions: "Open all N in
 // Sessions →" on the topic page, a sub-topic row, a "Which groups" bar and a
 // topic row's ⋯ menu all open the project's Sessions list (the Trace list
@@ -173,12 +175,28 @@ export function sliceChips(slice) {
   return chips;
 }
 
+// The lists' own date parameters. Without one a list opens on its Past 7D,
+// whatever period the number that was clicked counts.
+const SESSION_DATES = "sessionDateFilter";
+const TRACE_DATES = "primaryTraceDateFilter";
+
+function listDates(range) {
+  const days = [range?.start, range?.end].map((at) => Date.parse(at));
+  if (!days.every(Number.isFinite)) return null;
+  return JSON.stringify({
+    dateFilter: days.map((at) => formatDate(new Date(at))),
+    dateOption: "Custom",
+  });
+}
+
 /**
  * The address of the topic's sessions: `{projectId, unit, lens, topicId,
- * name, back, slice}`. `name` is what the chip says before the list
+ * name, back, slice, range}`. `name` is what the chip says before the list
  * answers; `back` is the topic page's own address (a path in this app), for
  * "Back to topic"; `slice` (`{outcome, signal, attrs}`) narrows the list to
- * part of the topic. Null when the topic id can't be sent.
+ * part of the topic; `range` (`{start, end}`) is the period of the page, so
+ * the list holds as many as the page counts. Null when the topic id can't be
+ * sent.
  */
 export function topicSessionsLink({
   projectId,
@@ -188,6 +206,7 @@ export function topicSessionsLink({
   name,
   back,
   slice,
+  range,
 }) {
   const param = topicSliceParam(lens, topicId, slice);
   if (!projectId || !param) return null;
@@ -202,6 +221,9 @@ export function topicSessionsLink({
     params.set("tab", "traces");
     params.set("selectedTab", "trace");
   }
+  const dates = listDates(range);
+  if (dates)
+    params.set(unit === "sessions" ? SESSION_DATES : TRACE_DATES, dates);
   params.set(TOPIC_FILTER_PARAM, param);
   const label = String(name ?? "").trim();
   if (label) params.set(TOPIC_NAME_PARAM, label.slice(0, NAME_CHARS));

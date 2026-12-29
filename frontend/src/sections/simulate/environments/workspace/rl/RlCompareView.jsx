@@ -33,16 +33,23 @@ const SKELETON_HEIGHT = 8 + 30 + (16 + 1) + (16 + 84) + (16 + 331) - 16;
 export default function RlCompareView({
   env,
   runIds,
+  lockId,
   runsCanStart = false,
   onBack,
   onChangeRuns,
 }) {
   const tooMany = runIds.length > RL_COMPARE_MAX;
-  const compare = useCompare(env.id, runIds, { enabled: !tooMany });
-  const list = useTrainingRuns(env.id, { page: 1 });
+  const compare = useCompare(env.id, runIds, {
+    enabled: !tooMany,
+    lockId,
+  });
+  const list = useTrainingRuns(env.id, { page: 1, lockId });
   const listed = list.data?.results ?? [];
   useOpenRunsRefresh(
-    [rlTrainingKeys.compare(env.id, runIds), rlTrainingKeys.runs(env.id)],
+    [
+      rlTrainingKeys.compare(env.id, runIds, lockId),
+      rlTrainingKeys.runs(env.id),
+    ],
     listed.filter((run) => runIds.includes(run.id)),
     { runsCanStart },
   );
@@ -133,6 +140,7 @@ export default function RlCompareView({
         {data ? (
           <RlCompareChips
             runs={data.runs}
+            showRewardVersions={data.rewardVersionsDiffer}
             candidates={candidates}
             removable={runIds.length > 2}
             full={runIds.length >= RL_COMPARE_MAX}
@@ -167,6 +175,9 @@ export default function RlCompareView({
           <RlCompareTable
             runs={data.runs}
             counts={data.counts}
+            comparable={
+              data.headline.training.verdictReason !== "reward_versions_differ"
+            }
             scenarios={data.scenarios}
           />
         ) : (
@@ -181,6 +192,7 @@ RlCompareView.propTypes = {
   env: PropTypes.shape({ id: PropTypes.string.isRequired }).isRequired,
   // Two or more run ids, from ?rlCompare=.
   runIds: PropTypes.arrayOf(PropTypes.string).isRequired,
+  lockId: PropTypes.string,
   runsCanStart: PropTypes.bool,
   onBack: PropTypes.func.isRequired,
   // The new set of ids after Add run or a chip's remove.
