@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest import mock
@@ -23,7 +23,9 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     compile_trace_filter_plans,
 )
 from tracer.services.clickhouse.query_service import QueryResult
-from tracer.services.clickhouse.v2.deterministic_id import deterministic_trace_session_id
+from tracer.services.clickhouse.v2.deterministic_id import (
+    deterministic_trace_session_id,
+)
 from tracer.services.clickhouse.v2.id_remap_sql import NIL_UUID
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
@@ -41,7 +43,7 @@ OLD_STRADDLER_UUID = "22222222-2222-4222-8222-222222222222"
 NEW_STRADDLER_UUID = "33333333-3333-4333-8333-333333333333"
 OVERLAY_UUID = "44444444-4444-4444-8444-444444444444"
 
-END = datetime(2026, 8, 12, 12, 0, tzinfo=UTC)
+END = datetime(2026, 8, 12, 12, 0)
 START_30D = END - timedelta(days=30)
 START_4M = END - timedelta(minutes=4)
 
@@ -217,7 +219,7 @@ def test_trace_status_ok_and_stacked_attribute_match_query_checks_root_only() ->
     assert "argMaxIf(tuple(latest_column_value_0)" in stacked_sql
     assert "countIf(lowerUTF8(toString(latest_column_value_0))" not in stacked_sql
     assert "lowerUTF8(toString(latest_column_value_0)) IN" in stacked_sql
-    assert "countIf(latest_attr_exists_1 = 1" in stacked_sql
+    assert "countIf(latest_attr_exists_1 AND" in stacked_sql
     assert stacked_params["latest_filter_param_0"] == ("ok",)
     assert stacked_params["latest_filter_key_1"] == "app.version"
 
@@ -237,6 +239,30 @@ def test_trace_status_error_retains_global_anchor_and_coordinate_regime() -> Non
         == "status IN %(trace_error_status_anchor_values_0)s"
     )
     assert error_only.allow_filter_anchor_probe_for_initial_continuation() is True
+    assert (
+        error_only.recommended_filter_candidate_witness_fallback_classify_batch_size()
+        == 80
+    )
+    assert error_only.prefer_filter_candidate_witness_probe_first() is False
+    probe_sql, probe_params = error_only.build_filter_candidate_witness_probe(
+        [{"trace_id": "trace-error"}]
+    )
+    assert "latest_column_value_0" in probe_sql
+    assert probe_params["latest_filter_param_0"] == "error"
+
+    ok_only = TraceListQueryBuilderV2(
+        project_id=PROJECT_ID,
+        filters=[_time_filter(), _status_filter("OK")],
+        page_size=25,
+    )
+    assert (
+        ok_only.recommended_filter_candidate_witness_fallback_classify_batch_size()
+        is None
+    )
+    assert ok_only.build_filter_candidate_witness_probe([{"trace_id": "trace-ok"}]) == (
+        "",
+        {},
+    )
 
     error_and_attr = TraceListQueryBuilderV2(
         project_id=PROJECT_ID,
@@ -253,7 +279,9 @@ def test_trace_status_error_retains_global_anchor_and_coordinate_regime() -> Non
 
 
 @pytest.mark.unit
-def test_clickhouse_filter_builder_restricts_status_to_root_in_trace_mode_only() -> None:
+def test_clickhouse_filter_builder_restricts_status_to_root_in_trace_mode_only() -> (
+    None
+):
     status_leaf = _status_filter("OK")
 
     trace_where, _ = ClickHouseFilterBuilder(
@@ -648,8 +676,7 @@ def test_trace_and_span_views_resolve_session_name_and_preserve_public_filters(
         for sql, params in span_seed_calls
     )
     assert all(
-        "sess-custom-rag-1" not in str(params.values())
-        for _, params in span_seed_calls
+        "sess-custom-rag-1" not in str(params.values()) for _, params in span_seed_calls
     )
     assert attested_trace_filters[0][1]["filter_config"]["filter_value"] == [
         "sess-custom-rag-1"
@@ -899,14 +926,12 @@ def test_trace_and_span_views_resolve_session_name_and_preserve_public_filters(
         )(span_graph_view, span_graph_request)
 
     assert span_graph_status == "ok"
-    assert (
-        captured_span_graph_filters[0][1]["filter_config"]["filter_value"]
-        == [SESSION_UUID]
-    )
-    assert (
-        captured_span_evidence_filters[0][1]["filter_config"]["filter_value"]
-        == ["sess-custom-rag-1"]
-    )
+    assert captured_span_graph_filters[0][1]["filter_config"]["filter_value"] == [
+        SESSION_UUID
+    ]
+    assert captured_span_evidence_filters[0][1]["filter_config"]["filter_value"] == [
+        "sess-custom-rag-1"
+    ]
 
 
 @pytest.mark.unit
@@ -959,9 +984,9 @@ def test_session_filter_pg_unavailable_returns_503_on_list_and_graph_views() -> 
             side_effect=ApplicationPostgresReadError("pg unavailable"),
         ),
     ):
-        trace_list_response = unwrap(trace_view_module.TraceView.list_traces_of_session)(
-            trace_view, list_request
-        )
+        trace_list_response = unwrap(
+            trace_view_module.TraceView.list_traces_of_session
+        )(trace_view, list_request)
     assert trace_list_response.status_code == 503
 
     span_view = span_view_module.ObservationSpanView()
@@ -997,4 +1022,3 @@ def test_session_filter_pg_unavailable_returns_503_on_list_and_graph_views() -> 
             span_view_module.ObservationSpanView.list_spans_observe
         )(span_view, list_request)
     assert span_list_response.status_code == 503
-

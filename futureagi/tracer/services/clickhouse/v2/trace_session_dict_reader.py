@@ -893,9 +893,7 @@ def _rewrite_session_filter(
 
     updated_config = dict(config)
     op_key = (
-        "filter_op"
-        if "filter_op" in config or "filterOp" not in config
-        else "filterOp"
+        "filter_op" if "filter_op" in config or "filterOp" not in config else "filterOp"
     )
     value_key = (
         "filter_value"

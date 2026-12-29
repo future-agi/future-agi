@@ -228,7 +228,6 @@ from tracer.services.clickhouse.v2.trace_session_dict_reader import (
     resolve_session_filter_values,
 )
 from tracer.services.clickhouse.v2.trace_writer import mirror_traces_on_commit
-from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 from tracer.services.current_tags import current_tag_names
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.eval_tiles import (
@@ -246,6 +245,7 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.observability_providers import ObservabilityService
+from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 from tracer.services.score_analytics import list_cell
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,

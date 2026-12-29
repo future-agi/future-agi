@@ -1273,6 +1273,32 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         )
         return [plan for _, plan in candidates]
 
+    @staticmethod
+    def _normalized_selective_error_status_values(
+        item: dict[str, Any],
+    ) -> tuple[str, ...]:
+        key = str(item.get("column_id") or item.get("columnId") or "")
+        if key != "status":
+            return ()
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        if not isinstance(config, dict):
+            return ()
+        operation = normalize_filter_op(
+            str(config.get("filter_op") or config.get("filterOp") or "")
+        )
+        if operation not in {"equals", "in"}:
+            return ()
+        raw_value = config.get("filter_value", config.get("filterValue"))
+        values = raw_value if isinstance(raw_value, (list, tuple)) else [raw_value]
+        normalized_values = {
+            str(value).strip().upper() for value in values if value is not None
+        }
+        if not normalized_values or not (
+            normalized_values <= {"ERROR", "ERRORED", "FAILED"}
+        ):
+            return ()
+        return tuple(sorted(normalized_values))
+
     def _selective_error_status_anchor_plan(
         self,
     ) -> LatestFilterPredicate | None:
@@ -1285,42 +1311,28 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         """
 
         for item_index, item in enumerate(self._active_non_time_filters()):
-            key = str(item.get("column_id") or item.get("columnId") or "")
-            if key != "status":
+            normalized_values = self._normalized_selective_error_status_values(item)
+            if not normalized_values:
                 continue
-            config = item.get("filter_config") or item.get("filterConfig") or {}
-            operation = normalize_filter_op(
-                str(config.get("filter_op") or config.get("filterOp") or "")
+            item_plans, residual = self._partition_trace_filter_plans([item])
+            if residual or len(item_plans) != 1 or item_plans[0].scope != "root":
+                return None
+            plan = item_plans[0]
+            anchor_param = f"trace_error_status_anchor_values_{item_index}"
+            return LatestFilterPredicate(
+                aggregates=plan.aggregates,
+                predicate=plan.predicate,
+                seed_predicate=plan.seed_predicate,
+                params={
+                    **plan.params,
+                    anchor_param: normalized_values,
+                },
+                scope=plan.scope,
+                raw_witness_predicate=f"status IN %({anchor_param})s",
+                raw_key_witness_predicate=plan.raw_key_witness_predicate,
+                raw_witness_rank=0,
+                source_metric=plan.source_metric,
             )
-            raw_value = config.get("filter_value", config.get("filterValue"))
-            values = raw_value if isinstance(raw_value, list) else [raw_value]
-            normalized_values = {
-                str(value).strip().upper() for value in values if value is not None
-            }
-            if (
-                operation in {"equals", "in"}
-                and normalized_values
-                and normalized_values <= {"ERROR", "ERRORED", "FAILED"}
-            ):
-                item_plans, residual = self._partition_trace_filter_plans([item])
-                if residual or len(item_plans) != 1 or item_plans[0].scope != "root":
-                    return None
-                plan = item_plans[0]
-                anchor_param = f"trace_error_status_anchor_values_{item_index}"
-                return LatestFilterPredicate(
-                    aggregates=plan.aggregates,
-                    predicate=plan.predicate,
-                    seed_predicate=plan.seed_predicate,
-                    params={
-                        **plan.params,
-                        anchor_param: tuple(sorted(normalized_values)),
-                    },
-                    scope=plan.scope,
-                    raw_witness_predicate=f"status IN %({anchor_param})s",
-                    raw_key_witness_predicate=plan.raw_key_witness_predicate,
-                    raw_witness_rank=0,
-                    source_metric=plan.source_metric,
-                )
         return None
 
     def _uses_global_error_status_anchor(self) -> bool:
@@ -3122,8 +3134,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         )
 
     def _candidate_witness_plans(self) -> list[LatestFilterPredicate]:
-        """Return positive any-span leaves safe for a finite exact prefilter.
+        """Return positive leaves safe for a finite exact candidate prefilter.
 
+        Accepts positive any-span leaves and the root-scoped native ERROR
+        status leaf (an ERROR canonical root implies a live ERROR row exists).
         The probe is scoped to a caller-supplied set of at most 512 trace
         identities and a bounded time slice.  Unlike a broad raw anchor it can
         therefore replay the latest physical state, including JSON overflow,
@@ -3171,8 +3185,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             operation = normalize_filter_op(
                 str(config.get("filter_op") or config.get("filterOp") or "")
             )
+            is_root_error_status_witness = plan.scope == "root" and bool(
+                self._normalized_selective_error_status_values(item)
+            )
             if (
-                plan.scope == "any"
+                (plan.scope == "any" or is_root_error_status_witness)
                 and (
                     operation in positive_operations
                     or self._public_scalar_candidate_witness_predicate(plan)

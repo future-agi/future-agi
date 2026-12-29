@@ -235,7 +235,6 @@ from tracer.services.clickhouse.v2.span_selectors import (
 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
     resolve_session_filter_values,
 )
-from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 from tracer.services.current_tags import current_tag_names
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
@@ -265,6 +264,7 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
