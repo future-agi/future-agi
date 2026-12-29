@@ -92,20 +92,37 @@ def _span_source_trace_id(source_type, source_obj):
     return span_source_trace_id(source_type, source_obj)
 
 
-def _single_score_value_error(label: AnnotationsLabels, value: Any) -> str | None:
-    """Why ``value`` cannot be written to one score of ``label``, or None."""
-    from model_hub.views.annotation_queues import (
-        _annotation_value_is_blank,
-        _validate_annotation_value_for_label,
-    )
+def _changed_value_error(
+    label: AnnotationsLabels, value: Any, stored_value: Any
+) -> str | None:
+    """Why ``value`` breaks ``label``'s rules, or None.
 
-    if _annotation_value_is_blank(value):
-        return "value is required; delete the score instead."
+    Only a changed answer is checked, so a stored answer that a later label
+    change made invalid does not block resaving it.
+    """
+    from model_hub.views.annotation_queues import _validate_annotation_value_for_label
+
+    if value == stored_value:
+        return None
     try:
         _validate_annotation_value_for_label(label, value)
     except ValueError as exc:
         return str(exc)
     return None
+
+
+def _single_score_value_error(
+    label: AnnotationsLabels, value: Any, stored_value: Any
+) -> str | None:
+    """Why ``value`` cannot be written to one score of ``label``, or None.
+
+    ``stored_value`` is the caller's current value for that score (None if none).
+    """
+    from model_hub.views.annotation_queues import _annotation_value_is_blank
+
+    if _annotation_value_is_blank(value):
+        return "value is required; delete the score instead."
+    return _changed_value_error(label, value, stored_value)
 
 
 class QueueItemAccessError(Exception):
@@ -969,10 +986,6 @@ class ScoreViewSet(viewsets.ModelViewSet):
         except AnnotationsLabels.DoesNotExist:
             return self._gm.not_found(f"Label not found: {label_id}")
 
-        value_error = _single_score_value_error(label, data["value"])
-        if value_error:
-            return self._gm.bad_request(value_error)
-
         tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
         source_trace_id = _span_source_trace_id(source_type, source_obj)
         with cooperative_pg_response_writer(), transaction.atomic():
@@ -1017,6 +1030,23 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 attach_unlinked_scores(
                     queue_item, [label.pk], project_id=tracer_project_id
                 )
+            own_score_lookup = {
+                f"{fk_field}_id": source_obj.pk,
+                "label_id": label.pk,
+                "annotator_id": request.user.pk,
+                "queue_item": queue_item,
+                "deleted": False,
+            }
+            stored_value = (
+                Score.no_workspace_objects.filter(**own_score_lookup)
+                .values_list("value", flat=True)
+                .first()
+            )
+            value_error = _single_score_value_error(label, data["value"], stored_value)
+            if value_error:
+                # Drop the default queue item this request may have made.
+                transaction.set_rollback(True)
+                return self._gm.bad_request(value_error)
             # Upsert: update if exists, create if not.
             #
             # WHY no_workspace_objects is used here:
@@ -1030,11 +1060,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # (set_workspace_from_organization), so workspace-scoped reads
             # continue to work correctly.
             score, created = Score.no_workspace_objects.update_or_create(
-                **{f"{fk_field}_id": source_obj.pk},
-                label_id=label.pk,
-                annotator_id=request.user.pk,
-                queue_item=queue_item,
-                deleted=False,
+                **own_score_lookup,
                 defaults={
                     "source_type": source_type,
                     "value": data["value"],
@@ -1207,10 +1233,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     queue_item, active_label_ids, project_id=tracer_project_id
                 )
 
-            from model_hub.views.annotation_queues import (
-                _annotation_value_is_blank,
-                _validate_annotation_value_for_label,
-            )
+            from model_hub.views.annotation_queues import _annotation_value_is_blank
 
             written_label_ids: list[uuid.UUID] = []
             failed_reasons: dict[str, str] = {}
@@ -1245,20 +1268,16 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     ):
                         cleared_any = True
                     continue
-                # Only a changed answer is checked, so a stored answer that a
-                # later label change made out of range does not block a save.
                 stored_value = (
                     Score.no_workspace_objects.filter(**own_score_lookup)
                     .values_list("value", flat=True)
                     .first()
                 )
-                if value != stored_value:
-                    try:
-                        _validate_annotation_value_for_label(label, value)
-                    except ValueError as exc:
-                        failed_reasons[str(label.pk)] = str(exc)
-                        errors.append(f"{label.name}: {exc}")
-                        continue
+                value_error = _changed_value_error(label, value, stored_value)
+                if value_error:
+                    failed_reasons[str(label.pk)] = value_error
+                    errors.append(f"{label.name}: {value_error}")
+                    continue
 
                 # Per-score notes: only saved if the label has allow_notes=True.
                 per_score_notes = (
@@ -1436,7 +1455,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             )
         if "value" in request.validated_data:
             value_error = _single_score_value_error(
-                score.label, request.validated_data["value"]
+                score.label, request.validated_data["value"], score.value
             )
             if value_error:
                 return self._gm.bad_request(value_error)

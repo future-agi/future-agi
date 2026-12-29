@@ -3204,3 +3204,53 @@ class TestScoreValueRules:
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
         assert Score.objects.get(pk=score_id).value == {"rating": 3}
+
+    def test_create_resaves_own_stored_value_after_label_change(
+        self, auth_client, observation_span, star_label
+    ):
+        payload = {
+            "source_type": "observation_span",
+            "source_id": observation_span.id,
+            "label_id": str(star_label.id),
+            "value": {"rating": 5},
+        }
+        created = auth_client.post(SCORE_URL, payload, format="json")
+        assert created.status_code == status.HTTP_200_OK, created.data
+        star_label.settings = {"no_of_stars": 3}
+        star_label.save(update_fields=["settings"])
+
+        resaved = auth_client.post(SCORE_URL, payload, format="json")
+        assert resaved.status_code == status.HTTP_200_OK, resaved.data
+        assert resaved.data["result"]["id"] == created.data["result"]["id"]
+
+        changed = auth_client.post(
+            SCORE_URL, {**payload, "value": {"rating": 4}}, format="json"
+        )
+        assert changed.status_code == status.HTTP_400_BAD_REQUEST, changed.data
+        assert Score.objects.get(label=star_label, deleted=False).value == {
+            "rating": 5
+        }
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    def test_put_patch_resave_own_stored_value_after_label_change(
+        self, auth_client, observation_span, star_label, method
+    ):
+        created = auth_client.post(
+            SCORE_URL,
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+                "label_id": str(star_label.id),
+                "value": {"rating": 5},
+            },
+            format="json",
+        )
+        score_id = created.data["result"]["id"]
+        star_label.settings = {"no_of_stars": 3}
+        star_label.save(update_fields=["settings"])
+
+        resp = getattr(auth_client, method)(
+            f"{SCORE_URL}{score_id}/", {"value": {"rating": 5}}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert Score.objects.get(pk=score_id).value == {"rating": 5}
