@@ -189,6 +189,56 @@ def _identity(project_id: str, trace_id: str, pair: Any) -> PhysicalSpanIdentity
     )
 
 
+def _executor(analytics: _Analytics, deadline: float):
+    def execute(query: str, params: dict[str, Any], *, max_rows: int) -> list[dict]:
+        remaining_ms = int((deadline - monotonic()) * 1000)
+        if remaining_ms < 25:
+            raise TraceDetailReadUnavailable("deadline_exceeded")
+        try:
+            result = analytics.execute_ch_query(
+                query,
+                params,
+                timeout_ms=min(_QUERY_TIMEOUT_MS, remaining_ms),
+                settings={**_READ_SETTINGS, "max_result_rows": max_rows},
+            )
+        except Exception as exc:
+            if is_read_budget_error(exc):
+                raise TraceDetailReadUnavailable("read_budget_exceeded") from None
+            if is_clickhouse_query_error(exc):
+                raise TraceDetailReadUnavailable("clickhouse_query_failed") from None
+            raise
+        return list(result.data or [])
+
+    return execute
+
+
+def read_live_trace_keys(
+    *,
+    analytics: _Analytics,
+    keys: Iterable[tuple[str, str]],
+    deadline_ms: int = _DETAIL_DEADLINE_MS,
+) -> set[tuple[str, str]]:
+    """The (project id, trace id) keys holding at least one live span: the
+    traces ``read_trace_detail`` finds rather than answering not found."""
+
+    wanted = list(dict.fromkeys((str(p), str(t)) for p, t in keys if p and t))
+    execute = _executor(analytics, monotonic() + deadline_ms / 1000)
+    live: set[tuple[str, str]] = set()
+    for offset in range(0, len(wanted), MAX_TRACES_PER_READ):
+        chunk = wanted[offset : offset + MAX_TRACES_PER_READ]
+        query, params = build_summary_query(
+            project_ids=tuple(dict.fromkeys(p for p, _ in chunk)),
+            trace_ids=tuple(dict.fromkeys(t for _, t in chunk)),
+            roots=(),
+        )
+        limit = params["run_page_summary_limit"]
+        rows = execute(query, params, max_rows=limit)
+        if len(rows) >= limit:
+            raise TraceDetailReadUnavailable("trace_copy_limit_exceeded")
+        live.update((str(r.get("project_id")), str(r.get("trace_id"))) for r in rows)
+    return live & set(wanted)
+
+
 def read_trace_roots(
     *,
     analytics: _Analytics,
@@ -209,26 +259,7 @@ def read_trace_roots(
     trace_ids = tuple(dict.fromkeys(t for t, _ in pairs))
     if len(trace_ids) > MAX_TRACES_PER_READ:
         raise ValueError("trace root read exceeds its bounded page")
-    deadline = monotonic() + deadline_ms / 1000
-
-    def execute(query: str, params: dict[str, Any], *, max_rows: int) -> list[dict]:
-        remaining_ms = int((deadline - monotonic()) * 1000)
-        if remaining_ms < 25:
-            raise TraceDetailReadUnavailable("deadline_exceeded")
-        try:
-            result = analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=min(_QUERY_TIMEOUT_MS, remaining_ms),
-                settings={**_READ_SETTINGS, "max_result_rows": max_rows},
-            )
-        except Exception as exc:
-            if is_read_budget_error(exc):
-                raise TraceDetailReadUnavailable("read_budget_exceeded") from None
-            if is_clickhouse_query_error(exc):
-                raise TraceDetailReadUnavailable("clickhouse_query_failed") from None
-            raise
-        return list(result.data or [])
+    execute = _executor(analytics, monotonic() + deadline_ms / 1000)
 
     query, params = build_summary_query(
         project_ids=scope,
@@ -286,5 +317,6 @@ __all__ = [
     "TraceRoot",
     "build_root_content_query",
     "build_summary_query",
+    "read_live_trace_keys",
     "read_trace_roots",
 ]
