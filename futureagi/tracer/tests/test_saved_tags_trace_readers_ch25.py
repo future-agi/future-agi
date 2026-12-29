@@ -457,13 +457,10 @@ def test_flag_off_patch_tags_updates_collector_only_trace_and_filters_match(
     assert _filter_matches(public_ch, project_id, "contains", ["qa-1229-bulk-tag"]) == {
         trace_id
     }
-    assert (
-        public_ch.http.query(
-            "SELECT count() FROM saved_tags WHERE entity_id = %(id)s",
-            parameters={"id": trace_id},
-        ).result_rows
-        == [(0,)]
-    )
+    assert public_ch.http.query(
+        "SELECT count() FROM saved_tags WHERE entity_id = %(id)s",
+        parameters={"id": trace_id},
+    ).result_rows == [(0,)]
 
     cleared = auth_client.patch(
         f"/tracer/trace/{trace_id}/tags/", {"tags": []}, format="json"
