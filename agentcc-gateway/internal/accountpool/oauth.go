@@ -212,7 +212,7 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 			TokenURL:           AnthropicOAuthTokenURL,
 			DefaultClientID:    AnthropicOAuthClientID(),
 			DefaultRedirectURI: AnthropicOAuthDefaultRedirectURI,
-			DefaultScopes:      []string{"org:create_api_key", "user:profile", "user:inference", "user:mcp", "user:sessions", "user:files"},
+			DefaultScopes:      []string{"org:create_api_key", "user:profile", "user:inference", "user:mcp_servers", "user:sessions:claude_code", "user:file_upload"},
 			SupportsPKCE:       true,
 			SupportsDevice:     false,
 		},

@@ -592,7 +592,7 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 // codexFallbackModels returns the static fallback model list for OpenAI Codex OAuth subscriptions
 // when live provider model discovery is unavailable.
 func codexFallbackModels() []string {
-	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-6.3-astra", "gpt-5.4", "o4-mini"}
+	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4", "o4-mini"}
 }
 
 // DefaultModelsForProvider returns suggested fallback model IDs when a caller omits models.
@@ -604,7 +604,7 @@ func DefaultModelsForProvider(provider string) []string {
 	case "openai", "openai-oidc":
 		return []string{"gpt-6.2-sol", "gpt-6.1-terra", "gpt-4.1", "gpt-4o", "gpt-4o-mini"}
 	case "anthropic":
-		return []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-sonnet-4-5"}
+		return []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-sonnet-4-5"}
 	case "google", "gemini", "google-oauth", "vertex":
 		return []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3-flash"}
 	case "xai", "grok":

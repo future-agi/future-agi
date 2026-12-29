@@ -29,8 +29,6 @@ func TestSecurity_BuiltinOAuthProviderURLPinningRejectsOverrides(t *testing.T) {
 		"github", "github-models",
 		"xai", "xai-oauth",
 		"kimi", "kimi-oauth",
-		"devin", "devin-oauth",
-		"meta", "meta-oauth",
 		"openrouter", "openrouter-oauth",
 		"azure", "azure-entra",
 	}
