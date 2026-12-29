@@ -595,6 +595,20 @@ def test_the_estimate_carries_the_credit_fields(monkeypatch, refuse):
     assert "This report needs about" in out["credit_message"]
 
 
+def test_preview_cost_uses_the_requested_sample_size(monkeypatch):
+    calls = []
+
+    def preview_cost(models, *, units):
+        calls.append((models, units))
+        return 1.25
+
+    monkeypatch.setattr(billing, "preview_cost", preview_cost)
+    sizing = {"models": {"fast": "turing_flash"}}
+
+    assert views._step_cost(billing, "preview", 500, sizing) == 1.25
+    assert calls == [({"fast": "turing_flash"}, 500)]
+
+
 class Org:
     id = "org-1"
 

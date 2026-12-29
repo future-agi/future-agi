@@ -129,18 +129,69 @@ PerModelLimits.propTypes = {
   onType: PropTypes.func.isRequired,
 };
 
-const KeyMatch = ({ name, apiKeys }) => {
+const KeyMatch = ({
+  name,
+  apiKeys,
+  apiKeysLoading = false,
+  apiKeysError = false,
+  budgetKeyMatches = undefined,
+  budgetKeyMatchesLoading = false,
+  budgetKeyMatchesError = false,
+}) => {
+  const hasServerMatch =
+    budgetKeyMatches != null &&
+    Object.prototype.hasOwnProperty.call(budgetKeyMatches, name);
+  if (hasServerMatch) {
+    const serverMatch = budgetKeyMatches[name];
+    if (serverMatch?.matched) {
+      const label =
+        serverMatch.key_name ||
+        serverMatch.gateway_key_id ||
+        serverMatch.key_id ||
+        name;
+      return (
+        <Typography
+          typography="s3"
+          color="success.main"
+          noWrap
+          data-testid={`budget-key-match-${name}`}
+        >
+          Matches key {label}
+        </Typography>
+      );
+    }
+    return (
+      <Typography
+        typography="s3"
+        color="warning.main"
+        data-testid={`budget-key-nomatch-${name}`}
+      >
+        No key matches, so it is not in force
+      </Typography>
+    );
+  }
   const matched = matchBudgetKeyEntry(name, apiKeys);
-  return matched ? (
-    <Typography
-      typography="s3"
-      color="success.main"
-      noWrap
-      data-testid={`budget-key-match-${name}`}
-    >
-      Matches key {matched.name || matched.keyPrefix || matched.id}
-    </Typography>
-  ) : (
+  if (matched) {
+    return (
+      <Typography
+        typography="s3"
+        color="success.main"
+        noWrap
+        data-testid={`budget-key-match-${name}`}
+      >
+        Matches key {matched.name || matched.keyPrefix || matched.id}
+      </Typography>
+    );
+  }
+  if (
+    budgetKeyMatchesLoading ||
+    budgetKeyMatchesError ||
+    apiKeysLoading ||
+    apiKeysError
+  ) {
+    return null;
+  }
+  return (
     <Typography
       typography="s3"
       color="warning.main"
@@ -153,7 +204,12 @@ const KeyMatch = ({ name, apiKeys }) => {
 
 KeyMatch.propTypes = {
   name: PropTypes.string.isRequired,
-  apiKeys: PropTypes.array.isRequired,
+  apiKeys: PropTypes.array,
+  apiKeysLoading: PropTypes.bool,
+  apiKeysError: PropTypes.bool,
+  budgetKeyMatches: PropTypes.object,
+  budgetKeyMatchesLoading: PropTypes.bool,
+  budgetKeyMatchesError: PropTypes.bool,
 };
 
 // Beside a tag budget from before the gateway counted every request with its
@@ -203,6 +259,11 @@ const BudgetScopeSection = ({
   addLabel,
   placeholder,
   apiKeys,
+  apiKeysLoading = false,
+  apiKeysError = false,
+  budgetKeyMatches = undefined,
+  budgetKeyMatchesLoading = false,
+  budgetKeyMatchesError = false,
   waiting,
   typed,
   onType,
@@ -342,9 +403,21 @@ const BudgetScopeSection = ({
                   >
                     <Box sx={gridSx(BUDGET_COLUMNS)}>
                       <NameCell name={name}>
-                        {levelKey === "keys" && Array.isArray(apiKeys) && (
-                          <KeyMatch name={name} apiKeys={apiKeys} />
-                        )}
+                        {levelKey === "keys" &&
+                          (Array.isArray(apiKeys) ||
+                            budgetKeyMatches != null ||
+                            budgetKeyMatchesLoading ||
+                            budgetKeyMatchesError) && (
+                            <KeyMatch
+                              name={name}
+                              apiKeys={apiKeys}
+                              apiKeysLoading={apiKeysLoading}
+                              apiKeysError={apiKeysError}
+                              budgetKeyMatches={budgetKeyMatches}
+                              budgetKeyMatchesLoading={budgetKeyMatchesLoading}
+                              budgetKeyMatchesError={budgetKeyMatchesError}
+                            />
+                          )}
                       </NameCell>
                       <LimitField
                         value={config.limit || ""}
@@ -441,6 +514,11 @@ BudgetScopeSection.propTypes = {
   addLabel: PropTypes.string.isRequired,
   placeholder: PropTypes.string,
   apiKeys: PropTypes.array,
+  apiKeysLoading: PropTypes.bool,
+  apiKeysError: PropTypes.bool,
+  budgetKeyMatches: PropTypes.object,
+  budgetKeyMatchesLoading: PropTypes.bool,
+  budgetKeyMatchesError: PropTypes.bool,
   // The tag budgets that wait for a save (tagBudgetWaits).
   waiting: PropTypes.arrayOf(PropTypes.string),
   typed: PropTypes.object.isRequired,

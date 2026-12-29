@@ -58,6 +58,11 @@ def reading(content, raw, key="7"):
     return backed(normalise(raw, []), raw, content, key)
 
 
+@pytest.mark.parametrize("value", ["false", "0", "no", "none", "", None])
+def test_failure_present_string_false_values_are_false(value):
+    assert normalise({"failure_present": value}, [])["failure_present"] is False
+
+
 class TestUnitText:
     def test_a_turn_shows_the_agents_tool_calls_and_their_results_in_order(self, load):
         out, _ = load(seeded("sess_refund_failed"))

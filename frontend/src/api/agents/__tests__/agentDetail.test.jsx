@@ -1,8 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { handleError } from "src/utils/queryErrorHandler";
 import {
   CHECK_POLL_MS,
   mapAgentDetail,
@@ -98,10 +103,17 @@ const run = async (hook) => {
   return result.current.data;
 };
 
+const enqueueSnackbar = vi.fn();
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: (...args) => enqueueSnackbar(...args),
+}));
+
 beforeEach(() => {
   axios.get.mockReset();
   axios.put.mockReset();
   listHarnessEnvironments.mockReset();
+  enqueueSnackbar.mockReset();
 });
 
 describe("toRun", () => {
@@ -598,6 +610,36 @@ describe("hooks", () => {
       },
     );
     expect(spy).toHaveBeenCalledWith({ queryKey: ["agents", "detail", "a1"] });
+  });
+
+  it("useEditAgentConnection marks errors as handled so global MutationCache does not toast duplicates", async () => {
+    const failure = {
+      statusCode: 400,
+      result:
+        "Enter the API key again to change where the endpoint URL connects.",
+    };
+    axios.put.mockRejectedValueOnce(failure);
+    const client = new QueryClient({
+      mutationCache: new MutationCache({ onError: handleError }),
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const { result } = renderHook(() => useEditAgentConnection("a1"), {
+      wrapper: Wrapper,
+    });
+
+    await expect(
+      act(() =>
+        result.current.mutateAsync({
+          websocket_url: "https://api.example.com/v1/chat",
+        }),
+      ),
+    ).rejects.toEqual(failure);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 });
 

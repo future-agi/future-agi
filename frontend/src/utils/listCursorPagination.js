@@ -79,12 +79,8 @@ const LEGACY_CURSOR_FIELDS = new Set(["cursor", "cursor_mode"]);
 const unknownFieldMessage = (value) =>
   typeof value === "string" && /unknown field/i.test(value);
 
-/**
- * Match only the strict-validation response emitted by API versions that
- * predate the additive list cursor fields. Invalid/expired cursors and other
- * HTTP 400 responses must remain visible to the caller.
- */
-export const isLegacyListCursorValidationError = (error) => {
+/** A strict-validation 400 that names one of `fields` as an unknown field. */
+const isUnknownFieldValidationError = (error, fields) => {
   if (error?.response?.status !== 400) return false;
 
   const body = error?.response?.data;
@@ -92,7 +88,7 @@ export const isLegacyListCursorValidationError = (error) => {
 
   const details = body.details;
   if (details && typeof details === "object") {
-    for (const field of LEGACY_CURSOR_FIELDS) {
+    for (const field of fields) {
       const messages = details[field];
       if (
         (Array.isArray(messages) && messages.some(unknownFieldMessage)) ||
@@ -107,17 +103,57 @@ export const isLegacyListCursorValidationError = (error) => {
   const messages = [body.detail, body.message, body.error, body.result].filter(
     (value) => typeof value === "string",
   );
-  if (
-    attr &&
-    LEGACY_CURSOR_FIELDS.has(attr) &&
-    messages.some(unknownFieldMessage)
-  ) {
-    return true;
-  }
+  return Boolean(
+    attr && fields.has(attr) && messages.some(unknownFieldMessage),
+  );
+};
 
+/**
+ * Match only the strict-validation response emitted by API versions that
+ * predate the additive list cursor fields. Invalid/expired cursors and other
+ * HTTP 400 responses must remain visible to the caller.
+ */
+export const isLegacyListCursorValidationError = (error) => {
+  if (isUnknownFieldValidationError(error, LEGACY_CURSOR_FIELDS)) return true;
+  if (error?.response?.status !== 400) return false;
+
+  const body = error?.response?.data;
+  if (!body || typeof body !== "object") return false;
+
+  const messages = [body.detail, body.message, body.error, body.result].filter(
+    (value) => typeof value === "string",
+  );
   return messages.some((message) =>
     /(?:^|\b)(?:cursor_mode|cursor)\s*:\s*unknown field\b/i.test(message),
   );
+};
+
+const ATTRIBUTE_KEYS_FIELD = new Set(["attribute_keys"]);
+
+/**
+ * One-shot compatibility request for an API deployment whose span list
+ * predates `attribute_keys`: on its "Unknown field" 400 the read is repeated
+ * without the field (that deployment serves full rows).
+ */
+export const requestListWithLegacyAttributeKeysFallback = async ({
+  request,
+  params,
+}) => {
+  if (typeof request !== "function") {
+    throw new Error("List request is required");
+  }
+  try {
+    return await request(params);
+  } catch (error) {
+    if (
+      params?.attribute_keys === undefined ||
+      !isUnknownFieldValidationError(error, ATTRIBUTE_KEYS_FIELD)
+    ) {
+      throw error;
+    }
+    const { attribute_keys: _attributeKeys, ...legacyParams } = params;
+    return request(legacyParams);
+  }
 };
 
 export const legacyNumberedListParams = (

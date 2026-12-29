@@ -951,13 +951,15 @@ def _read_changed_end_user_ids(
     ceiling: datetime,
     budget: _ReadBudget,
 ) -> tuple[str, ...]:
+    # A live row without hash and metadata is versioned at the epoch, so its
+    # arrival is ``first_seen`` (the write time); other rows keep ``version``.
     rows = _read_candidate_rows(
         analytics,
         f"""
         SELECT DISTINCT toString(end_user_id) AS end_user_id
         FROM end_users
         PREWHERE project_id = toUUID(%(project_id)s)
-        WHERE {_arrival_window_sql("version")}
+        WHERE {_arrival_window_sql("greatest(version, first_seen)")}
         """,
         {
             "project_id": project_id,
@@ -1280,11 +1282,18 @@ def _has_session_filter(filters: list[dict[str, Any]]) -> bool:
 
 
 def _has_end_user_filter(filters: list[dict[str, Any]]) -> bool:
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
+    )
+
     for item in filters:
         column_id = str(item.get("column_id") or item.get("columnId") or "")
         config = item.get("filter_config") or item.get("filterConfig") or {}
         col_type = str(config.get("col_type") or config.get("colType") or "").upper()
-        if column_id in {"end_user_id", "user", "user_id", "user_id_type"}:
+        if (
+            column_id == "end_user_id"
+            or column_id in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+        ):
             return True
         if col_type == "TRACE_END_USER":
             return True

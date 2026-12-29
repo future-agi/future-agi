@@ -25,7 +25,8 @@ export async function askOmegaInstall({
   const timer = setTimeout(() => controller?.abort(), timeoutMs);
   try {
     const response = await fetchImpl(url, {
-      credentials: "omit",
+      credentials: "same-origin",
+      cache: "no-store",
       headers: { Accept: "application/json" },
       ...(controller ? { signal: controller.signal } : {}),
     });

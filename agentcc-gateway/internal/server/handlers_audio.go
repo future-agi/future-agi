@@ -183,6 +183,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		recordServedBy(rc, provider)
 		audioData = data
 		contentType = ct
 		// The model sent, not rc.Model: a route may have replaced the
@@ -364,6 +365,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		recordServedBy(rc, provider)
 		rc.TranslationResp = resp
 		rc.ResolvedModel = rc.TranslationReq.Model // the model sent (see CreateSpeech)
 		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranslationReq.FileData)
@@ -550,6 +552,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		recordServedBy(rc, provider)
 		rc.TranscriptionResp, left = resp, notSent
 		rc.ResolvedModel = rc.TranscriptionReq.Model // the model sent (see CreateSpeech)
 		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranscriptionReq.FileData)
@@ -844,6 +847,9 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	if err := h.processInputInspection(ctx, rc, "audio.speech.stream", func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
 		audioStream, contentType, characters, callErr = createSpeech(ctx, rc, provider, sp)
+		if callErr == nil {
+			recordServedBy(rc, provider)
+		}
 		return callErr
 	}); err != nil {
 		models.WriteErrorFromError(w, err)

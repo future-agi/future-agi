@@ -1,6 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { CHIP_LABELS } from "../../live/liveModel";
 import TopicFacts, { headerChips } from "../TopicFacts";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -38,17 +39,19 @@ describe("the facts row", () => {
   });
 
   // The chip stands on what users did: 0% of the sessions may end badly.
-  it("says of No errors what users did, not how the sessions ended", () => {
+  it("says of Few errors what users did, not how the sessions ended", () => {
     const topic = { chips: ["silent_failure"], silent_failure: true };
     const [plain] = headerChips(topic, null);
+    expect(plain.label).toBe("Few errors");
+    expect(plain.label).toBe(CHIP_LABELS.silent_failure);
     expect(plain.tip).toBe(
-      "Users struggle here and no error is logged, so only behaviour shows the problem",
+      "Users struggle here with few or no errors logged, so mostly behaviour shows the problem",
     );
     const [named] = headerChips(topic, null, {
-      silentTip: "No errors in Error Feed, but 38% of users asked again",
+      silentTip: "Few or no errors in Error Feed, but 38% of users asked again",
     });
     expect(named.tip).toBe(
-      "No errors in Error Feed, but 38% of users asked again. Silent failure: users struggle here and no error is logged, so only behaviour shows the problem.",
+      "Few or no errors in Error Feed, but 38% of users asked again. Silent failure: users struggle here with few or no errors logged, so mostly behaviour shows the problem.",
     );
   });
 

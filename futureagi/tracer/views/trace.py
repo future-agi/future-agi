@@ -1,10 +1,11 @@
 import ast
 import concurrent.futures
 import contextlib
+import functools
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -203,7 +204,6 @@ from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
 from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_TRACE,
-    MAX_TAGS,
     InvalidTagsError,
     SavedTagsError,
     clamp_redacted_tag_items,
@@ -225,6 +225,7 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
     read_trace_detail,
 )
 from tracer.services.clickhouse.v2.trace_writer import mirror_traces_on_commit
+from tracer.services.current_tags import current_tag_names
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.eval_tiles import (
     build_eval_rollup,
@@ -849,7 +850,6 @@ class TagItemsField(serializers.ListField):
     class Meta:
         swagger_schema_fields = {
             "type": "array",
-            "maxItems": MAX_TAGS,
             "items": {
                 "type": "object",
                 "x-string-or-object": True,
@@ -980,17 +980,10 @@ def _bookmarked_trace_keys(pairs):
 
 
 class TraceTagsUpdateSerializer(serializers.Serializer):
-    # Each tag is a string or a {name, color} object, checked by
-    # normalize_tag_items, the rule the span tags endpoint applies too.
+    # Each tag is a string or a {name, color} object. With saved tags on, the
+    # view checks them with normalize_tag_items after the trace lookup, the
+    # rule the span tags endpoint applies too.
     tags = TagItemsField(allow_empty=True)
-
-    def validate_tags(self, value: list[Any]) -> list[str | dict[str, str]]:
-        if not saved_tags_enabled():
-            return value
-        try:
-            return normalize_tag_items(value)
-        except InvalidTagsError as exc:
-            raise serializers.ValidationError(str(exc)) from exc
 
 
 def _sanitize_nonfinite_floats(value):
@@ -1095,6 +1088,28 @@ def _decode_projected_trace_attribute_value(raw_value: Any) -> Any:
         return json.loads(raw_value)
     except (json.JSONDecodeError, TypeError) as exc:
         raise ValueError("invalid projected trace attribute JSON") from exc
+
+
+def projected_attribute_value(
+    row: Mapping[str, Any], requested_keys: set[str], seen_keys: Container[str]
+) -> tuple[str, Any] | None:
+    """The ``(key, value)`` one projected attribute row serves, or None.
+
+    Raises ``ValueError`` for an unrequested key, a key already seen for the
+    same identity or an invalid value, so the caller fails the read closed.
+    The container keys ("fi", "fi.skill") carry file-read evidence too: the
+    value is served only as it survives the cleaning every read path applies.
+    """
+    key = str(row.get("attribute_key") or "")
+    if not key or key not in requested_keys:
+        raise ValueError("attribute replay returned an unrequested key")
+    value = _decode_projected_trace_attribute_value(row.get("attribute_value_json"))
+    if key in seen_keys:
+        raise ValueError("attribute replay returned a duplicate identity")
+    kept = stored_file_attributes({key: value})
+    if key not in kept:
+        return None
+    return key, kept[key]
 
 
 _SIMULATOR_CALL_EXECUTION_KEYS = (
@@ -3398,6 +3413,19 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if project is None:
                 return self._gm.bad_request("Trace not found")
             entity_id = str(trace.id) if trace is not None else str(UUID(str(trace_id)))
+            try:
+                tags = normalize_tag_items(
+                    tags,
+                    existing_names=functools.partial(
+                        current_tag_names,
+                        entity_type=ENTITY_TRACE,
+                        project_id=project.id,
+                        entity_id=entity_id,
+                        postgres_tags=trace.tags if trace is not None else None,
+                    ),
+                )
+            except InvalidTagsError as exc:
+                return self._gm.bad_request({"tags": [str(exc)]})
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_trace_rows([row])
             tags = clamp_redacted_tag_items(row["tags"])
@@ -7189,25 +7217,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 # (project, trace, key).  Values are JSON across every typed
                 # storage family, so decoding retains scalar/structured type.
                 if "attribute_key" in attr_row:
-                    key = str(attr_row.get("attribute_key") or "")
-                    if not key or key not in requested_attribute_key_set:
-                        raise ValueError(
-                            "trace attribute replay returned an unrequested key"
-                        )
-                    value = _decode_projected_trace_attribute_value(
-                        attr_row.get("attribute_value_json")
+                    projected = projected_attribute_value(
+                        attr_row,
+                        requested_attribute_key_set,
+                        aggregated_attrs[attr_identity],
                     )
-                    if key in aggregated_attrs[attr_identity]:
-                        raise ValueError(
-                            "trace attribute replay returned a duplicate identity"
-                        )
-                    # The container keys ("fi", "fi.skill") carry file-read
-                    # evidence too: serve the value only as it survives the
-                    # same cleaning every other read path applies.
-                    kept = stored_file_attributes({key: value})
-                    if key not in kept:
-                        continue
-                    aggregated_attrs[attr_identity][key] = [kept[key]]
+                    if projected is not None:
+                        key, value = projected
+                        aggregated_attrs[attr_identity][key] = [value]
                     continue
 
                 # Historical expanded/packed rows remain accepted by tests and

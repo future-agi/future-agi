@@ -62,7 +62,7 @@ from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
 from tracer.services.topics import freshness, growth, measures, night, pg_memory
-from tracer.services.topics.alerts import ALERT_ORDER
+from tracer.services.topics.alerts import ALERT_ORDER, DEFAULT_MEASURE
 from tracer.services.topics.alerts import status_of as alert_status
 from tracer.services.topics.measures import error_q, signal_q
 from tracer.services.topics.stats import apart, fisher_p
@@ -130,12 +130,6 @@ OTHER_TOPIC_NAME = "other"
 CROSS_MIN_SHARE = 0.10
 # Implicit signals (SPEC.md:92).
 SIGNAL_KEYS = ("reasked", "corrected", "left_mid", "asked_human")
-# A silent failure, by the Topics list's rule (``analytics.silent_signal``):
-# some signal at twice the project's rate and 10 points above it, with
-# errors logged on at most 2% of the units.
-SILENT_LIFT = 2.0
-SILENT_POINTS = 0.10
-SILENT_MAX_ERRORS = 0.02
 # Which groups.
 MAX_CARDS = 3
 # The attributes a lone Which groups card may get beside it, read in the
@@ -2016,11 +2010,14 @@ def _alert(ctx):
     # a day, both under the page's measure: the measure line one leads, so
     # the chart draws "Alert below N%" and the alert view its goal mark,
     # whichever was saved last (newest first breaks ties).
+    # A row saved before the measure was stored reads as the default one.
+    def measure_of(monitor):
+        return (monitor.filters or {}).get("measure") or DEFAULT_MEASURE
+
     def rank(monitor):
-        filters = monitor.filters or {}
-        kind = filters.get("kind")
+        kind = (monitor.filters or {}).get("kind")
         return (
-            filters.get("measure") != ctx.measure_id,
+            measure_of(monitor) != ctx.measure_id,
             ALERT_ORDER.index(kind) if kind in ALERT_ORDER else len(ALERT_ORDER),
         )
 
@@ -2029,7 +2026,7 @@ def _alert(ctx):
     return {
         "id": str(chosen.id),
         "threshold": chosen.critical_threshold_value,
-        "measure": filters.get("measure"),
+        "measure": measure_of(chosen),
         "kind": filters.get("kind"),
         # on, muted, or disabled while the topic is hidden, merged or gone:
         # a muted alert is never read again, so the page must not call it on.
@@ -2482,28 +2479,29 @@ def _signals(ctx) -> dict:
 
 
 def _silent_failure(ctx, signals: dict) -> bool:
-    """The Topics list's own rule (``analytics.silent_signal``), so the page
-    and the row it came from agree: 30 or more units, errors logged on at
-    most 2% of them, yet some signal at least twice the project's rate and
-    10 points above it. The topic's counts come from its row's read; the
-    project's rates are the page's own averages. Without that read, the same
-    rule runs on the page's own counts."""
+    """The Topics list's own rule (``measures.silent_on``), so the page and
+    the row it came from agree, asking for a person on a hand-off topic
+    included. The topic's counts come from its row's read; the project's
+    rates are the page's own averages, unrounded. Without that read, the
+    same rule runs on the page's own counts."""
     if not signals:
         return False
+    total = ctx.n_scope
     base = {
-        key: float(item.get("project_rate") or 0.0) for key, item in signals.items()
+        key: ctx.summary_scope[f"signal_{key}"] / total if total else 0.0
+        for key in signals
     }
+    handoff = bool(getattr(ctx.topic, "expected_handoff", False))
     analytics = _optional("analytics")
     group = ((ctx.row_context or {}).get("now") or {}).get(ctx.tid)
     if analytics is not None and group:
-        return bool(analytics.silent_signal(group, base))
+        return bool(analytics.silent_signal(group, base, expected_handoff=handoff))
     n = ctx.n_now
-    if n < MIN_N or ctx.summary_now["errored"] > SILENT_MAX_ERRORS * n:
-        return False
+    errored = int(ctx.summary_now["errored"])
     return any(
-        (item.get("rate") or 0.0) >= SILENT_LIFT * base[key]
-        and (item.get("rate") or 0.0) >= base[key] + SILENT_POINTS - 1e-9
-        for key, item in signals.items()
+        measures.silent_on(n, errored, ctx.summary_now[f"signal_{key}"] / n, base[key])
+        for key in signals
+        if not measures.handoff_expected(handoff, key)
     )
 
 
@@ -2530,7 +2528,7 @@ def _errors(ctx) -> int | None:
     from the page's one pass: Close the loop's "N with errors" line, beside
     Error Feed, which holds those. Never one the reading only judged to fall
     short: nothing failed there, so Error Feed has nothing of it. The count the
-    silent rule reads, so the number agrees with its "No errors" chip. None
+    silent rule reads, so the number agrees with its "Few errors" chip. None
     with no units."""
     if not ctx.n_now:
         return None
