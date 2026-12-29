@@ -4,6 +4,8 @@ import CustomTooltip from "src/components/tooltip";
 import { RUN_DIALOG_COPY as COPY } from "../../workspace.constants";
 import { READY_TO_RUN_COPY } from "../readiness/readiness.constants";
 
+const RUN_BUTTON_MIN_WIDTH = 144;
+
 export default function RunPlanFooter({
   runLabel,
   canSubmit,
@@ -45,7 +47,7 @@ export default function RunPlanFooter({
             disabled={!canSubmit}
             data-testid="run-submit"
             startIcon={<Iconify icon="solar:play-bold" width={14} />}
-            sx={{ transition: "none" }}
+            sx={{ transition: "none", minWidth: RUN_BUTTON_MIN_WIDTH }}
           >
             {runLabel}
           </Button>

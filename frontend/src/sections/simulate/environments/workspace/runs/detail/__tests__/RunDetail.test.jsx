@@ -998,6 +998,47 @@ describe("RunDetail", () => {
     expect(screen.getByText("Refund Copilot")).toBeInTheDocument();
   });
 
+  it("disables Run evals and Export when the calls request fails", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: STATS,
+      isLoading: false,
+      error: null,
+    });
+    stubLoadError = new Error("404");
+    renderDetail();
+
+    expect(screen.getByRole("button", { name: /Run evals/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Export/ })).toBeDisabled();
+  });
+
+  it("keeps Run evals and Export usable when a refresh fails on a loaded run", () => {
+    useRunDetail.mockReturnValue({
+      identity: IDENTITY,
+      stats: STATS,
+      isLoading: false,
+      error: new Error("503"),
+    });
+    stubLoadError = new Error("503");
+    renderDetail();
+
+    expect(screen.getByRole("button", { name: /Run evals/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Export/ })).toBeEnabled();
+  });
+
+  it("disables Run evals and Export when the run detail request fails", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: STATS,
+      isLoading: false,
+      error: new Error("404"),
+    });
+    renderDetail();
+
+    expect(screen.getByRole("button", { name: /Run evals/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Export/ })).toBeDisabled();
+  });
+
   it.each([
     ["all passed", 12, 0],
     ["all failed", 0, 12],

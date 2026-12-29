@@ -897,5 +897,6 @@ export function useRunCalls(executionId, opts = {}) {
     // isLoading, a reload that shows the previous page's data is not this.
     isFirstLoad: !!executionId && query.isPending,
     error: query.error,
+    refetch: query.refetch,
   };
 }

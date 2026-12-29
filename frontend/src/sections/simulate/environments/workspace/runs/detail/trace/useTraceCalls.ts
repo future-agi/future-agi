@@ -53,6 +53,7 @@ interface RunCalls extends Partial<CallsPage> {
   isLoading: boolean;
   isFirstLoad?: boolean;
   error?: unknown;
+  refetch?: () => unknown;
 }
 
 // Typed here: the helper's own types only know its null and empty defaults.
@@ -116,6 +117,7 @@ export default function useTraceCalls({
     isLoading,
     isFirstLoad = false,
     error,
+    refetch,
   }: RunCalls = useRunCalls(executionId, options);
 
   const page = useMemo<CallsPage>(() => {
@@ -158,5 +160,6 @@ export default function useTraceCalls({
     isLoading: emptyScope ? false : isLoading,
     isFirstLoad: emptyScope ? false : isFirstLoad,
     error: emptyScope ? null : error,
+    refetch,
   };
 }
