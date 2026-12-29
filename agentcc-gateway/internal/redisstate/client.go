@@ -541,9 +541,10 @@ func (cb *circuitBreaker) recordFailure() {
 	if n == cb.threshold {
 		cb.mu.Lock()
 		cb.cooldown = cb.baseCooldown
+		cooldown := cb.cooldown
 		cb.mu.Unlock()
 		cb.openedAt.Store(now)
-		slog.Warn("redis circuit breaker opened", "consecutive_failures", n, "cooldown", cb.cooldown)
+		slog.Warn("redis circuit breaker opened", "consecutive_failures", n, "cooldown", cooldown)
 		return
 	}
 	// A failed half-open probe keeps the circuit open and backs off up to
