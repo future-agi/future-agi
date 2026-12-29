@@ -1035,7 +1035,7 @@ def policy_guardrails(org):
 
     # Merge checks — last policy wins per check, under any of its names
     enforce_names = enforce_policy_check_names(policies)
-    merged_checks = {}
+    merged_checks: dict[str, dict[str, Any]] = {}
     for policy in policies:
         policy_checks = global_policy_checks_to_merge(
             policy, policy.checks, enforce_names
