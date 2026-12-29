@@ -43,6 +43,16 @@ describe("guest guard waitlist exemption", () => {
     expect(screen.getByText("guest content")).toBeInTheDocument();
   });
 
+  it.each([
+    "/auth/jwt/unlock-account?token=synthetic-token",
+    "/auth/jwt/unlock-account/?token=synthetic-token",
+  ])("leaves a signed-in user on the sign-in unlock page at %s", (path) => {
+    renderAt(path);
+
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(screen.getByText("guest content")).toBeInTheDocument();
+  });
+
   it("still sends a signed-in user away from login", () => {
     renderAt("/auth/jwt/login");
 

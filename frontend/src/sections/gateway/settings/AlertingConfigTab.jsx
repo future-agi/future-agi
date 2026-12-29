@@ -62,6 +62,11 @@ const AlertingConfigTab = ({
   const config = alerting || {};
   const rules = extractAlertRules({ alerting: config }).filter(Boolean);
   const channels = extractChannels({ alerting: config }).filter(Boolean);
+  const teamsUrlProblem = (channel) =>
+    channel?.type === "teams" &&
+    Boolean(channel.url) &&
+    !String(channel.url).includes("__encrypted__") &&
+    !/^https:\/\//i.test(String(channel.url).trim());
 
   const [typed, type] = useTyped(editorTyped, onTypedChange);
   const newChannelName = typed.channel ?? "";
@@ -174,8 +179,8 @@ const AlertingConfigTab = ({
 
             {channels.length === 0 && (
               <Typography variant="s1" color="text.secondary" sx={{ mb: 2 }}>
-                No channels configured. Add webhook or Slack channels to receive
-                alerts.
+                No channels configured. Add webhook, Slack, or Microsoft Teams
+                channels to receive alerts.
               </Typography>
             )}
 
@@ -213,9 +218,9 @@ const AlertingConfigTab = ({
                       </MenuItem>
                     ))}
                   </TextField>
-                  {(ch.type === "webhook" || ch.type === "slack") &&
+                  {["webhook", "slack", "teams"].includes(ch.type) &&
                     (isMaskedSecret(ch.url) ? (
-                      // A URL that carries a credential (a Slack incoming
+                      // A URL that carries a credential (a Slack or Teams
                       // webhook, a token in its path or query) is stored
                       // write-only and reads back as a mask: dots with
                       // Replace, never the mask as a value. Leaving it keeps
@@ -235,11 +240,13 @@ const AlertingConfigTab = ({
                         size="small"
                         label="URL"
                         value={ch.url || ""}
-                        error={lacksUrl(ch)}
+                        error={lacksUrl(ch) || teamsUrlProblem(ch)}
                         helperText={
                           lacksUrl(ch)
                             ? "Without a URL its alerts go nowhere"
-                            : undefined
+                            : teamsUrlProblem(ch)
+                              ? "Microsoft Teams webhook URLs must use https."
+                              : undefined
                         }
                         onChange={(e) =>
                           handleChannelChange(idx, "url", e.target.value)

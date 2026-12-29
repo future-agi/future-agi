@@ -1299,18 +1299,14 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         contribution_condition = " AND ".join(
             f"({predicate})" for predicate in contribution_terms
         )
+        from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+            match_condition_terms,
+        )
+
         row_filter = " AND ".join(
-            (
-                f"graph_row_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                if len(group) == 1
-                else "("
-                + " OR ".join(
-                    f"graph_row_match_{index} = {1 if required else 0}"
-                    for index, required in group
-                )
-                + ")"
+            match_condition_terms(
+                exact_filter_plan.match_condition_groups, "graph_row_match_"
             )
-            for group in exact_filter_plan.match_condition_groups
         )
         filters = [contribution_condition]
         if row_filter:
@@ -1452,18 +1448,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 f"AS graph_match_{index}"
                 for index in range(len(row_predicates))
             )
+            from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+                match_condition_terms,
+            )
+
             match_having = "\n              AND ".join(
-                (
-                    f"graph_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                    if len(group) == 1
-                    else "("
-                    + " OR ".join(
-                        f"graph_match_{index} = {1 if required else 0}"
-                        for index, required in group
-                    )
-                    + ")"
-                )
-                for group in match_condition_groups
+                match_condition_terms(match_condition_groups, "graph_match_")
             )
             sentinel_bucket = (
                 f"{bucket_fn}(toDateTime64('1970-01-01 00:00:00', 6, 'UTC'))"
@@ -1592,18 +1582,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         """
             return query, self.params
 
+        from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+            match_condition_terms,
+        )
+
         row_filter = " AND ".join(
-            (
-                f"graph_row_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                if len(group) == 1
-                else "("
-                + " OR ".join(
-                    f"graph_row_match_{index} = {1 if required else 0}"
-                    for index, required in group
-                )
-                + ")"
-            )
-            for group in match_condition_groups
+            match_condition_terms(match_condition_groups, "graph_row_match_")
         )
         filters = [contribution_condition]
         if row_filter:
