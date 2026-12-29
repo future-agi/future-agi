@@ -620,6 +620,7 @@ def _without_period_aggregate(sql):
     )
     return re.sub(r"optimize_aggregation_in_order = \d", "", sql)
 
+
 _COMPLETE = {"query_complete": True, "query_status": "complete", "query_sampled": False}
 
 
