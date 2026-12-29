@@ -158,7 +158,9 @@ def test_revocation_route_accepts_public_client_without_client_secret():
     with (
         patch.object(provider, "get_client", new=AsyncMock(return_value=public_client)),
         patch.object(provider, "load_access_token", new=AsyncMock(return_value=None)),
-        patch.object(provider, "load_refresh_token", new=AsyncMock(return_value=None)),
+        patch.object(
+            provider, "load_refresh_token_to_revoke", new=AsyncMock(return_value=None)
+        ),
     ):
         client = TestClient(_build_test_app(provider))
         resp = client.post(
