@@ -3,6 +3,9 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple, Optional
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
+    from accounts.models.organization import Organization
     from tracer.services.clickhouse.query_builders.monitor_metrics import (
         MonitorMetricsQueryBuilder,
     )
@@ -100,6 +103,24 @@ def uses_choice_threshold(eval_template) -> bool:
         EvalOutputType.PASS_FAIL.value,
         EvalOutputType.CHOICES.value,
     ) and bool(eval_template.choices)
+
+
+def live_monitor_count(organization_id: "UUID | str") -> int:
+    """Live (not deleted) monitors of the organization, in every workspace."""
+    return UserAlertMonitor.no_workspace_objects.filter(
+        organization_id=organization_id
+    ).count()
+
+
+def check_monitor_limit(organization: "Organization") -> None:
+    """Raise FeatureUnavailable when the plan allows no more monitors for the org."""
+    from tfc.ee_gating import EEResource, check_ee_can_create
+
+    check_ee_can_create(
+        EEResource.MONITORS,
+        org_id=str(organization.id),
+        current_count=live_monitor_count(organization.id),
+    )
 
 
 class MonitorConfigError(Exception):

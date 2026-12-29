@@ -2387,6 +2387,94 @@ class TestUserAlertMonitorDuplicateAPI:
         copied_monitor = UserAlertMonitor.objects.get(name="Stale Score Alert Copy")
         assert copied_monitor.threshold_metric_value is None
 
+    def test_duplicate_monitor_refused_at_plan_limit(
+        self, auth_client, organization, user_alert_monitor
+    ):
+        def _enforce_limit(resource, *, org_id, current_count):
+            if current_count >= 1:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/duplicate/",
+                {"id": str(user_alert_monitor.id), "name": "Limit Copy"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert not UserAlertMonitor.no_workspace_objects.filter(
+            name="Limit Copy"
+        ).exists()
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 1
+        )
+
+    def test_duplicate_monitor_limit_counts_whole_org(
+        self, auth_client, organization, user, user_alert_monitor
+    ):
+        create_other_workspace_project_and_monitor(organization, user)
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 2:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/duplicate/",
+                {"id": str(user_alert_monitor.id), "name": "Org Limit Copy"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [2]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 2
+        )
+
+
+@pytest.mark.django_db
+def test_omega_defaults_deferred_uses_live_monitor_count(
+    organization, user, observe_project, user_alert_monitor
+):
+    """The Omega batch quota counts live monitors in every workspace."""
+    from tracer.services.omega_deployments.ensure.quota import defaults_deferred
+    from tracer.utils.monitor import live_monitor_count
+
+    create_other_workspace_project_and_monitor(organization, user)
+    UserAlertMonitor.no_workspace_objects.create(
+        organization=organization,
+        workspace=observe_project.workspace,
+        project=observe_project,
+        name=f"Deleted Alert {uuid.uuid4().hex[:8]}",
+        metric_type="count_of_errors",
+        threshold_operator="greater_than",
+        threshold_type="static",
+        critical_threshold_value=0.1,
+        alert_frequency=60,
+        deleted=True,
+    )
+    observed = []
+
+    def _record(resource, *, org_id, current_count):
+        observed.append(current_count)
+
+    with patch(
+        "tracer.services.omega_deployments.ensure.quota.check_ee_can_create",
+        side_effect=_record,
+    ):
+        assert defaults_deferred(str(organization.id), 2) is None
+
+    assert live_monitor_count(organization.id) == 2
+    assert observed == [3]
+
 
 @pytest.mark.integration
 @pytest.mark.api

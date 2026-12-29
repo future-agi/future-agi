@@ -977,6 +977,9 @@ def save_alert(
             slack = saved_slack(project)
             if not slack:
                 raise NoDestination(NO_DESTINATION)
+        from tracer.utils.monitor import check_monitor_limit
+
+        check_monitor_limit(organization)
         monitor = UserAlertMonitor(
             name=_unique_name(project, label),
             metric_type=KIND_TO_METRIC[kind],

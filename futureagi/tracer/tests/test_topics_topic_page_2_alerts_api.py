@@ -23,6 +23,7 @@ from django.db import connection
 from django.utils import timezone
 from rest_framework import status
 
+from tfc.ee_gating import FeatureUnavailable
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import TopicConfig, TopicStatus
 from tracer.services.topics import alerts
@@ -161,6 +162,59 @@ def test_a_second_alert_for_the_same_condition_updates_the_first(
     # No webhook on the second call keeps the saved one.
     assert monitor.slack_webhook_url == SLACK
     assert monitor.name.endswith("below 80%")
+
+
+def _at_plan_limit(monkeypatch) -> list[int]:
+    """Refuse every monitor create; returns the counts the check was asked with."""
+    asked: list[int] = []
+
+    def refuse(resource, *, org_id, current_count):
+        asked.append(current_count)
+        raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+    monkeypatch.setattr("tfc.ee_gating.check_ee_can_create", refuse)
+    return asked
+
+
+def test_new_topic_alert_refused_at_plan_limit(
+    auth_client, organization, observe_project, monkeypatch
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    before = UserAlertMonitor.no_workspace_objects.filter(
+        organization=organization
+    ).count()
+    asked = _at_plan_limit(monkeypatch)
+
+    response = create(auth_client, observe_project, topic_id=str(refunds.id))
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.content
+    assert asked == [before]
+    assert (
+        UserAlertMonitor.no_workspace_objects.filter(organization=organization).count()
+        == before
+    )
+
+
+def test_existing_topic_alert_updates_at_plan_limit(
+    auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    first = create(auth_client, observe_project, topic_id=str(refunds.id))
+    asked = _at_plan_limit(monkeypatch)
+
+    second = create(
+        auth_client, observe_project, topic_id=str(refunds.id), threshold=0.8
+    )
+
+    assert second.status_code == status.HTTP_200_OK, second.content
+    assert (
+        second.json()["result"]["alert"]["id"] == first.json()["result"]["alert"]["id"]
+    )
+    assert asked == []
+    monitor = UserAlertMonitor.objects.get(project=observe_project)
+    assert monitor.critical_threshold_value == 0.8
 
 
 def test_an_alert_on_another_measure_leaves_the_first(auth_client, observe_project):

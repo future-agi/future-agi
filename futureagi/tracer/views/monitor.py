@@ -79,7 +79,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryHydrationUnavailable,
 )
 from tracer.utils.helper import get_sort_query
-from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
+from tracer.utils.monitor import (
+    MonitorConfigError,
+    check_monitor_limit,
+    uses_choice_threshold,
+)
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
@@ -769,20 +773,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         },
     )
     def create(self, request, *args, **kwargs):
-        from tfc.ee_gating import EEResource, check_ee_can_create
-        from tracer.models.monitor import UserAlertMonitor
-
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
-        current_count = UserAlertMonitor.no_workspace_objects.filter(
-            organization=org, deleted=False
-        ).count()
-        check_ee_can_create(
-            EEResource.MONITORS,
-            org_id=str(org.id),
-            current_count=current_count,
-        )
+        check_monitor_limit(org)
 
         try:
             data = request.data.copy()
@@ -837,6 +831,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         responses={
             200: UserAlertMonitorDuplicateResponseSerializer,
             400: ApiErrorResponseSerializer,
+            402: UserAlertMonitorEntitlementResponseSerializer,
             404: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },
@@ -848,6 +843,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
+        check_monitor_limit(org)
         try:
             monitor = self._base_monitor_queryset().get(
                 id=data["id"],
