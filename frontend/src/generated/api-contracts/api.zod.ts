@@ -10312,7 +10312,7 @@ export const AgentccGatewaysUpdateAlertChannelBody = zod.object({
   channel: zod
     .object({
       name: zod.string().min(1),
-      type: zod.enum(["webhook", "slack", "log"]),
+      type: zod.enum(["webhook", "slack", "teams", "log"]),
       url: zod.string().optional(),
       headers: zod.record(zod.string(), zod.string()).optional(),
     })

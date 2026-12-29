@@ -193038,6 +193038,7 @@
                     "enum": [
                         "webhook",
                         "slack",
+                        "teams",
                         "log"
                     ]
                 },

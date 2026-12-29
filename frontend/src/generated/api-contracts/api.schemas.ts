@@ -5973,6 +5973,7 @@ export type GatewayAlertChannelFieldsApiType =
 export const GatewayAlertChannelFieldsApiType = {
   webhook: "webhook",
   slack: "slack",
+  teams: "teams",
   log: "log",
 } as const;
 
