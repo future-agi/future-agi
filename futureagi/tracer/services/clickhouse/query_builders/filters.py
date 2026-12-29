@@ -1655,11 +1655,21 @@ class ClickHouseFilterBuilder:
     # These are string fields on the curated EndUser dimension (v2 `end_users`),
     # not columns on spans. Route them centrally here so trace/span/session/voice
     # views do not each rewrite user filters differently.
-    _ENDUSER_STRING_COLUMNS: dict[str, Literal["user_id", "user_id_type"]] = {
+    _ENDUSER_STRING_COLUMNS: dict[
+        str, Literal["user_id", "user_id_type", "user_id_hash"]
+    ] = {
         "user_id": "user_id",
         "user": "user_id",
         "user_id_type": "user_id_type",
+        "user_id_hash": "user_id_hash",
     }
+    # Optional dimension columns (stored as '' or NULL when absent): is_null /
+    # is_not_null test the user's value, not whether the span has an end user.
+    _ENDUSER_OPTIONAL_COLUMNS: frozenset[str] = frozenset({"user_id_hash"})
+
+    @staticmethod
+    def _enduser_column_present(enduser_column: str) -> str:
+        return f"notEmpty(ifNull({enduser_column}, ''))"
 
     # Filter operation -> SQL operator
     OP_MAP: dict[str, str] = {
@@ -3901,6 +3911,25 @@ class ClickHouseFilterBuilder:
     ) -> str | None:
         """Resolve an end-user string field (user_id / user_id_type) on the
         curated ``end_users`` RMT, then map to end_user_id on spans."""
+
+        if (
+            filter_op in NO_VALUE_OPS
+            and enduser_column in self._ENDUSER_OPTIONAL_COLUMNS
+        ):
+            present = self._enduser_column_present(enduser_column)
+            dimension_ids = self._enduser_dimension_id_subquery(
+                f"{self._project_scope_predicate()} AND {present}"
+            )
+            outer_op = "NOT IN" if filter_op == "is_null" else "IN"
+            return (
+                f"trace_id {outer_op} ("
+                f"SELECT trace_id FROM {self.table} "
+                f"WHERE end_user_id IN ("
+                f"{dimension_ids}"
+                f") AND _peerdb_is_deleted = 0{self._span_membership_date_filter()}"
+                f"{self._strict_span_project_filter()}"
+                f"{self._candidate_trace_filter()})"
+            )
 
         if filter_op in NO_VALUE_OPS:
             comparison_op = "=" if filter_op == "is_null" else "!="

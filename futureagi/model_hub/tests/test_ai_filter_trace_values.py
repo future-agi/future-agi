@@ -569,7 +569,12 @@ def test_span_readers_refuse_end_user_names(name, cursor):
 
 
 def test_end_user_rows_are_groundable_from_the_compiler_map():
-    for name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS:
+    groundable = (
+        ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS.keys()
+        - ai_filter._UNGROUNDED_END_USER_COLUMNS
+    )
+    assert groundable == {"user", "user_id", "user_id_type"}
+    for name in groundable:
         assert _trace_row_groundable({"category": "system"}, name) is True
     assert _trace_row_groundable({"category": "system"}, "user_id_type") is True
     assert _trace_row_groundable({"category": "system"}, "user_id_hash") is False

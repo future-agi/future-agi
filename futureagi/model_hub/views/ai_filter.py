@@ -334,6 +334,10 @@ def _normalize_grounding_search(search_query):
     return value
 
 
+# End-user fields the compiler filters but smart grounding does not read.
+_UNGROUNDED_END_USER_COLUMNS = frozenset({"user_id_hash"})
+
+
 def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
     """Whether a smart trace row can be answered: typed rows need no values,
     choice rows carry theirs, other rows only where a value reader exists."""
@@ -354,7 +358,10 @@ def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
         return True
     return category == "system" and (
         metric_name in SYSTEM_FILTER_VALUE_METRICS
-        or metric_name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+        or (
+            metric_name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+            and metric_name not in _UNGROUNDED_END_USER_COLUMNS
+        )
     )
 
 
@@ -434,7 +441,10 @@ def _fetch_trace_field_values(
     try:
         if metric_type == "system_metric":
             end_user_columns = ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
-            if metric_name in end_user_columns:
+            if (
+                metric_name in end_user_columns
+                and metric_name not in _UNGROUNDED_END_USER_COLUMNS
+            ):
                 # The compiler filters these on the end-user dimension; ground
                 # them on the same column.
                 analytics = V2AnalyticsQueryService()
