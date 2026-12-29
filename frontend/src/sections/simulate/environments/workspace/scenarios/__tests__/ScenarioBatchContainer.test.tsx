@@ -30,11 +30,7 @@ const BUILT_BATCH: ScenarioBatch = {
 describe("ScenarioBatchContainer", () => {
   it("renders author avatar, added headline, Latest badge, source chip, version, and inner rows", () => {
     render(
-      <ScenarioBatchContainer
-        batch={MANUAL_BATCH}
-        scenarioCount={2}
-        latest
-      >
+      <ScenarioBatchContainer batch={MANUAL_BATCH} scenarioCount={2} latest>
         <div data-testid="inner-group">Refund policy group</div>
       </ScenarioBatchContainer>,
     );
@@ -232,5 +228,20 @@ describe("groupScenariosByBatch", () => {
 
   it("returns empty array for empty input", () => {
     expect(groupScenariosByBatch([])).toEqual([]);
+  });
+
+  it("folds from the keyboard with its Hide button", async () => {
+    const user = userEvent.setup();
+    render(
+      <ScenarioBatchContainer batch={MANUAL_BATCH} scenarioCount={2}>
+        <div>Refund policy group</div>
+      </ScenarioBatchContainer>,
+    );
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Hide 2" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText("Refund policy group")).toBeNull();
+    await user.keyboard(" ");
+    expect(screen.getByText("Refund policy group")).toBeInTheDocument();
   });
 });

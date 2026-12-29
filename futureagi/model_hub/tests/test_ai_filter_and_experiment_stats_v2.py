@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from model_hub.views.ai_filter import _run_smart_agent
+from model_hub.views.ai_filter import _run_smart_agent, _validate_smart_filters
 from model_hub.views.experiments import ExperimentStatsV2View
 
 pytestmark = pytest.mark.unit
@@ -93,7 +93,183 @@ def test_smart_agent_merges_grounded_values_across_multiple_searches(monkeypatch
         return ["gpt-4o"] if search_query == "gpt" else ["claude-sonnet-4"]
 
     filters = _run_smart_agent("gpt or claude", schema, fake_fetch)
-    assert [f["value"] for f in filters] == ["gpt-4o", "claude-sonnet-4"]
+    assert [f["value"] for f in filters] == [["gpt-4o", "claude-sonnet-4"]]
+
+
+_MODEL_SCHEMA = [
+    {
+        "field": "model_name",
+        "property_id": MODEL_PROP,
+        "label": "Model",
+        "category": "system",
+        "type": "string",
+    }
+]
+STATUS_PROP = "system_attribute:traces:status"
+_MODEL_AND_STATUS_SCHEMA = [
+    *_MODEL_SCHEMA,
+    {
+        "field": "status",
+        "property_id": STATUS_PROP,
+        "label": "Status",
+        "category": "system",
+        "type": "string",
+    },
+]
+_GROUNDED = {
+    MODEL_PROP: ("gpt-4o", "claude-sonnet-4", "gemini"),
+    STATUS_PROP: ("OK", "ERROR"),
+}
+
+
+def _row(prop, operator, value):
+    return {"field": prop, "operator": operator, "value": value}
+
+
+def test_smart_filters_merge_same_field_is_rows_into_any_of():
+    filters = _validate_smart_filters(
+        [
+            _row(MODEL_PROP, "is", "gpt-4o"),
+            _row(MODEL_PROP, "is", "claude-sonnet-4"),
+        ],
+        _MODEL_SCHEMA,
+        _GROUNDED,
+    )
+    assert filters == [
+        {
+            "field": "model_name",
+            "property_id": MODEL_PROP,
+            "operator": "is",
+            "value": ["gpt-4o", "claude-sonnet-4"],
+        }
+    ]
+
+
+def test_smart_filters_keep_is_not_rows_separate():
+    filters = _validate_smart_filters(
+        [
+            _row(MODEL_PROP, "is_not", "gpt-4o"),
+            _row(MODEL_PROP, "is_not", "claude-sonnet-4"),
+        ],
+        _MODEL_SCHEMA,
+        _GROUNDED,
+    )
+    assert [(f["operator"], f["value"]) for f in filters] == [
+        ("is_not", "gpt-4o"),
+        ("is_not", "claude-sonnet-4"),
+    ]
+
+
+def test_smart_filters_keep_is_rows_on_different_fields_separate():
+    filters = _validate_smart_filters(
+        [_row(MODEL_PROP, "is", "gpt-4o"), _row(STATUS_PROP, "is", "OK")],
+        _MODEL_AND_STATUS_SCHEMA,
+        _GROUNDED,
+    )
+    assert [(f["property_id"], f["value"]) for f in filters] == [
+        (MODEL_PROP, "gpt-4o"),
+        (STATUS_PROP, "OK"),
+    ]
+
+
+def test_smart_filters_merge_drops_duplicate_values_and_keeps_order():
+    filters = _validate_smart_filters(
+        [
+            _row(MODEL_PROP, "is", "gpt-4o"),
+            _row(STATUS_PROP, "is", "OK"),
+            _row(MODEL_PROP, "is", "GPT-4O"),
+            _row(MODEL_PROP, "is", "gemini"),
+        ],
+        _MODEL_AND_STATUS_SCHEMA,
+        _GROUNDED,
+    )
+    assert [(f["property_id"], f["value"]) for f in filters] == [
+        (MODEL_PROP, ["gpt-4o", "gemini"]),
+        (STATUS_PROP, "OK"),
+    ]
+
+
+def test_smart_filters_single_is_row_keeps_scalar_value():
+    filters = _validate_smart_filters(
+        [_row(MODEL_PROP, "is", "gpt-4o")], _MODEL_SCHEMA, _GROUNDED
+    )
+    assert filters[0]["value"] == "gpt-4o"
+
+
+# TraceFilterPanel's aiFilterSchema sends these panel types as they are.
+@pytest.mark.parametrize(
+    ("ftype", "values"),
+    [
+        ("array", ("prod", "beta")),
+        ("map", ("prod", "beta")),
+        ("boolean", ("true", "false")),
+    ],
+)
+def test_smart_agent_keeps_is_rows_on_no_any_of_field_separate(
+    monkeypatch, ftype, values
+):
+    col_prop = "dataset_column:tags_col"
+    schema = [
+        {
+            "field": "tags_col",
+            "property_id": col_prop,
+            "label": "Tags",
+            "category": "dataset_column",
+            "type": ftype,
+        }
+    ]
+    seen_messages = []
+    turns = iter(
+        [
+            _turn(
+                _tool_call(
+                    "t1",
+                    "get_field_values",
+                    {"field_id": col_prop, "search_query": values[0]},
+                ),
+                _tool_call(
+                    "t2",
+                    "get_field_values",
+                    {"field_id": col_prop, "search_query": values[1]},
+                ),
+            ),
+            _turn(
+                _tool_call(
+                    "t3",
+                    "submit_filter",
+                    {
+                        "filters": [
+                            _row(col_prop, "is", values[0]),
+                            _row(col_prop, "is", values[1]),
+                        ]
+                    },
+                )
+            ),
+        ]
+    )
+
+    class _RecordingLLM:
+        def __init__(self, **kwargs):
+            pass
+
+        def _get_completion_with_tools(self, messages, tools, **kwargs):
+            seen_messages.append(messages[1]["content"])
+            return next(turns)
+
+    monkeypatch.setattr("agentic_eval.core.llm.llm.LLM", _RecordingLLM)
+
+    filters = _run_smart_agent(
+        "prod or beta",
+        schema,
+        lambda _fid, *, search_query: [search_query],
+    )
+    assert [(f["operator"], f["value"]) for f in filters] == [
+        ("is", values[0]),
+        ("is", values[1]),
+    ]
+    # The operator legend has no entry for these types: the model sees string.
+    assert '"t": "string"' in seen_messages[0]
+    assert f'"t": "{ftype}"' not in seen_messages[0]
 
 
 def test_smart_agent_recovers_from_unknown_field_and_blank_search(monkeypatch):

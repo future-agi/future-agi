@@ -30,19 +30,23 @@ import KeysNotChecked from "src/sections/simulate/environments/components/KeysNo
 import {
   DISABLED_FALLBACK,
   NAME_FIRST_REASON,
-} from "src/sections/simulate/environments/panels/preflightCopy";
+} from "src/sections/common/agents/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
-import EntryPicker from "./EntryPicker";
+import EntryPicker from "src/sections/common/agents/EntryPicker";
 import {
   UPLOAD_ENTRY_HELP,
   entryError,
   entryOptionsOf,
   pickedEntry,
-} from "./entryFile";
+} from "src/sections/common/agents/entryFile";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { TextLink } from "./connectBits";
-import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
+import {
+  choiceNames,
+  choicesPayload,
+  mergeChoices,
+} from "src/sections/common/agents/envChoices";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -64,7 +68,7 @@ import { UPLOAD_SOURCE } from "./connectSources";
 import { ACTION_SX } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
 import FolderUploadField from "./FolderUploadField";
-import { ZIP_KIND, kindOf } from "./uploadKind";
+import { ZIP_KIND, kindOf } from "src/sections/common/agents/uploadKind";
 import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
 import {
   PROJECT_KEPT_ON_RECONNECT,

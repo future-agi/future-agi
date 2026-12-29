@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 MAX_TEMPLATE_IDS = 100
+READ_TIMEOUT_MS = 20_000
 FRESH_CACHE_SECONDS = 30
 STALE_CACHE_SECONDS = 6 * 60 * 60
 
@@ -262,7 +263,7 @@ def read_eval_list_charts(
     """
 
     try:
-        with application_read_context():
+        with application_read_context(execution_cap_ms=READ_TIMEOUT_MS):
             rows, _column_types, _query_time_ms = get_clickhouse_client().execute_read(
                 query,
                 params,

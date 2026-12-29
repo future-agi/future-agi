@@ -26,5 +26,17 @@
   {
     "change": "POST /model-hub/scores/bulk/ | response-property-enum-value-added | added the new `end_user` enum value to the `result/scores/items/score_source` response property for the response status `200`",
     "reason": "PR #14714 (issue #14713): Omega 1.0 end-user feedback scores add ScoreSource.END_USER ('end_user'), intentionally expanding score_source response enums."
+  },
+  {
+    "change": "GET /model-hub/experiments/v2/{experiment_id}/ | response-property-list-of-types-widened | response property `result/inline_prompt_configs/items/configuration/additionalProperties` list-of-types was widened by adding types `number, boolean, array and object` to media type `application/json` of response `200`",
+    "reason": "TH-6029 (follows PR #14873): inline_prompt_configs returns model params, configuration and messages exactly as stored; they already hold numbers, booleans, lists and objects, so the documented string-only map was wrong. Typing them as open JSON objects describes existing runtime output; no client migration is needed."
+  },
+  {
+    "change": "GET /model-hub/experiments/v2/{experiment_id}/ | response-property-list-of-types-widened | response property `result/inline_prompt_configs/items/messages/items/additionalProperties` list-of-types was widened by adding types `number, boolean, array and object` to media type `application/json` of response `200`",
+    "reason": "TH-6029 (follows PR #14873): inline_prompt_configs returns model params, configuration and messages exactly as stored; they already hold numbers, booleans, lists and objects, so the documented string-only map was wrong. Typing them as open JSON objects describes existing runtime output; no client migration is needed."
+  },
+  {
+    "change": "GET /model-hub/experiments/v2/{experiment_id}/ | response-property-list-of-types-widened | response property `result/inline_prompt_configs/items/model_params/additionalProperties` list-of-types was widened by adding types `number, boolean, array and object` to media type `application/json` of response `200`",
+    "reason": "TH-6029 (follows PR #14873): inline_prompt_configs returns model params, configuration and messages exactly as stored; they already hold numbers, booleans, lists and objects, so the documented string-only map was wrong. Typing them as open JSON objects describes existing runtime output; no client migration is needed."
   }
 ]

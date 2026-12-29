@@ -165,6 +165,9 @@ def filter_values(*, principal, workspace, query):
             pass  # Ordinary picker searches match names, version numbers, and labels.
     if exact_version is not None:
         version_rows = version_rows.filter(pk=exact_version)
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project.pk], start=query["from"], end=query["to"]
+    )
     versions = (
         list(
             version_rows.select_related("skill")
@@ -174,10 +177,34 @@ def filter_values(*, principal, workspace, query):
         if not failed
         else []
     )
+    session: RuntimeReadSession | None = None
+    # Current production version number by skill id, read only when narrowed.
+    production: dict[str, int] | None = None
     if len(versions) > CATALOG_LIMIT:
-        raise SkillsHubError(
-            "runtime_read_too_large", "Choose a skill to narrow this read.", status=503
+        # Too many versions to bind as the fence: keep only those this project
+        # loaded in the window. One deadline covers both reads.
+        session = RuntimeReadSession(
+            V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
         )
+        loaded = read_runtime_statement(
+            session,
+            builder.build_loaded_version_ids(limit=CATALOG_LIMIT),
+            max_rows=CATALOG_LIMIT,
+        )
+        versions = list(
+            version_rows.filter(pk__in=[row["skill_version_id"] for row in loaded])
+            .select_related("skill")
+            .prefetch_related("labels")
+            .order_by("id")
+        )
+        if field == "skill.name":
+            production = {
+                str(skill_id): number
+                for skill_id, number in version_rows.filter(
+                    skill_id__in={version.skill_id for version in versions},
+                    labels__name="production",
+                ).values_list("skill_id", "number")
+            }
     values: dict[str, dict] = {}
     verified = []
     search = query["q"].casefold()
@@ -196,7 +223,7 @@ def filter_values(*, principal, workspace, query):
                     "name": skill.name,
                 },
             )
-            if "production" in labels:
+            if "production" in labels and production is None:
                 item["production_version"] = version.number
         elif field == "skill.version_id":
             label = f"{skill.name} v{version.number}"
@@ -215,6 +242,9 @@ def filter_values(*, principal, workspace, query):
                 "labels_now": labels,
             }
         verified.append((str(skill.pk), str(version.pk), version.digest))
+    for skill_id, number in (production or {}).items():
+        if skill_id in values:
+            values[skill_id]["production_version"] = number
     contexts = {}
     if field == "skill.context_id":
         rows = resources_for_scope(
@@ -228,12 +258,10 @@ def filter_values(*, principal, workspace, query):
         contexts = {
             key: name for key, name in contexts.items() if search in name.casefold()
         }
-    builder = SkillRuntimeQueryBuilder(
-        project_ids=[project.pk], start=query["from"], end=query["to"]
-    )
-    session = RuntimeReadSession(
-        V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
-    )
+    if session is None:
+        session = RuntimeReadSession(
+            V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+        )
     rows = read_runtime_statement(
         session,
         builder.build_filter_values(

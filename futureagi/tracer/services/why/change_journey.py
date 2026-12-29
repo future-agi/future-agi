@@ -26,6 +26,7 @@ from tracer.services.why import (
     change_points,
     deployment_sample,
     lanes,
+    pairs,
     series,
     topic_series,
 )
@@ -50,15 +51,13 @@ def _utc(value):
 
 def _period(points, bucket, fewest=0):
     """The days (or hours) of one level, as the main chart's segments read
-    them: the mean of its buckets, each counted alike, but for a rate's of
-    under ``fewest`` rows, or the mean over all its rows when every bucket is
-    one of those. ``n`` counts every row."""
+    them: a rate (``fewest``) over all its rows, any other number as the mean
+    of its buckets, each counted alike. ``n`` counts every row."""
     n = sum(int(p.get("n") or 0) for p in points)
-    counted = change_points.settled(points, fewest)
-    if counted or not n:
-        value = fmean(float(p["value"]) for p in counted or points)
-    else:
+    if fewest and n:
         value = sum(float(p["value"]) * int(p.get("n") or 0) for p in points) / n
+    else:
+        value = fmean(float(p["value"]) for p in points)
     return {
         "start": _utc(points[0]["t"]),
         "end": _utc(points[-1]["t"]) + DURATION[bucket],
@@ -182,7 +181,7 @@ def _records(explanation, start, end):
             project, metric, start, end, ROW_LIMIT + 1
         )
         for record in records:
-            if metric.get("reverse_output") or metric.get("output") != "PASS_FAIL":
+            if not pairs.flips_on_pass(metric):
                 record["failed"] = None
             elif record.get("failed"):
                 record["symptoms"] = ["evaluation_failed"]
@@ -310,7 +309,7 @@ def _direction(metric, delta):
             return "movement"
         return "regression" if delta > 0 else "improvement"
     if metric["type"] == series.EVAL_METRIC:
-        if metric.get("output") != "PASS_FAIL" or metric.get("reverse_output"):
+        if not pairs.flips_on_pass(metric):
             return "movement"
         return "regression" if delta < 0 else "improvement"
     hib = metric.get("higher_is_better")

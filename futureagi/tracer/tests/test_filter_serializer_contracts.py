@@ -1632,6 +1632,48 @@ class TestFilterSerializerContracts:
         assert not serializer.is_valid()
         assert "projectId" in serializer.errors
 
+    def test_trace_agent_graph_query_grain_defaults_to_trace(self):
+        serializer = TraceAgentGraphQuerySerializer(
+            data={"project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f"}
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["observe_type"] == "trace"
+
+    def test_trace_agent_graph_query_accepts_span_grain(self):
+        serializer = TraceAgentGraphQuerySerializer(
+            data={
+                "project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                "observe_type": "span",
+            }
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["observe_type"] == "span"
+
+    def test_trace_agent_graph_query_rejects_unknown_grain(self):
+        serializer = TraceAgentGraphQuerySerializer(
+            data={
+                "project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                "observe_type": "voice",
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert "observe_type" in serializer.errors
+
+    def test_trace_agent_graph_query_rejects_topic_with_span_grain(self):
+        serializer = TraceAgentGraphQuerySerializer(
+            data={
+                "project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                "observe_type": "span",
+                "topic": "lens:1372e742-a10b-4d98-9ca4-31ef4d67115f",
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert "topic" in serializer.errors
+
     def test_session_export_query_requires_canonical_project_id(self):
         serializer = TraceSessionExportQuerySerializer(
             data={

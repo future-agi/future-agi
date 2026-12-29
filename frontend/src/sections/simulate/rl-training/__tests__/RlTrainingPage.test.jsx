@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { runsFixture } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/runs";
@@ -11,7 +12,12 @@ import {
 } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/workspaceRuns";
 import { workspaceRunsFromApi } from "src/api/rl-training/trainingRuns";
 
-const read = vi.hoisted(() => ({ current: null, args: [], readyRuns: null }));
+const read = vi.hoisted(() => ({
+  current: null,
+  args: [],
+  readyRuns: null,
+  deleteMany: null,
+}));
 vi.mock("src/api/rl-training/trainingRuns", async (importOriginal) => ({
   ...(await importOriginal()),
   useWorkspaceRuns: (args) => {
@@ -19,6 +25,7 @@ vi.mock("src/api/rl-training/trainingRuns", async (importOriginal) => ({
     return read.current;
   },
   useTrainingRuns: () => read.readyRuns ?? { data: undefined },
+  useDeleteTrainingRuns: () => ({ mutate: read.deleteMany, isPending: false }),
 }));
 
 vi.mock(
@@ -30,29 +37,61 @@ vi.mock(
   }),
 );
 
+vi.mock("src/api/rl-training/rlAccess", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useReadyRlAccess: () => ({ data: undefined, isPending: true }),
+}));
+
+const access = vi.hoisted(() => ({ canEdit: true }));
+vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
+  default: () => access,
+}));
+
 const { default: RlTrainingPage } = await import("../RlTrainingPage");
 
-const pollMs = (results) =>
+const pollMs = (results, environments) =>
   read.args.at(-1).refetchInterval({
-    state: { data: { count: results.length, results } },
+    state: { data: { count: results.length, results, environments } },
   });
 
-const ok = (rows, count = rows.length) => ({
-  data: workspaceRunsFromApi({ count, page: 1, page_size: 10, results: rows }),
+const ok = (rows, count = rows.length, environments, counts) => ({
+  data: workspaceRunsFromApi({
+    count,
+    page: 1,
+    page_size: 10,
+    results: rows,
+    environments,
+    ...(environments && {
+      status_counts: STATUS_COUNTS,
+      named_count: count,
+      ...counts,
+    }),
+  }),
   isError: false,
 });
+const STATUS_COUNTS = { running: 2, finished: 38, cancelled: 0 };
+const ENVIRONMENTS = [
+  {
+    environment_id: LOCAL_ENV.environment_id,
+    suite_release_id: null,
+    name: LOCAL_ENV.environment_name,
+    run_count: 40,
+  },
+];
 const Where = () => {
   const { pathname, search } = useLocation();
   return <output>{`${pathname}${search}`}</output>;
 };
 const renderPage = (initialEntry = "/dashboard/simulate/rl-training") =>
   render(
-    <ThemeProvider theme={createTheme({ palette: palette("light") })}>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        <RlTrainingPage />
-        <Where />
-      </MemoryRouter>
-    </ThemeProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider theme={createTheme({ palette: palette("light") })}>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <RlTrainingPage />
+          <Where />
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
 
 // The handler's local group (its runs/ rows on its lock), then the fixture's other rows.
@@ -74,6 +113,8 @@ const ROWS = [
 beforeEach(() => {
   read.current = ok(ROWS);
   read.readyRuns = null;
+  read.deleteMany = vi.fn();
+  access.canEdit = true;
 });
 
 describe("RlTrainingPage", () => {
@@ -99,9 +140,10 @@ describe("RlTrainingPage", () => {
       false,
     ],
     ["the workspace has no rows", [], false],
-  ])("sets how often it re-reads when %s", (_, rows, ms) => {
+    ["no run matches the filters", [], 60000, ENVIRONMENTS],
+  ])("sets how often it re-reads when %s", (_, rows, ms, environments) => {
     renderPage();
-    expect(pollMs(rows)).toBe(ms);
+    expect(pollMs(rows, environments)).toBe(ms);
   });
 
   it("groups runs by environment and folds a group", async () => {
@@ -171,20 +213,332 @@ describe("RlTrainingPage", () => {
     read.current = ok([]);
     renderPage();
     expect(screen.getByText("No chat environments yet")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Build environment" }),
+    ).toHaveAttribute("href", "/dashboard/simulate/environments?tab=build");
   });
 
-  it("pages rows ten at a time, in the URL, and a new size starts at page 1", async () => {
-    read.current = ok(ROWS, 12);
+  it("opens an environment's setup guide without folding its group", async () => {
     renderPage();
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Set up training on Airline Rebooking Assistant",
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `/dashboard/simulate/environments/${LOCAL_ENV.environment_id}?tab=overview&rlSetup=1`,
+    );
+  });
+
+  const run = (ref, day, overrides = {}) => ({
+    ...LOCAL_ENV,
+    active_lock: LOCK,
+    ...overrides.row,
+    run: {
+      ...runsFixture.full.results[1],
+      run_ref: ref,
+      name: ref,
+      trains: "agent",
+      started_at: `2026-12-${day}T09:00:00Z`,
+      lock: LOCK,
+      ...overrides.run,
+    },
+  });
+  const tick = (name) =>
+    screen.getByRole("checkbox", { name: new RegExp(name) });
+
+  it("compares ticked runs of one environment, kind and lock, oldest first", async () => {
+    read.current = ok([
+      run("newest", 20),
+      run("oldest", 10),
+      run("a-model", 11, { run: { trains: "model" } }),
+      run("old-lock", 19, { run: { lock: { ...LOCK, id: "lock-1" } } }),
+      run("bucket", 12, { run: { kind: "untagged" } }),
+      run("elsewhere", 13, { row: { environment_id: "env-2" } }),
+    ]);
+    renderPage();
+    expect(tick("bucket")).toBeDisabled();
+    expect(
+      screen.getByLabelText(/^These attempts have no run name/),
+    ).toBeInTheDocument();
+
+    const whyNot = (reason) =>
+      expect(screen.getByLabelText(`Compare: ${reason}`)).toBeInTheDocument();
+    await userEvent.click(tick("newest"));
+    whyNot("Select 2 to 5 runs to compare");
+    for (const [other, reason] of [
+      ["a-model", "Compare models with models, agents with agents"],
+      ["elsewhere", "Pick runs of one environment"],
+      ["old-lock", "Pick runs trained on the same lock"],
+    ]) {
+      await userEvent.click(tick(other));
+      whyNot(reason);
+      await userEvent.click(tick(other));
+    }
+
+    await userEvent.click(tick("oldest"));
+    await userEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `/dashboard/simulate/environments/${LOCAL_ENV.environment_id}?tab=rl-training&rlCompare=oldest%2Cnewest`,
+    );
+    expect(screen.getByRole("status")).not.toHaveTextContent("rlLock");
+  });
+
+  it("compares runs of an earlier lock, on that lock, once the API filters", async () => {
+    const earlier = { run: { lock: { ...LOCK, id: "lock-1" } } };
+    read.current = ok(
+      [run("now", 20), run("b", 12, earlier), run("a", 11, earlier)],
+      3,
+      ENVIRONMENTS,
+    );
+    renderPage();
+    await userEvent.click(tick("Select b"));
+    await userEvent.click(tick("Select a$"));
+    await userEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "rlCompare=a%2Cb&rlLock=lock-1",
+    );
+  });
+
+  it("sorts by a column from page 1, in the URL, and flips it on a second press", async () => {
+    read.current = ok(ROWS, 12, ENVIRONMENTS);
+    renderPage("/dashboard/simulate/rl-training?page=2");
+    expect(read.args.at(-1).sort).toBeUndefined();
+    const press = (name) =>
+      userEvent.click(screen.getByRole("button", { name }));
+    await press("Attempts");
+    expect(read.args.at(-1)).toMatchObject({ page: 1, sort: "-attempts" });
+    expect(screen.getByRole("status")).toHaveTextContent("?sort=-attempts");
+    expect(
+      screen.getByRole("columnheader", { name: "Attempts" }),
+    ).toHaveAttribute("aria-sort", "descending");
+    await press("Attempts");
+    expect(read.args.at(-1).sort).toBe("attempts");
+    await press("Run");
+    expect(read.args.at(-1).sort).toBe("name");
+    await press("Started");
+    expect(read.args.at(-1).sort).toBeUndefined();
+  });
+
+  it("counts an environment's runs and each filter's", async () => {
+    read.current = ok(
+      [{ ...run("a", 11), environment_run_count: 5 }],
+      5,
+      ENVIRONMENTS,
+    );
+    renderPage("/dashboard/simulate/rl-training?trains=agent");
+    expect(
+      screen.getByTestId(`rl-group-${LOCAL_ENV.environment_id}`),
+    ).toHaveTextContent("· 5 runs");
+    expect(
+      screen.getByRole("button", { name: "Clear · 5 of 40" }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("combobox", { name: "Status" }));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["All statuses40", "Running2", "Done38"]);
+  });
+
+  it("deletes the ticked runs it can, then every run the filters match", async () => {
+    const done = { run: { state: "finished" } };
+    read.current = ok(
+      [
+        run("a", 11, done),
+        run("b", 12, done),
+        run("live", 13, { run: { state: "running" } }),
+        run("tested", 14, {
+          run: { state: "finished", held_out: { state: "running" } },
+        }),
+      ],
+      20,
+      ENVIRONMENTS,
+      { deletable_count: 18 },
+    );
+    renderPage("/dashboard/simulate/rl-training?trains=agent");
+    const press = (name) =>
+      userEvent.click(screen.getByRole("button", { name }));
+    const confirm = async (title) => {
+      const dialog = screen.getByRole("dialog", { name: title });
+      await userEvent.dblClick(
+        within(dialog).getByRole("button", { name: "Delete" }),
+      );
+      return dialog;
+    };
+
+    await userEvent.click(tick("on this page"));
+    await press("Delete 2");
+    expect(await confirm("Delete 2 runs?")).toHaveTextContent(
+      "The other 2 selected runs can't be deleted, so they stay.",
+    );
+    expect(read.deleteMany).toHaveBeenCalledTimes(1);
+    expect(read.deleteMany.mock.lastCall[0]).toEqual({ runIds: ["a", "b"] });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await press("Select all 18");
+    expect(tick("Select live")).toBeDisabled();
+    expect(tick("Select tested")).toBeDisabled();
+    await userEvent.click(tick("Select b"));
+    expect(screen.getByText("17 runs selected")).toBeInTheDocument();
+    await press("Delete");
+    await confirm("Delete 17 runs?");
+    expect(read.deleteMany.mock.lastCall[0]).toMatchObject({
+      exceptRunIds: ["b"],
+      expectedCount: 17,
+      filters: { trains: "agent" },
+    });
+    expect(read.deleteMany).toHaveBeenCalledTimes(2);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    read.deleteMany.mockImplementation((_, { onError, onSettled }) => {
+      onError({ error: "runs_changed", statusCode: 409 });
+      onSettled();
+    });
+    await press("Delete");
+    await confirm("Delete 17 runs?");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("17 runs selected")).toBeNull();
+    expect(screen.getByPlaceholderText(/^Search/)).toHaveFocus();
+
+    await userEvent.click(tick("on this page"));
+    await press("Select all 18");
+    await press(/^Clear · /);
+    await waitFor(() =>
+      expect(screen.queryByText("18 runs selected")).toBeNull(),
+    );
+  });
+
+  it("says how many of the runs to delete aren't on the page", async () => {
+    const [a, b, c] = ["a", "b", "c"].map((ref, at) =>
+      run(ref, 11 + at, { run: { state: "finished" } }),
+    );
+    const counts = { deletable_count: 3 };
+    read.current = ok([a, b], 30, ENVIRONMENTS, counts);
+    renderPage();
+    await userEvent.click(tick("on this page"));
+    read.current = ok([c], 30, ENVIRONMENTS, counts);
+    await userEvent.click(screen.getByRole("button", { name: /next page/i }));
+    await userEvent.click(tick("Select c"));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(
+      screen.getByRole("dialog", { name: "Delete 3 runs?" }),
+    ).toHaveTextContent("2 of them aren't on this page.");
+  });
+
+  it("leaves select-all once every run is unticked, page by page", async () => {
+    const counts = { deletable_count: 2 };
+    const rows = [
+      run("a", 11, { run: { state: "finished" } }),
+      run("live", 13, { run: { state: "running" } }),
+    ];
+    read.current = ok(rows, 30, ENVIRONMENTS, counts);
+    renderPage();
+    await userEvent.click(tick("on this page"));
+    await userEvent.click(screen.getByRole("button", { name: "Select all 2" }));
+    await userEvent.click(tick("on this page"));
+    expect(screen.getByText("1 run selected")).toBeInTheDocument();
+    expect(tick("Select live")).toBeDisabled();
+
+    read.current = ok(
+      [...rows, run("b", 14, { run: { state: "finished" } })],
+      30,
+      ENVIRONMENTS,
+      counts,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /next page/i }));
+    await userEvent.click(tick("Select b"));
+    expect(tick("Select live")).toBeEnabled();
+  });
+
+  it("filters from page 1, in the URL, and offers to clear when nothing matches", async () => {
+    read.current = ok(ROWS, 12, ENVIRONMENTS);
+    const { unmount } = renderPage(
+      "/dashboard/simulate/rl-training?page=2&trains=nonsense",
+    );
+    await userEvent.click(screen.getByRole("combobox", { name: "Status" }));
+    await userEvent.click(screen.getByRole("option", { name: /^Done/ }));
+    expect(read.args.at(-1)).toMatchObject({
+      page: 1,
+      filters: { status: "finished", trains: "" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("?status=finished");
+    unmount();
+
+    read.current = { ...ok([], 0, ENVIRONMENTS), isPlaceholderData: true };
+    renderPage("/dashboard/simulate/rl-training?status=cancelled");
+    expect(screen.getByText("No runs match these filters")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear filters" }),
+    );
+    expect(read.args.at(-1).filters.status).toBe("");
+    expect(screen.queryByText("No runs match these filters")).toBeNull();
+    expect(screen.getByTestId("rl-training-skeleton")).toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText("Search by run or environment"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no filters, Compare with or Delete until the API sends its environments", async () => {
+    read.current = ok([run("a", 11)]);
+    renderPage();
+    expect(
+      screen.queryByRole("combobox", { name: "Status" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for a" }),
+    );
+    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+  });
+
+  it.each([
+    ["a finished run", {}, true, null],
+    ["a running run", { state: "running" }, true, /still sending this run/],
+    ["a hosted run", { kind: "hosted" }, true, /hosted with us/],
+    ["a viewer", {}, false, /permission to delete runs/],
+  ])(
+    "lets Delete through, or says why, for %s",
+    async (_, over, canEdit, why) => {
+      access.canEdit = canEdit;
+      read.current = ok(
+        [run("a", 11, { run: { state: "finished", ...over } })],
+        1,
+        ENVIRONMENTS,
+      );
+      renderPage();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Actions for a" }),
+      );
+      const item = screen.getByRole("menuitem", { name: "Delete" });
+      if (why) {
+        expect(item).toHaveAttribute("aria-disabled", "true");
+        await userEvent.hover(item.parentElement);
+        expect(await screen.findByText(why)).toBeInTheDocument();
+      } else {
+        await userEvent.click(item);
+        expect(
+          screen.getByRole("dialog", { name: "Delete a?" }),
+        ).toBeInTheDocument();
+      }
+    },
+  );
+
+  it("pages 25 rows at a time, in the URL, and a new page or size starts at the top", async () => {
+    read.current = ok(ROWS, 30);
+    renderPage();
+    expect(read.args.at(-1)).toMatchObject({ page: 1, pageSize: 25 });
+    const frame = screen.getByTestId("rl-training-rows");
+    frame.scrollTop = 200;
     const pager = screen.getByRole("button", { name: /next page/i });
     await userEvent.click(pager);
     expect(screen.getByRole("status")).toHaveTextContent("?page=2");
+    expect(frame.scrollTop).toBe(0);
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "Rows per page" }),
-      "25",
+      "50",
     );
-    expect(read.args.at(-1)).toMatchObject({ page: 1, pageSize: 25 });
-    expect(screen.getByRole("status")).toHaveTextContent("?pageSize=25");
+    expect(read.args.at(-1)).toMatchObject({ page: 1, pageSize: 50 });
+    expect(screen.getByRole("status")).toHaveTextContent("?pageSize=50");
   });
 
   it("renders ready runs, routes clicks to ?ready=, and reads title on cold load", async () => {
@@ -209,6 +563,12 @@ describe("RlTrainingPage", () => {
       `/dashboard/simulate/rl-training?ready=${sid}`,
     );
     expect(screen.getByText("Ready")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up training on Retail" }),
+    );
+    const guide = screen.getByRole("dialog", { name: "RL training" });
+    await userEvent.click(within(guide).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await userEvent.click(
       screen.getByRole("row", { name: "Open retail-ppo-1" }),
     );

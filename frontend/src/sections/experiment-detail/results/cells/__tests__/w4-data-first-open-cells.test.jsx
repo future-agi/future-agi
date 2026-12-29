@@ -42,6 +42,22 @@ describe("notScoredReason", () => {
     ).toBe("the evaluation failed");
   });
 
+  it("says the server's reason before guessing at the expected value", () => {
+    const why = (reason) =>
+      notScoredReason({
+        run: { status: "Completed" },
+        row: { expected: { value: null } },
+        def: {},
+        score: { ...unscored, reason },
+      });
+    expect(why("prompt_chain_unavailable")).toBe(
+      "the prompt that was sent is not stored",
+    );
+    expect(why("evaluator_stopped")).toBe("the evaluation was stopped");
+    // One this page has no words for is not shown raw.
+    expect(why("a_new_code")).toBe("no expected value");
+  });
+
   it("keeps the earlier reasons first", () => {
     expect(
       notScoredReason({

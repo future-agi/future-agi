@@ -127,7 +127,7 @@ func (s *Server) handleAlertChannelTest(w http.ResponseWriter, r *http.Request) 
 	}
 	ch, ok := alertpkg.NewOrgChannel(dialer.CallbackClient(alertpkg.ChannelTimeout), kind, url, headers)
 	if !ok {
-		models.WriteError(w, models.ErrBadRequest("unknown_channel_type", "The channel's type is not one the gateway sends to (webhook, slack or log)."))
+		models.WriteError(w, models.ErrBadRequest("unknown_channel_type", "The channel's type is not one the gateway sends to (webhook, slack, teams or log)."))
 		return
 	}
 

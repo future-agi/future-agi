@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 
 const editsRoot = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/design-edits/", {
@@ -35,8 +36,8 @@ const CLOSED_CODES = new Set(["design_review_closed"]);
 export const isDesignEditsClosed = (error) =>
   error?.statusCode === 409 && CLOSED_CODES.has(error?.error);
 
-export const getDesignEdits = async (envId) =>
-  (await axios.get(editsRoot(envId))).data;
+export const getDesignEdits = async (envId, { signal } = {}) =>
+  (await axios.get(editsRoot(envId), { signal })).data;
 
 export const getDesignEditImpact = async (envId, section, index) =>
   (await axios.get(impactPath(envId), { params: { section, index } })).data;
@@ -44,7 +45,7 @@ export const getDesignEditImpact = async (envId, section, index) =>
 export function useDesignEdits(envId, questionId, { enabled = true } = {}) {
   return useQuery({
     queryKey: designEditsKey(envId, questionId),
-    queryFn: () => getDesignEdits(envId),
+    queryFn: ({ signal }) => getDesignEdits(envId, { signal }),
     enabled: Boolean(envId && questionId) && enabled,
   });
 }
@@ -57,7 +58,7 @@ function useEditsMutation(envId, questionId, mutationFn) {
     onError: (error) => {
       if (error?.statusCode !== 409) return;
       queryClient.invalidateQueries({ queryKey: ["design-edits", envId] });
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
     },
     onSuccess: (edits) => {
       queryClient.setQueryData(designEditsKey(envId, questionId), edits);
@@ -83,7 +84,7 @@ export function useApproveDesignWithEdits(envId, questionId) {
   const queryClient = useQueryClient();
   const mutation = useEditsMutation(envId, questionId, async (revision) => {
     const edits = (await axios.post(approvePath(envId), { revision })).data;
-    queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+    queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
     return edits;
   });
   return mutation;

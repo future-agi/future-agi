@@ -181,6 +181,70 @@ def test_a_preview_reads_the_scope_it_is_given(auth_client, observe_project, sta
     assert not TopicConfig.objects.exists()
 
 
+PRODUCTION = {
+    "column_id": "deployment.environment",
+    "filter_config": {
+        "filter_type": "text",
+        "filter_op": "equals",
+        "filter_value": "production",
+        "col_type": "SPAN_ATTRIBUTE",
+    },
+}
+
+
+def test_a_preview_reads_only_the_saved_environment(
+    auth_client, observe_project, started
+):
+    TopicConfig.objects.create(
+        project=observe_project, scope_filters=[ERRORED], environment="production"
+    )
+
+    response = start(auth_client, observe_project)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    preview_id = response.json()["result"]["preview_id"]
+    (asked,) = started
+    # The sample, and the counts read from the stored entry, both carry it.
+    assert asked.scope_filters == [ERRORED, PRODUCTION]
+    entry = setup_preview.get(preview_id)
+    assert entry["scope_filters"] == [ERRORED, PRODUCTION]
+    assert entry["environment"] == "production"
+
+
+def test_a_scope_given_with_the_request_keeps_the_saved_environment(
+    auth_client, observe_project, started
+):
+    TopicConfig.objects.create(project=observe_project, environment="production")
+
+    response = start(auth_client, observe_project, scope_filters=[ERRORED])
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (asked,) = started
+    assert [item["column_id"] for item in asked.scope_filters] == [
+        "status",
+        "deployment.environment",
+    ]
+    assert asked.scope_filters[-1] == PRODUCTION
+
+
+def test_a_new_environment_starts_a_new_preview(auth_client, observe_project, started):
+    config = TopicConfig.objects.create(project=observe_project)
+    every = start(auth_client, observe_project).json()["result"]["preview_id"]
+
+    config.environment = "production"
+    config.save(update_fields=["environment"])
+    production = start(auth_client, observe_project).json()["result"]["preview_id"]
+    again = start(auth_client, observe_project).json()["result"]["preview_id"]
+
+    assert production != every
+    # Unchanged, the same preview is found again.
+    assert again == production
+    assert len(started) == 2
+    assert setup_preview.get(every)["environment"] == ""
+    assert setup_preview.get(production)["environment"] == "production"
+    assert started[1].scope_filters == [PRODUCTION]
+
+
 @pytest.mark.parametrize(
     "body",
     [

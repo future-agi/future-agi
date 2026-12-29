@@ -107,9 +107,7 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
           });
           onClose();
         },
-        onError: () => {
-          enqueueSnackbar("Failed to update guardrail", { variant: "error" });
-        },
+        // useUpdateGuardrail toasts a failed save with the server's reason.
       },
     );
   };

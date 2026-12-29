@@ -32,7 +32,7 @@ type Json = Record<string, unknown>;
 // GET /simulate/v3/test-executions/<id>/calls/: the run's execution, the part
 // the run page reads (fetchRunCalls and useRunDetail in api/simulate-environments).
 // Fifteen connected calls, six of them failing: the run Debug failures accepts
-// (frontend/src/sections/test-detail/debugFailuresRule.ts).
+// (frontend/src/api/simulate-environments/debugFailuresRule.ts).
 function runCalls(executionId: string): Json {
   return {
     count: 0,

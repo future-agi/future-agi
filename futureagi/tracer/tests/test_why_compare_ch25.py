@@ -183,17 +183,20 @@ EVAL_ROWS = [
 ]
 
 
-def scored(n, trace, value):
-    return (uuid.UUID(int=n), trace, SCORE_CONFIG, value, H0, 1)
+def scored(n, trace, value, error=0, status="completed"):
+    return (uuid.UUID(int=n), trace, SCORE_CONFIG, value, error, status, H0, 1)
 
 
-# A score eval on the same traces, with a NaN and an infinite score.
+# A score eval on the same traces, with a NaN and an infinite score, and
+# scores on an errored and a pending row.
 SCORE_ROWS = [
     scored(30, T_NEW, 0.5),
     scored(31, T_OLD, 0.25),
     scored(32, T_ROOT, 0.75),
     scored(33, T_NEW, math.inf),
     scored(34, T_OLD, math.nan),
+    scored(35, T_NEW, 1.0, error=1),
+    scored(36, T_OLD, 1.0, status="pending"),
 ]
 
 
@@ -212,7 +215,7 @@ def ch():
             )
             client.execute(
                 "INSERT INTO tracer_eval_logger (id, trace_id,"
-                " custom_eval_config_id, output_float, created_at,"
+                " custom_eval_config_id, output_float, error, status, created_at,"
                 " _peerdb_version) VALUES",
                 SCORE_ROWS,
             )
@@ -323,7 +326,8 @@ def test_a_score_eval_counts_each_finite_score_in_points(ch, settings):
     query = why_compare.compare_query(PROJECT, metric, *WINDOW, prompt([OLD]), [])
     rows = run(ch, query)
     # 0.5 on the new version, 0.25 and 0.75 on the old one, times 100; the
-    # NaN and infinite scores are left out, so every sum stays finite.
+    # NaN and infinite scores are left out, so every sum stays finite; so are
+    # the errored and pending rows' scores.
     assert by_side(rows, "traces", "m_sum", "y_sum", "y_sq") == {
         1: (1, 1.0, 50.0, 2500.0),
         0: (2, 2.0, 100.0, 6250.0),
@@ -681,6 +685,64 @@ def test_the_hours_of_what_came_after_a_candidate_are_its_own_lanes(ch_runs):
     assert read({**prompt([OLD]), "later": [str(third)]}) == alike
     release = {"kind": "release", "value": "1.9", "later": ["2.0"]}
     assert read(release) == alike
+
+
+def test_a_trace_that_names_no_provider_ran_the_same_model(ch_runs):
+    project = uuid.UUID(int=711)
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id,"
+        " model, provider) VALUES",
+        [
+            (project, "llm", H0, trace, trace, name, provider)
+            for trace, name, provider in (
+                ("named", "gpt-5", "openai"),
+                ("bare", "gpt-5", ""),
+                ("other", "gpt-4o", "openai"),
+            )
+        ],
+    )
+    query = why_compare.compare_query(project, ERROR_RATE, *WINDOW, GPT_5, [])
+    assert by_side(run(ch_runs, query), "traces") == {1: (2,), 0: (1,)}
+
+
+@pytest.mark.parametrize("before", [H0, H0 - timedelta(days=5)])
+def test_a_model_two_providers_serve_is_not_guessed_without_one(ch_runs, before):
+    """Two traces name gpt-5 alone, and it ran at OpenAI and at Azure, also
+    where OpenAI's last trace came before the window: they ran neither
+    provider's, so they are not among the traces with the candidate, nor among
+    those of its lane, nor left out as a later model's."""
+    project = uuid.uuid4()
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id,"
+        " model, provider) VALUES",
+        [
+            (project, "llm", at, trace, trace, name, provider)
+            for trace, at, name, provider in (
+                ("azure", H0, "gpt-5", "azure"),
+                ("openai", before, "gpt-5", "openai"),
+                ("bare", H0, "gpt-5", ""),
+                ("bare2", H0, "gpt-5", ""),
+                ("other", H0, "gpt-4o", "openai"),
+            )
+        ],
+    )
+
+    def read(candidate):
+        query = why_compare.compare_query(project, ERROR_RATE, *WINDOW, candidate, [])
+        return {
+            (row["member"], row["had"]): (row["traces"], sum(row["own_hours"][1]))
+            for row in run(ch_runs, query)
+        }
+
+    azure = {"kind": "model", "value": "azure/gpt-5"}
+    rest = 3 + (before == H0)
+    assert read(azure) == {(1, 1): (1, 1), (1, 0): (rest, rest)}
+    # Of its lane are its own trace and the one of the model it replaced.
+    switched = {**azure, "replaces": "openai/gpt-4o"}
+    assert read(switched) == {(1, 1): (1, 1), (1, 0): (rest, 1)}
+    # Azure's came after gpt-4o: its trace alone is left out.
+    first = {"kind": "model", "value": "openai/gpt-4o", "later": ["azure/gpt-5"]}
+    assert read(first)[0, 0] == (1, 1)
 
 
 def test_an_evals_rows_are_counted_by_the_hour_they_were_scored(ch, settings):

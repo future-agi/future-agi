@@ -4,9 +4,11 @@ import importlib.util
 import sys
 import types
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 
 def _load_feed_module():
@@ -362,10 +364,8 @@ def test_list_clusters_projects_only_required_fields():
     with (
         patch.object(feed, "_base_qs", return_value=qs),
         patch.object(feed, "_apply_filters", return_value=qs),
-        patch.object(feed, "_fetch_trends_batch", return_value={}),
-        patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
-        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
-        patch.object(feed, "voice_project_ids", return_value=set()),
+        patch.object(feed, "_page_members", return_value=({}, {})),
+        patch.object(feed, "_voice_projects", return_value=(set(), {})),
     ):
         resp = feed.list_clusters(["p1"])
 
@@ -398,10 +398,8 @@ def test_list_clusters_builds_sanitized_root_cause_preview():
     with (
         patch.object(feed, "_base_qs", return_value=qs),
         patch.object(feed, "_apply_filters", return_value=qs),
-        patch.object(feed, "_fetch_trends_batch", return_value={}),
-        patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
-        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
-        patch.object(feed, "voice_project_ids", return_value=set()),
+        patch.object(feed, "_page_members", return_value=({}, {})),
+        patch.object(feed, "_voice_projects", return_value=(set(), {})),
     ):
         resp = feed.list_clusters(["p1"])
 
@@ -423,15 +421,13 @@ def test_list_clusters_deduplicates_voice_project_ids():
 
     def _capture_voice(pids):
         seen_pids.append(pids)
-        return set()
+        return set(), {}
 
     with (
         patch.object(feed, "_base_qs", return_value=qs),
         patch.object(feed, "_apply_filters", return_value=qs),
-        patch.object(feed, "_fetch_trends_batch", return_value={}),
-        patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
-        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
-        patch.object(feed, "voice_project_ids", side_effect=_capture_voice),
+        patch.object(feed, "_page_members", return_value=({}, {})),
+        patch.object(feed, "_voice_projects", side_effect=_capture_voice),
     ):
         feed.list_clusters(["p1", "p2"])
 
@@ -479,3 +475,56 @@ def test_get_stats_skips_member_lookup_when_no_clusters():
     assert stats.total_errors == 0
     assert stats.affected_users == 0
     member_keys.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_get_stats_window_matches_list_for_same_time_range(project):
+    """Status-tab counts and the list total must agree for one time window."""
+    from django.utils import timezone
+
+    from tracer.models.trace_error_analysis import (
+        ClusterSource,
+        FeedIssueStatus,
+        TraceErrorGroup,
+    )
+    from tracer.queries import feed
+
+    now = timezone.now()
+    seeds = [
+        ("K-WIN-1", FeedIssueStatus.ESCALATING, now - timedelta(days=1)),
+        ("K-WIN-2", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=2)),
+        ("K-WIN-3", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=3)),
+        ("K-WIN-4", FeedIssueStatus.RESOLVED, now - timedelta(days=5)),
+        ("K-OLD-1", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=30)),
+        ("K-OLD-2", FeedIssueStatus.ACKNOWLEDGED, now - timedelta(days=30)),
+    ]
+    for cluster_id, status, last_seen in seeds:
+        TraceErrorGroup.objects.create(
+            project=project,
+            cluster_id=cluster_id,
+            error_type="window-error",
+            source=ClusterSource.SCANNER,
+            issue_group="Tool Failures",
+            title=cluster_id,
+            status=status,
+            first_seen=last_seen,
+            last_seen=last_seen,
+        )
+    pids = [str(project.id)]
+    days = 7
+
+    stats = feed.get_stats(pids, time_range_days=days)
+    listed = feed.list_clusters(pids, time_range_days=days, limit=100)
+
+    assert stats.total_errors == listed.total == 4
+    assert {row.cluster_id for row in listed.data} == {
+        "K-WIN-1",
+        "K-WIN-2",
+        "K-WIN-3",
+        "K-WIN-4",
+    }
+    for status in FeedIssueStatus:
+        by_status = feed.list_clusters(pids, status=status, time_range_days=days)
+        assert getattr(stats, status.value) == by_status.total, status
+    assert stats.acknowledged == 0
+    assert feed.get_stats(pids).total_errors == 6
