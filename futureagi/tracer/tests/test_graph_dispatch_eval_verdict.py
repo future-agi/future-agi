@@ -93,9 +93,7 @@ def test_eval_snapshot_an_older_worker_computed_is_not_served(monkeypatch):
     )
     accept = captured["accept"]
 
-    assert accept(
-        _cached_eval_graph(graph_dispatch.OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION)
-    )
+    assert accept(_cached_eval_graph(graph_dispatch.OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION))
     # An older worker taking a version-8 job stamps the system version (7).
     assert not accept(
         _cached_eval_graph(graph_dispatch.OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION)
