@@ -544,6 +544,41 @@ class TestGroupByPeriodAggregate:
             (s["name"], s["data"]) for s in plain["metrics"][0]["series"]
         ]
 
+    def test_series_come_out_ranked_with_other_last(self):
+        # SQL sends rows ORDER BY time_bucket, breakdown_value: 'other' first,
+        # then the values by name. "late" is missing from the first bucket.
+        payload = self._payload()
+        metric = payload["metrics"][0]
+        buckets = [
+            *_bucket_rows([9, 9, 9], "other"),
+            *_bucket_rows([2, 2, 2], "value:alpha"),
+            *_bucket_rows([1, 1, 1], "value:beta"),
+            *_bucket_rows([None, 5, None], "value:late"),
+        ]
+        periods = [
+            _period_row(9, "other"),
+            _period_row(2, "value:alpha"),
+            _period_row(1, "value:beta"),
+            _period_row(5, "value:late"),
+        ]
+
+        windowed = _builder(payload).format_results([(metric, [*buckets, *periods])])
+        plain = _builder(payload, period=False).format_results([(metric, buckets)])
+
+        # Window value ranks when present; summed buckets otherwise.
+        assert [s["name"] for s in windowed["metrics"][0]["series"]] == [
+            "late",
+            "alpha",
+            "beta",
+            "other",
+        ]
+        assert [s["name"] for s in plain["metrics"][0]["series"]] == [
+            "alpha",
+            "late",
+            "beta",
+            "other",
+        ]
+
 
 DATASET_ROW_COUNT = {
     "id": "row_count",

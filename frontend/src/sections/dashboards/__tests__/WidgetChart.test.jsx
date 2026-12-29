@@ -170,6 +170,40 @@ describe("WidgetChart — empty time-range state", () => {
     expect(drawn).not.toContain("wide-10");
   });
 
+  it("hides a group-by's Other by default when 10 values and Other arrive", () => {
+    // The API ranks group-by values largest first and sends Other last.
+    const response = queryResult([]);
+    response.data.result.metrics[0].series = [
+      ...Array.from({ length: 10 }, (_, i) => ({
+        name: `tier-${i + 1}`,
+        aggregate_value: 100 - i,
+        data: [{ timestamp: "2026-07-09T00:00:00Z", value: 100 - i }],
+      })),
+      {
+        name: "other",
+        aggregate_value: 500,
+        data: [{ timestamp: "2026-07-09T00:00:00Z", value: 500 }],
+      },
+    ];
+    h.query.data = response;
+
+    render(
+      <WidgetChart
+        widget={{
+          ...baseWidget,
+          query_config: {
+            ...baseWidget.query_config,
+            group_by: { type: "attribute", key: "customer.tier", limit: 10 },
+          },
+        }}
+        globalDateRange={null}
+      />,
+    );
+
+    const drawn = h.apex.mock.calls.at(-1)[0].series.map(({ name }) => name);
+    expect(drawn).toEqual(Array.from({ length: 10 }, (_, i) => `tier-${i + 1}`));
+  });
+
   it("connects exact line points across null buckets without coercing zeroes", () => {
     h.query.data = queryResult([
       { timestamp: "2026-07-09T00:00:00Z", value: 12 },

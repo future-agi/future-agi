@@ -1286,7 +1286,8 @@ export const getVisibleIndices = (series = [], visibleSeries = null) => {
 
 /**
  * The default visible set when a chart has more series than it shows. The API
- * owns the ranking (it sends each metric's series largest first), so this
+ * owns the ranking (it sends each metric's series largest first, a group-by's
+ * Other last; see rank_series in the dashboard query builder), so this
  * keeps response order and ranks nothing itself: it takes each metric's next
  * series in turn until `limit`, so one metric's breakdown cannot crowd out the
  * others. Returns the original indices in that order.

@@ -4045,14 +4045,19 @@ class DashboardQueryBuilder:
 
                 # SQL already bounded and reaggregated Other. A second cap
                 # would silently discard that bucket (or one of the top values).
-                series_data = {
-                    group_by_series_label(name): data
-                    for name, data in series_data.items()
-                }
+                # SQL rows arrive by name, so rank here with Other last.
                 period_values = {
                     group_by_series_label(name): value
                     for name, value in period_values.items()
                 }
+                series_data = rank_series(
+                    {
+                        group_by_series_label(name): data
+                        for name, data in series_data.items()
+                    },
+                    period_values=period_values if has_period_aggregate else None,
+                    last="other",
+                )
                 series_total = len(series_data)
             else:
                 series_data, series_total = rank_and_cap_series(
@@ -5370,16 +5375,30 @@ def rank_and_cap_series(
     if set(series_data) == {"total"}:
         return series_data, total
 
-    def rank(item: tuple[str, dict[str, Any]]) -> float:
+    ranked = list(rank_series(series_data, period_values).items())
+    return dict(ranked[: settings.DASHBOARD_BREAKDOWN_MAX_SERIES]), total
+
+
+def rank_series(
+    series_data: dict[str, dict[str, Any]],
+    period_values: dict[str, Any] | None = None,
+    last: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Order series largest first, without capping; ``last`` (if present) goes last.
+
+    The whole-window value ranks a series when finite, otherwise its summed
+    buckets do. The client keeps this order to pick its default visible series.
+    """
+
+    def rank(item: tuple[str, dict[str, Any]]) -> tuple[bool, float]:
         name, values = item
         if period_values is not None:
             period_value = _finite_rank_value(period_values.get(name))
             if period_value is not None:
-                return period_value
-        return float(sum(v for v in values.values() if v is not None))
+                return name != last, period_value
+        return name != last, float(sum(v for v in values.values() if v is not None))
 
-    ranked = sorted(series_data.items(), key=rank, reverse=True)
-    return dict(ranked[: settings.DASHBOARD_BREAKDOWN_MAX_SERIES]), total
+    return dict(sorted(series_data.items(), key=rank, reverse=True))
 
 
 def _get_operator_symbol(op: str) -> str | None:
