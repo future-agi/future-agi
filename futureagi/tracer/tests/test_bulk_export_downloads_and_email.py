@@ -493,6 +493,9 @@ def test_failure_email_for_a_project_without_a_workspace_needs_the_default_one(
         prefix="export-member",
     )
     project = _make_project(organization, None)
+    # Saving assigns the bound workspace; an update leaves the row without one.
+    Project.no_workspace_objects.filter(pk=project.pk).update(workspace=None)
+    project.refresh_from_db()
     assert project.workspace_id is None
     assert member.can_access_workspace(workspace) is in_default_workspace
 
