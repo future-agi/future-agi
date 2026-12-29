@@ -598,7 +598,9 @@ def rotate_refresh_token(
             )
 
         complete_scope(family, scope=scope, grant_id=grant_id)
-        consented_scope = tool_groups(family.scope)
+        consented_scope = (
+            tool_groups(family.scope) if family.scope is not None else list(scope)
+        )
 
         active_generation = (
             str(expected_generation)
