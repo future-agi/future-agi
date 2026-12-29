@@ -68,6 +68,8 @@ _DEFAULT_REFRESH_STATUS_TIMEOUT_SECONDS = 0.5
 _BUSY_RETRY_BASE_SECONDS = 5
 _BUSY_RETRY_MAX_SECONDS = 60
 _BUSY_RETRY_STATE_TTL_SECONDS = 300
+# Rewritten on every denied poll; only has to outlive a missed poll or two.
+_ADMISSION_QUEUED_TTL_SECONDS = 120
 _DEFAULT_REFRESH_FAILURE_SECONDS = 5 * 60
 _CACHE_FENCE_FALLBACK_LOCK = RLock()
 _DEFAULT_MAX_INFLIGHT_PER_SCOPE = 2
@@ -601,6 +603,50 @@ def _exact_refresh_busy_cooling_down(namespace: str, identity: Any) -> bool:
         return False
     retry_after = entry.get("retry_after")
     return isinstance(retry_after, (int, float)) and retry_after > time.time()
+
+
+def _admission_queued_key(namespace: str, identity: Any) -> str:
+    return f"{snapshot_cache_key(namespace, identity)}:admission-queued"
+
+
+def record_exact_refresh_queued(namespace: str, identity: Any) -> None:
+    """Mark an identity whose claim was refused for admission capacity."""
+
+    try:
+        cache.set(
+            _admission_queued_key(namespace, identity),
+            1,
+            timeout=_ADMISSION_QUEUED_TTL_SECONDS,
+        )
+    except Exception:
+        logger.warning(
+            "exact_aggregation_admission_queued_write_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+
+
+def _clear_exact_refresh_queued(namespace: str, identity: Any) -> None:
+    try:
+        cache.delete(_admission_queued_key(namespace, identity))
+    except Exception:
+        logger.warning(
+            "exact_aggregation_admission_queued_clear_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+
+
+def _exact_refresh_queued(namespace: str, identity: Any) -> bool:
+    try:
+        return cache.get(_admission_queued_key(namespace, identity)) is not None
+    except Exception:
+        logger.warning(
+            "exact_aggregation_admission_queued_read_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+        return False
 
 
 def _revalidation_token_key(namespace: str, identity: Any) -> str:
@@ -1279,7 +1325,9 @@ def mark_refresh_failed(payload: Any) -> Any:
     return copied
 
 
-def _decorate_refresh_state(payload: Any, status: str | None) -> Any:
+def _decorate_refresh_state(
+    payload: Any, status: str | None, *, queued: bool = False
+) -> Any:
     copied = deepcopy(payload)
     metadata: dict[str, Any] = {}
     if status == "running":
@@ -1291,6 +1339,8 @@ def _decorate_refresh_state(payload: Any, status: str | None) -> Any:
     else:
         metadata["query_refreshing"] = False
         metadata["query_refresh_failed"] = False
+    if queued:
+        metadata["query_queued"] = True
     if isinstance(copied, dict):
         copied.update(metadata)
     elif isinstance(copied, list):
@@ -1651,6 +1701,9 @@ def start_exact_refresh(namespace: str, identity: Any, token: str) -> str:
         return "error"
 
     logger.info("exact_aggregation_refresh_activation_deferred", namespace=namespace)
+    # Written while this delivery still holds the claim, so no admission can
+    # clear it between the release and the write.
+    record_exact_refresh_queued(namespace, identity)
     try:
         finish_exact_refresh(namespace, identity, token, succeeded=True)
     except Exception:
@@ -2103,6 +2156,7 @@ def read_or_schedule_exact_snapshot(
     schedule_on_miss: bool = True,
     accept_snapshot: Callable[[Any], bool] | None = None,
     revalidate_open_window: bool = False,
+    follow_admission_queue: bool = False,
 ) -> Any:
     """Serve an exact snapshot immediately and run slow refreshes out of band.
 
@@ -2122,6 +2176,10 @@ def read_or_schedule_exact_snapshot(
     The hit is served at once, marked ``query_refreshing`` only when a claim
     was taken; this applies to cache-only probes too, which therefore
     schedule whenever they mark a hit refreshing.
+
+    ``follow_admission_queue`` lets a cache-only probe of an identity waiting
+    for an admission slot make one claim attempt instead of a cold miss, and
+    marks a pending answer still waiting for a slot ``query_queued``.
 
     A chart of an Insights topic with more units than one reads raises
     ``observe_filter.TopicTooLarge`` where it would have to be made.
@@ -2192,11 +2250,19 @@ def read_or_schedule_exact_snapshot(
         refuse_too_large(str(identity["project_id"]), identity["filters"])
     if previous is None and state == "failed" and not refresh:
         return _decorate_refresh_state(pending_payload, state)
-    if not schedule_on_miss:
+    if not schedule_on_miss and not (
+        follow_admission_queue
+        and previous is None
+        and state is None
+        and _exact_refresh_queued(namespace, normalized_identity)
+        and _configured_exact_aggregation_task_queue() is not None
+        and exact_refresh_workers_ready(namespace)
+    ):
         # Interactive readers use this cache-only probe before attempting the
         # direct ClickHouse path.  A running refresh must suppress duplicate
         # foreground work, while a true cold miss must remain free to run
-        # synchronously instead of being queued pre-emptively.
+        # synchronously instead of being queued pre-emptively.  An identity
+        # waiting for an admission slot instead falls through to one claim.
         return _decorate_refresh_state(
             previous if previous is not None else pending_payload,
             state,
@@ -2210,6 +2276,8 @@ def read_or_schedule_exact_snapshot(
         return _decorate_refresh_state(pending_payload, "failed")
 
     admission_deferred = False
+    # Set only when a claim was refused for capacity, not on a busy backoff.
+    admission_queued = False
     if not refresh and _exact_refresh_busy_cooling_down(namespace, normalized_identity):
         token = None
         admission_deferred = True
@@ -2222,7 +2290,9 @@ def read_or_schedule_exact_snapshot(
     ):
         # Capacity is temporary, not a query failure. Release this identity's
         # dispatch claim without persisting a failed state; a later bounded poll
-        # can claim the slot after another exact refresh completes.
+        # can claim the slot after another exact refresh completes. The queued
+        # marker is written while the claim is still held.
+        record_exact_refresh_queued(namespace, normalized_identity)
         finish_exact_refresh(
             namespace,
             normalized_identity,
@@ -2231,6 +2301,7 @@ def read_or_schedule_exact_snapshot(
         )
         token = None
         admission_deferred = True
+        admission_queued = True
     if token is None and state == "running":
         if _release_terminal_dispatch_claim(namespace, normalized_identity):
             token = begin_exact_refresh(namespace, normalized_identity)
@@ -2239,6 +2310,7 @@ def read_or_schedule_exact_snapshot(
                 token,
                 lease_seconds=_refresh_dispatch_seconds(),
             ):
+                record_exact_refresh_queued(namespace, normalized_identity)
                 finish_exact_refresh(
                     namespace,
                     normalized_identity,
@@ -2247,8 +2319,10 @@ def read_or_schedule_exact_snapshot(
                 )
                 token = None
                 admission_deferred = True
+                admission_queued = True
     refresh_enqueued = False
     if token is not None:
+        _clear_exact_refresh_queued(namespace, normalized_identity)
         refresh_enqueued = _enqueue_exact_refresh(
             namespace,
             normalized_identity,
@@ -2282,7 +2356,11 @@ def read_or_schedule_exact_snapshot(
         terminal_state = (
             "running" if refresh_enqueued or admission_deferred else "failed"
         )
-    return _decorate_refresh_state(pending_payload, terminal_state)
+    return _decorate_refresh_state(
+        pending_payload,
+        terminal_state,
+        queued=follow_admission_queue and admission_queued and current_state is None,
+    )
 
 
 __all__ = [
@@ -2305,6 +2383,7 @@ __all__ = [
     "publish_exact_snapshot_for_refresh",
     "record_exact_refresh_busy",
     "record_exact_refresh_dispatch",
+    "record_exact_refresh_queued",
     "refresh_claim_is_current",
     "read_or_schedule_exact_snapshot",
     "raw_observe_identity_key",

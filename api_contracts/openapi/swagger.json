@@ -367464,6 +367464,10 @@
                     "title": "Query refreshing",
                     "type": "boolean"
                 },
+                "query_queued": {
+                    "title": "Query queued",
+                    "type": "boolean"
+                },
                 "query_snapshot_version_ceiling": {
                     "title": "Query snapshot version ceiling",
                     "type": "integer",
