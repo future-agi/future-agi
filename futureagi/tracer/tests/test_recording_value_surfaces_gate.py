@@ -2026,6 +2026,48 @@ def test_decide_url_values_slices_match_whole_window(monkeypatch, case, widen_on
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("widen_on_miss", [False, True])
+@pytest.mark.parametrize("days", [7, 365], ids=["7d", "12m"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        ReadDeadlineExceeded("read deadline exceeded"),
+        ServerException("Timeout exceeded", code=159),
+    ],
+    ids=["deadline", "server-timeout"],
+)
+def test_decide_url_values_non_cap_whole_window_error_does_not_slice(
+    monkeypatch, error, days, widen_on_miss
+):
+    # Only a read-cap overrun on the whole-window lookup starts the walk; any
+    # other error omits every value as errored, with no slice statement.
+    _stub_recording_visibility(monkeypatch)
+    store = _sliced_store(
+        {
+            URL_A: {"a-keep": (True, [_in_slice(1)])},
+            URL_B: _held("b", 2, 16),
+        },
+        fail_source=lambda number, _params: error if number == 1 else None,
+    )
+    window_start = SLICE_END - timedelta(days=days)
+
+    verdicts = _decide_in_window(
+        [URL_A, URL_B],
+        store,
+        slice_window=True,
+        widen_on_miss=widen_on_miss,
+        window_start=window_start,
+    )
+
+    assert verdicts.served == frozenset()
+    assert verdicts.withheld == frozenset()
+    assert verdicts.omitted == {URL_A, URL_B}
+    assert verdicts.errored is True
+    [only] = _source_params(store)
+    assert _is_whole_window(only, window_start)
+
+
+@pytest.mark.unit
 def test_decide_url_values_slice_failure_keeps_decided(monkeypatch):
     _stub_recording_visibility(monkeypatch)
     store = _sliced_store(
