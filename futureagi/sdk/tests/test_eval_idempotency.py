@@ -2475,3 +2475,71 @@ def test_batched_not_stored_with_refused_item_marks_replay_unavailable(
     stored = cache.get(_key_for(organization, key))
     assert stored["replay_unavailable"] is True
     assert "refused_indices" not in stored
+
+
+@pytest.mark.django_db
+def test_single_upstream_unavailable_releases_key_for_same_key_retry(
+    sdk_client, organization, eval_template, billing, workflow, standalone_eval_result
+):
+    from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+
+    billing.run.side_effect = [
+        UpstreamUnavailableError(
+            "RATE_LIMITED: Managed AI rate limit exceeded", retry_after=15.0
+        ),
+        standalone_eval_result,
+    ]
+    body = _body(eval_template, "single")
+    key = str(uuid4())
+
+    first = _post(sdk_client, body, key)
+
+    assert first.status_code == 503, first.data
+    assert first.json()["code"] == "service_unavailable"
+    assert first["Retry-After"] == "15"
+    assert cache.get(_key_for(organization, key)) is None
+    assert billing.emit.call_count == 0
+    assert _rows(eval_template) == 0
+
+    retried = _post(sdk_client, body, key)
+
+    assert retried.status_code == 200, retried.data
+    assert billing.run.call_count == 2
+    assert _rows(eval_template) == 1
+
+
+@pytest.mark.django_db
+def test_partial_batch_upstream_unavailable_replays_without_rerunning(
+    sdk_client, organization, eval_template, billing, workflow, standalone_eval_result
+):
+    from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+
+    billing.run.side_effect = [
+        standalone_eval_result,
+        UpstreamUnavailableError(
+            "RATE_LIMITED: Managed AI rate limit exceeded", retry_after=30.0
+        ),
+    ]
+    body = _body(eval_template, "batched")
+    key = str(uuid4())
+
+    first = _post(sdk_client, body, key)
+
+    assert first.status_code == 503, first.data
+    assert first.json()["code"] == "service_unavailable"
+    assert "Retry-After" not in first
+    assert first.json()["failed_index"] == 1
+    assert len(first.json()["completed_results"]) == 1
+    after_first = _counts(billing, workflow, eval_template)
+    assert after_first[0] == 2 and after_first[4] == 1
+    stored = cache.get(_key_for(organization, key))
+    assert stored["state"] == "done" and stored["http_status"] == 503
+
+    second = _post(sdk_client, body, key)
+
+    assert second.status_code == 503, second.data
+    assert second.json()["code"] == "service_unavailable"
+    assert "Retry-After" not in second
+    assert second.json()["failed_index"] == 1
+    assert second.json()["completed_results"] == first.json()["completed_results"]
+    assert _counts(billing, workflow, eval_template) == after_first

@@ -17,7 +17,10 @@ from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core.utils.llm_payloads import standardize_to_data_uri
 from agentic_eval.core.utils.model_config import ModelConfigs
-from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    MediaNotAccessibleError,
+    UpstreamUnavailableError,
+)
 from agentic_eval.core_evals.fi_utils.json import JsonHelper
 from ee.agenthub.deterministic_agent.prompts import (
     ANALYSIS_PROMPT,
@@ -34,6 +37,8 @@ logger = structlog.get_logger(__name__)
 
 # Managed-service codes that mean the licence does not allow the call.
 _LICENCE_REFUSAL_CODES = frozenset({"NO_ENTERPRISE_LICENSE", "FEATURE_DENIED"})
+# Managed-service codes that mean the gateway is busy or temporarily down.
+_UPSTREAM_UNAVAILABLE_CODES = frozenset({"RATE_LIMITED", "SERVICE_ERROR"})
 
 
 class ExpectedRefusal(ValueError):
@@ -117,6 +122,23 @@ class DeterministicAgent:
         if isinstance(error, (ValueError, EvaluationDenied)):
             raise error
         raise ExpectedRefusal(reason) from error
+
+    def _raise_upstream_unavailable(
+        self, error: ManagedServiceError, *, stage: str
+    ) -> None:
+        """Log a retryable gateway outage at warning and raise UpstreamUnavailableError."""
+        logger.warning(
+            "deterministic_agent_upstream_unavailable",
+            stage=stage,
+            model_name=str(self.model_name),
+            routing_model=str(self.routing_model),
+            code=error.code,
+            retry_after=error.retry_after,
+            error=str(error),
+        )
+        raise UpstreamUnavailableError(
+            str(error), retry_after=error.retry_after
+        ) from error
 
     @staticmethod
     def _provider_for_logs(model_config: Any | None) -> str:
@@ -321,6 +343,11 @@ class DeterministicAgent:
                 reason = _expected_refusal_reason(e)
                 if reason is not None:
                     self._raise_refusal(e, reason, stage=stage)
+                if (
+                    isinstance(e, ManagedServiceError)
+                    and e.code in _UPSTREAM_UNAVAILABLE_CODES
+                ):
+                    self._raise_upstream_unavailable(e, stage=stage)
                 if isinstance(e, ValueError):
                     # Modality validation errors are safe to surface to the user.
                     raise
@@ -364,10 +391,17 @@ class DeterministicAgent:
             if not retry_empty or empty.from_fallback:
                 raise
             return ""
+        except UpstreamUnavailableError:
+            raise
         except Exception as e:
             reason = _expected_refusal_reason(e)
             if reason is not None:
                 self._raise_refusal(e, reason, stage=stage)
+            if (
+                isinstance(e, ManagedServiceError)
+                and e.code in _UPSTREAM_UNAVAILABLE_CODES
+            ):
+                self._raise_upstream_unavailable(e, stage=stage)
             self._raise_user_facing_error(
                 "deterministic_agent_llm_call_failed",
                 stage=stage,
@@ -1073,8 +1107,8 @@ Return ONLY the fixed JSON, nothing else.""",
             )
             return parsed_response
 
-        except EmptyCompletionError:
-            # An empty fallback reply in a parse retry is not a parse failure.
+        except (EmptyCompletionError, UpstreamUnavailableError):
+            # An empty fallback reply or gateway outage in a parse retry is not a parse failure.
             raise
         except Exception as e:
             if _expected_refusal_reason(e) is not None:
@@ -1093,6 +1127,8 @@ Return ONLY the fixed JSON, nothing else.""",
                 fixed_response = self._fix_json_response(
                     response, choices, multi_choice
                 )
+            except UpstreamUnavailableError:
+                raise
             except Exception as repair_error:
                 if _expected_refusal_reason(repair_error) is not None:
                     # Already logged as a refusal by the repair call.

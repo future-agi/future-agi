@@ -18,7 +18,11 @@ from accounts.models import User, Workspace
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.services.scope_selection import explicit_scope_id
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    UpstreamUnavailableError,
+    find_upstream_unavailable_error,
+    format_retry_after_header,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -82,7 +86,7 @@ from sdk.utils.evaluations import (
     stored_ran_on_model,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_errors import ApiErrorCode, build_error_envelope
 from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
@@ -458,20 +462,24 @@ class StandaloneEvalView(APIView):
 
 
 def _standalone_error_response(gm, error):
-    """The 400 for an evaluation that could not be graded.
+    """The 400/503 for an evaluation that could not be graded.
 
-    A failed Jev run keeps its typed code and fixed text; the agent evaluator's
-    refusal of an input too large to grade carries its own code; anything else
-    is a plain 400 with the fixed reason for the failed run, never the judge's
-    own text (an input the caller can fix keeps its text). A batch stops at such
-    an item (a refused one is its own entry instead), and the body also gains
-    the earlier items' entries and the failed item's index.
+    A retryable gateway outage maps to 503 ``service_unavailable`` (with
+    ``Retry-After`` when known, omitted on partial batches so callers do not
+    resend already-charged items). A failed Jev run keeps its typed code and
+    fixed text; the agent evaluator's refusal of an input too large to grade
+    carries its own code; anything else is a plain 400 with the fixed reason
+    for the failed run, never the judge's own text (an input the caller can
+    fix keeps its text). A batch stops at such an item (a refused one is its
+    own entry instead), and the body also gains the earlier items' entries and
+    the failed item's index.
     """
     from model_hub.utils.jev_templates import jev_error_response
     from model_hub.views.utils.evals import failed_evaluation_reason
 
     refusal = input_too_large_refusal(error)
     unsupported = _unsupported_protect_rule(error)
+    upstream = find_upstream_unavailable_error(error)
     if unsupported is not None:
         response = gm.bad_request(str(unsupported))
     elif refusal is not None:
@@ -479,6 +487,16 @@ def _standalone_error_response(gm, error):
             build_error_envelope(str(refusal), code=INPUT_TOO_LARGE_NOT_SENT),
             status=400,
         )
+    elif upstream is not None:
+        response = gm.custom_error_response(
+            503,
+            get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),
+            code=ApiErrorCode.SERVICE_UNAVAILABLE.value,
+        )
+        if not error.completed_results:
+            retry_after = format_retry_after_header(upstream.retry_after)
+            if retry_after is not None:
+                response["Retry-After"] = retry_after
     else:
         # A failed Jev run carries its typed code (JEV_MODEL_UNKNOWN,
         # JEV_KEY_INVALID, ...) and fixed text, not the generic "invalid".
@@ -788,10 +806,14 @@ class StandaloneEvalView_v2(APIView):
                 SDKEvaluationServerErrorResponseSerializer,
             ),
             503: openapi.Response(
-                "idempotency_unavailable: the Idempotency-Key could not be "
-                "checked, so nothing ran. Retry later with the same key; if "
-                "that reports in progress or stale, a new key will work.",
-                SDKErrorResponseSerializer,
+                "service_unavailable (the evaluation model gateway is temporarily "
+                "busy or unavailable; Retry-After is sent when known except on a "
+                "partial batch, where completed_results holds earlier entries and "
+                "failed_index the item that failed — resend only from "
+                "failed_index) or idempotency_unavailable (the Idempotency-Key "
+                "could not be checked, so nothing ran; retry later with the same "
+                "key, or a new key if that reports in progress or stale).",
+                SDKEvaluationServerErrorResponseSerializer,
             ),
         },
         reject_unknown_fields=True,

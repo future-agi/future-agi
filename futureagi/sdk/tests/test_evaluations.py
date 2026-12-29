@@ -2218,3 +2218,302 @@ class TestStandaloneEvalAnalyticsOffRequestPath:
         )
         for _, props in expected:
             assert props["count"] == (2 if batched else 1)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestStandaloneEvalV2UpstreamUnavailable:
+    """Gateway busy/down errors return 503 service_unavailable instead of 400."""
+
+    def _post(self, sdk_client, eval_template, inputs=None):
+        with patch("sdk.views.evaluations.track_mixpanel_event_in_background"):
+            return sdk_client.post(
+                "/sdk/api/v1/new-eval/",
+                {
+                    "eval_name": eval_template.name,
+                    "inputs": inputs
+                    or {"input": "test input", "output": "test output"},
+                    "is_async": False,
+                },
+                format="json",
+            )
+
+    def test_gateway_429_returns_503_with_retry_after_and_no_charge(
+        self, sdk_client, eval_template, standalone_billing_unavailable, monkeypatch
+    ):
+        from structlog.testing import capture_logs
+
+        from agentic_eval.core_evals.fi_utils.exceptions import (
+            UpstreamUnavailableError,
+        )
+        from model_hub.models.evaluation import Evaluation
+        from sdk.utils import evaluations
+        from tfc.constants.api_calls import APICallStatusChoices
+        from tfc.utils.error_codes import get_error_message
+
+        log_row = _processing_row()
+        monkeypatch.setattr(
+            evaluations,
+            "log_and_deduct_cost_for_api_request",
+            Mock(return_value=log_row),
+        )
+        error = UpstreamUnavailableError(
+            "RATE_LIMITED: Managed AI rate limit exceeded",
+            retry_after=15.2,
+        )
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=error),
+        ):
+            response = self._post(sdk_client, eval_template)
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, (
+            response.data
+        )
+        body = response.json()
+        assert body["code"] == "service_unavailable"
+        assert body["message"] == get_error_message("PROTECT_UPSTREAM_UNAVAILABLE")
+        assert response["Retry-After"] == "16"
+        assert "RATE_LIMITED" not in response.content.decode()
+        assert log_row.status == APICallStatusChoices.ERROR.value
+        assert not Evaluation.objects.filter(eval_template=eval_template).exists()
+        assert [
+            entry for entry in logs if entry["log_level"] in ("error", "critical")
+        ] == []
+        assert [
+            entry["log_level"]
+            for entry in logs
+            if entry["event"] == "standalone_eval_upstream_unavailable"
+        ] == ["warning"]
+
+    def test_gateway_5xx_returns_503_without_retry_after(
+        self, sdk_client, eval_template, standalone_billing_unavailable
+    ):
+        from agentic_eval.core_evals.fi_utils.exceptions import (
+            UpstreamUnavailableError,
+        )
+        from tfc.utils.error_codes import get_error_message
+
+        error = UpstreamUnavailableError(
+            "SERVICE_ERROR: Managed AI service error (504)"
+        )
+
+        with patch("evaluations.engine.run_eval", side_effect=error):
+            response = self._post(sdk_client, eval_template)
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, (
+            response.data
+        )
+        body = response.json()
+        assert body["code"] == "service_unavailable"
+        assert body["message"] == get_error_message("PROTECT_UPSTREAM_UNAVAILABLE")
+        assert "Retry-After" not in response
+        assert "504" not in response.content.decode()
+
+    def test_bad_input_stays_400_without_retry_after(
+        self, sdk_client, eval_template, standalone_billing_unavailable
+    ):
+        response = self._post(
+            sdk_client,
+            eval_template,
+            inputs={"input": "", "output": "test output"},
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+        assert response.json()["code"] == "invalid"
+        assert "Retry-After" not in response
+
+    @pytest.mark.requires_ee
+    def test_unsupported_protect_rule_stays_400(
+        self, sdk_client, eval_template, standalone_billing_unavailable
+    ):
+        from ee.protect.helper import UnsupportedProtectRule
+
+        rule_error = UnsupportedProtectRule(
+            "Protect model supports only toxicity, bias_detection, pii, and "
+            "prompt_injection evals."
+        )
+
+        with patch("evaluations.engine.run_eval", side_effect=rule_error):
+            response = self._post(sdk_client, eval_template)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+        assert "Protect model supports only" in response.json()["message"]
+        assert "Retry-After" not in response
+
+    def test_plan_rate_limit_stays_429(
+        self, sdk_client, eval_template, standalone_billing_unavailable, monkeypatch
+    ):
+        from sdk.utils import evaluations
+
+        rate_limited_row = Mock(status="rate_limited", config="{}")
+        monkeypatch.setattr(
+            evaluations,
+            "log_and_deduct_cost_for_api_request",
+            Mock(return_value=rate_limited_row),
+        )
+
+        with patch("evaluations.engine.run_eval") as run:
+            response = self._post(sdk_client, eval_template)
+
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.data
+        assert response.json()["code"] == "rate_limited"
+        run.assert_not_called()
+
+    def test_partial_batch_keeps_completed_results_and_omits_retry_after(
+        self,
+        sdk_client,
+        eval_template,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+        monkeypatch,
+    ):
+        from agentic_eval.core_evals.fi_utils.exceptions import (
+            UpstreamUnavailableError,
+        )
+        from model_hub.models.evaluation import Evaluation
+        from sdk.utils import evaluations
+        from tfc.constants.api_calls import APICallStatusChoices
+
+        rows = [_processing_row(), _processing_row()]
+        monkeypatch.setattr(
+            evaluations,
+            "log_and_deduct_cost_for_api_request",
+            Mock(side_effect=rows),
+        )
+        gateway_error = UpstreamUnavailableError(
+            "RATE_LIMITED: Managed AI rate limit exceeded",
+            retry_after=30.0,
+        )
+
+        with patch(
+            "evaluations.engine.run_eval",
+            side_effect=[standalone_eval_result, gateway_error],
+        ) as run:
+            response = self._post(
+                sdk_client,
+                eval_template,
+                inputs={"input": ["one", "two", "three"], "output": ["a", "b", "c"]},
+            )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, (
+            response.data
+        )
+        body = response.json()
+        assert body["code"] == "service_unavailable"
+        assert body["failed_index"] == 1
+        assert len(body["completed_results"]) == 1
+        assert body["completed_results"][0]["reason"] == "Evaluation completed"
+        assert "Retry-After" not in response
+        assert run.call_count == 2
+        assert rows[0].status == APICallStatusChoices.SUCCESS.value
+        assert rows[1].status == APICallStatusChoices.ERROR.value
+        assert Evaluation.objects.filter(eval_template=eval_template).count() == 1
+
+    def test_first_item_batch_failure_returns_empty_completed_results_and_retry_after(
+        self, sdk_client, eval_template, standalone_billing_unavailable
+    ):
+        from agentic_eval.core_evals.fi_utils.exceptions import (
+            UpstreamUnavailableError,
+        )
+
+        gateway_error = UpstreamUnavailableError(
+            "RATE_LIMITED: Managed AI rate limit exceeded",
+            retry_after=20.0,
+        )
+
+        with patch("evaluations.engine.run_eval", side_effect=gateway_error) as run:
+            response = self._post(
+                sdk_client,
+                eval_template,
+                inputs={"input": ["one", "two"], "output": ["a", "b"]},
+            )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, (
+            response.data
+        )
+        body = response.json()
+        assert body["code"] == "service_unavailable"
+        assert body["completed_results"] == []
+        assert body["failed_index"] == 0
+        assert response["Retry-After"] == "20"
+        assert run.call_count == 1
+
+    def test_documented_503_response_includes_service_unavailable_and_batch_fields(
+        self,
+    ):
+        from drf_yasg import openapi
+
+        from sdk.serializers.contracts import SDKEvaluationServerErrorResponseSerializer
+        from sdk.views.evaluations import StandaloneEvalView_v2
+
+        responses = StandaloneEvalView_v2.post._swagger_auto_schema["responses"]
+        response_503 = responses[503]
+        assert isinstance(response_503, openapi.Response)
+        assert response_503.schema is SDKEvaluationServerErrorResponseSerializer
+        for term in (
+            "service_unavailable",
+            "Retry-After",
+            "completed_results",
+            "failed_index",
+            "idempotency_unavailable",
+        ):
+            assert term in response_503.description
+
+    def test_oss_without_ee_imports_and_maps_upstream_unavailable(self, monkeypatch):
+        import ast
+        import importlib.util
+        from pathlib import Path
+
+        from agentic_eval.core_evals.fi_utils import exceptions as exceptions_module
+        from agentic_eval.core_evals.fi_utils.exceptions import (
+            UpstreamUnavailableError,
+        )
+        from sdk.utils.evaluations import StandaloneEvaluationError
+        from sdk.views.evaluations import _standalone_error_response
+        from tfc.utils.general_methods import GeneralMethods
+
+        assert exceptions_module.__file__ is not None
+        exceptions_path = Path(exceptions_module.__file__)
+        tree = ast.parse(exceptions_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name != "ee" and not alias.name.startswith("ee.")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert node.module != "ee" and not node.module.startswith("ee.")
+
+        original_import = builtins.__import__
+
+        def without_ee(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "ee" or name.startswith("ee."):
+                raise ImportError(f"Blocked enterprise import in OSS test: {name}")
+            return original_import(name, globals, locals, fromlist, level)
+
+        monkeypatch.setattr(builtins, "__import__", without_ee)
+
+        spec = importlib.util.spec_from_file_location(
+            "_oss_exceptions_probe", exceptions_path
+        )
+        assert spec is not None and spec.loader is not None
+        probe_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe_module)
+        assert probe_module.format_retry_after_header(12.3) == "13"
+
+        upstream_response = _standalone_error_response(
+            GeneralMethods(),
+            StandaloneEvaluationError(
+                UpstreamUnavailableError("gateway busy", retry_after=10.0)
+            ),
+        )
+        assert upstream_response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert upstream_response.data["code"] == "service_unavailable"
+        assert upstream_response["Retry-After"] == "10"
+
+        bad_response = _standalone_error_response(
+            GeneralMethods(),
+            StandaloneEvaluationError(ValueError("bad input")),
+        )
+        assert bad_response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Retry-After" not in bad_response
