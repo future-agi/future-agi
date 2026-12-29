@@ -4056,9 +4056,11 @@ def requested_scopes(entry: Mapping) -> tuple[str, ...]:
     the record's order. Empty for a server added by URL, another kind of
     record, a record that lists none, a provider the bundle no longer has, or
     no bundle at all; such a sign-in asks for every scope the server's
-    metadata lists. The record is the bundle's for the ref's app and
-    provider, whatever version the ref names: its list only narrows what a
-    sign-in asks for. Never raises."""
+    metadata lists, except on a server that takes only the organization's own
+    OAuth app, which is asked for what its record declares
+    (``mcp_upstream_oauth.ask_as_declared``). The record is the bundle's for
+    the ref's app and provider, whatever version the ref names: its list only
+    narrows what a sign-in asks for. Never raises."""
     ref = _catalog_ref(entry) if isinstance(entry, Mapping) else None
     if ref is None:
         return ()
