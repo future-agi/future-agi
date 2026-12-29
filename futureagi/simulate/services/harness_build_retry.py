@@ -442,7 +442,8 @@ def _queue_and_start(
         browser_gate(
             version_runtime(locked.agent_version_id)
             if locked.agent_version_id
-            else None
+            else None,
+            payload=locked.payload,
         )
         if probed is not None:
             applied = persist_build_inputs(locked, probed, user=user)
@@ -615,9 +616,10 @@ def retry_failed_build(
 
         # Before any write: a re-queued Vapi or phone build would only fail at launch.
         _refuse_if_saved_telephony_paused(job.payload or {})
-    # A version read as a browser agent would fail its sandbox the same way again.
+    # A version read as a browser agent without a browser sandbox would fail again.
     browser_gate(
-        version_runtime(job.agent_version_id) if job.agent_version_id else None
+        version_runtime(job.agent_version_id) if job.agent_version_id else None,
+        payload=job.payload,
     )
     fail_stale_reading(job)
     from simulate.services.harness_versioning.first_build import rebase_moved_build
@@ -664,7 +666,7 @@ def resume_build_with_inputs(
     parent_runtime = (
         version_runtime(job.agent_version_id) if job.agent_version_id else None
     )
-    browser_gate(parent_runtime)
+    browser_gate(parent_runtime, payload=job.payload)
     fail_stale_reading(job)
     _require_retryable_job(job, for_resume=True, start_over=start_over)
     _refuse_while_workflow_exits(job)

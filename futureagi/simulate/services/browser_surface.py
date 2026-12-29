@@ -1090,6 +1090,67 @@ def detect_surface_kind(
     return None
 
 
+def _desktop_runtime_enabled(meta: Mapping[str, Any]) -> bool:
+    """True when ``meta`` enables a desktop environment, matching ALK ``desktop_config``."""
+    if "desktop_environment" in meta and meta["desktop_environment"] is None:
+        return False
+    works_by = str(meta.get("surface_works_by") or "").strip().lower()
+    desktop_true, desktop_false = _desktop_flag_state(meta.get("desktop_environment"))
+    return bool(desktop_true or (works_by == "screen" and not desktop_false))
+
+
+def has_desktop_runtime_environment(payload: Mapping[str, Any] | None) -> bool:
+    """Return True when ``payload`` provides a desktop runtime that ALK accepts."""
+    if not isinstance(payload, Mapping):
+        return False
+    return _desktop_runtime_enabled(effective_surface_metadata(payload))
+
+
+def has_browser_runtime_environment(payload: Mapping[str, Any] | None) -> bool:
+    """Return True when ``payload`` provides a browser runtime that ALK accepts.
+
+    Single source of truth shared by ``browser_gate`` and
+    ``refuse_unpaired_browser_agent`` callers, mirroring ALK's
+    ``SurfaceConfig.has_browser``:
+    1. Desktop environment (desktop sandboxes include Chromium/browser)
+    2. Canonical allowed sites (``browser`` / ``surface`` / ``surface_overrides``)
+    3. Local sandbox world (``metadata.browser_local_world is True``)
+    4. Simulated sites (non-empty list in ``metadata.simulated_sites`` with a host)
+    5. Remote cloud browser (``metadata.remote_browser`` mapping with non-empty ``provider``)
+
+    Ignores ``metadata.contract`` and untrusted metadata-only ``browser_allowed_sites``
+    (which ``_with_browser_allowed_sites`` strips before dispatch), and returns False for
+    bare ``surface_works_by="page"`` with ``browser_local_world=False`` and no sites or
+    remote browser so builds stop before starting a sandbox.
+    """
+    if not isinstance(payload, Mapping):
+        return False
+    meta = effective_surface_metadata(payload)
+    if _desktop_runtime_enabled(meta):
+        return True
+    if _safe_browser_sites_from_payload(payload):
+        return True
+    if meta.get("browser_local_world") is True:
+        return True
+    sim = meta.get("simulated_sites")
+    if isinstance(sim, list) and any(
+        (
+            isinstance(item, Mapping)
+            and isinstance(item.get("host"), str)
+            and bool(item["host"].strip())
+        )
+        or (isinstance(item, str) and bool(item.strip()))
+        for item in sim
+    ):
+        return True
+    remote = meta.get("remote_browser")
+    if isinstance(remote, Mapping):
+        provider = remote.get("provider")
+        if isinstance(provider, str) and bool(provider.strip()):
+            return True
+    return False
+
+
 def environment_needs_for_job(
     payload: Mapping[str, Any] | None,
     contract: Mapping[str, Any] | None = None,

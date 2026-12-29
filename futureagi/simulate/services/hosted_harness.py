@@ -2013,14 +2013,17 @@ def refuse_unpaired_pins(
         browser_sites_at_pin,
         refuse_unpaired_browser_agent,
     )
-    from simulate.services.browser_surface import detect_surface_kind
+    from simulate.services.browser_surface import (
+        has_browser_runtime_environment,
+        has_desktop_runtime_environment,
+    )
 
     effective_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
     refuse_unpaired_browser_agent(
         getattr(pins.agent_version, "id", None),
         browser_sites_at_pin(effective_payload),
-        desktop_enabled=detect_surface_kind(effective_payload, is_payload=True)
-        == "desktop",
+        desktop_enabled=has_desktop_runtime_environment(effective_payload),
+        browser_enabled=has_browser_runtime_environment(effective_payload),
         cached_contracts=cached_contracts,
     )
 
