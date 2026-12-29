@@ -411870,14 +411870,16 @@
                 "anomaly_std_multiplier": {
                     "title": "Anomaly std multiplier",
                     "description": "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 50.0,
+                    "minimum": 0.1
                 },
                 "anomaly_history_periods": {
                     "title": "Anomaly history periods",
                     "description": "Anomaly detection: how many past evaluation periods form the baseline.",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": 0
+                    "maximum": 90,
+                    "minimum": 3
                 },
                 "last_evaluation_state": {
                     "title": "Last evaluation state",
@@ -412612,14 +412614,16 @@
                 "anomaly_std_multiplier": {
                     "title": "Anomaly std multiplier",
                     "description": "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 50.0,
+                    "minimum": 0.1
                 },
                 "anomaly_history_periods": {
                     "title": "Anomaly history periods",
                     "description": "Anomaly detection: how many past evaluation periods form the baseline.",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": 0
+                    "maximum": 90,
+                    "minimum": 3
                 },
                 "last_evaluation_state": {
                     "title": "Last evaluation state",

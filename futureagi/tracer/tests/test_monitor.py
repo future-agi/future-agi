@@ -221,6 +221,53 @@ class TestUserAlertMonitorCreateAPI:
         assert user_alert_monitor.last_evaluation_at is None
         assert user_alert_monitor.deleted is False
 
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("anomaly_std_multiplier", 0),
+            ("anomaly_std_multiplier", 0.05),
+            ("anomaly_std_multiplier", 50.5),
+            ("anomaly_history_periods", 0),
+            ("anomaly_history_periods", 2),
+            ("anomaly_history_periods", 91),
+        ],
+    )
+    def test_update_rejects_anomaly_settings_out_of_range(
+        self, auth_client, user_alert_monitor, field, value
+    ):
+        """The API refuses the k and history values the worker would not use."""
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {field: value},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert field in str(response.json())
+        user_alert_monitor.refresh_from_db()
+        saved = {"anomaly_std_multiplier": 3.0, "anomaly_history_periods": 7}
+        assert getattr(user_alert_monitor, field) == saved[field]
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("anomaly_std_multiplier", 0.1),
+            ("anomaly_std_multiplier", 50),
+            ("anomaly_history_periods", 3),
+            ("anomaly_history_periods", 90),
+        ],
+    )
+    def test_update_accepts_anomaly_settings_at_the_bounds(
+        self, auth_client, user_alert_monitor, field, value
+    ):
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {field: value},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert getattr(user_alert_monitor, field) == value
+
     def test_edit_without_recipients_keeps_an_unsubscribed_address_out(
         self, auth_client, user_alert_monitor
     ):

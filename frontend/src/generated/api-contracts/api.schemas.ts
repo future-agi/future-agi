@@ -91723,12 +91723,16 @@ export interface UserAlertMonitorApi {
   auto_threshold_time_window?: number;
   /** How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise. */
   threshold_rule?: UserAlertMonitorApiThresholdRule;
-  /** Anomaly detection: how many standard deviations from the mean count as an anomaly. */
+  /**
+   * Anomaly detection: how many standard deviations from the mean count as an anomaly.
+   * @minimum 0.1
+   * @maximum 50
+   */
   anomaly_std_multiplier?: number;
   /**
    * Anomaly detection: how many past evaluation periods form the baseline.
-   * @minimum 0
-   * @maximum 2147483647
+   * @minimum 3
+   * @maximum 90
    */
   anomaly_history_periods?: number;
   /** Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check. */
@@ -92037,12 +92041,16 @@ export interface UserAlertMonitorPreviewGraphApi {
   auto_threshold_time_window?: number;
   /** How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise. */
   threshold_rule?: UserAlertMonitorPreviewGraphApiThresholdRule;
-  /** Anomaly detection: how many standard deviations from the mean count as an anomaly. */
+  /**
+   * Anomaly detection: how many standard deviations from the mean count as an anomaly.
+   * @minimum 0.1
+   * @maximum 50
+   */
   anomaly_std_multiplier?: number;
   /**
    * Anomaly detection: how many past evaluation periods form the baseline.
-   * @minimum 0
-   * @maximum 2147483647
+   * @minimum 3
+   * @maximum 90
    */
   anomaly_history_periods?: number;
   /** Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check. */

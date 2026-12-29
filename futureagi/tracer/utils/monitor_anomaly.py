@@ -21,7 +21,8 @@ NORMAL = "normal"
 ANOMALY = "anomaly"
 INSUFFICIENT_HISTORY = "insufficient_history"
 
-# Range the monitor form and API accept.
+# Range the monitor API accepts (UserAlertMonitorSerializer); a row saved
+# before it was enforced falls back to the defaults in ``anomaly_settings``.
 MIN_STD_MULTIPLIER = 0.1
 MAX_STD_MULTIPLIER = 50.0
 MAX_HISTORY_PERIODS = 90
