@@ -31,7 +31,10 @@ import {
   refreshEnvironmentViews,
 } from "src/api/simulate-environments/environmentViews";
 import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
-import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
+import {
+  refreshEnvironmentRunVerdicts,
+  refreshGradedRun,
+} from "src/api/simulate-environments/runEvals";
 import { agentKeys } from "src/api/agents/agentKeys";
 import { harnessEnvToRow } from "src/api/simulate-environments/harnessJobToRow";
 import {
@@ -264,6 +267,21 @@ export function useUpdateEnvironmentEgressDomains() {
   });
 }
 
+const runTestIdFor = (queryClient, id, detail) =>
+  detail?.overview?.run?.run_test_id ??
+  queryClient.getQueryData(harnessEnvironmentKey(id))?.overview?.run
+    ?.run_test_id;
+
+const refreshRunVerdicts = (queryClient, envId, runTestId) => {
+  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  refreshEnvironmentRunVerdicts(queryClient, { envId, runTestId });
+  queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
+  queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
+};
+
+const isAppliedOrGone = (error) =>
+  !error || (error.statusCode ?? error.response?.status) === 404;
+
 // Remove an applied evaluation (soft delete → 204). Re-fetch the detail and
 // read `evaluations.selected` rather than dropping the row locally. The caller
 // must surface the error: 409 while still building, 404 if already removed.
@@ -290,11 +308,8 @@ export function useRemoveAppliedEvaluation() {
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
-      const status = error?.statusCode ?? error?.response?.status;
-      if (!error || status === 404) {
-        queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-        queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
-        queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
+      if (isAppliedOrGone(error)) {
+        refreshRunVerdicts(queryClient, id, runTestIdFor(queryClient, id));
       }
     },
   });
@@ -356,11 +371,14 @@ export function useEditAppliedEvaluation() {
           : raw,
       );
     },
-    onSettled: (_data, _error, { id }) => {
+    onSettled: (_data, error, { id, runTestId }) => {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
+      if (isAppliedOrGone(error)) {
+        refreshRunVerdicts(queryClient, id, runTestId);
+      }
     },
   });
 }
@@ -524,11 +542,14 @@ export function useAddSuggestedEvaluation() {
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
     },
-    onSettled: (_data, _error, { id }) => {
+    onSettled: (_data, error, { id }) => {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
+      if (!error) {
+        refreshRunVerdicts(queryClient, id, runTestIdFor(queryClient, id));
+      }
     },
   });
 }
@@ -542,13 +563,25 @@ export function useSetEvaluationRequirement() {
       { id, evalConfigId, ...body },
     ) => setEvaluationRequirement(id, evalConfigId, body),
     onSuccess: (detail, { id }) => {
-      if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+      if (detail) {
+        queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+        queryClient.invalidateQueries({
+          queryKey: [...harnessEnvironmentKey(id), "scenarios-history"],
+        });
+        queryClient.invalidateQueries({
+          queryKey: [...harnessEnvironmentKey(id), "scenario-runs"],
+        });
+      } else {
+        queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
+      }
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-      queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
-      queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
+      refreshRunVerdicts(
+        queryClient,
+        id,
+        runTestIdFor(queryClient, id, detail),
+      );
     },
   });
 }
