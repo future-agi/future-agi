@@ -1388,7 +1388,10 @@ const AddProviderDialog = ({
       newErrors.timeout = `Timeout must be a whole number of seconds, e.g. 30 or 30s (got "${timeoutVal.trim()}")`;
     } else if (timeoutExceedsMax) {
       newErrors.timeout = `Timeout cannot exceed this gateway's maximum request timeout (${maxTimeoutSeconds}s); got ${timeoutSeconds}s`;
-    } else if (timeoutSeconds > MAX_PROVIDER_TIMEOUT_SECONDS) {
+    } else if (
+      timeoutSeconds !== null &&
+      timeoutSeconds > MAX_PROVIDER_TIMEOUT_SECONDS
+    ) {
       newErrors.timeout = `Timeout must be ${MAX_PROVIDER_TIMEOUT_SECONDS}s or less`;
     }
 
