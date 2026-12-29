@@ -45,6 +45,32 @@ class ComposedPins(unittest.TestCase):
             ("models/errors.go", 'w.WriteHeader(err.Status)', 'w.WriteHeader(http.StatusOK)'),
             ("server/router.go", 'rt.unknownEndpointMessage(method, path)', '"Unknown endpoint: "+path'),
             ("server/router_hints.go", '\n\treturn msg + "."\n}', '\n\treturn msg\n}'),
+            (
+                "middleware/auth.go",
+                "writeGateError(w, r, ErrGatewayStarting())",
+                "writeGateError(w, r, ErrUnauthorizedKeyFor(r.URL.Path, rawKey))",
+            ),
+            (
+                "middleware/auth_errors.go",
+                "const GatewayStartingRetryAfterSec = 5",
+                "const GatewayStartingRetryAfterSec = 500",
+            ),
+            (
+                "server/server.go",
+                "keyStore.SetSharedKeyLookup(sharedKeys.Lookup)",
+                "keyStore.SetSharedKeyLookup(nil)",
+            ),
+            (
+                "keyscope/scope.go",
+                '"/v1/messages/count_tokens": "POST",',
+                '"/v1/models": "GET",',
+            ),
+            (
+                "mcp/principal.go",
+                "RPCCode: ErrCodeInternal, HTTPStatus: http.StatusServiceUnavailable,",
+                "RPCCode: ErrCodeUnauthorized, HTTPStatus: http.StatusUnauthorized,",
+            ),
+            ("auth/keystore.go", "AllowedIPs: allowedIPs,", "AllowedIPs: nil,"),
         ]
         for relative, before, after in mutations:
             with self.subTest(file=relative, change=before):

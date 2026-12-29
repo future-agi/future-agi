@@ -14,6 +14,7 @@ import pytest
 from tracer.services.clickhouse.query_builders.agent_graph import AgentGraphQueryBuilder
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
+    match_condition_terms,
 )
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
@@ -323,6 +324,19 @@ def test_agent_graph_uses_the_same_missing_label_or_contract():
     ).build()
 
     assert "(graph_match_0 = 0 OR graph_match_1 = 0)" in query
+
+
+@pytest.mark.unit
+def test_match_condition_terms_render_one_term_per_and_group():
+    groups = (((0, True),), ((1, False),), ((2, False), (3, True)))
+
+    assert match_condition_terms(groups, "graph_row_match_") == (
+        "graph_row_match_0 = 1",
+        "graph_row_match_1 = 0",
+        "(graph_row_match_2 = 0 OR graph_row_match_3 = 1)",
+    )
+    assert match_condition_terms(groups[:1], "graph_match_") == ("graph_match_0 = 1",)
+    assert match_condition_terms((), "graph_match_") == ()
 
 
 @pytest.mark.unit

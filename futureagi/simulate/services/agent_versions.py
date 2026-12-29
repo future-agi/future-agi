@@ -1146,6 +1146,12 @@ def manual_version(
     """A version from an edited prompt or settings, or the parent when they are the
     ones it already has (except when a legacy configured agent has no active runtime
     version yet, in which case an unchanged save backfills one draft)."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its version from there",
+            status_code=409,
+        )
     from simulate.services.harness_agent_changes import edit_agent_config
 
     parent = _parent(definition)
@@ -1718,7 +1724,7 @@ def discard_version(version: AgentVersion) -> None:
                 " first",
                 status_code=409,
             )
-        discard_agent_version(version)
+        discard_agent_version(version, by_environment=None)
         transaction.on_commit(lambda: cancel_agent_version_workflow(str(version.id)))
 
 

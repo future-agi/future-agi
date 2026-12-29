@@ -5575,7 +5575,7 @@ tracer/serializers/feed.py:0: error: Incompatible types in assignment (expressio
 tracer/serializers/feed.py:0: error: Incompatible types in assignment (expression has type "CharField", base class "Field" defined the type as "str | _StrPromise | None")  [assignment]
 tracer/serializers/feed.py:0: error: Incompatible types in assignment (expression has type "CharField", base class "Field" defined the type as "str | _StrPromise | None")  [assignment]
 tracer/serializers/feed.py:0: error: Incompatible types in assignment (expression has type "ChoiceField", base class "Field" defined the type as "Callable[..., Any] | str | None")  [assignment]
-tracer/serializers/feed.py:0: error: Incompatible types in assignment (expression has type "FeedListRowSerializer", base class "Serializer" defined the type as "ReturnDict[Any, Any]")  [assignment]
+tracer/serializers/feed.py:0: error: Incompatible types in assignment (expression has type "FeedListItemSerializer", base class "Serializer" defined the type as "ReturnDict[Any, Any]")  [assignment]
 tracer/serializers/feed.py:0: error: Incompatible types in assignment (expression has type "IntegerField", base class "Serializer" defined the type as "ReturnDict[Any, Any]")  [assignment]
 tracer/serializers/filters.py:0: error: Argument "column_id" to "validate_property_filter_binding" has incompatible type "Any | None"; expected "str"  [arg-type]
 tracer/serializers/filters.py:0: error: Argument 1 to "append" of "list" has incompatible type "str"; expected "float"  [arg-type]
