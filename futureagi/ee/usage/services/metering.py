@@ -421,7 +421,7 @@ def _reached_spend_limit(
     """Name and amount of the total-spend limit that pauses, and the spend, as noted
     beside the pause. The saved budgets do not have the limit of a contract."""
     try:
-        noted = json.loads(get_redis().get(f"warn:{org_id}:total_spend"))
+        noted = json.loads(get_redis().get(f"warn:{org_id}:total_spend") or "null")
         if noted["budget_action"] == "pause":
             name, limit = noted["name"], Decimal(noted["threshold"])
             if not name or not limit.is_finite():
