@@ -6011,6 +6011,29 @@ def mirror_default_status(version: AgentVersion) -> None:
         )
 
 
+def mirror_sealed_default(version: AgentVersion) -> None:
+    if not environment_owned(version.agent_definition_id):
+        return
+    Statuses = AgentVersion.StatusChoices
+    versions = AgentVersion._base_manager.filter(
+        agent_definition_id=version.agent_definition_id
+    )
+    with transaction.atomic():
+        lock_agent_production(version.agent_definition_id)
+        never_shown = (
+            versions.filter(id=version.id, status=Statuses.DRAFT)
+            .exclude(harness_runtime__preflight_status=Status.FAILED)
+            .exists()
+        )
+        newer_shown = versions.filter(
+            status=Statuses.ACTIVE,
+            deleted=False,
+            version_number__gt=version.version_number,
+        ).exists()
+        if never_shown and not newer_shown:
+            mirror_default_status(version)
+
+
 def _own_snapshot_facts(
     snapshot: dict[str, Any],
     description: str,

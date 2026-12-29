@@ -1585,6 +1585,12 @@ def record_authoring(
         record_proof_release_checks(
             environment_version, default_suite_id=locked.suite_version_id
         )
+        if locked.agent_version is not None and (
+            agent_pinned or base_environment is None or origin == "authoring"
+        ):
+            from simulate.services.harness_agent_versions import mirror_sealed_default
+
+            mirror_sealed_default(locked.agent_version)
         if (
             base_environment is not None
             and environment_version.id != base_environment.id
@@ -2260,10 +2266,16 @@ def set_defaults(
         record_proof_release_checks(
             environment_version, default_suite_id=locked.suite_version_id
         )
-    if agent_moved and locked.agent_version is not None:
-        from simulate.services.harness_agent_versions import mirror_default_status
+    if locked.agent_version is not None and (agent_moved or base_environment is None):
+        from simulate.services.harness_agent_versions import (
+            mirror_default_status,
+            mirror_sealed_default,
+        )
 
-        mirror_default_status(locked.agent_version)
+        if agent_moved:
+            mirror_default_status(locked.agent_version)
+        else:
+            mirror_sealed_default(locked.agent_version)
     if "environment" in pieces:
         schedule_environment_moved(
             locked.id,
