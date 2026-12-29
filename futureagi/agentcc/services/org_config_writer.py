@@ -29,7 +29,12 @@ from agentcc.contracts.gateway_admin import BudgetsConfig
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cost_tracking_config
 from agentcc.services import cap_ledger_status, config_push, guardrail_urls
-from agentcc.services.budget_periods import effective_budget_periods
+from agentcc.services.budget_periods import (
+    PERIOD_RANK,
+    canonical_period,
+    effective_budget_periods,
+)
+from agentcc.services.budget_validation import budget_hard_limit_error
 from agentcc.services.byok_unpriced_consent import (
     audit_unpriced_change,
     require_unpriced_admin,
@@ -38,6 +43,7 @@ from agentcc.services.cap_activation import stamp_cap_activation
 from agentcc.services.cap_ledger_status import require_cap_ledger_for_activation
 from agentcc.services.cap_revision import cap_patch_under_lock
 from agentcc.services.config_sync_receipts import collect_sync_warnings
+from agentcc.services.config_values import reject_changed_bad_values
 from agentcc.services.guardrail_env_refs import (
     reject_pushed_futureagi_missing_eval_ids,
     reject_pushed_guardrail_env_references,
@@ -48,6 +54,8 @@ from agentcc.services.keyword_blocklist_rules import (
 )
 from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
+from agentcc.services.org_budget import settle_org_budget
+from agentcc.services.request_tag_budgets import save_tag_budgets
 from agentcc.services.routing_key_rules import (
     check_routing_keys,
     routing_key_warnings,
@@ -158,7 +166,10 @@ def _is_hosted_gateway() -> bool:
 
 
 def _refuse_hosted_budget_period_change(
-    active: AgentccOrgConfig | None, config: AgentccOrgConfig
+    active: AgentccOrgConfig | None,
+    config: AgentccOrgConfig,
+    *,
+    allow_tightening: bool = False,
 ) -> None:
     if active is None or not _is_hosted_gateway():
         return
@@ -170,7 +181,18 @@ def _refuse_hosted_budget_period_change(
     if not before:
         return
     after = effective_budget_periods(config.budgets)
-    if any(before[level] != after[level] for level in before.keys() & after.keys()):
+    for level in before.keys() & after.keys():
+        if before[level] == after[level]:
+            continue
+        # Two budgets that a key replacement or rename merges into one can have
+        # different periods. The longer one is allowed: with the lower of both
+        # limits, the merged budget admits no more than either did.
+        if (
+            allow_tightening
+            and PERIOD_RANK[canonical_period(after[level])]
+            >= PERIOD_RANK[canonical_period(before[level])]
+        ):
+            continue
         raise BudgetPeriodChangeRefused()
 
 
@@ -253,6 +275,7 @@ def write_config_version(
         user=user,
         push=push,
         ledger_status=ledger_status,
+        sent_budgets=patch.get("budgets") if mode == MERGE else None,
     )
 
 
@@ -264,11 +287,14 @@ def write_config_version_with(
     user: User | None = None,
     push: Push | None = None,
     ledger_status: str | None = None,
+    sent_budgets: Any = None,
+    allow_budget_period_tightening: bool = False,
 ) -> tuple[AgentccOrgConfig, list[ConfigWarning]]:
     """Write a new active version that ``updater`` edits in place.
 
     ``updater`` gets an unsaved copy of the active version (or a default
-    version when the org has none) and may change any section.
+    version when the org has none) and may change any section. ``sent_budgets``
+    is the budgets part of a patch (``settle_org_budget``).
     Raises ``UnsupportedRoutingKey`` (an ``OrgConfigRejected``) when the
     result holds a new or changed routing key the gateway never runs
     (routing_key_rules), ``SemanticCacheNotSupported`` for a new
@@ -310,6 +336,14 @@ def write_config_version_with(
         config.created_by = user
         config.change_description = description or f"Config update v{version}"
         updater(config)
+        stored_budgets = _stored_section(active, "budgets")
+        if reason := budget_hard_limit_error(config.budgets, stored_budgets):
+            raise config_push.OrgConfigRejected(reason)
+        config.budgets = settle_org_budget(
+            save_tag_budgets(org, config.budgets, stored_budgets),
+            stored_budgets,
+            sent=sent_budgets,
+        )
         require_capture_admin(active, config, user)
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)
@@ -326,7 +360,9 @@ def write_config_version_with(
         config_push.validate_org_config(
             config, stored_routing=_stored_section(active, "routing")
         )
-        _refuse_hosted_budget_period_change(active, config)
+        _refuse_hosted_budget_period_change(
+            active, config, allow_tightening=allow_budget_period_tightening
+        )
         require_unpriced_admin(active, config, user)
         require_cap_ledger_for_activation(active, config, ledger_status=ledger_status)
         stamp_cap_activation(config)
@@ -357,6 +393,7 @@ def write_config_version_with(
         guardrail_urls.reject_changed_bad_alerting_urls(
             config.alerting, _stored_section(active, "alerting")
         )
+        reject_changed_bad_values(config, active)
         if active is not None:
             AgentccOrgConfig.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False
@@ -415,7 +452,7 @@ def activate_config_version(
             and cap_ledger_status.caps_enabled(config)
             and not cap_ledger_status.caps_enabled(active)
         ):
-            config = _restored_with_caps_off(config, user)
+            config = restored_with_caps_off(config, user)
         try:
             refuse_disabled_config(
                 config.mcp, active.mcp if active is not None else {}, activation=True
@@ -469,15 +506,38 @@ def activate_config_version(
     return config, warnings
 
 
-def _restored_with_caps_off(
+def restored_with_caps_off(
     restored: AgentccOrgConfig, user: User | None
 ) -> AgentccOrgConfig:
     """An unsaved next version: a copy of ``restored`` with daily caps off."""
-    config = _copy_of(restored, restored.organization)
+    config = _restored_copy(restored, user, "daily caps off")
     budgets = dict(config.budgets or {})
     budgets.pop("admissionCapsEnabled", None)
     budgets["admission_caps_enabled"] = False
     config.budgets = budgets
+    return config
+
+
+def restored_with_raw_logs(
+    restored: AgentccOrgConfig, user: User | None
+) -> AgentccOrgConfig:
+    """An unsaved next version: a copy of ``restored`` that stores raw gateway logs."""
+    config = _restored_copy(restored, user, "raw gateway logs")
+    privacy = dict(config.privacy or {})
+    privacy.pop("gatewayLogStorageMode", None)
+    privacy["gateway_log_storage_mode"] = "raw_050"
+    config.privacy = privacy
+    return config
+
+
+def _restored_copy(
+    restored: AgentccOrgConfig, user: User | None, change: str
+) -> AgentccOrgConfig:
+    if restored._state.adding:
+        # Already such a copy, with another change.
+        restored.change_description += f" and {change}"
+        return restored
+    config = _copy_of(restored, restored.organization)
     config.version = (
         AgentccOrgConfig.no_workspace_objects.filter(
             organization_id=restored.organization_id, deleted=False
@@ -486,7 +546,7 @@ def _restored_with_caps_off(
     ) + 1
     config.created_by = user
     config.change_description = (
-        f"Restored from version {restored.version} with daily caps off"
+        f"Restored from version {restored.version} with {change}"
     )
     return config
 

@@ -357,9 +357,38 @@ const RL_UI_NULLABLE_REFS = {
   RlUiWeightedReward: ["progress", "score"],
   RlUiWorkspaceRunRow: ["active_lock", "run"],
 };
+// Annotation scores: a number with no answers behind it, a score that says no
+// range, a period before without scores, and an item without a title are null.
+const SCORE_PAGE_NULLABLE_REFS = {
+  ScoreAnalyticsDistribution: [],
+  ScoreAnalyticsTrendPoint: [],
+  ScoreAnalyticsPoint: [],
+  ScoreAnalyticsPair: [],
+  ScoreAnalyticsAgreement: [],
+  ScoreAnalyticsResponse: ["distribution", "agreement", "details"],
+  ScoreItemRef: [],
+  ScoreHeadline: [],
+  ScoreBefore: [],
+  ScoreChange: [],
+  ScoreScale: [],
+  ScoreGiver: [],
+  ScoreGivenBy: [],
+  ScoreReviewerAnswer: [],
+  ScoreDifference: [],
+  ScoreReviewers: [],
+  ScoreEndUsers: [],
+  ScoreCompareWith: [],
+  ScoreWritten: [],
+  ScoreDetails: ["before", "change", "reviewers", "end_users"],
+  ScoreSpreadBar: [],
+  ScoreOverviewRow: ["before", "change"],
+  ScoreOverviewResponse: [],
+};
 // Existing definitions where only the listed fields should become nullable,
 // keeping the rest of each definition's schema unchanged.
 const NULLABLE_FIELDS_ONLY = {
+  // No latency when none of the requests reached the provider.
+  GatewayProviderStatus: ["avg_latency"],
   RunExecution: ["cost"],
   HarnessJobRead: ["cost"],
   HarnessRunCreate: ["max_credits"],
@@ -372,8 +401,18 @@ const NULLABLE_FIELDS_ONLY = {
   EvalBindingSummary: ["name", "avg_score"],
   // A template reports no total when none of its bindings has anything graded.
   EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
+  // A version nobody put back into use, or a person the reader may not see named.
+  OrgConfigVersion: [
+    "created_by_name",
+    "last_activation",
+    "last_guardrail_change",
+  ],
+  OrgConfigActivation: ["by", "from_version"],
+  OrgConfigGuardrailChange: ["by"],
   // A run with no optimiser analysis yet returns { response: null, status: "completed" }.
   OptimiserAnalysisResultPayload: ["response"],
+  // A task with no run condition or webhook rule returns null for it.
+  EvalTaskDetailsResult: ["run_condition", "webhook_condition"],
 };
 const NULLABLE_REFS = {
   // Status always includes the device timestamp and recovery count, even when null.
@@ -388,6 +427,7 @@ const NULLABLE_REFS = {
   ...ASK_LISTING_NULLABLE_REFS,
   ...RUN_BUDGET_NULLABLE_REFS,
   ...RL_UI_NULLABLE_REFS,
+  ...SCORE_PAGE_NULLABLE_REFS,
   // No nested refs; listed so a member's issue ids and a last page's next keep null.
   HarnessSuiteMember: [],
   HarnessSuiteMemberPage: [],
@@ -444,6 +484,26 @@ const NULLABLE_REFS = {
   RlUiSupport: ["lock"],
   RlUiCompareTraining: [],
   RlUiCompareHeadline: [],
+  // A topic's conversation: one in no topic, with no reading, or whose text is
+  // stored has null there; a message that is no tool call has no tool, one shown
+  // whole no cut, and a reading may name no turn. What was not measured is null.
+  TopicTranscript: ["topic", "reading", "diagnosis"],
+  TopicTranscriptTurn: ["tool"],
+  TopicTranscriptLinks: [],
+  TopicTranscriptExchange: [],
+  // Nobody checked it; somebody whose account is gone; no turn named.
+  TopicDiagnosis: ["verdict"],
+  TopicVerdict: ["by"],
+  // Null takes back what one said before.
+  TopicVerdictRequest: [],
+  TopicDiagnosisQuote: [],
+  TopicDiagnosisMetrics: [],
+  TopicDiagnosisEval: [],
+  // A card of a unit marked deleted has no diagnosis; only the list of those
+  // that ended badly counts days, only the ids say how many are checked, and a
+  // last page has no next one.
+  TopicExampleCard: ["diagnosis"],
+  TopicSessions: ["daily", "checked"],
   // Dataset table columns and upload progress carry null for unset column
   // flags/scores and unreached lifecycle timestamps or error messages.
   DatasetTableColumn: [],
@@ -1808,6 +1868,8 @@ export type ${jsonAlias} = JsonValueApi;`,
       ["model", "string"],
       ["provider", "string"],
       ["user_id", "string"],
+      // Null for a trace in no session.
+      ["session_id", "string"],
       ["cost", "number"],
       ["total_tokens", "number"],
       ["prompt_tokens", "number"],
@@ -1999,6 +2061,7 @@ export type ${jsonAlias} = JsonValueApi;`,
         "sampling_policy",
         "last_run",
         "run_type",
+        "weekly_spend_limit_usd",
       ],
       SamplingWindowApi: ["end"],
       EvalTaskDetailsEvalApi: [
@@ -3007,6 +3070,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "model",
       "provider",
       "user_id",
+      "session_id",
       "cost",
       "total_tokens",
       "prompt_tokens",
@@ -3291,6 +3355,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "last_run",
       "spans_limit",
       "sampling_rate",
+      "weekly_spend_limit_usd",
     ]) {
       zod = assertReplaceRegexInNamedBlock(
         zod,

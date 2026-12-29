@@ -445,18 +445,25 @@ def values_made_by_environment(names: Iterable[str], generated: set[str]) -> Non
 
 
 # What a reading records for an agent that drives a web browser: a chat agent whose
-# contract needs a browser, and nothing here can name the sites it would visit.
+# contract needs a browser runtime from its environment.
 BROWSER_NEED = "browser"
 
 
-def browser_gate(runtime: HarnessAgentVersionRuntime | None) -> None:
+def browser_gate(
+    runtime: HarnessAgentVersionRuntime | None,
+    *,
+    payload: Mapping[str, Any] | None,
+) -> None:
     """Before a build or rebuild spends anything: refuse a version whose stored
-    reading says its agent needs a browser. The kit refuses such a build only after
-    its sandbox started and read the agent again. A version with no stored reading
-    is let through."""
+    reading says its agent needs a browser when ``payload`` does not provide a
+    browser or desktop runtime environment. The kit refuses such a build only after
+    its sandbox started and read the agent again. A version with no stored reading,
+    or a build with a configured browser/desktop runtime, is let through."""
     from simulate.services.agent_setup import stored_agent
+    from simulate.services.browser_sites import needs_browser
+    from simulate.services.browser_surface import has_browser_runtime_environment
 
-    if runtime is None:
+    if runtime is None or has_browser_runtime_environment(payload):
         return
     document = stored_agent(
         runtime.agent_version_id, with_raw_setup=True, include_stale=True
@@ -465,12 +472,12 @@ def browser_gate(runtime: HarnessAgentVersionRuntime | None) -> None:
     contract = extension.get("contract") if isinstance(extension, Mapping) else None
     if not isinstance(contract, Mapping):
         return
-    needs = contract.get("environment_needs")
-    if isinstance(needs, list) and BROWSER_NEED in needs:
+    if needs_browser(contract):
         raise HostedHarnessError(
             "agent_type_unsupported",
-            "Browser agents aren't supported yet, so this version can't be built"
-            " into an environment.",
+            "This agent drives a web browser, so it needs a browser sandbox to build. "
+            "Enable Browser sandbox with Local world, allowed sites, a remote browser, "
+            "or Screen mode.",
             status_code=409,
             details={"environment_needs": [BROWSER_NEED]},
         )
@@ -4255,13 +4262,13 @@ def retry_preflight(version: AgentVersion) -> bool:
             duplicate = _live_duplicate(runtime)
             if duplicate is not None:
                 raise _duplicate(duplicate)
-            if isinstance(runtime.preflight_report, Mapping):
-                runtime.preflight_report = {
-                    name: value
-                    for name, value in runtime.preflight_report.items()
-                    if name not in _ATTEMPT_REPORT_KEYS
-                }
-                update_fields.append("preflight_report")
+        if isinstance(runtime.preflight_report, Mapping):
+            runtime.preflight_report = {
+                name: value
+                for name, value in runtime.preflight_report.items()
+                if name not in _ATTEMPT_REPORT_KEYS
+            }
+            update_fields.append("preflight_report")
         try:
             with transaction.atomic():
                 runtime.save(update_fields=update_fields)
@@ -4372,13 +4379,39 @@ def hand_move(user: Any, version_id: Any) -> dict[str, Any]:
     }
 
 
-def record_hand_move(locked: HostedHarnessJob, user: Any, version_id: Any) -> None:
+def _outside_production(version_id: Any) -> bool:
+    version = AgentVersion._base_manager.filter(id=version_id).first()
+    return (
+        version is not None
+        and (version.deleted or version.status != AgentVersion.StatusChoices.ACTIVE)
+        and not environment_owned(version.agent_definition_id)
+    )
+
+
+def _note_hand_move(
+    environment: HostedHarnessJob,
+    metadata: dict[str, Any],
+    moved: Mapping[str, Any],
+    *,
+    may_pin: bool,
+) -> None:
+    metadata[HAND_MOVE_KEY] = dict(moved)
+    if (
+        may_pin
+        and environment_policy(environment) == POLICY_FOLLOW
+        and _outside_production(moved["to"])
+    ):
+        metadata[POLICY_KEY] = POLICY_PINNED
+
+
+def record_hand_move(
+    locked: HostedHarnessJob, user: Any, version_id: Any, *, may_pin: bool = False
+) -> None:
     """Record on the locked environment that ``version_id`` is its default by hand."""
     payload = dict(locked.payload or {})
-    payload["metadata"] = {
-        **(payload.get("metadata") or {}),
-        HAND_MOVE_KEY: hand_move(user, version_id),
-    }
+    metadata = dict(payload.get("metadata") or {})
+    _note_hand_move(locked, metadata, hand_move(user, version_id), may_pin=may_pin)
+    payload["metadata"] = metadata
     locked.payload = payload
     locked.save(update_fields=["payload", "updated_at"])
 
@@ -6009,6 +6042,29 @@ def mirror_default_status(version: AgentVersion) -> None:
             ),
             updated_at=now,
         )
+
+
+def mirror_sealed_default(version: AgentVersion) -> None:
+    if not environment_owned(version.agent_definition_id):
+        return
+    Statuses = AgentVersion.StatusChoices
+    versions = AgentVersion._base_manager.filter(
+        agent_definition_id=version.agent_definition_id
+    )
+    with transaction.atomic():
+        lock_agent_production(version.agent_definition_id)
+        never_shown = (
+            versions.filter(id=version.id, status=Statuses.DRAFT)
+            .exclude(harness_runtime__preflight_status=Status.FAILED)
+            .exists()
+        )
+        newer_shown = versions.filter(
+            status=Statuses.ACTIVE,
+            deleted=False,
+            version_number__gt=version.version_number,
+        ).exists()
+        if never_shown and not newer_shown:
+            mirror_default_status(version)
 
 
 def _own_snapshot_facts(

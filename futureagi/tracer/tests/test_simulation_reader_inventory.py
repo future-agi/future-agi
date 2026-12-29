@@ -1266,6 +1266,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "assign_to_cluster": _EVAL_CENTROIDS,
         "find_nearest_centroid": _EVAL_CENTROIDS,
     },
+    "tracer.queries.scan_baseline": {
+        "find_success_trace_baseline": _TRACE_INPUT_VECTORS,
+        "get_cluster_trace_embeddings": _TRACE_INPUT_VECTORS,
+    },
     "tracer.queries.scan_clustering": {
         "_absorb_centroid": _SCAN_CENTROIDS,
         "assign_to_cluster": _SCAN_CENTROIDS,
@@ -1340,6 +1344,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.cluster_rca_spans": {
         "_RCA_DEV_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
         "_RCA_SCOPED_ROWS": _ROOT_CAUSE_AGENT_READ,
+        "_error_trace_ids": _ROOT_CAUSE_AGENT_READ,
         "_latest_spans": _ROOT_CAUSE_AGENT_READ,
         "_rca_text_search": _ROOT_CAUSE_AGENT_READ,
         "aggregate_span_field": _ROOT_CAUSE_AGENT_READ,
@@ -1427,14 +1432,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.graph_dispatch": {
-        "_fetch_direct_raw_system_metric_graph": filed(
-            PROJECT_SET,
-            why="trace traffic counts live roots for the requested project and time window",
-        ),
         "_finite_eval_rows": filed(
             NO_SPAN_TABLE,
             why="dead code: reached only from _finite_eval_graph, which nothing calls",
             table="tracer_eval_logger",
+        ),
+        "_root_traffic_query": filed(
+            PROJECT_SET,
+            why="trace traffic counts live roots for the requested project and time window",
         ),
         "_finite_trace_span_candidates": _NO_LIVE_CALLER_TRACE_GRAPH,
         "_finite_trace_span_ids": filed(
@@ -1705,6 +1710,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "SessionListQueryBuilder._candidate_member_identities_ctes": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_root_identities_cte": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_session_ctes": _SESSION_OR_USER,
+        "SessionListQueryBuilder._scored_session_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._seed_witness_identity_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_from_where": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_member_ctes": filed(
@@ -1789,6 +1795,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.query_builders.trace_list": {
         "TraceListQueryBuilder._build_global_typed_map_witness_probe": _CANDIDATE_PROBE,
         "TraceListQueryBuilder._latest_physical_root_fragment": _LEGACY_PAGE_STATEMENT,
+        "TraceListQueryBuilder._scored_trace_attribute_gate": _CANDIDATE_PROBE,
         "TraceListQueryBuilder.build": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_aggregate_query": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_annotation_query": _ANNOTATION_CELLS,
@@ -1927,8 +1934,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.session_graph": {
+        "_tombstoned_session_ids": _SESSION_OR_USER,
+    },
     "tracer.services.clickhouse.span_attribute_lookups": {
         "aggregate_attribute_over_traces": _READS_THE_IDS_IT_IS_GIVEN,
+        "properties_of_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "list_attribute_keys_for_traces": filed(
             BY_ID_ALONE,
             CHILDREN_ATTRIBUTE_PICKERS,
@@ -2127,6 +2138,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "rescore_sample_query": _EVAL_ROWS_OF_A_CONFIG,
         "_scored_rows": _EVAL_ROWS_OF_A_CONFIG,
         "rescore_targets_query": _EVAL_ROWS_OF_A_CONFIG,
+        "SHARED_MODELS": filed(
+            PROJECT_SET,
+            why=(
+                "the models two providers serve, a part of the change comparisons "
+                "and of a report's split: reads the LLM spans of the statement's own "
+                "project, the one the view took from project_queryset_for_request or "
+                "request_project_queryset, which use Project.no_workspace_objects"
+            ),
+        ),
         "model_ramp_query": filed(
             PROJECT_SET,
             why=(
@@ -2296,6 +2316,28 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "from Project.no_workspace_objects"
             ),
         ),
+        "session_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "session ids, and nothing else, of deleted collector traces in the "
+                "one project the delete took from Project.no_workspace_objects"
+            ),
+        ),
+        "deleted_traces_of_sessions": filed(
+            PROJECT_SET,
+            why=(
+                "trace ids, and nothing else, of deleted sessions in the one project "
+                "the session delete took from Project.no_workspace_objects"
+            ),
+        ),
+        "span_counts": filed(
+            PROJECT_SET,
+            why=(
+                "counts live and deleted spans of the Topics units of one page in "
+                "the project the transcript and list views took from "
+                "project_queryset_for_request, which uses Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.project_live_spans": {
         "project_has_live_span": filed(
@@ -2340,6 +2382,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         (
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
+        "SessionListQueryBuilderV2.build_session_span_attributes_query": filed(
+            PROJECT_SET,
+            why=(
+                "requested custom-column values of a page's live member spans, for "
+                "the (project, session) pairs the list view passes in, each project "
+                "checked against the builder's project ids"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
         "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
@@ -2539,6 +2589,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
         "CHSpanReader.source_arrivals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.usage_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.usage_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.models_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.activity_by_trace_ids": filed(
             BY_ID_ALONE,
             why=(
@@ -2563,6 +2616,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "task row"
             ),
             row="tracer.EvalTask",
+        ),
+        "CHSpanReader.earliest_start": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.first_hour": filed(
+            PROJECT_SET,
+            why=(
+                "when the project of an Annotation scores page began; the view "
+                "takes that project from a project manager"
+            ),
         ),
         "CHSpanReader.first_span_by_type": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.get": _READS_THE_IDS_IT_IS_GIVEN,
@@ -2609,7 +2670,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
         "CHSpanReader.root_ids_by_project": _PROJECT_WIDE_READ,
         "CHSpanReader.root_ids_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
-        "CHSpanReader.root_ids_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader._root_id_rows": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.root_trace_candidates": filed(
             ROW_DRIVEN,
             why=(
@@ -2627,14 +2688,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.span_ids_in_several_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
-        "CHSpanReader.totals_by_trace_ids": filed(
+        "CHSpanReader.cost_by_trace_ids": filed(
             BY_ID_ALONE,
             CHILDREN_ERROR_FEED_LATENCY,
             why=(
-                "error-feed latency sums every span of the given traces, children "
-                "included"
+                "error-feed trace cost sums every span of the given traces, "
+                "children included"
             ),
         ),
+        "CHSpanReader.totals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_aggregate_with_stddev": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
@@ -2648,12 +2710,36 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "the caller supplies the where clause"
             ),
         ),
+        "_span_usage_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of usage_by_session_ids and usage_by_trace_ids: what "
+                "the sessions or traces they are given cost; the caller supplies "
+                "the spans it reads, and the project only narrows them"
+            ),
+        ),
         "_export_select_sql": filed(
             BY_ID_ALONE,
             why=(
                 "SQL builder of export_fields_by_ids, which reads the span ids it is "
                 "given; the caller supplies the where clause, and a project or "
                 "organization only narrows it"
+            ),
+        ),
+        "_root_search_column_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of root_trace_ids_matching: the root spans of the "
+                "trace ids it is given, matched on the input column; the project "
+                "only narrows them"
+            ),
+        ),
+        "_root_search_logical_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of root_trace_ids_matching: the root spans of the "
+                "trace ids it is given, matched on the logical input text; the "
+                "project only narrows them"
             ),
         ),
     },
@@ -3510,6 +3596,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "lsh_bucket_sql": _GROUPING_STORE,
     },
     "tracer.services.instant_eval_rows": {
+        "_NEWEST_SPANS_SQL": filed(
+            BY_ID_ALONE,
+            why=(
+                "which version of each span _FACET_SQL reads: ids and versions "
+                "only, of the same trace, session or span ids in the run's project"
+            ),
+        ),
         "_FACET_SQL": filed(
             BY_ID_ALONE,
             why=(
@@ -3613,6 +3706,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.trace_delete": {
+        "_span_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "span ids, and nothing else, of the traces of deleted sessions in "
+                "the one project the session delete took from "
+                "Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.topics.change_dimensions": {
         "deployment_query": filed(
             PROJECT_SET,
@@ -3638,6 +3741,22 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Project.no_workspace_objects)"
             ),
         ),
+        "_org_hours_spans": filed(
+            PROJECT_SET,
+            why=(
+                "_ORG_VALUES_SQL's values for the same projects, read over some "
+                "of the window's hours when a project sends more rows than one "
+                "read takes"
+            ),
+        ),
+        "_ORG_ROWS_SQL": filed(
+            PROJECT_SET,
+            why=(
+                "span rows per project in the window, counted to size the All "
+                "projects filter panel's read of the same projects "
+                "(_ORG_VALUES_SQL); counts only, never a value"
+            ),
+        ),
     },
     "tracer.services.topics.session_source": {
         "_canonical_roots": filed(
@@ -3648,6 +3767,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "the project through Project.no_workspace_objects and reads "
                 "nothing for one it does not return; the sweep's TopicConfig "
                 "rows only say which projects to resolve"
+            ),
+        ),
+        "_earlier_sessions": filed(
+            PROJECT_SET,
+            why=(
+                "the sessions of one project that began before a time, which "
+                "count_started leaves out of Topics' coverage. The settings and "
+                "enable views resolve the project from the caller's "
+                "project_queryset_for_request before anything is counted"
             ),
         ),
     },
@@ -3792,6 +3920,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.views.trace_session": {
+        "_count_session_evals": filed(
+            NO_SPAN_TABLE,
+            why="the number of a session's eval results",
+            table="tracer_eval_logger",
+        ),
         "TraceSessionView._fetch_end_user_info": filed(
             PROJECT_SET,
             why="session list end-user enrichment",
@@ -3835,6 +3968,9 @@ TOKEN_FILES = {
     "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
     "simulate/temporal/utils/rehost_admission.py": "resolves a recording's organization for the storage admission check, simulation projects included",
     "tfc/temporal/backfill/minimal_backfill.py": "the operator Vapi recording backfill resolves a recording's organization, simulation projects included",
+    "tracer/utils/workspace_scope.py": (
+        "checks soft-deleted non-simulation projects in a stored workspace"
+    ),
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -3961,8 +4097,17 @@ BY_ID_WITHOUT_AN_ID = {
     "tracer.services.clickhouse.v2.span_reader:_dedup_sql": (
         "wraps reads that name their ids in the where clause the caller passes"
     ),
+    "tracer.services.clickhouse.v2.span_reader:_span_usage_sql": (
+        "sums the spans of the session or trace ids its two callers name"
+    ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_root_search_column_sql": (
+        "reads only the trace ids root_trace_ids_matching binds as %(tids)s"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_root_search_logical_sql": (
+        "reads only the trace ids root_trace_ids_matching binds as %(tids)s"
     ),
     "tracer.services.clickhouse.v2.span_reader:CHSpanReader._newest_copies": (
         "takes the ids from the rows it is given and adds them to the where clause "
@@ -5152,6 +5297,9 @@ ROW_TYPES = {
     # Topics rows for its own demo projects, which are not hidden.
     "tracer.TopicConfig.project": USER_MADE,
     "tracer.TopicEdit.project": USER_MADE,
+    # What a person says of a reading, by the verdict view only, from that same
+    # queryset too.
+    "tracer.TopicReadingVerdict.project": USER_MADE,
     # Written by the Topics workflows, whose activities resolve the project
     # through Project.no_workspace_objects and write nothing for one it does not
     # return; the views that also make topics and taxonomy versions take the

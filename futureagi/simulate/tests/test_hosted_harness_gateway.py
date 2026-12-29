@@ -12434,53 +12434,58 @@ _REFUSALS = {
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_fi_api_key": (
+    "traceai_declares_endpoint": (
         {
             "instrumentation": "traceai",
-            "declared": {"FI_API_KEY": "their-api-key"},
+            "declared": {"OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example"},
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_fi_secret_key": (
+    "traceai_declares_endpoint_on_another_port_of_our_host": (
         {
             "instrumentation": "traceai",
-            "declared": {"FI_SECRET_KEY": "their-secret-key"},
+            "declared": {"OTEL_EXPORTER_OTLP_ENDPOINT": f"{_COLLECTOR}:4318"},
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_fi_api_and_secret_key": (
+    "traceai_declares_our_endpoint_and_a_traces_endpoint_of_theirs": (
         {
             "instrumentation": "traceai",
             "declared": {
-                "FI_API_KEY": "their-api-key",
-                "FI_SECRET_KEY": "their-secret-key",
+                "OTEL_EXPORTER_OTLP_ENDPOINT": _COLLECTOR,
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://theirs.example",
             },
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_fi_credential_like_name": (
+    "traceai_declares_an_endpoint_that_is_not_a_url": (
         {
             "instrumentation": "traceai",
-            "declared": {"FI_POLICY_API_KEY": "their-policy-key"},
+            "declared": {"OTEL_EXPORTER_OTLP_ENDPOINT": "collector.example.com"},
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_lowercase_fi_api_key": (
+    "traceai_declares_an_endpoint_twice_in_different_case": (
         {
             "instrumentation": "traceai",
-            "declared": {"fi_api_key": "their-api-key"},
+            "declared": {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example",
+                "otel_exporter_otlp_endpoint": _COLLECTOR,
+            },
         },
         "customer_configuration",
         "warning",
     ),
-    "traceai_declares_endpoint": (
+    "traceai_declares_an_endpoint_with_a_backslash": (
         {
             "instrumentation": "traceai",
-            "declared": {"OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example"},
+            "declared": {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example\\@collector.example.com/"
+            },
         },
         "customer_configuration",
         "warning",
@@ -12553,6 +12558,8 @@ def test_a_refused_export_leaves_the_mark_and_launches(
         "http://host.docker.internal:8000",
         "http://10.0.0.3:8000",
         "https://s3cret-user:s3cret-pass@collector.example.com",
+        "https://collector.example.com:99999",
+        "https://theirs.example\\@collector.example.com",
     ],
 )
 def test_an_unsafe_collector_address_is_refused_before_a_key_is_resolved(
@@ -12589,6 +12596,12 @@ def test_an_unsafe_collector_address_is_refused_before_a_key_is_resolved(
             "opentelemetry",
             {"FI_API_KEY": "their-api-key", "FI_SECRET_KEY": "their-secret-key"},
         ),
+        ("traceai", {"FI_API_KEY": "their-api-key"}),
+        ("traceai", {"fi_secret_key": "their-secret-key"}),
+        (
+            "traceai",
+            {"FI_API_KEY": "their-api-key", "FI_SECRET_KEY": "their-secret-key"},
+        ),
     ],
 )
 def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
@@ -12606,7 +12619,7 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
     ).launch()
     assert world.export_log() == []
     assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
-    assert "FI_BASE_URL" not in world.mark
+    assert world.mark.get("FI_BASE_URL") == (_COLLECTOR if word == "traceai" else None)
     # Their values reach the process untouched, whether one name, both or neither is
     # declared, and no alias of ours takes their names.
     assert world.secrets == {**declared, **_INGEST_PAIR}
@@ -12616,6 +12629,41 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
         if ref["purpose"] == "observability_export"
     } == set(_INGEST_PAIR)
     assert all(world.refs[alias]["purpose"] == "target_provider" for alias in declared)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("word", ["opentelemetry", "traceai"])
+@pytest.mark.parametrize(
+    "name, address",
+    [
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", _COLLECTOR),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", f"{_COLLECTOR}/tracer/v1/traces"),
+        ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://Collector.Example.com:443/"),
+        ("otel_exporter_otlp_endpoint", _COLLECTOR),
+    ],
+)
+def test_a_declared_endpoint_that_is_our_collector_does_not_refuse_the_export(
+    word, name, address, organization, workspace, user, settings, monkeypatch
+):
+    declared = {
+        "FI_API_KEY": "their-api-key",
+        "FI_SECRET_KEY": "their-secret-key",
+        name: address,
+    }
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag="ours",
+        instrumentation=word,
+        declared=declared,
+    ).launch()
+    assert world.export_log() == []
+    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] == f"{_COLLECTOR}/v1/traces"
+    assert world.secrets == {**declared, **_INGEST_PAIR}
 
 
 @pytest.mark.django_db
@@ -12685,16 +12733,14 @@ def test_harness_observability_url_does_not_reroute_simulation_trace_export_and_
     world.simulator_values = _platform_simulator_material()
     world.launch()
 
-    # Customer FI keys refuse traceAI export so FI_BASE_URL is never overwritten
-    # with the platform collector host, while the launch proceeds with customer keys intact.
-    assert world.export_log() == [
-        ("warning", {"job_id": str(world.job.id), "reason": "customer_configuration"})
-    ]
-    assert "FI_SIMULATION_EXPORT" not in world.mark
-    assert "FI_BASE_URL" not in world.mark
+    # The export goes to the platform collector, and the customer's keys stay intact.
+    assert world.export_log() == []
+    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["FI_BASE_URL"] == _COLLECTOR
     assert world.secrets == {
         "FI_API_KEY": customer_key,
         "FI_SECRET_KEY": customer_secret,
+        **_INGEST_PAIR,
     }
     simulator_secrets = json.loads(
         world.uploads["/run/futureagi/simulator-secrets.json"].decode("utf-8")
@@ -16427,6 +16473,7 @@ class _FakeEphemeralGatewayAdminClient:
         self.minted_ids: list[str] = []
         self.revoked_ids: list[str] = []
         self.created_calls: list[dict] = []
+        self.updated_calls: list[tuple[str, dict]] = []
         self._seq = 0
 
     def create_key(self, **kwargs):
@@ -16436,6 +16483,10 @@ class _FakeEphemeralGatewayAdminClient:
         self.created_calls.append(kwargs)
         return {"id": key_id, "key": f"sk-{key_id}"}
 
+    def update_key(self, key_id: str, **kwargs) -> dict:
+        self.updated_calls.append((key_id, kwargs))
+        return {"id": key_id}
+
     def revoke_key(self, key_id: str) -> None:
         self.revoked_ids.append(key_id)
 
@@ -16443,6 +16494,7 @@ class _FakeEphemeralGatewayAdminClient:
         self.minted_ids.clear()
         self.revoked_ids.clear()
         self.created_calls.clear()
+        self.updated_calls.clear()
 
 
 def _ephemeral_simulator_material() -> dict[str, str]:
@@ -16965,6 +17017,7 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
 
     from accounts.models.organization import Organization
     from simulate.services import sandbox_admission
+    from simulate.services.hosted_harness_gateway import _remember_attempt_credentials
     from simulate.services.sandbox_ephemeral_key import (
         _ACTIVE_KEY_IDS,
         _remember_key_id,
@@ -17045,7 +17098,11 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
     admin = _FakeEphemeralGatewayAdminClient()
     _ACTIVE_KEY_IDS.clear()
     cache.clear()
+    # What the stale attempt's own launch recorded when it minted the key.
     _remember_key_id(f"job-{job.id}", "key-stale-1", 3600)
+    _remember_attempt_credentials(
+        stale_attempt.id, key_id="key-stale-1", reading_token=None
+    )
 
     try:
         dec = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
@@ -18460,3 +18517,65 @@ def test_renew_chat_idle_window_fences_expired_and_reclaimed_leases(
     assert lease.state == HostedHarnessConversationLease.State.ACTIVE
     assert lease.provider_ref == "sbx-successor-ref"
     assert slot_renewals == []
+
+
+@pytest.mark.django_db
+def test_renew_chat_idle_window_extends_ephemeral_sandbox_key_expiry(
+    organization, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        remember_ephemeral_sandbox_key_alias,
+    )
+
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-renew-extends-key-expiry",
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    job.refresh_from_db()
+    conversation = ensure_conversation(job)
+    lease = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-chat-key-extend",
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(minutes=5),
+        heartbeat_at=timezone.now(),
+    )
+
+    admin = _FakeEphemeralGatewayAdminClient()
+    remember_ephemeral_sandbox_key_alias(lease.provider_ref, "ek-chat-renew", 600)
+    monkeypatch.setattr(f"{_GATEWAY}.renew_slot_lease", lambda _ref, _ttl: 1)
+
+    client = _Daytona()
+    gateway = _make_gateway_with_client(client)
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=admin,
+    ):
+        before = timezone.now()
+        assert gateway._renew_chat_idle_window(lease) is True
+        assert len(admin.updated_calls) == 1
+        key_id, kwargs = admin.updated_calls[0]
+        assert key_id == "ek-chat-renew"
+        assert kwargs["expires_at"] > before
+
+        # Once released, a late renewal does not extend the gateway key expiry.
+        HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
+            state=HostedHarnessConversationLease.State.RELEASED
+        )
+        assert gateway._renew_chat_idle_window(lease) is False
+        assert len(admin.updated_calls) == 1

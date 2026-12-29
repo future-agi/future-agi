@@ -135,7 +135,7 @@ export default function CompareGroups({ run, unitPlural = "sessions" }) {
   const [all, setAll] = useState(false);
   const model = compareModel(run);
   if (!model) return null;
-  const { a, b, rows, statements } = model;
+  const { a, b, rows, statements, alike } = model;
   const shown = all ? rows : rows.slice(0, SHOWN);
   const title = `${a.label} vs ${b.label}`;
   const split = run?.scope?.compare?.split?.lane;
@@ -165,6 +165,12 @@ export default function CompareGroups({ run, unitPlural = "sessions" }) {
       }
     >
       <Differences statements={statements} a={a} b={b} />
+      {alike && (
+        <Typography variant="s1" color="text.secondary" sx={{ mb: 2 }}>
+          No difference of 5 points or more between the groups is larger than
+          chance.
+        </Typography>
+      )}
       {!rows.length ? (
         <Typography variant="s1" color="text.secondary">
           {!a.n || !b.n

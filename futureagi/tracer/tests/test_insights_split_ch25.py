@@ -148,3 +148,25 @@ def test_units_go_to_the_group_of_what_they_ran(ch):
         PROJECT, "sessions", [S1, S2, S3, S4], found, *WINDOW, run=read(ch)
     )
     assert groups == {str(S1): "a", str(S2): "a", str(S3): "b"}
+
+
+@pytest.mark.parametrize(("other", "of_bare"), [("", "a"), ("azure", "b")])
+def test_a_unit_that_names_no_provider_ran_the_model_of_the_only_one(
+    ch, other, of_bare
+):
+    """Where Azure serves gpt-5 as well, also only days before the window, a
+    trace that names gpt-5 alone is not taken for either provider's."""
+    project = uuid.uuid4()
+    ran = [("named", H0, "openai"), ("bare", H0, "")]
+    if other:
+        ran.append(("before", H0 - timedelta(days=5), other))
+    ch.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id,"
+        " model, provider) VALUES",
+        [(project, "llm", at, trace, trace, "gpt-5", who) for trace, at, who in ran],
+    )
+    found = {"kind": "model", "value": "openai/gpt-5", "peers": []}
+    groups = insights_split.classify(
+        project, "traces", ["named", "bare"], found, *WINDOW, run=read(ch)
+    )
+    assert groups == {"named": "a", "bare": of_bare}

@@ -46,6 +46,8 @@ import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useMCPStatus } from "../hooks/useMCPConfig";
 import { toolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import ActionPreview, { ExactApprovalArguments } from "./ActionPreview.jsx";
+import { ApprovalStoreLink } from "./ApprovalStoreNotice";
+import { NO_STORE_UNAVAILABLE } from "./approvalStore";
 import { hasPrivateArgument } from "./actionPreview";
 import {
   approvalRoutesReady,
@@ -71,6 +73,10 @@ const UNAVAILABLE = {
   503: "Approvals need Redis, and this deployment's gateway has no working Redis connection. If you run this deployment, give the gateway process its Redis connection (AGENTCC_REDIS_ADDRESS, and AGENTCC_REDIS_PASSWORD if your Redis needs one), then restart the gateway. Approval state could not be refreshed. Decisions are disabled until Refresh succeeds.",
 };
 const unavailableText = (error) => {
+  // The gateway was started without any Redis, so a working connection is not
+  // what it lacks.
+  if (error?.statusCode === 503 && error?.message === NO_STORE_UNAVAILABLE)
+    return NO_STORE_UNAVAILABLE;
   const copy = UNAVAILABLE[error?.statusCode];
   return typeof copy === "string" && error?.message === copy ? copy : null;
 };
@@ -934,6 +940,12 @@ export default function ApprovalsTab({ gatewayId }) {
         (unavailable ? (
           <Alert severity="error" action={tryAgain}>
             {unavailable}
+            {unavailable === NO_STORE_UNAVAILABLE && (
+              <>
+                {" "}
+                <ApprovalStoreLink />
+              </>
+            )}
           </Alert>
         ) : (
           <Alert severity="error" action={tryAgain}>

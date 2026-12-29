@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, within } from "src/utils/test-utils";
+import { rulesOf } from "src/utils/__tests__/styleRules";
 import { paths } from "src/routes/paths";
 import { palette } from "src/theme/palette";
 import DashboardsListView from "../DashboardsListView";
@@ -268,6 +269,24 @@ describe("DashboardsListView — keyboard access", () => {
     expect(within(betaRow).getByText("Bob Lee")).toBeInTheDocument();
   });
 
+  it("leaves room for the dashboard name on a phone: no creator column, a narrower date", () => {
+    render(<DashboardsListView />);
+
+    const phone = "@media(max-width:599.95px)";
+    const row = screen.getByRole("button", { name: "Open dashboard Alpha" });
+    const creator = within(row).getByText("Alice Park").parentElement;
+    const date = within(row).getByText("02-11-2026");
+
+    for (const el of [screen.getByText("Created By"), creator]) {
+      expect(rulesOf(el).base.width).toBe("180px");
+      expect(rulesOf(el)[phone]?.display).toBe("none");
+    }
+    for (const el of [screen.getByText("Last Modified"), date]) {
+      expect(rulesOf(el).base.width).toBe("112px");
+      expect(rulesOf(el)[phone]?.width).toBe("88px");
+    }
+  });
+
   it("renders only the creator avatar and name when updated_by differs from created_by", () => {
     const editedByBob = {
       ...ALPHA,
@@ -301,5 +320,33 @@ describe("DashboardsListView — keyboard access", () => {
     expect(within(alphaRow).getByText("Unknown")).toBeInTheDocument();
     expect(within(alphaRow).queryByText("BL")).not.toBeInTheDocument();
     expect(within(alphaRow).queryByText("Bob Lee")).not.toBeInTheDocument();
+  });
+
+  it("renders widget counts for 0, 1, and 2 widgets without a stray space before s", () => {
+    const zeroWidgets = {
+      ...ALPHA,
+      id: "d-0",
+      name: "Empty",
+      widget_count: 0,
+    };
+    h.list = listResult({ data: [zeroWidgets, BETA, ALPHA] });
+    render(<DashboardsListView />);
+
+    const emptyRow = screen.getByRole("button", {
+      name: "Open dashboard Empty",
+    });
+    const betaRow = screen.getByRole("button", { name: "Open dashboard Beta" });
+    const alphaRow = screen.getByRole("button", {
+      name: "Open dashboard Alpha",
+    });
+
+    expect(within(emptyRow).getByText("0 widgets").textContent).toBe(
+      "0 widgets",
+    );
+    expect(within(betaRow).getByText("1 widget").textContent).toBe("1 widget");
+    expect(within(alphaRow).getByText("2 widgets").textContent).toBe(
+      "2 widgets",
+    );
+    expect(screen.queryByText(/widget\s+s/i)).not.toBeInTheDocument();
   });
 });

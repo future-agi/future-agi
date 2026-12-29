@@ -9,7 +9,9 @@ from tracer.services.eval_tiles import (
     build_eval_rollup,
     count_column_metadata,
     count_mode_cell,
+    latest_row_per_eval,
     normalize_verdict,
+    select_display_row,
     select_latest_completed,
     union_choice_labels,
 )
@@ -123,6 +125,61 @@ def test_select_latest_completed_uses_created_at_then_stable_log_id():
     assert select_latest_completed([_row(status=None)]) is not None
     assert select_latest_completed([_row(status="")]) is not None
     assert select_latest_completed([_row(status="running")]) is None
+
+
+def test_select_display_row_prefers_completed_then_error_then_newest():
+    older_completed = _row(created_at="2026-10-03T10:00:00Z", log_id="a")
+    newer_completed = _row(
+        created_at="2026-10-03T11:00:00Z", log_id="b", output_bool=False
+    )
+    newer_pending = _row(
+        created_at="2026-10-03T12:00:00Z", log_id="c", status="pending"
+    )
+    newer_error = _row(created_at="2026-10-03T13:00:00Z", log_id="d", error=True)
+
+    rows = [older_completed, newer_completed, newer_pending, newer_error]
+    assert select_display_row(rows)["log_id"] == "b"
+
+    older_error = _row(created_at="2026-10-03T10:00:00Z", log_id="e", status="errored")
+    assert select_display_row([older_error, newer_pending])["log_id"] == "e"
+
+    running = _row(created_at="2026-10-03T14:00:00Z", log_id="f", status="running")
+    assert select_display_row([newer_pending, running])["log_id"] == "f"
+    assert select_display_row([]) is None
+
+
+def test_select_display_row_older_skipped_outranks_newer_pending():
+    older_skipped = _row(
+        created_at="2026-10-03T10:00:00Z", log_id="skip", status="skipped"
+    )
+    newer_pending = _row(
+        created_at="2026-10-03T11:00:00Z", log_id="pend", status="pending"
+    )
+    assert select_display_row([older_skipped, newer_pending])["log_id"] == "skip"
+    assert select_display_row([newer_pending, older_skipped])["log_id"] == "skip"
+
+
+def test_select_display_row_newest_wins_within_one_non_terminal_rank():
+    older = _row(created_at="2026-10-03T10:00:00Z", log_id="old", status="pending")
+    newer = _row(created_at="2026-10-03T11:00:00Z", log_id="new", status="pending")
+    assert select_display_row([older, newer])["log_id"] == "new"
+    assert select_display_row([newer, older])["log_id"] == "new"
+
+
+def test_latest_row_per_eval_keeps_one_row_per_span_config_and_target():
+    rows = [
+        _row(log_id="1", created_at="2026-10-03T10:00:00Z", output_bool=False),
+        _row(log_id="2", created_at="2026-10-03T11:00:00Z", output_bool=True),
+        _row(log_id="3", eval_config_id="other"),
+        _row(log_id="4", span_id="span-2"),
+        _row(log_id="5", target_type="trace"),
+    ]
+    assert [row["log_id"] for row in latest_row_per_eval(rows)] == [
+        "2",
+        "3",
+        "4",
+        "5",
+    ]
 
 
 def test_detail_rollup_uses_latest_per_span_while_list_counts_all_attempts():

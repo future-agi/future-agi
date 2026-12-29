@@ -18,6 +18,10 @@ from tracer.serializers.filters import (
     session_bounded_filter_list_query_param_field,
     session_filter_list_query_param_field,
 )
+from tracer.serializers.trace import (
+    JSONOrCommaSeparatedStringListField,
+    validate_attribute_keys,
+)
 from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
@@ -125,9 +129,29 @@ class TraceSessionListQuerySerializer(StrictInputSerializer):
             "total, or true to opt in explicitly to lower-bound totals."
         ),
     )
+    attribute_keys = JSONOrCommaSeparatedStringListField(
+        required=False,
+        help_text=(
+            "JSON-encoded list of custom attribute keys to hydrate. A key no "
+            "root span of a session carries resolves to its latest live member "
+            "span value by (start_time, span_id)."
+        ),
+    )
 
     def validate(self, attrs):
+        from tracer.services.clickhouse.query_builders.session_list import (
+            SessionListQueryBuilder,
+        )
+
         attrs = super().validate(attrs)
+        attrs["attribute_keys"] = validate_attribute_keys(attrs.get("attribute_keys"))
+        if any(
+            not SessionListQueryBuilder.is_sortable_column(item.get("column_id"))
+            for item in attrs.get("sort_params") or []
+        ):
+            raise serializers.ValidationError(
+                {"sort_params": "Sessions can't be sorted by this column."}
+            )
         return validate_cursor_exclusivity(self, attrs, page_field="page_number")
 
 
@@ -148,6 +172,16 @@ class SessionNavigationContextSerializer(StrictInputSerializer):
 
 class TraceSessionRetrieveQuerySerializer(StrictInputSerializer):
     navigation_context = json_object_query_param_field(required=False)
+    navigation = serializers.ChoiceField(
+        choices=("list", "none", "only"),
+        required=False,
+        default="list",
+        help_text=(
+            "What to say of the sessions before and after this one. 'list' "
+            "adds them to the first page, 'none' leaves them out and does not "
+            "look for them, 'only' returns the two and no traces."
+        ),
+    )
     user_id = serializers.CharField(required=False, allow_blank=True)
     filters = session_filter_list_query_param_field(required=False, default=list)
     sort_params = SortParamListQueryParamField(required=False, default=list)
@@ -158,7 +192,14 @@ class TraceSessionRetrieveQuerySerializer(StrictInputSerializer):
 
 
 class TraceSessionDetailResultSerializer(serializers.Serializer):
-    session_metadata = JsonObjectField()
+    session_metadata = JsonObjectField(
+        help_text=(
+            "The facts of the session as a whole. With 'navigation=none' the first "
+            "page also has 'total_evals': how many eval results the whole session "
+            "has, those of its single traces not counted, or null when they could "
+            "not be counted."
+        )
+    )
     cost_coverage = CostCoverageSerializer(required=False)
     capture_coverage = CaptureCoverageSerializer(required=False)
     response = serializers.ListField(child=JsonObjectField())
@@ -172,3 +213,13 @@ class TraceSessionDetailResponseSerializer(serializers.Serializer):
 
 class TraceSessionGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
     filters = session_bounded_filter_list_field(required=False, default=list)
+    # The session list's own ``topic`` (serializers/topics_assignments.py).
+    topic = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "A topic from Insights › Topics as <lens>:<topic id>: the chart is of "
+            "the sessions the session list shows for that topic."
+        ),
+    )

@@ -1376,9 +1376,18 @@ test("the run-time skip list is strict, and the committed one is what CI measure
   // AUTH-E2E-026 checks the AWS Marketplace onboarding exchange, a Cloud-only
   // route that the self-hosted build on both E2E stacks does not mount (E2E
   // CI run 50605521164 skipped it on both), so it skips by design on each.
+  // The three flows of a topic's loop need live Topics, which Standalone keeps
+  // off, the default (E2E CI run 52216150033 skipped them there and ran them
+  // on Distributed).
   assert.deepEqual(
     readRuntimeSkips().map(({ id, stack }) => `${id} ${stack}`),
-    ["AUTH-E2E-026 distributed", "AUTH-E2E-026 standalone"],
+    [
+      "AUTH-E2E-026 distributed",
+      "AUTH-E2E-026 standalone",
+      "INSIGHTSHUB-E2E-026 standalone",
+      "INSIGHTSHUB-E2E-027 standalone",
+      "INSIGHTSHUB-E2E-028 standalone",
+    ],
   );
 });
 

@@ -262,6 +262,7 @@ from simulate.services.run_reliability_v3 import (
     default_baselines,
     run_verdict_summaries,
 )
+from simulate.services.run_results_v3 import call_scenario_names
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -319,6 +320,7 @@ from simulate.utils.test_execution_utils import (
     collect_execution_eval_outputs,
     repair_execution_column_order,
     resolve_execution_agent_type,
+    scenario_name_q,
     visible_transcripts_prefetch,
 )
 from simulate.views.scoping import run_test_workspace_filter
@@ -1023,6 +1025,20 @@ class CreateRunTestView(APIView):
             if eval_templates is None:
                 return self.gm.not_found("Evaluation template not found.")
 
+            evaluations_config = validated_data.get("evaluations_config", [])
+            try:
+                runtime_configs = [
+                    normalize_eval_runtime_config(
+                        eval_templates[str(entry["template_id"])].config,
+                        entry.get("config", {}),
+                    )
+                    if entry.get("template_id")
+                    else None
+                    for entry in evaluations_config
+                ]
+            except ValueError as exc:
+                return self.gm.bad_request(str(exc))
+
             # Create the RunTest
             with transaction.atomic():
                 # simulator_agent = SimulatorAgent.objects.get(
@@ -1051,12 +1067,13 @@ class CreateRunTestView(APIView):
                 run_test.scenarios.set(scenarios)
 
                 # Handle evaluations - create SimulateEvalConfig instances
-                evaluations_config = validated_data.get("evaluations_config", [])
                 eval_config_ids = validated_data.get("eval_config_ids", [])
 
                 # Create SimulateEvalConfig instances from evaluations_config
                 if evaluations_config:
-                    for eval_config_data in evaluations_config:
+                    for eval_config_data, runtime_config in zip(
+                        evaluations_config, runtime_configs, strict=True
+                    ):
                         # Get EvalTemplate by ID if template_id is provided (converted from templateId by middleware)
                         template_id = eval_config_data.get("template_id")
                         group_id = eval_config_data.get("eval_group")
@@ -1071,10 +1088,7 @@ class CreateRunTestView(APIView):
                                 name=eval_config_data.get(
                                     "name", f"Eval-{template_id}"
                                 ),
-                                config=normalize_eval_runtime_config(
-                                    eval_template.config,
-                                    eval_config_data.get("config", {}),
-                                ),
+                                config=runtime_config,
                                 mapping=eval_config_data.get("mapping", {}),
                                 run_test=run_test,
                                 filters=eval_config_data.get("filters", []),
@@ -1485,7 +1499,10 @@ class RunTestExecutionView(APIView):
                     return Response(
                         HostedHarnessError(
                             "run_limit_unavailable",
-                            "Run credit limits are not enforced on this execution path.",
+                            "This voice simulation cannot have a credit limit."
+                            if is_voice_agent
+                            else "Text simulations cannot have a credit limit. "
+                            "Limits hold for environment runs and voice simulations.",
                             status_code=422,
                         ).as_dict(),
                         status=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -2496,7 +2513,7 @@ class CallExecutionAPIView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -6716,8 +6733,8 @@ def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]
 
 MAX_EXECUTION_IDS = 100
 # Summary rows are small, and the runs filter index reads them 500 at a time
-# (frontend RUN_INDEX_PAGE_SIZE), so they keep a cap above the global one.
-EXECUTION_SUMMARY_MAX_PAGE_SIZE = 500
+# (frontend RUN_INDEX_PAGE_SIZE), so a lower API_MAX_PAGE_SIZE does not apply here.
+EXECUTION_SUMMARY_MAX_PAGE_SIZE = 1_000
 
 
 def _execution_summaries(request, run_test, status_filter: str) -> Response:
@@ -7399,7 +7416,7 @@ class CSVExportView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -7408,7 +7425,8 @@ class CSVExportView(APIView):
 
             # Stable creation-time ordering so eval-only reruns that advance
             # updated_at do not omit or duplicate calls across paginated reads.
-            call_executions = call_executions.order_by("-created_at", "-id")
+            ordered_calls = list(call_executions.order_by("-created_at", "-id"))
+            scenario_names = call_scenario_names(ordered_calls)
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
@@ -7429,7 +7447,7 @@ class CSVExportView(APIView):
 
             # Get all unique evaluation names from eval_outputs to create dynamic columns
             eval_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 for eval_config_id, eval_data in iter_live_eval_outputs(
                     call_execution.eval_outputs, live_eval_config_ids
                 ):
@@ -7438,7 +7456,7 @@ class CSVExportView(APIView):
 
             # Get all unique tool output names from tool_outputs to create dynamic columns
             tool_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 if call_execution.tool_outputs:
                     for (
                         tool_eval_id,
@@ -7480,7 +7498,7 @@ class CSVExportView(APIView):
             writer.writerow([_escape_csv_cell(name) for name in fieldnames])
 
             # Write data rows
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 # Calculate duration
                 duration = None
                 duration = call_execution.duration_seconds
@@ -7509,7 +7527,7 @@ class CSVExportView(APIView):
                     "Call Type": call_type,
                     "Status": call_execution.status,
                     "Duration": duration or "",
-                    "Scenario": call_execution.scenario.name,
+                    "Scenario": scenario_names[str(call_execution.id)],
                     "Overall Score": call_execution.overall_score or "",
                     "Response Time": response_time or "",
                     "Audio URL": (
@@ -9022,7 +9040,14 @@ class CallExecutionRerunView(APIView):
                 from simulate.services.native_run_budget import (
                     resume_native_voice_run,
                 )
+                from simulate.services.run_limit_unit import (
+                    refuse_limit_from_outdated_page,
+                )
 
+                try:
+                    refuse_limit_from_outdated_page(request, requested_max_credits)
+                except HostedHarnessError as exc:
+                    return Response(exc.as_dict(), status=exc.status_code)
                 if resumable_job(test_execution) is None and native_has_usage_refusal(
                     test_execution
                 ):

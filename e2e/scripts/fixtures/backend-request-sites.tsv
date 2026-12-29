@@ -46,6 +46,8 @@ flows/auth/omega-session-exchange.spec.ts	binding actor,probe,request	1	backendR
 flows/auth/omega-session-exchange.spec.ts	send request.post `${E2E.apiUrl}${EXCHANGE}`	1	reviewed first-hop expression
 flows/auth/sos-link-once.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/sos-link-once.spec.ts	factory elsewhere=browser	1	browser; not an API context
+flows/auth/signin-unlock-link.spec.ts	factory req=pwRequest	1	ApiClient
+flows/auth/signin-unlock-link.spec.ts	factory elsewhere=browser	1	browser; not an API context
 flows/auth/saml-tenant-isolation.spec.ts	binding browser,request	1	backendRequestContext
 flows/auth/saml-tenant-isolation.spec.ts	binding page,request	5	backendRequestContext
 flows/auth/saml-tenant-isolation.spec.ts	factory x=browser	1	browser; not an API context
@@ -94,6 +96,7 @@ flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed 
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
+flows/evals/version-cleared-test-input.spec.ts	factory req=request	1	collector
 flows/evals/version-test-mapping.spec.ts	factory req=request	1	collector
 flows/gateway/batch-results-kept.spec.ts	factory gateway=request	1	gateway only; no provider
 flows/gateway/batch-results-kept.spec.ts	send gateway.post BATCHES	1	reviewed first-hop expression
@@ -126,6 +129,8 @@ flows/gateway/org-fail-open.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewe
 flows/gateway/org-fail-open.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/gateway/provider-path-prefix.spec.ts	factory gatewayRequest=request	1	gateway → mock-LLM
 flows/gateway/provider-path-prefix.spec.ts	send gatewayRequest.get '/-/orgs/configs'	1	reviewed first-hop expression
+flows/gateway/tag-budget-waits-for-a-save.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/tag-budget-waits-for-a-save.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/gateway/tool-price-card-feed.spec.ts	binding actor,request	1	backendRequestContext
 flows/gateway/tool-price-card-feed.spec.ts	send request.get `${E2E.apiUrl}${FEED}`	1	reviewed first-hop expression
 flows/gateway/unpriced-request-cost.spec.ts	factory accounts=request	1	ApiClient
@@ -136,6 +141,7 @@ flows/gateway/unpriced-request-cost.spec.ts	send gateway.post '/v1/chat/completi
 flows/insights-hub/ask-composer.spec.ts	factory req=request	1	collector
 flows/insights-hub/ask-run.spec.ts	factory req=request	1	collector
 flows/insights-hub/keep-answering-sessions.spec.ts	factory req=request	2	collector
+flows/insights-hub/loop-steps.ts	factory req=request	1	collector
 flows/insights-hub/new-report.spec.ts	factory req=request	1	collector
 flows/insights-hub/why-explain-number.spec.ts	factory req=request	1	collector
 flows/insights-hub/why-rescore.spec.ts	factory req=request	1	collector
@@ -187,8 +193,11 @@ flows/observe/saved-view-preset-dates-sessions-users.spec.ts	factory req=request
 flows/observe/saved-view-preset-dates.spec.ts	factory req=request	3	collector
 flows/observe/saved-view-user-dates-workspace-session.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-user-dates.parts.ts	factory req=request	1	collector
+flows/observe/session-address.spec.ts	factory context=browser	1	browser; not an API context
+flows/observe/session-address.spec.ts	factory req=request	1	collector
 flows/observe/session-conversation.spec.ts	factory req=request	1	collector
 flows/observe/span-filter-parity.spec.ts	factory req=request	1	collector
+flows/observe/span-list-auto-refresh-backoff.spec.ts	factory req=request	1	collector
 flows/observe/sql-workbench.spec.ts	factory req=request	1	collector
 flows/observe/trace-attachments.spec.ts	attached page.context().request	1	browser context; attachments HTTPS origin
 flows/observe/trace-attachments.spec.ts	factory anonymous=request	1	raw; attachments HTTPS origin
@@ -339,6 +348,7 @@ lib/cloud-billing-page-sign-in.ts	factory req=request	1	ApiClient
 lib/error-feed-harness.ts	factory req=request	1	collector
 lib/fixtures.ts	factory req=pwRequest	1	ApiClient
 lib/fresh-actor.ts	factory req=request	1	ApiClient
+lib/fresh-licensed-page-sign-in.ts	factory req=request	1	ApiClient
 lib/google-fixture.ts	factory api=request	1	Google mock HTTPS :28443
 lib/google-fixture.ts	send api.get '/events'	1	reviewed first-hop expression
 lib/google-fixture.ts	send api.post '/scenario'	1	reviewed first-hop expression
@@ -367,5 +377,9 @@ flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE_SESSION	1	bac
 flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE	1	backendRequestContext
 flows/simulate/rl-catalog-and-task-groups.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/simulate/rl-catalog-and-task-groups.spec.ts	send request.get TASK_GROUPS(releaseName	2	backendRequestContext
+flows/tasks/dataset-task-detail.spec.ts	factory req=request	1	collector
 flows/tasks/task-eval-cleared-mapping.spec.ts	factory req=request	1	collector
 flows/tasks/task-eval-version-badge.spec.ts	factory req=request	1	collector
+flows/simulate/rl-delete-training-runs.spec.ts	binding page,actor,probe,request	1	backendRequestContext
+flows/simulate/rl-delete-training-runs.spec.ts	send request.post CREATE_SESSION	1	backendRequestContext
+flows/simulate/rl-delete-training-runs.spec.ts	send request.post FINISH_RUN	1	backendRequestContext

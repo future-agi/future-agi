@@ -2,7 +2,7 @@ import EmptyState from "src/components/empty-state";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import {
   Box,
   Button,
@@ -341,6 +341,7 @@ SparkRow.propTypes = {
 function EventsUsersChart({
   flat = false,
   data = null,
+  usersTotal = 0,
   deployMarkers: deployMarkersProp = null,
   loading = false,
 }) {
@@ -351,18 +352,14 @@ function EventsUsersChart({
   const deployMarkers = deployMarkersProp ?? [];
 
   const evtSeries = eventsData.map((d) => ({
-    x: new Date(d.date).getTime(),
+    x: parseISO(d.date).getTime(),
     y: d.errors,
   }));
   const usersSeries = eventsData.map((d) => ({
-    x: new Date(d.date).getTime(),
-    y: d.users ?? Math.round(d.errors * 0.37),
+    x: parseISO(d.date).getTime(),
+    y: d.users ?? 0,
   }));
   const totalEvents = eventsData.reduce((s, d) => s + d.errors, 0);
-  const totalUsers = eventsData.reduce(
-    (s, d) => s + (d.users ?? Math.round(d.errors * 0.37)),
-    0,
-  );
 
   const axisLabelColor = theme.palette.text.tertiary;
   const gridColor = theme.palette.divider;
@@ -508,7 +505,7 @@ function EventsUsersChart({
       >
         {[
           { label: "Events", total: totalEvents, color: evtColor },
-          { label: "Users", total: totalUsers, color: usrColor },
+          { label: "Users", total: usersTotal, color: usrColor },
         ].map((item) => (
           <Stack
             key={item.label}
@@ -585,6 +582,7 @@ function EventsUsersChart({
 EventsUsersChart.propTypes = {
   flat: PropTypes.bool,
   data: PropTypes.array,
+  usersTotal: PropTypes.number,
   deployMarkers: PropTypes.array,
   loading: PropTypes.bool,
 };
@@ -2699,6 +2697,10 @@ export default function OverviewTab({
   // BE caps the card list (rep_limit, default 20); full membership lives in
   // the Traces tab.
   const repTotal = overview?.representative_total ?? traces.length;
+  const totalUsersAffected =
+    typeof currentError?.users_affected === "number"
+      ? currentError.users_affected
+      : null;
 
   // Per-cluster in Zustand so sidebar stays in sync.
   const selectedTraceId = useErrorFeedStore(
@@ -2866,23 +2868,35 @@ export default function OverviewTab({
             bgcolor: "background.paper",
           }}
         >
-          {/* Show chart only when enough volume; otherwise a clean 1-line 7d summary */}
+          {/* Show chart only when enough volume; otherwise a clean 1-line all-time summary */}
           <Box sx={{ flexShrink: 0 }}>
             {totalEventsInWindow >= 5 ? (
               <EventsUsersChart
                 flat
                 data={eventsOverTime}
+                usersTotal={overview?.users_in_window ?? 0}
                 loading={isOverviewLoading && !overview}
               />
             ) : (
-              <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 1.5, pt: 1.25, pb: 0.5 }}>
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                sx={{ px: 1.5, pt: 1.25, pb: 0.5 }}
+              >
                 <Typography typography="s3" color="text.tertiary">
-                  Last 7 days
+                  All time
                 </Typography>
-                <Typography typography="s3" fontWeight={500} color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
-                  {repTotal.toLocaleString()} {repTotal === 1 ? "event" : "events"} ·{" "}
-                  {(currentError?.users_affected ?? 1).toLocaleString()}{" "}
-                  {(currentError?.users_affected ?? 1) === 1 ? "user" : "users"}
+                <Typography
+                  typography="s3"
+                  fontWeight={500}
+                  color="text.secondary"
+                  sx={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {repTotal.toLocaleString()}{" "}
+                  {repTotal === 1 ? "event" : "events"}
+                  {totalUsersAffected !== null &&
+                    ` · ${totalUsersAffected.toLocaleString()} ${totalUsersAffected === 1 ? "user" : "users"}`}
                 </Typography>
               </Stack>
             )}

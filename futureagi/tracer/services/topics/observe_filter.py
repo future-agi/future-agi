@@ -27,15 +27,21 @@ page's chips.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import structlog
+from django.core.cache import cache
+from django.db import OperationalError, connection, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
+from tracer.services.clickhouse.query_builders.session_filters import TOPIC_FILTER_COL
+from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.utils.skill_files_read import reserved_value_key
 
 if TYPE_CHECKING:
@@ -54,6 +60,16 @@ MAX_IDS = 10000
 # "degraded", then a 503). The list reads newest first, so the newest 1,500
 # units fill its first pages all the same; the meta says what it holds.
 TRACE_LIST_MAX_IDS = 1500
+# The most units a chart over the Sessions or Trace list reads for a topic, as
+# many as a split of one reads. Its statement checks each unit against them in
+# one read, so it does not take the Trace list's cap.
+CHART_MAX_IDS = 200_000
+# How long it is remembered whether a topic, or a slice of one, fits a chart,
+# and how long the count of a slice may take (``refuse_too_large``).
+FITS_PREFIX = "topics-chart-fits:v1"
+FITS_KEPT_S = 300
+FITS_WITHIN_MS = 2000
+STATEMENT_CANCELLED = "57014"
 # An empty topic matches nothing rather than everything.
 NIL_ID = "00000000-0000-0000-0000-000000000000"
 LENS_CHARS = 64
@@ -205,6 +221,249 @@ def _name(topic: Topic) -> str:
     )
 
 
+def _topic_named(project_id: str, topic_param: str | None) -> Topic | None:
+    """The project's topic a parameter names, or None."""
+    from tracer.models.topics import Topic
+
+    parsed = parse_topic_param(topic_param)
+    if parsed is None:
+        return None
+    lens, topic_id = parsed
+    found: Topic | None = Topic.no_workspace_objects.filter(
+        project_id=project_id, id=topic_id, lens=lens
+    ).first()
+    return found
+
+
+def _in_topic(project_id: str, topic: Topic, narrowing: dict, window):
+    """The (resolved) topic's assignments in the window; those of a slice,
+    the units that ended that way, showed that behaviour or carried that
+    attribute value."""
+    from tracer.services.topics import store
+
+    found = store.assignments(
+        project_id,
+        topic.lens,
+        window=window,
+        topic_ids=[str(topic.pk)],
+        include_other=False,
+    )
+    return _narrowed(found, narrowing) if narrowing else found
+
+
+def _newest_ids(in_topic, limit: int) -> tuple[list[str], bool]:
+    """Their units, newest first, at most ``limit``; and whether more were
+    left out."""
+    rows = list(
+        in_topic.order_by("-started_at", "unit_id").values_list("unit_id", flat=True)[
+            : limit + 1
+        ]
+    )
+    return rows[:limit], len(rows) > limit
+
+
+def _ids_filter(unit: str, ids: list[str]) -> dict:
+    """The lists' own id filter; one that matches nothing for no unit."""
+    return {
+        "column_id": "session_id" if unit == SESSIONS else "trace_id",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": list(ids) or [NIL_ID],
+        },
+    }
+
+
+# ── The chart over a list ───────────────────────────────────────────────────
+class TopicTooLarge(Exception):
+    """A topic with more units in the window than a chart reads. Its words are
+    the page's: asked again, the chart would only be refused again."""
+
+    code = "topic_too_large"
+
+    def __init__(self, units: str = SESSIONS):
+        self.message = (
+            f"This topic has more than {CHART_MAX_IDS:,} {units} in this time"
+            " range, more than a chart can show. Choose a shorter one."
+        )
+        super().__init__(self.message)
+
+
+def _of_topic(project_id: str, topic: Topic, param: str, window):
+    """The assignments of the topic a chart's parameter names, slice and all."""
+    from tracer.services.topics import store
+
+    narrowing = parse_topic_slice(param)
+    return _in_topic(project_id, store.resolve_topic(topic), narrowing, window)
+
+
+def chart_topic_filters(request, project_id: str, param: str | None) -> list[dict]:
+    """The chart's filter for the topic its list is narrowed to; none where
+    the list shows every row (Topics off for the caller, an unknown topic).
+
+    A chart's filters are part of its snapshot's key and cross to the worker
+    that computes it, both of which bound them (64 values), so the filter
+    holds the topic and not its units: ``with_topic_units`` reads those where
+    the chart is computed, and ``refuse_too_large`` says before that whether
+    there are too many."""
+    text = str(param or "").strip()
+    if not text:
+        return []
+    from tracer.services.topics.gate import topics_enabled
+    from tracer.views.topics._common import scoped_project
+
+    if not topics_enabled(request):
+        return []
+    project = scoped_project(request, project_id)
+    topic = None if project is None else _topic_named(str(project.pk), text)
+    if project is None or topic is None:
+        return []
+    return [
+        {
+            "column_id": TOPIC_FILTER_COL,
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": text,
+            },
+        }
+    ]
+
+
+def holds_topic(filters) -> bool:
+    return any(
+        isinstance(item, dict) and item.get("column_id") == TOPIC_FILTER_COL
+        for item in filters or []
+    )
+
+
+def refuse_too_large(project_id: str, filters) -> None:
+    """Raises TopicTooLarge where the chart's ``filters`` name a topic with
+    more units in their window than a chart reads. Asked where a chart would
+    have to be made (``read_or_schedule_exact_snapshot``), so that no job is
+    started that could only fail: one that is kept, or on its way, is
+    answered without a look at the topic's units."""
+    from tracer.services.topics import store
+
+    for item in filters or []:
+        if not isinstance(item, dict) or item.get("column_id") != TOPIC_FILTER_COL:
+            continue
+        param = item["filter_config"]["filter_value"]
+        topic = _topic_named(project_id, param)
+        if topic is not None and _too_large(project_id, topic, param, filters):
+            unit = getattr(store.config_for(project_id), "unit", None) or SESSIONS
+            raise TopicTooLarge(_unit_label(project_id, unit)["many"])
+
+
+def _fits_key(project_id: str, param: str, filters, stamp: str = "") -> str:
+    """Where it is kept whether the topic a chart's parameter names fits one:
+    as counted, under the lens's data ``stamp``; without one, that the read of
+    its units found too many (``with_topic_units``). The window is the one
+    asked for: one without an end moves with the hour here, not with every
+    ask."""
+    hour = timezone.now().replace(minute=0, second=0, microsecond=0)
+    start, end = window_from_filters(filters, now=hour)
+    raw = json.dumps([param, start.isoformat(), end.isoformat(), stamp])
+    digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    return f"{FITS_PREFIX}:{project_id}:{digest}"
+
+
+def _too_large(project_id: str, topic: Topic, param: str, filters) -> bool:
+    """Whether the topic, or the slice of it, has more units in the window
+    than a chart reads: counted once in FITS_KEPT_S while the lens's topics
+    stay the same. The newest read is left out of what the answer is kept
+    under: where sessions arrive all the time it moves between any two asks.
+    One too many since is found when the units are read."""
+    from tracer.services.topics import analytics
+
+    stamp = analytics.data_stamp(
+        None,
+        analytics._taxonomy_version(project_id, topic.lens),
+        analytics.topics_stamp(project_id, topic.lens),
+    )
+    counted = _fits_key(project_id, param, filters, stamp)
+    try:
+        kept = cache.get_many([_fits_key(project_id, param, filters), counted])
+    except Exception:  # noqa: BLE001 - a cache outage only costs the count
+        logger.warning("topics_chart_fits_unreadable", exc_info=True)
+        kept = {}
+    if kept:
+        return any(kept.values())
+    large = _past_a_chart(project_id, topic, param, window_from_filters(filters))
+    _keep_fits(counted, large)
+    return large
+
+
+def _keep_fits(key: str, large: bool) -> None:
+    try:
+        cache.set(key, large, FITS_KEPT_S)
+    except Exception:  # noqa: BLE001 - a cache outage only costs the count
+        logger.warning("topics_chart_fits_unwritable", exc_info=True)
+
+
+def _past_a_chart(project_id: str, topic: Topic, param: str, window) -> bool:
+    """The count itself. The topic without its slice comes first: that reads
+    no fact, and a slice holds no more than its topic. A slice's own count may
+    read the facts of the whole topic, so it has FITS_WITHIN_MS: past that the
+    chart is made, and the read of its units says it if they are too many."""
+    from tracer.services.topics import store
+
+    def past(assignments) -> bool:
+        found: bool = assignments.order_by()[CHART_MAX_IDS : CHART_MAX_IDS + 1].exists()
+        return found
+
+    whole = _in_topic(project_id, store.resolve_topic(topic), {}, window)
+    if not past(whole):
+        return False
+    narrowing = parse_topic_slice(param)
+    if not narrowing:
+        return True
+    try:
+        with application_postgres_reads(
+            connection=connection,
+            atomic=transaction.atomic,
+            statement_timeout_ms=lambda: FITS_WITHIN_MS,
+            read_only=True,
+        ):
+            return past(_narrowed(whole, narrowing))
+    except OperationalError as exc:
+        if getattr(exc.__cause__, "sqlstate", None) != STATEMENT_CANCELLED:
+            raise
+        logger.info("topics_chart_slice_not_counted", project_id=project_id)
+        return False
+
+
+def with_topic_units(project_id: str, filters: list[dict]) -> list[dict]:
+    """``filters`` with a topic's (``chart_topic_filters``) as the ids of all
+    its units in their window: the list may stop at its newest, a chart that
+    did would draw the days before them as empty. Raises TopicTooLarge past
+    CHART_MAX_IDS. A topic that is gone since matches nothing, so a snapshot
+    kept under a topic never holds the whole project."""
+    from tracer.services.topics import store
+
+    if not holds_topic(filters):
+        return filters
+    window = window_from_filters(filters)
+    unit = getattr(store.config_for(project_id), "unit", None) or SESSIONS
+    found = []
+    for item in filters:
+        if item.get("column_id") != TOPIC_FILTER_COL:
+            found.append(item)
+            continue
+        param = item["filter_config"]["filter_value"]
+        topic = _topic_named(project_id, param)
+        ids: list[str] = []
+        if topic is not None:
+            in_topic = _of_topic(project_id, topic, param, window)
+            ids, more = _newest_ids(in_topic, CHART_MAX_IDS)
+            if more:
+                # Said to the next ask of the chart (``refuse_too_large``).
+                _keep_fits(_fits_key(project_id, param, filters), True)
+                raise TopicTooLarge
+        found.append(_ids_filter(unit, ids))
+    return found
+
+
 def topic_filter_entries(
     project_id: str,
     topic_param: str | None,
@@ -219,57 +478,22 @@ def topic_filter_entries(
     share, total_sorted, unit_label}}``, with ``cap`` (how many units the
     list holds) when the topic has more. A subtopic id filters to the
     subtopic."""
-    from tracer.models.topics import Topic
     from tracer.services.topics import store
 
     limit = limit or MAX_IDS
-    parsed = parse_topic_param(topic_param)
-    if parsed is None:
-        return [], {}
-    lens, topic_id = parsed
-    topic = Topic.no_workspace_objects.filter(
-        project_id=project_id, id=topic_id, lens=lens
-    ).first()
+    topic = _topic_named(project_id, topic_param)
     if topic is None:
         return [], {}
+    lens = topic.lens
     resolved = store.resolve_topic(topic)
     window = window or window_from_filters([])
     narrowing = parse_topic_slice(topic_param)
-    in_topic = store.assignments(
-        project_id,
-        lens,
-        window=window,
-        topic_ids=[str(resolved.pk)],
-        include_other=False,
-    )
-    if narrowing:
-        # A slice of the topic: its units that ended that way, showed that
-        # behaviour or carried that attribute value.
-        in_topic = _narrowed(in_topic, narrowing)
-        rows = list(
-            in_topic.order_by("-started_at", "unit_id").values_list(
-                "unit_id", flat=True
-            )[: limit + 1]
-        )
-        ids, truncated = rows[:limit], len(rows) > limit
-    else:
-        ids, truncated = store.unit_ids_for_topic(
-            project_id, lens, str(resolved.pk), window=window, limit=limit
-        )
+    in_topic = _in_topic(project_id, resolved, narrowing, window)
+    ids, truncated = _newest_ids(in_topic, limit)
     matched = in_topic.count()
     total_sorted = store.facts(project_id, unit=unit, window=window).count()
     config = store.config_for(project_id)
-    column = "session_id" if unit == SESSIONS else "trace_id"
-    entries = [
-        {
-            "column_id": column,
-            "filter_config": {
-                "filter_type": "text",
-                "filter_op": "in",
-                "filter_value": list(ids) or [NIL_ID],
-            },
-        }
-    ]
+    entries = [_ids_filter(unit, ids)]
     meta = {
         "topic_filter": {
             "topic_id": str(resolved.pk),
@@ -307,9 +531,9 @@ def _narrowed(assignments, narrowing: dict):
     if narrowing.get("signal"):
         query &= signal_q("fact__", narrowing["signal"])
     if narrowing.get("errors"):
-        # The topic page's own rule for "N with errors" (a failed step or an
-        # error count), so the list holds as many as the line says.
-        query &= Q(fact__failure_present=True) | Q(fact__metrics__error_count__gt=0)
+        # The topic page's own rule for "N with errors" (a logged error, never a
+        # shortfall the reading saw), so the list holds as many as the line says.
+        query &= Q(fact__metrics__error_count__gt=0)
     assignments = assignments.filter(query)
     for index, (key, value) in enumerate((narrowing.get("attrs") or {}).items()):
         # The value as text, as Who is hit hardest groups it (a number or a
@@ -321,6 +545,16 @@ def _narrowed(assignments, narrowing: dict):
     return assignments
 
 
+def _page_result(response) -> dict | None:
+    """The list page of a response: its ``result``, or the page itself when
+    it is sent without one (the voice call list)."""
+    data = getattr(response, "data", None)
+    result = data.get("result") if isinstance(data, dict) else None
+    if result is None and isinstance(data, dict) and "results" in data:
+        result = data
+    return result if isinstance(result, dict) else None
+
+
 def attach_topic_meta(response, meta: dict):
     """Puts ``meta["topic_filter"]`` into ``result.metadata`` of a 200 list
     response (into ``metadata`` of a page sent without a ``result``, as the
@@ -328,16 +562,30 @@ def attach_topic_meta(response, meta: dict):
     is."""
     if not meta or getattr(response, "status_code", None) != 200:
         return response
-    data = getattr(response, "data", None)
-    result = data.get("result") if isinstance(data, dict) else None
-    if result is None and isinstance(data, dict) and "results" in data:
-        result = data
-    if not isinstance(result, dict):
+    result = _page_result(response)
+    if result is None:
         return response
     metadata = result.setdefault("metadata", {})
     if isinstance(metadata, dict):
         metadata["topic_filter"] = meta.get("topic_filter")
     return response
+
+
+TOPIC_NOT_APPLIED_MESSAGE = (
+    "The topic filter could not be applied to this export. "
+    "Clear the topic or try again."
+)
+
+
+def topic_not_applied(param: str | None, response) -> bool:
+    """True when ``param`` names a topic and the 200 list ``response`` was not
+    narrowed to it (its page has no ``metadata.topic_filter``): an export
+    then refuses instead of writing every row in the window."""
+    if not _clean_topic(param) or getattr(response, "status_code", None) != 200:
+        return False
+    result = _page_result(response)
+    metadata = result.get("metadata") if result is not None else None
+    return not (isinstance(metadata, dict) and metadata.get("topic_filter"))
 
 
 def project_of_version(request, data) -> str | None:
@@ -370,6 +618,11 @@ def _topic_of(request, data) -> str | None:
         getter = getattr(getattr(request, "query_params", None), "get", None)
         if callable(getter):
             value = getter(TOPIC_PARAM)
+    return _clean_topic(value)
+
+
+def _clean_topic(value) -> str | None:
+    """The topic parameter stripped; None when it is not a non-blank text."""
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 

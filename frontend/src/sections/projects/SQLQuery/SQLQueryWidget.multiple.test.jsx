@@ -5,15 +5,18 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import SQLQueryWidget from "./SQLQueryWidget";
 import { sqlApi } from "./api";
 
-const admission = vi.hoisted(() => ({ active: null }));
+const admission = vi.hoisted(() => ({ active: null, refused: 0 }));
 vi.mock("./api", () => ({
   errorMessage: (error) => error.message,
   sqlApi: {
     runSaved: vi.fn(async ({ saved_query_id, project_id }) => {
-      if (admission.active)
+      if (admission.active) {
+        admission.refused += 1;
         throw Object.assign(new Error("A query is already running"), {
           statusCode: 429,
+          code: "sql_slot_busy",
         });
+      }
       admission.active = saved_query_id;
       return { id: `job-${saved_query_id}`, state: "queued", project_id };
     }),
@@ -49,6 +52,7 @@ const widget = (id) => ({
 describe("SQL dashboard admission backpressure", () => {
   it("eventually displays two distinct widget results without weakening one-active-query admission", async () => {
     admission.active = null;
+    admission.refused = 0;
     render(
       <ThemeProvider theme={createTheme()}>
         <section aria-label="first widget">
@@ -75,11 +79,14 @@ describe("SQL dashboard admission backpressure", () => {
       },
       { timeout: 5000 },
     );
-    expect(
-      sqlApi.runSaved.mock.calls.filter(
-        ([body]) => body.saved_query_id === "second",
-      ).length,
-    ).toBeGreaterThan(1);
+    ["first", "second"].forEach((id) =>
+      expect(
+        sqlApi.runSaved.mock.calls.filter(
+          ([body]) => body.saved_query_id === id,
+        ).length,
+      ).toBe(1),
+    );
+    expect(admission.refused).toBe(0);
     expect(new Set(sqlApi.result.mock.calls.map(([, id]) => id))).toEqual(
       new Set(["job-first", "job-second"]),
     );

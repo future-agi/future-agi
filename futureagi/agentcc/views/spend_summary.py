@@ -1,12 +1,14 @@
 import hashlib
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.db.models import (
     DecimalField,
     Exists,
     OuterRef,
+    Q,
     Subquery,
     Sum,
     TextField,
@@ -23,6 +25,7 @@ from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization import Organization
 from agentcc.models import (
     AgentccAPIKey,
+    AgentccOrgConfig,
     AgentccRequestLog,
     AgentccRequestMetricBucket,
     AgentccSpendLedger,
@@ -33,8 +36,11 @@ from agentcc.serializers.contracts import (
     SpendSummaryQuerySerializer,
     SpendSummaryResponseSerializer,
 )
+from agentcc.services.budget_validation import budget_key_identifiers
+from agentcc.services.request_tag_budgets import tag_budget_spend
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import workspace_q
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -152,6 +158,29 @@ def _period_start(period):
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
+def _days_before(moment):
+    """The ledger rows of the UTC days that began before ``moment``.
+
+    A row has the spend of a whole day. It counts in the window that the day
+    begins in, so windows that together are the period count it once."""
+    moment = moment.astimezone(UTC)
+    if moment.time() == time.min:
+        return Q(spend_date__lt=moment.date())
+    return Q(spend_date__lte=moment.date())
+
+
+def _has_tag_budgets(org_id) -> bool:
+    config = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization_id=org_id, is_active=True, deleted=False
+        )
+        .only("budgets")
+        .first()
+    )
+    budgets = config.budgets if config is not None else None
+    return isinstance(budgets, dict) and bool(budgets.get("tags"))
+
+
 class SpendSummaryView(APIView):
     """
     Returns aggregated spend data so the gateway can seed budget counters
@@ -162,6 +191,12 @@ class SpendSummaryView(APIView):
     With page_size=N an answer has at most N organizations, and next_cursor:
     send it as cursor to get the next page, until it is empty. Every
     organization is on one page. With org_id=ID it has that organization only.
+
+    With since=T, until=T or both it counts the requests of the period that
+    started in [since, until), and names both. What is known by the day only
+    counts in the window that the day begins in. The answers for windows that
+    cover the period add up to the one for all of it, so a caller can read a
+    period that is too long for one answer in pieces.
 
     Response:
     {
@@ -211,11 +246,23 @@ class SpendSummaryView(APIView):
             ledger = AgentccSpendLedger.no_workspace_objects.filter(deleted=False)
             if period != "total":
                 ledger = ledger.filter(spend_date__gte=start.date())
+            window = {}
+            if since := request.validated_query_data.get("since"):
+                logs = logs.filter(started_at__gte=since)
+                buckets = buckets.filter(bucket_start__gte=since)
+                ledger = ledger.exclude(_days_before(since))
+                window["since"] = since.isoformat()
+            if until := request.validated_query_data.get("until"):
+                logs = logs.filter(started_at__lt=until)
+                buckets = buckets.filter(bucket_start__lt=until)
+                ledger = ledger.filter(_days_before(until))
+                window["until"] = until.isoformat()
             if only_org := request.validated_query_data.get("org_id"):
                 logs = logs.filter(organization_id=only_org)
                 buckets = buckets.filter(organization_id=only_org)
                 ledger = ledger.filter(organization_id=only_org)
             scope_kind = None
+            extra: dict[str, Any] = {}
             if not getattr(request, "_spend_summary_admin", False):
                 org_id = getattr(request, "_spend_summary_org_id", None)
                 if org_id is None:
@@ -246,13 +293,30 @@ class SpendSummaryView(APIView):
                     caller_user_id = getattr(request, "_spend_summary_user_id", None)
                     if not caller_user_id:
                         return self._gm.forbidden_response("User required")
+                    organization_logs = logs
                     logs = logs.filter(user_id=caller_user_id)
+                    # No more than Analytics shows this member already: the
+                    # gateway's requests stand in no workspace, and only the
+                    # default workspace of the organization reads those.
+                    workspace = getattr(request, "workspace", None)
+                    if getattr(workspace, "is_default", False):
+                        extra["organization_spend"] = float(
+                            sum(
+                                qs.filter(
+                                    workspace_q(workspace, "workspace", qs.model)
+                                ).aggregate(total=Sum("cost"))["total"]
+                                or 0
+                                for qs in (organization_logs, buckets)
+                            )
+                        )
                     # Unstored metric buckets carry no user_id, so member-scoped
                     # callers only read stored logs and rolled-up spend ledger rows.
                     buckets = buckets.none()
                     ledger = ledger.filter(user_id=caller_user_id)
                 elif scope_kind != "org_admin":
                     return self._gm.forbidden_response("Insufficient permissions")
+                elif not window and _has_tag_budgets(org_id):
+                    extra |= tag_budget_spend(org_id, period)
 
             paging = {}
             page_size = request.validated_query_data.get("page_size")
@@ -376,6 +440,51 @@ class SpendSummaryView(APIView):
                         row["resolved_key_name"], Decimal("0")
                     ) + Decimal(row["total"])
 
+            # Key budgets kept under a gateway key ID read back spend by api_key_id
+            # so restarts without Redis keep pre- and post-rename spend together.
+            if org_totals:
+                budgeted_key_ids: dict[str, set[str]] = {}
+                for oid, cfg_budgets in AgentccOrgConfig.no_workspace_objects.filter(
+                    organization_id__in=list(org_totals),
+                    is_active=True,
+                    deleted=False,
+                ).values_list("organization_id", "budgets"):
+                    idents = budget_key_identifiers(cfg_budgets)
+                    if idents:
+                        budgeted_key_ids[str(oid)] = idents
+                if budgeted_key_ids:
+                    per_key_id_totals: dict[str, dict[str, Decimal]] = {}
+                    budgeted_org_ids = list(budgeted_key_ids)
+                    all_budgeted_key_ids = sorted(
+                        {
+                            ident
+                            for idents in budgeted_key_ids.values()
+                            for ident in idents
+                        }
+                    )
+                    for qs in (logs, buckets, ledger):
+                        for row in (
+                            qs.filter(
+                                organization_id__in=budgeted_org_ids,
+                                api_key_id__in=all_budgeted_key_ids,
+                            )
+                            .values("organization_id", "api_key_id")
+                            .annotate(total=cost_sum)
+                            .filter(total__gt=0)
+                        ):
+                            org_str = str(row["organization_id"])
+                            key_id = str(row["api_key_id"])
+                            if key_id in budgeted_key_ids.get(org_str, ()):
+                                by_id = per_key_id_totals.setdefault(org_str, {})
+                                by_id[key_id] = by_id.get(
+                                    key_id, Decimal("0")
+                                ) + Decimal(row["total"])
+                    for org_str, by_id in per_key_id_totals.items():
+                        org_keys = per_key_totals.setdefault(org_str, {})
+                        for key_id, total in by_id.items():
+                            if key_id not in org_keys:
+                                org_keys[key_id] = total
+
             # Per-org, per-user spend (omitted for API-key-pair callers, which
             # are scoped strictly to their own key's spend).
             if scope_kind != "api_key":
@@ -431,7 +540,9 @@ class SpendSummaryView(APIView):
                 {
                     "period": period,
                     "period_start": start.isoformat(),
+                    **window,
                     "orgs": result,
+                    **extra,
                     **paging,
                 }
             )

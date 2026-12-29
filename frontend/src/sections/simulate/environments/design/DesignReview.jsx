@@ -24,8 +24,8 @@ import { focusRing } from "../buildDrawer/drawerStyles";
 import { extOf } from "../buildDrawer/forms/shared/buildFiles";
 import { ROLES } from "../workspace/sources/sources.constants";
 import AddFilesPanel from "./AddFilesPanel";
-import { STOPPED_BUILD } from "src/api/simulate-environments/designBuild";
 import DesignBuildView from "./DesignBuildView";
+import { STOPPED_BUILD } from "./designBuild";
 import AgentTypeField from "./AgentTypeField";
 import { PlanLine, PlanRow, Quiet } from "./planParts";
 

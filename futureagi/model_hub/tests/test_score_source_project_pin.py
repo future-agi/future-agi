@@ -167,13 +167,13 @@ def replayed_span(user, workspace, monkeypatch):
     monkeypatch.setattr(
         "tracer.services.clickhouse.v2.get_reader", lambda: _Copies(copies)
     )
+    # Of no project, so that both copies can be scored with it.
     label = AnnotationsLabels.objects.create(
         name="Quality Rating",
         type=AnnotationTypeChoices.STAR.value,
         settings={"no_of_stars": 5},
         organization=user.organization,
         workspace=workspace,
-        project=older,
     )
     return SimpleNamespace(
         older=older,
@@ -777,8 +777,8 @@ def test_save_with_another_copys_queue_item_is_refused(
 def test_single_create_with_another_copys_queue_item_is_refused(
     auth_client, replayed_span, source_type
 ):
-    # POST /scores/ takes no pin: the source resolves to the newest copy in
-    # scope (the newer project), so the older copy's queue item is foreign.
+    # Without a pin the source resolves to the newest copy in scope (the newer
+    # project), so the older copy's queue item is foreign.
     items = _default_item_on_each_copy(auth_client, replayed_span, source_type)
     older_score = _score_of(items[replayed_span.older])
 
@@ -800,6 +800,42 @@ def test_single_create_with_another_copys_queue_item_is_refused(
     assert response.data["code"] == "score_project_mismatch"
     assert response.data["message"] == get_error_message("SCORE_PROJECT_MISMATCH")
     _assert_untouched(older_score, rating=2, project=replayed_span.older)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source_type", SOURCE_TYPES)
+def test_single_create_stays_in_the_pinned_project(
+    auth_client, replayed_span, source_type
+):
+    def answer(rating, project, **extra):
+        return auth_client.post(
+            SCORES_URL,
+            {
+                "source_type": source_type,
+                "source_id": SPAN_ID
+                if source_type == "observation_span"
+                else replayed_span.trace_id,
+                "label_id": str(replayed_span.label.id),
+                "value": {"rating": rating},
+                "project_id": str(project.id),
+                **extra,
+            },
+            format="json",
+        )
+
+    # A first answer lands on the pinned copy, not on the newer one.
+    assert answer(4, replayed_span.older).status_code == status.HTTP_200_OK
+    own = Score.objects.get(label=replayed_span.label, deleted=False)
+    assert str(own.tracer_project_id) == str(replayed_span.older.id)
+    assert str(own.queue_item.queue.project_id) == str(replayed_span.older.id)
+    # And it can be changed there, in the queue it was given in.
+    changed = answer(2, replayed_span.older, queue_item_id=str(own.queue_item_id))
+    assert changed.status_code == status.HTTP_200_OK, changed.content
+    _assert_untouched(own, rating=2, project=replayed_span.older)
+    # A project the caller cannot read holds no such trace or span.
+    refused = answer(1, replayed_span.foreign)
+    assert refused.status_code == status.HTTP_404_NOT_FOUND
+    _assert_untouched(own, rating=2, project=replayed_span.older)
 
 
 @pytest.mark.django_db
@@ -952,7 +988,7 @@ def test_single_create_attaches_only_the_resolved_copys_scores(
     }
     unqueued = _unqueued_score_on_each_copy(user, replayed_span, source_type)
 
-    # POST /scores/ takes no pin: the source resolves to the newer copy.
+    # Without a pin the source resolves to the newer copy.
     with TestCase.captureOnCommitCallbacks(execute=True):
         response = auth_client.post(
             SCORES_URL,

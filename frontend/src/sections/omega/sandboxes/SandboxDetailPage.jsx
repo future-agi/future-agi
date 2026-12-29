@@ -1,13 +1,21 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 
-import { OMEGA_STATE } from "src/sections/omega/shared";
+import { RouterLink } from "src/routes/components";
+import {
+  OMEGA_STATE,
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 
 import { useSandbox, useSandboxList } from "./api/queries";
 import CopyIdButton from "./components/CopyIdButton";
@@ -24,8 +32,14 @@ import OverviewTab from "./detail/OverviewTab";
 import RunTab from "./detail/RunTab";
 import SnapshotsTab from "./detail/SnapshotsTab";
 import {
+  AGENT_COMPUTER_TAG,
+  chatOfComputer,
+  isAgentComputer,
+} from "./lib/agentComputer";
+import {
   SANDBOX_TABS,
   isSandboxId,
+  runHref,
   sandboxPath,
   sandboxesPath,
 } from "./lib/links";
@@ -252,7 +266,7 @@ function DetailBody({ id, tab }) {
     overview: <OverviewTab sandbox={sandbox} caps={caps} />,
     files: <FilesTab sandbox={sandbox} />,
     run: <RunTab sandbox={sandbox} />,
-    snapshots: <SnapshotsTab sandbox={sandbox} />,
+    snapshots: <SnapshotsTab sandbox={sandbox} caps={caps} />,
     activity: <ActivityTab sandbox={sandbox} />,
   };
 
@@ -270,6 +284,25 @@ function DetailBody({ id, tab }) {
             <QuietTag>
               {sandbox.readOnly ? "Agent run · read-only" : "Agent run"}
             </QuietTag>
+          )}
+          {isAgentComputer(sandbox) && (
+            <QuietTag>{AGENT_COMPUTER_TAG}</QuietTag>
+          )}
+          {chatOfComputer(sandbox) && (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ overflowWrap: "anywhere" }}
+            >
+              Works for the chat{" "}
+              <Link
+                component={RouterLink}
+                href={runHref(chatOfComputer(sandbox).runId)}
+                data-testid="sandbox-chat"
+              >
+                {chatOfComputer(sandbox).title || "of its agent"}
+              </Link>
+            </Typography>
           )}
           {sandbox.origin === "restored" && <QuietTag>Restored</QuietTag>}
           <Box
@@ -315,6 +348,24 @@ function DetailBody({ id, tab }) {
       }
       action={<DetailActions sandbox={sandbox} onLeaving={handleLeaving} />}
     >
+      {query.error?.signInExpired && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          data-testid="sandbox-detail-sign-in-expired"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => window.location.reload()}
+            >
+              {SIGN_IN_EXPIRED_ACTION}
+            </Button>
+          }
+        >
+          {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
+        </Alert>
+      )}
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
           sx={{ boxShadow: "none" }}

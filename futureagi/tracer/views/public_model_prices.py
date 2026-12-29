@@ -3,10 +3,12 @@
 Reads need an ``observe:read`` (or full) key. Writes need a full key whose user
 may write to the workspace, the same rule that gates every API-key write; they
 go through ``model_hub.services.custom_model_prices.add_price``, the service the
-app's ``custom_models/<id>/prices/`` route uses. History is append-only, so
-there is no price delete (the app has none either). A new price applies to spans
-that start at or after its ``effective_from``; stored span costs are never
-re-priced.
+app's ``custom_models/<id>/prices/`` route uses. As in the app,
+organization-level models are read-only whenever the request resolves to a
+workspace, including a key with no workspace bound that falls back to its
+user's default workspace. History is append-only, so there is no price delete
+(the app has none either). A new price applies to spans that start at or after
+its ``effective_from``; stored span costs are never re-priced.
 """
 
 import uuid
@@ -16,9 +18,14 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from model_hub.models.custom_models import effective_index
 from model_hub.services.custom_model_prices import (
     PriceRefused,
     add_price,
+)
+from model_hub.views.custom_model import (
+    ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE,
+    _is_read_only_org_model,
 )
 
 try:
@@ -82,10 +89,8 @@ def _entry(price):
 def _current(model, history, now):
     """The price in effect now: the latest ``effective_from`` <= now, else the
     earliest (``CustomAIModel.price_at``), computed on the prefetched history."""
-    started = [price for price in history if price.effective_from <= now]
-    if started:
-        return started[-1]
-    return history[0] if history else None
+    idx = effective_index([price.effective_from for price in history], now)
+    return None if idx is None else history[idx]
 
 
 def _record(model, now):
@@ -163,6 +168,8 @@ class PublicModelPriceListView(_PublicQueryView):
         model = _models(request).filter(user_model_id=data["model_name"]).first()
         if model is None:
             return self._not_found(NOT_FOUND)
+        if _is_read_only_org_model(model.workspace_id, request):
+            return self._gm.forbidden_response(ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE)
         values = {
             stored: data.get(public) for public, stored in RATE_FIELDS if public in data
         }

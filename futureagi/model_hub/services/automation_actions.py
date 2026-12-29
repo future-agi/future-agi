@@ -326,11 +326,13 @@ def merge_tags(existing, tags):
 def add_trace_tags(project, trace_id, tags):
     """Add tags through the trace tag write path used by the trace API.
 
-    A PostgreSQL trace saves its JSON tags; a collector-only trace reads its
-    current CH tag list and writes the merged list via update_collector_trace_tags.
+    A PostgreSQL trace saves its JSON tags and mirrors the committed row to
+    ClickHouse; a collector-only trace reads its current CH tag list and writes
+    the merged list via update_collector_trace_tags.
     """
     from tracer.models.trace import Trace
     from tracer.services import trace_tags
+    from tracer.services.clickhouse.v2 import trace_writer
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
     trace = (
@@ -354,6 +356,7 @@ def add_trace_tags(project, trace_id, tags):
             if merged != list(trace.tags or []):
                 trace.tags = merged
                 trace.save(update_fields=["tags", "updated_at"])
+                trace_writer.mirror_traces_on_commit([trace.id])
         return
     current = trace_tags.read_collector_trace_tags(
         V2AnalyticsQueryService(), trace_id=str(trace_id), project_id=str(project.pk)
@@ -448,6 +451,7 @@ def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
         "added": len(succeeded),
         "duplicates": 0,
         "failed": failed,
+        "outcome": "partial" if failed or deferred else "complete",
     }
     if deferred:
         out["deferred"] = deferred

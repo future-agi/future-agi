@@ -9,10 +9,11 @@
 
 import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Box,
   Button,
+  Link,
   Stack,
   Table,
   TableBody,
@@ -25,7 +26,9 @@ import { enqueueSnackbar } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import axios from "src/utils/axios";
+import { RouterLink } from "src/routes/components";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { logStorageHref } from "src/sections/gateway/settings/settingsLinks";
 import {
   formatUsdCents,
   moneySign,
@@ -45,6 +48,7 @@ import {
   normalizeLogStorageMode,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
+import { useRetentionReadAgain, wasRefused } from "./useRetentionReadAgain";
 import RetentionChangeDialog from "./RetentionChangeDialog";
 
 const ORG_ADMIN_LEVEL = 8;
@@ -79,7 +83,8 @@ function logModeLabel(mode, modeOptions) {
       : opt.label;
 }
 
-function formatRowStatus(row, modeOptions) {
+/** The status of a row. ``canChange``: its dialog can end the storage. */
+function formatRowStatus(row, modeOptions, canChange) {
   const days = finiteNumber(row.days);
   const included = finiteNumber(row.included_days);
   const rate = row.extension_usd_per_gb_month ?? row.rate_usd_per_gb_mo ?? null;
@@ -92,6 +97,44 @@ function formatRowStatus(row, modeOptions) {
   }
 
   if (row.data_type === "gateway_logs") {
+    if (row.mode_from_before) {
+      const [{ label }] = resolveGatewayLogStorageOptions([
+        row.mode_from_before,
+      ]);
+      if (canChange) return `${label} · stored as before`;
+      return (
+        <>
+          {`${label} · stored as before, can be switched off in the `}
+          <Link
+            component={RouterLink}
+            href={logStorageHref()}
+            color="text.link"
+            underline="hover"
+          >
+            gateway config
+          </Link>
+        </>
+      );
+    }
+    if (row.mode_of_gateway_config) {
+      const [{ label }] = resolveGatewayLogStorageOptions([
+        row.mode_of_gateway_config,
+      ]);
+      if (canChange) return `${label} · stored, set in the gateway config`;
+      return (
+        <>
+          {`${label} · stored, set in the `}
+          <Link
+            component={RouterLink}
+            href={logStorageHref()}
+            color="text.link"
+            underline="hover"
+          >
+            gateway config
+          </Link>
+        </>
+      );
+    }
     const modeText = logModeLabel(
       row.gateway_log_storage_mode ?? row.log_storage_mode,
       modeOptions,
@@ -132,6 +175,12 @@ function buildRows(apiData, normalizedPlan) {
     apiData?.gateway_log_storage?.mode ||
     apiData?.log_storage_mode ||
     null;
+  // Logs are stored in this mode while none is saved here.
+  const modeOfGatewayConfig =
+    apiData?.gateway_log_storage?.mode_of_gateway_config || undefined;
+  // The same, for an organization that was there before storage had a price.
+  const modeFromBefore =
+    apiData?.gateway_log_storage?.mode_from_before || undefined;
   const topLevelAllowCustomDays = Boolean(apiData?.allow_custom_days);
 
   if (serverRows && serverRows.length > 0) {
@@ -146,7 +195,9 @@ function buildRows(apiData, normalizedPlan) {
         row.extension_usd_per_gb_month ?? row.rate_usd_per_gb_mo ?? defaultRate;
       const rowLogMode =
         dataType === "gateway_logs"
-          ? row.gateway_log_storage_mode ||
+          ? modeOfGatewayConfig ||
+            modeFromBefore ||
+            row.gateway_log_storage_mode ||
             row.log_storage_mode ||
             topLevelLogMode
           : undefined;
@@ -162,6 +213,10 @@ function buildRows(apiData, normalizedPlan) {
         rate_usd_per_gb_mo: rowRate,
         gateway_log_storage_mode: rowLogMode,
         log_storage_mode: rowLogMode,
+        mode_of_gateway_config:
+          dataType === "gateway_logs" ? modeOfGatewayConfig : undefined,
+        mode_from_before:
+          dataType === "gateway_logs" ? modeFromBefore : undefined,
         allow_custom_days: Boolean(
           row.allow_custom_days ?? topLevelAllowCustomDays,
         ),
@@ -246,7 +301,6 @@ function computeCostBreakdown(retentionData) {
 
 export default function DataRetentionSection({ plan }) {
   const headingId = useId();
-  const queryClient = useQueryClient();
   const { orgLevel } = useOrganization();
   const canEdit = isOrgAdminLevel(orgLevel);
   const [editingRow, setEditingRow] = useState(null);
@@ -271,6 +325,7 @@ export default function DataRetentionSection({ plan }) {
     meta: { errorHandled: true },
   });
 
+  const { readAgain, readWhatIsSaved } = useRetentionReadAgain();
   const cancelPendingMutation = useMutation({
     mutationFn: (row) =>
       axios.post(updateUrl, {
@@ -278,12 +333,11 @@ export default function DataRetentionSection({ plan }) {
         days: row.days,
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-retention"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+      readAgain();
       enqueueSnackbar("Scheduled shortening cancelled", { variant: "success" });
     },
     onError: (err) => {
+      if (!wasRefused(err)) return readWhatIsSaved();
       const reason =
         err?.response?.data?.result ??
         err?.result ??
@@ -295,6 +349,7 @@ export default function DataRetentionSection({ plan }) {
           : "Could not cancel scheduled shortening",
         { variant: "error" },
       );
+      return undefined;
     },
   });
 
@@ -466,7 +521,11 @@ export default function DataRetentionSection({ plan }) {
                         color="text.secondary"
                         sx={TABULAR}
                       >
-                        {formatRowStatus(row, gatewayLogModeOptions)}
+                        {formatRowStatus(
+                          row,
+                          gatewayLogModeOptions,
+                          canChangeRow,
+                        )}
                       </Typography>
                     </TableCell>
                     <TableCell align="right" sx={cellSx}>

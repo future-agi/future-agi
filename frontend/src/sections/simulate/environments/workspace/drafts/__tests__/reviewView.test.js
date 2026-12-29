@@ -11,6 +11,8 @@ import {
   saveLine,
   sourceLine,
   sourceLink,
+  suggestedName,
+  NAME_LIMIT,
 } from "../reviewView";
 
 const change = (overrides) => ({
@@ -268,6 +270,37 @@ describe("sources", () => {
     };
     expect(sourceLine(both)).toMatchObject({ kind: "file", file: "o.csv" });
     expect(sourceLink(both)).toEqual({ kind: "chat", messageId: "m2" });
+  });
+});
+
+describe("suggestedName", () => {
+  const scenario = (n, over) =>
+    change({
+      id: `scenario:s${n}`,
+      kind: "scenario",
+      action: "added",
+      summary: `Add scenario s${n}`,
+      decision: "accepted",
+      ...over,
+    });
+
+  it("counts the scenarios where one name would stand for many", () => {
+    expect(suggestedName([scenario(1)])).toBe("Add scenario s1");
+    expect(suggestedName([scenario(1), scenario(2), scenario(3)])).toBe(
+      "Add 3 scenarios",
+    );
+    // One left out of the version is not counted.
+    expect(
+      suggestedName([scenario(1), scenario(2, { decision: "rejected" })]),
+    ).toBe("Add scenario s1");
+  });
+
+  it("says how many more there are beside other changes, within the limit", () => {
+    const other = change({ decision: "accepted", summary: "x".repeat(100) });
+    const name = suggestedName([other, scenario(1), scenario(2)]);
+    expect(name).toMatch(/^x+ and 2 more$/);
+    expect(name).toHaveLength(NAME_LIMIT);
+    expect(suggestedName([])).toBe("");
   });
 });
 

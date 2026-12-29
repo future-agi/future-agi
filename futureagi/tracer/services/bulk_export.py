@@ -15,10 +15,12 @@ from inspect import unwrap
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from django.db.models import Q
 from django.utils import timezone
 
+from accounts.models.organization import Organization
 from tracer.models.bulk_export import BulkExportJob
 from tracer.services.export_destination import (
     PRIVATE_EXPORT_PREFIX,
@@ -33,6 +35,11 @@ from tracer.utils.media_offload import (
     resolve_media,
 )
 
+if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
+    from tracer.models.project import Project
+
 # Every page repeats the list's fixed reads, so fewer, larger pages finish
 # sooner. A session page stays within the candidates one session read examines.
 PAGE_SIZE = {"traces": 200, "spans": 200, "sessions": 100}
@@ -41,6 +48,20 @@ MEDIA_BUDGET_ROWS = 100
 PARQUET_ROW_GROUP_SIZE = 500
 JOB_TIMEOUT_SECONDS = 3600
 QUEUED_JOB_TIMEOUT_SECONDS = 30 * 60
+
+# Queued or running one-shot exports to the default storage (started in the
+# app or through the public API) that one project, and one organization across
+# all its projects, may have at once.
+MAX_CONCURRENT_EXPORTS = 3
+MAX_ORG_CONCURRENT_EXPORTS = 10
+EXPORT_CAP_MESSAGE = (
+    "This project already has the most exports running at once. Wait for one to finish."
+)
+EXPORT_ORG_CAP_MESSAGE = (
+    "This organization already has the most exports running at once. "
+    "Wait for one to finish."
+)
+EXPORT_CAP_CODE = "export_limit"
 
 # The export schedules' retry rule and the public API read these texts, so a
 # job that stopped at a limit is told apart from one that only needs a retry.
@@ -78,8 +99,17 @@ def read_observe_page(job, cursor):
     from accounts.models.workspace import Workspace
     from tfc.middleware.workspace_context import workspace_context
     from tracer.serializers.bulk_export import validate_export_query
+    from tracer.services.bulk_export_topic import (
+        EXPORT_TOPIC_MAX_IDS,
+        TopicFilterUnavailable,
+        TopicOverCap,
+        effective_window,
+        resolve_topic_filter_within_cap,
+        topic_too_large_message,
+    )
     from tracer.services.clickhouse.list_cursor import list_cursor_boundary_fingerprint
     from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.export_destination import ExportConfigurationError
     from tracer.utils.workspace_scope import project_queryset_for_request
     from tracer.views.observation_span import ObservationSpanView
     from tracer.views.trace import TraceView
@@ -120,6 +150,10 @@ def read_observe_page(job, cursor):
         elif not user.has_global_workspace_access(project.organization):
             raise ValueError("Export workspace is no longer available")
     options = validate_export_query(job.row_type, job.filters, job.project_id)
+    raw_topic = options.pop("topic", None)
+    topic = (
+        raw_topic.strip() if isinstance(raw_topic, str) and raw_topic.strip() else None
+    )
     options.update(
         page_number=0,
         page_size=PAGE_SIZE[job.row_type],
@@ -151,6 +185,28 @@ def read_observe_page(job, cursor):
     view.action = method
     view.kwargs = {}
     with workspace_context(workspace, organization=project.organization, user=user):
+        if topic:
+            entries = getattr(job, "_topic_entries", None)
+            if entries is None:
+                cap = EXPORT_TOPIC_MAX_IDS[job.row_type]
+                try:
+                    entries = resolve_topic_filter_within_cap(
+                        request_obj,
+                        str(project.pk),
+                        topic,
+                        effective_window(options.get("filters") or []),
+                        cap,
+                    )
+                except TopicOverCap as exc:
+                    raise ExportConfigurationError(
+                        topic_too_large_message(exc.cap)
+                    ) from exc
+                except TopicFilterUnavailable as exc:
+                    raise ExportConfigurationError(
+                        "This topic can no longer be exported."
+                    ) from exc
+                job._topic_entries = entries
+            options["filters"] = [*(options.get("filters") or []), *entries]
         # Background pages are not bound by the interactive header's wall,
         # but still have a finite per-page deadline inside the job deadline.
         deadline_key = (
@@ -268,12 +324,16 @@ def _write_file(spool, output, fields, file_format, compression="none"):
 
 
 def forget_warehouse_credentials(job_id):
-    """A terminal warehouse job has no download and never needs the key again;
-    rotating or deleting the schedule must not leave copies on old jobs."""
+    """Clear stored credentials once a job will never need them again.
+
+    Failed jobs of any destination type and completed warehouse jobs have no
+    download URL and never read ``encrypted_credentials`` again; clearing them
+    prevents stale credential copies from accumulating on old job rows.
+    """
     BulkExportJob.objects.filter(
+        Q(status="failed")
+        | Q(status="completed", destination__type__in=WAREHOUSE_TYPES),
         pk=job_id,
-        status__in=["completed", "failed"],
-        destination__type__in=WAREHOUSE_TYPES,
     ).update(encrypted_credentials=None)
 
 
@@ -304,6 +364,54 @@ def expire_queued_export(job_id, *, now=None):
         finished_at=now,
         updated_at=now,
     )
+
+
+def default_storage_exports(organization_id: Any) -> "QuerySet[BulkExportJob]":
+    """The organization's one-shot exports to the default storage.
+
+    These are the only jobs the public routes read or count. A scheduled job
+    or one bound for a customer destination is never one, so a key never
+    reaches a customer's bucket or its credentials. One-shot jobs started in
+    the app hold the same project's traces on the same storage, so they are
+    read and counted too.
+    """
+    return BulkExportJob.objects.filter(
+        project__organization_id=organization_id,
+        schedule__isnull=True,
+        destination={},
+    )
+
+
+def enforce_one_shot_export_cap(project: "Project") -> str | None:
+    """The cap message when the project or its organization has the most
+    one-shot exports running, else None. Run inside ``transaction.atomic()``
+    before the job is created, so the org lock covers the count and the create.
+    """
+    organization_id = project.organization_id
+    # One count-and-create at a time per organization, so the
+    # project and the organization caps hold under concurrent starts.
+    Organization.objects.select_for_update(no_key=True).only("pk").get(
+        pk=organization_id
+    )
+    now = timezone.now()
+    horizon = now - timedelta(seconds=JOB_TIMEOUT_SECONDS + QUEUED_JOB_TIMEOUT_SECONDS)
+    jobs = default_storage_exports(organization_id)
+    recent = jobs.filter(created_at__gte=horizon)
+    # A queued job past its queue wait is failed first, as a poll
+    # would, so a lost enqueue does not hold the cap.
+    stale = recent.filter(
+        status="queued",
+        created_at__lte=now - timedelta(seconds=QUEUED_JOB_TIMEOUT_SECONDS),
+    )
+    for job_id in stale.values_list("pk", flat=True):
+        expire_queued_export(job_id, now=now)
+    running = recent.filter(status__in=("queued", "running"))
+    active = list(running.values_list("project_id", flat=True))
+    if active.count(project.pk) >= MAX_CONCURRENT_EXPORTS:
+        return EXPORT_CAP_MESSAGE
+    if len(active) >= MAX_ORG_CONCURRENT_EXPORTS:
+        return EXPORT_ORG_CAP_MESSAGE
+    return None
 
 
 def run_export(job_id, *, destination=None, read_page=None):

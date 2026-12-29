@@ -111,7 +111,9 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_usage_events_dropped_total", "counter",
 		"Usage events dropped before reaching Redis since the process started.", strconv.FormatUint(s.Dropped, 10))
 	writeMetric(w, "fi_collector_usage_events_failed_total", "counter",
-		"Usage events whose Redis write failed since the process started.", strconv.FormatUint(s.Failed, 10))
+		"Usage events lost after a failed Redis write since the process started.", strconv.FormatUint(s.Failed, 10))
+	writeMetric(w, "fi_collector_usage_events_kept", "gauge",
+		"Usage events that Redis did not take, waiting to be sent again.", strconv.Itoa(s.Kept))
 	writeMetric(w, "fi_collector_usage_events_written_total", "counter",
 		"Usage events written to Redis since the process started.", strconv.FormatUint(s.Written, 10))
 	writeMetric(w, "fi_collector_usage_queue_depth", "gauge",

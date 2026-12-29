@@ -285,6 +285,66 @@ describe("axios response shape", () => {
     });
   });
 
+  it("reads the JSON body of a failed blob request", async () => {
+    const rejected = axiosInstance.interceptors.response.handlers.find(
+      (handler) => handler.rejected,
+    ).rejected;
+    const failed = (status, body) => ({
+      config: { url: "/reports/export/", method: "post", responseType: "blob" },
+      response: { status, headers: {}, data: new Blob([body]) },
+    });
+
+    await expect(
+      rejected(
+        failed(500, JSON.stringify({ detail: "No calls.", code: "empty" })),
+      ),
+    ).rejects.toEqual({
+      detail: "No calls.",
+      code: "empty",
+      statusCode: 500,
+      transportCode: undefined,
+    });
+    await expect(rejected(failed(502, "<html></html>"))).rejects.toEqual({
+      statusCode: 502,
+      transportCode: undefined,
+    });
+  });
+
+  it("recognises a refusal code sent as a blob", async () => {
+    const rejected = axiosInstance.interceptors.response.handlers.find(
+      (handler) => handler.rejected,
+    ).rejected;
+    const onNoAccess = vi.fn();
+    window.addEventListener("no-workspace-access", onNoAccess);
+
+    await expect(
+      rejected({
+        config: { url: "/reports/export/", method: "post" },
+        response: {
+          status: 403,
+          headers: {},
+          data: new Blob([JSON.stringify({ code: "no_workspace_access" })]),
+        },
+      }),
+    ).rejects.toMatchObject({ code: "no_workspace_access", statusCode: 403 });
+
+    window.removeEventListener("no-workspace-access", onNoAccess);
+    expect(onNoAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not spread a text body into one key per character", async () => {
+    const rejected = axiosInstance.interceptors.response.handlers.find(
+      (handler) => handler.rejected,
+    ).rejected;
+
+    await expect(
+      rejected({
+        config: { url: "/reports/", method: "get" },
+        response: { status: 502, headers: {}, data: "<html></html>" },
+      }),
+    ).rejects.toEqual({ statusCode: 502, transportCode: undefined });
+  });
+
   it("preserves errors raised before a request receives a response", async () => {
     const rejected = axiosInstance.interceptors.response.handlers.find(
       (handler) => handler.rejected,
@@ -653,6 +713,55 @@ describe("user-info refusals and the tab's selection", () => {
       expect(post).toHaveBeenCalled();
     } finally {
       localStorage.clear();
+    }
+  });
+
+  it("decodes a 410 JSON Blob error response without mutating error.response.data", async () => {
+    const blob = new Blob(
+      [
+        JSON.stringify({
+          detail: "This result has expired. Run the query again.",
+        }),
+      ],
+      { type: "application/json" },
+    );
+    const config = {
+      url: "/tracer/sql-query/exec-1/download/",
+      method: "get",
+      responseType: "blob",
+    };
+    const response = { status: 410, data: blob, config };
+
+    await expect(
+      rejectedHandler()({ config, response }),
+    ).rejects.toMatchObject({
+      statusCode: 410,
+      detail: "This result has expired. Run the query again.",
+    });
+    expect(response.data).toBe(blob);
+  });
+
+  it("rejects cleanly without detail when a 502 error response is a non-JSON HTML Blob", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const htmlBlob = new Blob(["<html><body>502 Bad Gateway</body></html>"], {
+      type: "text/html",
+    });
+    const config = {
+      url: "/tracer/sql-query/exec-1/download/",
+      method: "get",
+      responseType: "blob",
+    };
+
+    try {
+      const rejected = await rejectedHandler()({
+        config,
+        response: { status: 502, data: htmlBlob, config },
+      }).catch((err) => err);
+
+      expect(rejected).toMatchObject({ statusCode: 502 });
+      expect(rejected.detail).toBeUndefined();
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });

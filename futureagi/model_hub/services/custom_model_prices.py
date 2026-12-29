@@ -68,7 +68,10 @@ def add_price(ai_model, data, *, created_by):
             # update() skips save(), so clear the rate cached at span ingest
             # here; the clear runs once the outer transaction commits.
             invalidate_custom_model_pricing_cache(
-                ai_model.organization_id, ai_model.workspace_id, ai_model.user_model_id
+                ai_model.organization_id,
+                ai_model.workspace_id,
+                ai_model.user_model_id,
+                pattern=bool(ai_model.match_pattern),
             )
     except IntegrityError:
         raise PriceRefused(DUPLICATE_MESSAGE) from None

@@ -291,6 +291,18 @@ export function serviceSplit(split = {}, rest = {}) {
   };
 }
 
+/** A split whose values moved alike, for serviceSplit. */
+export const EVEN_SPLIT = {
+  even: true,
+  worst: null,
+  segments: [
+    segment("checkout", 92, 60, -9.6, -10),
+    segment("refunds", 91, 61, -9, -9),
+    segment("orders", 93, 62, -9.3, -9),
+    segment(null, 92, 61, -3.1, -3, { kind: "other", range: null }),
+  ],
+};
+
 /**
  * What POST /tracer/why/decompose/ answers for a split by plan over the
  * same windows: three plans, the free plan the worst, and the Other row.
@@ -680,6 +692,7 @@ export function explanation({ result = {}, ...rest } = {}) {
           origin: "span attribute prompt_version",
           ref: "3f1c9a52-0000-4000-8000-000000000024",
           diff: null,
+          splits_traces: true,
         },
         {
           id: MODEL_EVENT,
@@ -690,6 +703,7 @@ export function explanation({ result = {}, ...rest } = {}) {
           origin: "span attribute model",
           ref: "claude-haiku-5-5",
           diff: null,
+          splits_traces: true,
         },
       ],
       comparisons: {

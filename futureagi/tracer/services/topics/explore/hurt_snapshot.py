@@ -41,7 +41,7 @@ import structlog
 from django.core.cache import cache
 from django.utils import timezone
 
-from tracer.services.topics import pg_memory
+from tracer.services.topics import freshness, night, pg_memory
 from tracer.services.topics.explore import MAP_ONLY_LENS, rows_lens
 
 logger = structlog.get_logger(__name__)
@@ -166,20 +166,25 @@ def span_days(window) -> int | None:
 
 
 def topics_digest(project, row_lens: str) -> str:
-    """A digest of the lens's topics (id, name, status, expected hand-off),
-    ordered by id. It is read from the rows, so it catches renames and
-    merges however they were written, queryset.update() included."""
+    """A digest of the lens's topics (id, name, status, parent, expected
+    hand-off), ordered by id, and the lens's newest edit (a session moved by
+    hand changes no topic row). It is read from the rows, so it catches
+    renames and merges however they were written, queryset.update()
+    included. Sorting fields stay out, so automatic sorting keeps the copy."""
     from tracer.models.topics import Topic
+    from tracer.services.topics import analytics
 
     rows = (
-        Topic.objects.filter(project=project, lens=row_lens)
+        night.in_sight(Topic.objects.filter(project=project, lens=row_lens))
         .order_by("id")
-        .values_list("id", "name", "status", "expected_handoff")
+        .values_list("id", "name", "status", "parent_id", "expected_handoff")
     )
     digest = hashlib.sha1(usedforsecurity=False)
-    for topic_id, name, status, handoff in rows:
-        line = f"{topic_id}\x1f{name}\x1f{status}\x1f{bool(handoff)}\x1e"
-        digest.update(line.encode())
+    for topic_id, name, status, parent_id, handoff in rows:
+        line = f"{topic_id}\x1f{name}\x1f{status}\x1f{parent_id}"
+        digest.update(f"{line}\x1f{bool(handoff)}\x1e".encode())
+    edit = analytics.newest_edit(project, row_lens)
+    digest.update(f"edit\x1f{edit}".encode())
     return digest.hexdigest()
 
 
@@ -265,6 +270,11 @@ def lookup(project, *, row_lens: str, measure_id: str, window) -> dict | None:
     result = dict(snapshot["result"])
     extra = result.get("extra")
     computed = _parse(snapshot.get("computed_at"))
+    # Explore's own copy of the card is no newer than the snapshot in it.
+    if computed:
+        freshness.note(computed.timestamp())
+    else:
+        freshness.note_within(TTL_S)
     as_of = min(computed, end).isoformat() if computed else snapshot["end"]
     result["extra"] = {
         **(extra if isinstance(extra, dict) else {}),
@@ -372,14 +382,25 @@ def _storable(result: object) -> bool:
     return not (isinstance(extra, dict) and extra.get("partial"))
 
 
-def _fresh(snapshot: HurtSnapshot | None, digest: str, now: datetime) -> bool:
+def _fresh(
+    snapshot: HurtSnapshot | None,
+    digest: str,
+    now: datetime,
+    stands: night.Standing | None = None,
+) -> bool:
+    """Whether the copy need not be read again yet: for nearly as long as it is
+    kept while a nightly run holds it as it is (``night``), and not at all from
+    before its end, when it moved sessions between the topics."""
     if snapshot is None or snapshot.get("topics") != digest:
         return False
     computed = _parse(snapshot.get("computed_at"))
     if computed is None:
         return False
+    if stands is not None and computed.timestamp() < stands.since:
+        return False
     age = (_aware(now) - computed).total_seconds()
-    return age < REFRESH_S
+    held = stands is not None and stands.holds(computed.timestamp())
+    return age < (TTL_S - REFRESH_S if held else REFRESH_S)
 
 
 def _tried(
@@ -442,6 +463,7 @@ def _due(project, config, now: datetime, *, force: bool) -> list[Due]:
     work: topics that change meanwhile leave a copy that no longer matches,
     never a stale one that does."""
     due: list[Due] = []
+    stands = night.standing(project)
     digests: dict[str, str | None] = {}
     wanted = targets(project, config)
     for days in SPANS_DAYS:
@@ -465,7 +487,7 @@ def _due(project, config, now: datetime, *, force: bool) -> list[Due]:
                 snapshot_key = key(project.id, row_lens, measure_id, days, end)
                 if not force and (
                     _tried(project.id, row_lens, measure_id, days, end)
-                    or _fresh(_read(snapshot_key), digest, now)
+                    or _fresh(_read(snapshot_key), digest, now, stands)
                 ):
                     continue
                 due.append((row_lens, measure_id, days, window, digest))

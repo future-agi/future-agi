@@ -63,8 +63,9 @@ func (p *Plugin) cardFor(rc *models.RequestContext, a *models.Attempt, serving, 
 	} else {
 		candidates = modelCandidates(rc, a.Model)
 	}
+	pr := p.pricerFor(rc, a)
 	for _, model := range candidates {
-		if card, source, ok := p.pricer().CardAt(a.Provider, model, endpointID(rc, a), managed, billingTime(rc)); ok {
+		if card, source, ok := pr.CardAt(a.Provider, model, endpointID(rc, a), managed, billingTime(rc)); ok {
 			if !managed {
 				card = withoutUnusedImageLine(rc, scaleCard(card, p.aliasFactor(rc)), usage, serving)
 			}
@@ -270,7 +271,7 @@ func (p *Plugin) orgCard(rc *models.RequestContext, a *models.Attempt, endpoint 
 	}
 	for _, m := range candidates {
 		if ov := orgdb.Override(orgCfg, a.Provider, m); orgdb.HasPrice(ov) {
-			base, _, _ := p.pricer().CardAt(a.Provider, m, endpoint, false, billingTime(rc))
+			base, _, _ := p.pricerFor(rc, a).CardAt(a.Provider, m, endpoint, false, billingTime(rc))
 			return orgdb.PriceCard(ov, base)
 		}
 	}
@@ -324,6 +325,10 @@ func orgCardModels(rc *models.RequestContext, a *models.Attempt) []string {
 	if !movesDownModelChain(a.Kind) {
 		for _, m := range modelCandidates(rc, a.Model) {
 			add(m)
+		}
+		if alias := rc.Metadata["model_alias"]; alias != "" {
+			add(alias)
+			add(otherModelForm(a.Provider, alias))
 		}
 	}
 	return out

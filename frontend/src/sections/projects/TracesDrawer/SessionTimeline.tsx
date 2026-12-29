@@ -1,159 +1,172 @@
-import { useId } from "react";
-import type { ComponentType, ReactElement } from "react";
-import { Box, ButtonBase, Typography } from "@mui/material";
-import type { Theme } from "@mui/material/styles";
-
+import { memo, useMemo } from "react";
+import type { ComponentType, CSSProperties, ReactElement } from "react";
 import CustomTooltipJs from "src/components/tooltip";
-import { formatMs, formatStartTimeByRequiredFormat } from "src/utils/utils";
-
-import type {
-  SessionTimeline as SessionTimelineModel,
-  TimelineBar,
-} from "./sessionModel";
+import { Press as PressJs } from "./reader/ReaderParts";
+import type { Exchange, ReadingOver, SessionFacts } from "./screenTypes";
+import { clock, count, dateOf, dayOf, lasted } from "./screenWords";
+import { buildTimeline } from "./sessionModel";
 
 export interface SessionTimelineProps {
-  // buildTimeline(traces): { bars, lanes, omitted }.
-  timeline: SessionTimelineModel;
-  selectedTraceId: string | null;
-  onSelectTrace: (traceId: string) => void;
+  turns: Exchange[];
+  /** How many turns the session has, more than are loaded perhaps. */
+  total: number | null;
+  /** When it began and how long it took: the line is as long as all of it. */
+  facts: SessionFacts | null;
+  /** The turn one reads, by its place. */
+  reading: number | null;
+  /** While a search runs: how often it was found, by the turn's place. */
+  found?: Map<number, number> | null;
+  /** The reading over the words: the turn that broke is red here as well. */
+  over?: Pick<ReadingOver, "turns"> | null;
+  onGo(index: number): void;
+  /** One column: shown only when it was asked for. */
+  asked?: boolean;
 }
 
-// The JS tooltip, typed here for what this rail passes it.
+// The JS parts, typed here for what this line passes them.
 const CustomTooltip = CustomTooltipJs as unknown as ComponentType<{
   show: boolean;
   title: string;
-  placement?: "top";
+  placement?: "top" | "bottom";
   children: ReactElement;
 }>;
+const Press = PressJs as unknown as ComponentType<
+  Record<string, unknown> & { style?: CSSProperties }
+>;
 
-// The DS border roles the MUI palette type does not declare. Optional, so a
-// theme without them (a bare test theme) falls back instead of throwing.
-type DsPalette = Theme["palette"] & { border?: { focus?: string } };
+// Traces that run at the same time stand under each other, three lanes at
+// most: the last one holds all others.
+const MOST_LANES = 3;
 
-const focusRing = (t: Theme) =>
-  `2px solid ${(t.palette as DsPalette).border?.focus ?? t.palette.primary.main}`;
+const DAY = 86_400_000;
 
-// Vertical rhythm of the rail, in theme spacing units: each lane is a bar plus
-// the gap below it. The focus ring is a 2px outline 2px off the bar (the DS
-// focus spec), so it reaches 4px past the bar: RAIL_PADDING keeps it inside
-// the scroll box, and the gap between lanes (LANE_PITCH - BAR_HEIGHT) keeps it
-// clear of the next lane's bars. MAX_RAIL_HEIGHT (padding included) shows four
-// lanes in full and the top of a fifth, so a taller rail visibly scrolls.
-const BAR_HEIGHT = 1;
-const LANE_PITCH = 2;
-const RAIL_PADDING = 0.5;
-const MAX_RAIL_HEIGHT = 9;
-
-// What a bar says, to screen readers and in its tooltip. It names the trace by
-// its position, never by its ID, so the ID appears only in the trace's header.
-// A trace that reports no latency says so rather than claiming 0ms.
-function barLabel(bar: TimelineBar): string {
-  const time =
-    formatStartTimeByRequiredFormat(bar.startedAt, "HH:mm:ss") ?? bar.startedAt;
-  const latency = bar.latencyMs === null ? "unknown" : formatMs(bar.latencyMs);
-  return `Trace ${bar.traceIndex + 1}, ${time}, ${latency}`;
+/** The lane of each bar by the time it ran, never by how wide it is drawn: a
+ * dot is wider than its moment, and two quick turns are no overlap. */
+function lanesOf(bars: { startedAt: string; latencyMs: number | null }[]) {
+  const free: number[] = [];
+  return bars.map((bar) => {
+    const start = Date.parse(bar.startedAt);
+    let lane = free.findIndex((end) => end <= start);
+    if (lane < 0) lane = free.length;
+    free[lane] = Math.max(start + (bar.latencyMs ?? 0), start + 1);
+    return Math.min(lane, MOST_LANES - 1);
+  });
 }
 
-// The session's traces on one time axis: a bar per trace, placed by its start
-// and sized by its latency, with overlapping traces packed into lanes.
-// Clicking a bar selects that trace.
-export default function SessionTimeline({
-  timeline,
-  selectedTraceId,
-  onSelectTrace,
+/** The turns on one line of time over the words, each as long as it took: a
+ * dot where nothing was recorded. It shows the turn one reads, the one that
+ * broke and where the search found something. */
+function SessionTimeline({
+  turns,
+  total,
+  facts,
+  reading,
+  found = null,
+  over = null,
+  onGo,
+  asked = false,
 }: SessionTimelineProps) {
-  // Called before the early return so the hook order never changes.
-  const headingId = useId();
-  const { bars, lanes, omitted } = timeline;
-  if (bars.length === 0 && omitted === 0) return null;
+  const timeline = useMemo(() => {
+    const start = dateOf(facts?.startedAt)?.getTime();
+    const whole =
+      start !== undefined && facts?.durationMs
+        ? { start, end: start + facts.durationMs }
+        : null;
+    return {
+      ...buildTimeline(
+        turns.map((turn) => ({
+          trace_id: turn.traceId,
+          system_metrics: {
+            start_time: turn.startedAt,
+            total_latency_ms: turn.latencyMs,
+          },
+        })),
+        whole,
+      ),
+      whole,
+    };
+  }, [turns, facts]);
+  const { bars, omitted, whole } = timeline;
+  if ((total ?? turns.length) < 2 || bars.length === 0) return null;
+  const lanes = lanesOf(bars);
 
+  const times = bars.map((bar) => Date.parse(bar.startedAt));
+  const from = new Date(Math.min(...times, whole?.start ?? Infinity));
+  const to = new Date(
+    Math.max(
+      ...bars.map((bar, k) => times[k] + (bar.latencyMs ?? 0)),
+      whole?.end ?? -Infinity,
+    ),
+  );
+  // Up to a day the times are clear, also over midnight.
+  const said = to.getTime() - from.getTime() < DAY ? clock : dayOf;
   return (
-    <Box
+    <div
+      className={asked ? "strip asked" : "strip"}
+      role="group"
+      aria-label="Timeline"
       data-testid="session-timeline"
-      sx={{ display: "flex", flexDirection: "column", gap: 0.5, minWidth: 0 }}
+      style={{ "--lanes": Math.max(...lanes) + 1 } as CSSProperties}
     >
-      <Typography
-        id={headingId}
-        sx={{ typography: "s3", color: "text.secondary" }}
-      >
-        Timeline
-      </Typography>
-      {bars.length > 0 && (
-        // The padding keeps a focused bar's outline inside the scroll box.
-        <Box
-          sx={{
-            p: RAIL_PADDING,
-            maxHeight: (t: Theme) => t.spacing(MAX_RAIL_HEIGHT),
-            overflowX: "hidden",
-            overflowY: "auto",
-          }}
-        >
-          <Box
-            role="group"
-            aria-labelledby={headingId}
-            sx={{
-              position: "relative",
-              height: (t: Theme) =>
-                t.spacing(lanes * LANE_PITCH - (LANE_PITCH - BAR_HEIGHT)),
-            }}
-          >
-            {bars.map((bar) => {
-              const label = barLabel(bar);
-              const selected = bar.traceId === selectedTraceId;
-              return (
-                <CustomTooltip
-                  key={`${bar.traceIndex}:${bar.traceId}`}
-                  show
-                  title={label}
-                  placement="top"
-                >
-                  <ButtonBase
-                    data-testid="session-timeline-bar"
-                    data-trace-id={bar.traceId}
-                    data-trace-index={bar.traceIndex}
-                    data-lane={bar.lane}
-                    aria-label={label}
-                    aria-pressed={selected}
-                    onClick={() => onSelectTrace(bar.traceId)}
-                    sx={{
-                      position: "absolute",
-                      left: `${bar.leftPct}%`,
-                      width: `${bar.widthPct}%`,
-                      top: (t: Theme) => t.spacing(bar.lane * LANE_PITCH),
-                      height: (t: Theme) => t.spacing(BAR_HEIGHT),
-                      minWidth: 0,
-                      borderRadius: "4px",
-                      bgcolor: "border.strong",
-                      transition: (t: Theme) =>
-                        t.transitions.create("background-color", {
-                          duration: t.transitions.duration.shortest,
-                        }),
-                      "&:hover": { bgcolor: "text.tertiary" },
-                      '&[aria-pressed="true"], &[aria-pressed="true"]:hover': {
-                        bgcolor: "text.primary",
-                      },
-                      "&.Mui-focusVisible, &:focus-visible": {
-                        outline: focusRing,
-                        outlineOffset: "2px",
-                      },
-                    }}
-                  />
-                </CustomTooltip>
-              );
-            })}
-          </Box>
-        </Box>
-      )}
+      <time dateTime={from.toISOString()}>{said(from)}</time>
+      <div className="axis">
+        {bars.map((bar, k) => {
+          const turn = turns[bar.traceIndex];
+          const hits = found?.get(turn.index) ?? 0;
+          const at = new Date(bar.startedAt);
+          // The same words and colour as in the list of the turns.
+          const tag = over?.turns.get(turn.index)?.tag;
+          const label = [
+            `Turn ${turn.index + 1}`,
+            tag?.text,
+            at.toLocaleTimeString(),
+            turn.latencyMs && lasted(turn.latencyMs),
+            hits && count(hits, "match", "matches"),
+          ]
+            .filter(Boolean)
+            .join(", ");
+          return (
+            <CustomTooltip
+              key={turn.index}
+              show
+              title={label}
+              placement="bottom"
+            >
+              <Press
+                className={[tag?.red && "red", hits && "has"]
+                  .filter(Boolean)
+                  .join(" ")}
+                data-testid="session-timeline-bar"
+                data-trace-id={bar.traceId}
+                data-trace-index={turn.index}
+                data-lane={lanes[k]}
+                aria-label={label}
+                aria-pressed={turn.index === reading}
+                // The list of the turns is the way with the keyboard.
+                tabIndex={-1}
+                onClick={() => onGo(turn.index)}
+                style={
+                  {
+                    "--l": `${bar.leftPct.toFixed(2)}%`,
+                    "--w": turn.latencyMs
+                      ? `${bar.widthPct.toFixed(2)}%`
+                      : "0%",
+                    "--k": lanes[k],
+                  } as CSSProperties
+                }
+              />
+            </CustomTooltip>
+          );
+        })}
+      </div>
+      <time dateTime={to.toISOString()}>{said(to)}</time>
       {omitted > 0 && (
-        <Typography
-          data-testid="session-timeline-omitted"
-          sx={{ typography: "s3", color: "text.secondary" }}
-        >
-          {omitted === 1
-            ? "1 trace has no start time and isn't on the timeline"
-            : `${omitted} traces have no start time and aren't on the timeline`}
-        </Typography>
+        <span className="sr" data-testid="session-timeline-omitted">
+          {`${count(omitted, "turn")} without a start time`}
+        </span>
       )}
-    </Box>
+    </div>
   );
 }
+
+export default memo(SessionTimeline);

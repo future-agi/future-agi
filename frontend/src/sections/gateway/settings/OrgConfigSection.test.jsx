@@ -283,6 +283,18 @@ describe("OrgConfigSection", () => {
     expect(updated.getAttribute("title")).toContain("Asia/Kolkata");
   });
 
+  it("counts putting an older version back into use as the last update", () => {
+    mockOrgConfigReturn.data = {
+      version: 2,
+      created_at: "2025-10-31T00:00:00Z",
+      updated_at: "2025-11-04T09:30:00Z",
+    };
+    render(<OrgConfigSection />);
+    expect(screen.getByText(/Last updated:/)).toContainElement(
+      screen.getByText(formatEventTime("2025-11-04T09:30:00Z")),
+    );
+  });
+
   it("renders snake_case metadata and guardrail count from rules fallback", () => {
     const createdAt = "2026-04-14T08:34:37.245253Z";
 

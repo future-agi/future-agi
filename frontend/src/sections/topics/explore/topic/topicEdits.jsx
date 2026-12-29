@@ -3,6 +3,8 @@ import { Button } from "@mui/material";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { editErrorText, postTopicEdit, undoTopicEdit } from "../api/editsApi";
 import { invalidateTopics, isTopicsKeyOf } from "../api/topicsKeys";
+import { rereadTopics } from "../observe/observeTopicColumn";
+import UndoButton from "./UndoButton";
 
 // A change to a topic applies at once and says so in a message with Undo, as
 // the prototype does; the server keeps each change undoable for 24 hours.
@@ -26,14 +28,16 @@ function refresh(client, projectId, skip) {
 
 /**
  * Undoes a change by its edit id, refreshes every Topics read of the
- * project and calls `onUndone`. A refused undo (too late, stale, already
- * done) says why. Resolves true once undone.
+ * project and calls `onUndone`. `unitIds`: the sessions a move is undone of.
+ * A refused undo (too late, stale, already done) says why. Resolves true once
+ * undone.
  */
 export async function undoTopicChange({
   client,
   projectId,
   lens,
   editId,
+  unitIds,
   onUndone,
 }) {
   try {
@@ -43,6 +47,7 @@ export async function undoTopicChange({
     return false;
   }
   refresh(client, projectId);
+  rereadTopics(projectId, unitIds);
   onUndone?.();
   return true;
 }
@@ -61,7 +66,7 @@ export async function undoTopicChange({
  *
  * `lasting` keeps the message (and its Undo) up for LASTING_MS: a split or
  * merge shows its result elsewhere only once the topics re-sort, so its
- * Undo must outlast that.
+ * Undo must outlast that; and a session moved out is gone from its topic.
  */
 export const LASTING_MS = 20000;
 
@@ -88,19 +93,30 @@ export async function runTopicEdit({
     return null;
   }
   refresh(client, projectId, skip);
+  // The topics of each session are kept beside the queries: Observe's column
+  // and "Also in" of a reading.
+  const unitIds = body.op === "move_session" ? body.unit_ids : undefined;
+  rereadTopics(projectId, unitIds);
   onDone?.(result);
   const editId = result?.undo?.edit_id;
   const undo = async (key) => {
-    closeSnackbar(key);
+    // What is drawn at once needs no word that it is on its way.
+    if (optimistic) closeSnackbar(key);
     optimistic?.revert();
     const undone = await undoTopicChange({
       client,
       projectId,
       lens,
       editId,
-      onUndone,
+      unitIds,
+      onUndone: () => {
+        closeSnackbar(key);
+        onUndone?.();
+      },
     });
-    if (!undone) optimistic?.apply();
+    if (undone) return;
+    closeSnackbar(key);
+    optimistic?.apply();
   };
   // A topic the change made (an added one) opens from the toast too.
   const made = result?.topic_ids?.[0];
@@ -124,11 +140,7 @@ export async function runTopicEdit({
                   Open topic
                 </Button>
               )}
-              {editId && (
-                <Button color="inherit" size="small" onClick={() => undo(key)}>
-                  Undo
-                </Button>
-              )}
+              {editId && <UndoButton onUndo={() => undo(key)} />}
             </>
           ),
         }

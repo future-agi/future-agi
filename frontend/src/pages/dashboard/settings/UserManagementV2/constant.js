@@ -21,8 +21,13 @@ export const wsRoleOptions = [
 // accounts/omega_session.py delegation_role, User.get_workspace_role /
 // can_write_to_workspace, tfc/constants/roles.py WRITE_ACCESS_ROLES).
 const FULL_AGENT_ACCESS = "Can view, run, create, change and delete agents.";
-const RUN_ONLY_AGENT_ACCESS =
-  "Can view and run agents in assigned workspaces; cannot create, change or delete them.";
+// The Omega gateway lets no operator through (services/omega-gateway/src/
+// assertion.mjs, CUSTOMER_ROLES), and Future AGI itself counts the role as
+// read-only (WRITE_ACCESS_ROLES). When the Console opens to operators, these
+// words, FIXED_ROLES_NOTICE, WORKSPACE_ROLES_NOTE and
+// docs/roles-and-agent-access.md change with it.
+const OPERATOR_AGENT_ACCESS =
+  "Can view agents in assigned workspaces; cannot run, create, change or delete them. Omega Console isn't open to Operators yet.";
 const WORKSPACE_DECIDES_AGENT_ACCESS =
   "Agent access is set by their role in each workspace.";
 
@@ -47,8 +52,8 @@ export const ROLE_DESCRIPTIONS = [
   {
     role: "Operator",
     summary:
-      "Run-only access to shared agents without editing or administering them.",
-    agents: RUN_ONLY_AGENT_ACCESS,
+      "Read-only access to shared resources. Set aside for people who run agents without changing them.",
+    agents: OPERATOR_AGENT_ACCESS,
   },
   {
     role: "Viewer",
@@ -58,10 +63,10 @@ export const ROLE_DESCRIPTIONS = [
 ];
 
 export const FIXED_ROLES_NOTICE =
-  "Roles are fixed to the built-in set. Use Operator or Workspace Operator for run-only agent access without permission to create, change or delete agents.";
+  "Roles are fixed to the built-in set. To let someone run agents, choose Member and Workspace Member: Omega Console isn't open to Operator or Workspace Operator yet.";
 
 export const WORKSPACE_ROLES_NOTE =
-  "In each workspace, Workspace Admin and Workspace Member can view, run, create, change and delete agents; Workspace Operator can view and run agents without creating, changing or deleting them; Workspace Viewer can view agents but cannot run, create, change or delete them. Owner and Admin act as Workspace Admin everywhere; for Member, Operator and Viewer, the role in each workspace applies (capped by the organization role).";
+  "In each workspace, Workspace Admin and Workspace Member can view, run, create, change and delete agents; Workspace Operator and Workspace Viewer can view agents but cannot run, create, change or delete them. Owner and Admin act as Workspace Admin everywhere; for Member, Operator and Viewer, the role in each workspace applies (capped by the organization role).";
 
 // Level constants (mirror backend tfc/constants/levels.py)
 // Workspace levels are aliased to the same integers (same scale, different scope)

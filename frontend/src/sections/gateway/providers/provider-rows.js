@@ -34,6 +34,8 @@ export function providerStatusRule({ managedOffered = true } = {}) {
     (managedOffered
       ? "Guardrail blocks and requests served on Future AGI credits are not counted. "
       : "Guardrail blocks are not counted. ") +
+    "Neither are requests that your own limits or the gateway refused, nor requests the caller ended. " +
+    "With log storage off, requests give no status: only totals are kept, and they do not say why a request failed. " +
     "The gateway's circuit breakers belong to the operator's providers and are not shown here."
   );
 }
@@ -109,6 +111,8 @@ export function buildProviderRows(config, orgConfig, providerHealth) {
       timeout: cfg.default_timeout ?? cfg.defaultTimeout ?? null,
       maxConcurrent: cfg.max_concurrent ?? cfg.maxConcurrent ?? null,
       connPoolSize: cfg.conn_pool_size ?? cfg.connPoolSize ?? null,
+      passUnknownOptions:
+        (cfg.pass_unknown_options ?? cfg.passUnknownOptions) === true,
       requests,
       // No requests means no figure, never a 0 ms latency or a 0 % error rate.
       avgLatencyMs:

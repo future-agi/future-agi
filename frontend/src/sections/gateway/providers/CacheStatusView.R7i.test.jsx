@@ -1,5 +1,5 @@
 // The Providers > Cache card shows what the gateway applies for an org's
-// cache: on or off, default TTL, and opt-in semantic cache toggle/threshold.
+// cache: on or off, default TTL, and whether the same words written another way match.
 // Backend, max entries, and edge settings are never read for an org, so the
 // card does not show them. Whether this gateway runs response caching at all
 // comes from its own org_sections_enforced (contract K2).
@@ -28,6 +28,8 @@ const STORED = {
   edge: { enabled: true },
 };
 
+const SAME_WORDS = "Match the same words written another way";
+
 // The value next to an InfoLine label (the first line with that label).
 function valueOf(label) {
   return screen.getAllByText(label, { selector: "p" })[0].parentElement
@@ -35,7 +37,7 @@ function valueOf(label) {
 }
 
 describe("Providers > Cache card (NG-15)", () => {
-  it("shows Enabled, Default TTL, and Semantic cache, and no backend, max entries, or edge line", () => {
+  it("shows Enabled, Default TTL, and the same words, and no threshold, backend, max entries, or edge line", () => {
     render(
       <CacheStatusView
         config={{ cache: STORED, org_sections_enforced: ["cache"] }}
@@ -44,7 +46,11 @@ describe("Providers > Cache card (NG-15)", () => {
     );
     expect(valueOf("Enabled")).toBe("Yes");
     expect(valueOf("Default TTL")).toBe("5m");
-    expect(valueOf("Semantic cache")).toBe("On (threshold 0.92)");
+    // On in the organization is not all of it: the gateway's own file decides too.
+    expect(valueOf(SAME_WORDS)).toBe(
+      "On. It works only when the gateway's config file turns on cache.semantic too.",
+    );
+    expect(screen.queryByText(/threshold|semantic cache/i)).toBeNull();
     for (const label of ["L1 Backend", "Max Entries", "Edge Cache"]) {
       expect(screen.queryByText(label)).toBeNull();
     }
@@ -52,7 +58,7 @@ describe("Providers > Cache card (NG-15)", () => {
     expect(screen.queryByText(/enforcement unknown/i)).toBeNull();
   });
 
-  it("shows Semantic cache as Off by default when cache.semantic is omitted", () => {
+  it("shows the same words as Off when cache.semantic is omitted", () => {
     render(
       <CacheStatusView
         config={{
@@ -62,7 +68,7 @@ describe("Providers > Cache card (NG-15)", () => {
         gatewayId="gw-1"
       />,
     );
-    expect(valueOf("Semantic cache")).toBe("Off");
+    expect(valueOf(SAME_WORDS)).toBe("Off");
     expect(
       screen.getByText("No response was served from cache in the last 7 days."),
     ).toBeInTheDocument();

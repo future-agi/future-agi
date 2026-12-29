@@ -160,6 +160,18 @@ describe("Unit: useDebouncedFunction", () => {
     await flushed;
   });
 
+  it("cancel forgets only the waiting call of its key", async () => {
+    const fn = vi.fn();
+    const { result } = mount(fn);
+    result.current({ index: 0, model: "dropped" });
+    result.current({ index: 1, model: "kept" });
+    result.current.cancel(0);
+    expect(result.current.isPending(0)).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    await result.current.flush(0);
+    expect(fn.mock.calls).toEqual([[{ index: 1, model: "kept" }]]);
+  });
+
   it("unmount clears pending timers", async () => {
     const fn = vi.fn();
     const { result, unmount } = mount(fn);

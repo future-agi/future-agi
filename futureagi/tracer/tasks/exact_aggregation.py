@@ -165,6 +165,7 @@ def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
                 analytics=analytics,
                 project_id=str(identity["project_id"]),
                 filters=list(identity.get("filters") or []),
+                observe_type=str(identity.get("observe_type") or "trace"),
             )
         common = {
             "analytics": analytics,
@@ -324,23 +325,38 @@ def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
     if namespace.startswith("observe-"):
         from tracer.services.clickhouse.graph_dispatch import (
             stamp_eval_choice_denominator,
+            stamp_exact_bucket_interval,
             stamp_exact_window_bounds,
+            stamp_graph_observe_type,
+            stamp_graph_payload_version,
         )
         from tracer.services.clickhouse.graph_metric_statistic import (
             stamp_snapshot_statistic,
         )
 
-        # The statistic, window-bound precision, and choice-denominator marker
-        # travel in the cached payload so snapshots written by an older worker
-        # during a rolling deploy are treated as misses.
-        return stamp_eval_choice_denominator(
+        # The statistic, window-bound precision, choice-denominator,
+        # bucket-interval, payload-version and graph-grain markers travel in
+        # the cached payload so snapshots written by an older worker during a
+        # rolling deploy are treated as misses.
+        return stamp_graph_observe_type(
             namespace,
-            stamp_exact_window_bounds(
+            identity.get("observe_type"),
+            stamp_graph_payload_version(
                 namespace,
-                stamp_snapshot_statistic(
+                stamp_exact_bucket_interval(
                     namespace,
-                    identity.get("metric_id"),
-                    _observe_payload(namespace, identity),
+                    identity.get("interval"),
+                    stamp_eval_choice_denominator(
+                        namespace,
+                        stamp_exact_window_bounds(
+                            namespace,
+                            stamp_snapshot_statistic(
+                                namespace,
+                                identity.get("metric_id"),
+                                _observe_payload(namespace, identity),
+                            ),
+                        ),
+                    ),
                 ),
             ),
         )

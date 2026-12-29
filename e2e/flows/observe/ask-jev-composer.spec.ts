@@ -45,7 +45,7 @@ const ADD_QUESTION = 'Add another question';
 // traces unless the server knows the project's kind, which it learns only where live Topics is on
 // (tracer/services/project_kind.py): traces with no sessions then make an agent project, whose
 // units the hub calls runs (insights-hub/insightsHubLinks.js projectUnitWord,
-// InstantEval/instantEvalUnits.js hubUnitMeta). The ordinary E2E jobs run with it off.
+// InstantEval/instantEvalUnits.js hubUnitMeta). lib/topics-live.ts says which stack runs it.
 const drawerTitle = (live: boolean) => `Read all ${TRACES} ${live ? 'runs' : 'traces'}?`;
 const READ_ALL = `Read all ${TRACES}`;
 // Two more questions, typed into the boxes Add another question adds.

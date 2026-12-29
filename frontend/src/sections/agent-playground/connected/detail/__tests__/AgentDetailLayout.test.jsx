@@ -289,6 +289,21 @@ describe("AgentDetailLayout", () => {
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
     expect(await screen.findByRole("button", { name: "Sync" })).toBeDisabled();
+    expect(
+      screen.getByLabelText("You don't have permission to add versions."),
+    ).toHaveAttribute("tabindex", "0");
+  });
+
+  it("is one tab stop when Sync can be pressed, and says what it does there", async () => {
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/overview`);
+    const sync = await screen.findByRole("button", { name: "Sync" });
+    expect(sync.closest("span[tabindex='0']")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => sync.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Sync from Vapi and save any changes as a new version",
+    );
   });
 
   it("names the environment that manages the agent", async () => {
@@ -516,7 +531,7 @@ describe("AgentDetailLayout", () => {
     await screen.findByRole("option", { name: /^v1/ });
     expect(axios.get).toHaveBeenCalledWith(
       `/simulate/agent-definitions/${HOSTED.id}/versions/`,
-      { params: { page: 1, limit: 10 } },
+      { params: { page: 1, limit: 10 }, signal: expect.any(AbortSignal) },
     );
   });
 

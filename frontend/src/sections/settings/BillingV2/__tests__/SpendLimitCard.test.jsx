@@ -67,7 +67,7 @@ describe("SpendLimitCard", () => {
 
     const { invalidateSpy } = renderCard();
 
-    const input = await screen.findByLabelText("Monthly hard cap (USD)");
+    const input = await screen.findByLabelText("Monthly spend limit (USD)");
     expect(input).toHaveValue("500");
 
     fireEvent.change(input, { target: { value: "" } });
@@ -130,7 +130,7 @@ describe("SpendLimitCard", () => {
 
     renderCard();
 
-    const input = await screen.findByLabelText("Monthly hard cap (USD)");
+    const input = await screen.findByLabelText("Monthly spend limit (USD)");
     expect(input).toHaveValue("");
     expect(
       screen.getByRole("button", { name: /Save spend limit/i }),
@@ -150,7 +150,7 @@ describe("SpendLimitCard", () => {
 
     const { invalidateSpy } = renderCard();
 
-    const input = await screen.findByLabelText("Monthly hard cap (USD)");
+    const input = await screen.findByLabelText("Monthly spend limit (USD)");
     fireEvent.change(input, { target: { value: "750" } });
     fireEvent.click(screen.getByRole("button", { name: /Save spend limit/i }));
 
@@ -246,7 +246,9 @@ describe("SpendLimitCard", () => {
     expect(
       screen.getByText("No early warning is set for this limit."),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("40");
+    expect(screen.getByLabelText("Monthly spend limit (USD)")).toHaveValue(
+      "40",
+    );
 
     // Somebody raised the limit meanwhile. The server keeps what is left out.
     serve({ ...noWarning, hard_cap_usd: 100 });
@@ -260,7 +262,9 @@ describe("SpendLimitCard", () => {
     expect(mocks.put.mock.calls).toEqual([
       ["/usage/v2/spend-limit/", { alert_thresholds: [50, 80, 100] }],
     ]);
-    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("100");
+    expect(screen.getByLabelText("Monthly spend limit (USD)")).toHaveValue(
+      "100",
+    );
     expect(enqueueSnackbar.mock.calls).toEqual([
       ["Early warnings added", { variant: "success" }],
     ]);
@@ -335,7 +339,9 @@ describe("SpendLimitCard", () => {
 
     expect(await screen.findByText("offline")).toBeVisible();
     expect(mocks.put).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("40");
+    expect(screen.getByLabelText("Monthly spend limit (USD)")).toHaveValue(
+      "40",
+    );
     await waitFor(() => expect(button).toBeEnabled());
   });
 
@@ -371,7 +377,7 @@ describe("SpendLimitCard", () => {
     const reason =
       "Only an organization Owner or Admin can change the spend limit.";
     const controls = async () => [
-      await screen.findByLabelText("Monthly hard cap (USD)"),
+      await screen.findByLabelText("Monthly spend limit (USD)"),
       screen.getByRole("button", { name: "Save spend limit" }),
       screen.getByRole("button", { name: "Remove limit" }),
     ];
@@ -429,7 +435,7 @@ describe("SpendLimitCard", () => {
       }));
       renderCard();
 
-      await screen.findByLabelText("Monthly hard cap (USD)");
+      await screen.findByLabelText("Monthly spend limit (USD)");
       await waitFor(() =>
         expect(screen.queryByText(/early warning/i)).toBeNull(),
       );
@@ -449,7 +455,7 @@ describe("SpendLimitCard", () => {
 
     renderCard();
 
-    await screen.findByLabelText("Monthly hard cap (USD)");
+    await screen.findByLabelText("Monthly spend limit (USD)");
     expect(screen.queryByText(/early warning/i)).toBeNull();
   });
 });

@@ -737,6 +737,23 @@ def stated_api_path_prefix(extra_config):
     return None
 
 
+def passes_unknown_options(extra_config):
+    """Whether the gateway passes every picture and sound option on for this row."""
+    if not isinstance(extra_config, Mapping):
+        return False
+    try:
+        settings = ProviderConfig.model_validate(
+            {
+                key: extra_config[key]
+                for key in ("pass_unknown_options", "passUnknownOptions")
+                if key in extra_config
+            }
+        )
+    except ContractValidationError:
+        return False
+    return bool(settings.pass_unknown_options)
+
+
 def normalized_api_path_prefix(prefix):
     """``prefix`` as the gateway applies it (EffectiveAPIPathPrefix).
 

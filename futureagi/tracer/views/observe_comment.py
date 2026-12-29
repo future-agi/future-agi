@@ -13,8 +13,6 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
-from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -28,6 +26,10 @@ from tracer.serializers.observe_comment import (
     ObserveCommentListResponseSerializer,
     ObserveCommentResponseSerializer,
     ObserveCommentSerializer,
+)
+from tracer.services.observe_comment_notifications import (
+    mentionable_users,
+    notify_observe_comment_mentions,
 )
 from tracer.utils.workspace_scope import (
     get_request_organization,
@@ -136,37 +138,6 @@ def _scoped_comments(request):
     )
 
 
-def _mentionable_users(organization, workspace, user_ids):
-    """The active users among ``user_ids`` with an active membership here
-    who can also access ``workspace`` (the commented project's workspace)."""
-    memberships = OrganizationMembership.no_workspace_objects.filter(
-        organization=organization,
-        is_active=True,
-        deleted=False,
-        user__is_active=True,
-        user_id__in=user_ids,
-    ).select_related("user")
-    users = {m.user_id: m.user for m in memberships}
-    if workspace is None:
-        # A project with no workspace is only seen from the organization's
-        # default workspace (workspace_scope.project_workspace_scope_q), so
-        # its mentions need access to that one, not just the organization.
-        workspace = (
-            Workspace.no_workspace_objects.filter(
-                organization=organization, is_default=True, is_active=True
-            )
-            .order_by("created_at")
-            .first()
-        )
-        if workspace is None:
-            return {}
-    return {
-        user_id: user
-        for user_id, user in users.items()
-        if user.can_access_workspace(workspace)
-    }
-
-
 def _target_url(project, target_type, target_id):
     base = settings.FRONTEND_BASE_URL or ""
     if target_type == "trace":
@@ -177,12 +148,10 @@ def _target_url(project, target_type, target_id):
 
 
 def _notify_mentions(comment, project, mentioned_user_ids):
-    # Same transport and template as annotation-queue discussion mentions.
-    import model_hub.views.annotation_queues as _queue_views
-
-    notify_comment_mentions = cast(Any, _queue_views).notify_comment_mentions
-    notify_comment_mentions(
+    notify_observe_comment_mentions(
         actor=comment.author,
+        organization=comment.organization,
+        workspace=project.workspace,
         mentioned_user_ids=mentioned_user_ids,
         comment_text=comment.body,
         context_name=project.name,
@@ -249,7 +218,7 @@ def create_observe_comment(
         raise CommentTargetNotFound(TARGET_NOT_FOUND)
 
     mention_ids = list(dict.fromkeys(mentioned_user_ids or []))
-    members = _mentionable_users(organization, project.workspace, mention_ids)
+    members = mentionable_users(organization, project.workspace, mention_ids)
     if len(members) != len(mention_ids):
         raise CommentMentionNotAllowed(MENTION_NOT_ALLOWED)
     mentioned_users = [members[user_id] for user_id in mention_ids]

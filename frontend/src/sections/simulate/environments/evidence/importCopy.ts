@@ -209,6 +209,10 @@ export const SETTINGS_COPY = {
   draftFailed:
     "The import is saved, but drafting didn't start. It waits in Draft imports.",
   retry: "Retry",
+  nothingToDraft: (kind: ImportKind) =>
+    `None of these ${sourceNoun(kind, 2)} can be drafted. Change the selection to go on.`,
+  alreadyThere: "Already in this environment, or the same as one that is.",
+  noReason: "It couldn't be read.",
   overCap: `An import takes up to ${count(MAX_IMPORT_CASES)} cases. Pick fewer.`,
 };
 

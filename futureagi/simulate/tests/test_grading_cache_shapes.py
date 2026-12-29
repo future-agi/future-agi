@@ -6,6 +6,7 @@ from __future__ import annotations
 from unittest import mock
 
 import pytest
+from django.core.cache import cache
 
 from simulate.models import RunTest, Scenarios, TestExecution
 from simulate.models.test_execution import CallExecution
@@ -81,3 +82,29 @@ def test_run_page_and_list_readers_cache_under_the_shared_grading_shapes(
     assert _shapes_read_by(lambda: scenario_summaries(executions, trials)) == {
         SCENARIOS_SHAPE
     }
+
+
+@pytest.mark.django_db
+def test_verdicts_cached_under_the_earlier_grading_rules_are_not_served(completed_run):
+    rows_key = run_results_v3_page._cache_key(completed_run, {}, [], shape="calls:v15")
+    summary_key = run_results_v3_page._cache_key(
+        completed_run, {}, [], shape="run-summary:v6"
+    )
+    cache.set_many(
+        {
+            rows_key: ["earlier"],
+            run_results_v3_page._stamp_key(rows_key): "earlier",
+            summary_key: "earlier",
+        },
+        timeout=60,
+    )
+
+    rows = run_results_v3_page.cached_execution_rows(
+        [completed_run], {completed_run.id: []}
+    )[completed_run.id]
+    summary = run_results_v3_page.run_outcome_summaries([completed_run])[
+        completed_run.id
+    ]
+
+    assert len(rows) == 2
+    assert summary != "earlier"

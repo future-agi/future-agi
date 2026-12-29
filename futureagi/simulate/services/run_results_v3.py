@@ -19,9 +19,11 @@ from django.utils import timezone
 from model_hub.models.develop_dataset import Cell
 from simulate.constants.hosted_harness import (
     EGRESS_BLOCKED,
+    REGISTRY_TRIAL_FAILURES,
     SCENARIO_FAILURE_CODES,
     blocked_hosts_from,
     egress_blocked_message,
+    failure_domain_of,
 )
 from simulate.models import (
     CallExecution,
@@ -61,7 +63,6 @@ from simulate.services.hosted_harness_ingestion import (
     sub_goal_result,
     withheld_sub_goals,
 )
-from simulate.services.live_view_flag import live_view_enabled
 from simulate.services.run_results_v3_expressions import NUMERIC_JSON_PATTERN
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
@@ -457,7 +458,7 @@ def _persona_details(value: Any) -> dict[str, Any] | None:
 
 
 def _attach_harness_attempt_numbers(
-    calls: list[CallExecution],
+    calls: Sequence[CallExecution],
     executions: Sequence[HostedHarnessExecution],
 ) -> None:
     if not executions:
@@ -509,7 +510,7 @@ def _attach_harness_attempt_numbers(
 
 
 def _harness_scenarios(
-    calls: list[CallExecution],
+    calls: Sequence[CallExecution],
 ) -> dict[str, HostedHarnessScenario]:
     call_ids = [call.id for call in calls]
     if not call_ids:
@@ -526,30 +527,18 @@ def _harness_scenarios(
     if hasattr(executions_qs, "annotate"):
         executions_qs = executions_qs.annotate(
             job_attempt_number=F("job__current_attempt_number"),
-            job_organization_id=F("job__organization_id"),
         )
     executions = list(executions_qs)
-    org_ids_by_call: dict[str, Any] = {}
     for execution in executions:
         call_key = str(execution.call_execution_id)
-        job_org_id = getattr(execution, "job_organization_id", None)
-        execution.source_scenario._job_organization_id = job_org_id  # type: ignore[attr-defined]
         scenarios[call_key] = execution.source_scenario
-        org_ids_by_call[call_key] = job_org_id
     _attach_harness_attempt_numbers(calls, executions)
     scenario_qs = HostedHarnessScenario.all_objects.filter(
         call_execution_id__in=call_ids
     )
-    if hasattr(scenario_qs, "annotate"):
-        scenario_qs = scenario_qs.annotate(
-            job_organization_id=F("job__organization_id")
-        )
     for scenario in scenario_qs.order_by():
         call_key = str(scenario.call_execution_id)
-        job_org_id = getattr(scenario, "job_organization_id", None)
-        scenario._job_organization_id = job_org_id  # type: ignore[attr-defined]
         scenarios.setdefault(call_key, scenario)
-        org_ids_by_call.setdefault(call_key, job_org_id)
     # A pinned run shows its suite version's content, as its grouping does.
     keys = {}
     for call in calls:
@@ -559,17 +548,40 @@ def _harness_scenarios(
     pinned = pinned_scenarios(
         calls, {call.id: scenarios.get(str(call.id)) for call in calls}, keys
     )
-    resolved: dict[str, HostedHarnessScenario] = {}
-    for call_id, pinned_scenario in pinned.items():
-        if pinned_scenario is not None:
-            call_key = str(call_id)
-            if (
-                getattr(pinned_scenario, "_job_organization_id", None) is None
-                and call_key in org_ids_by_call
-            ):
-                pinned_scenario._job_organization_id = org_ids_by_call[call_key]  # type: ignore[attr-defined]
-            resolved[call_key] = pinned_scenario
-    return resolved
+    return {
+        str(call_id): pinned_scenario
+        for call_id, pinned_scenario in pinned.items()
+        if pinned_scenario is not None
+    }
+
+
+def call_scenario_name(
+    call: CallExecution, harness_scenario: HostedHarnessScenario | None
+) -> str:
+    if harness_scenario is None:
+        return call.scenario.name
+    metadata = call_row_metadata(call)
+    metadata = metadata if isinstance(metadata, dict) else {}
+    return resolve_call_scenario_name(
+        source_scenario_name=harness_scenario.name,
+        call_scenario_name=call.scenario.name,
+        call_scenario_type=call.scenario.scenario_type,
+        call_scenario_dataset_id=call.scenario.dataset_id,
+        has_harness_source=True,
+        scenario_key=harness_scenario.scenario_key,
+        suite_doc=getattr(harness_scenario, "_suite_doc", None)
+        or metadata.get("row_data"),
+        scenario_metadata=call.scenario.metadata,
+        call_metadata=metadata,
+    )
+
+
+def call_scenario_names(calls: Sequence[CallExecution]) -> dict[str, str]:
+    harness_scenarios = _harness_scenarios(calls)
+    return {
+        str(call.id): call_scenario_name(call, harness_scenarios.get(str(call.id)))
+        for call in calls
+    }
 
 
 ROW_DIMENSION_COLUMNS = (
@@ -706,6 +718,7 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
     if metadata.get(STARTED_BY_KEY) == STARTED_BY_TASK:
         # A run the scenario's own task started has no person, whatever persona the row was provisioned with.
         persona_details = None
+    scenario_name = call_scenario_name(call, sources.harness_scenario)
     goal = (
         getattr(call, "result_goal", None)
         or metadata.get("use_case")
@@ -716,7 +729,7 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         or row_dimensions.get("goal")
         or sources.scenario_metadata.get("use_case")
         or sources.scenario_metadata.get("goal")
-        or call.scenario.name
+        or scenario_name
     )
     detached_template = metadata.get("persona_attribution") in ("mapped", "unknown")
     if detached_template:
@@ -733,28 +746,6 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
             or sources.scenario_dimensions.get("situation")
             or row_dimensions.get("situation")
         )
-    harness_scenario = getattr(sources, "harness_scenario", None)
-    scenario_name = call.scenario.name
-    if harness_scenario is not None and live_view_enabled(
-        org=getattr(harness_scenario, "_job_organization_id", None)
-    ):
-        suite_doc = getattr(harness_scenario, "_suite_doc", None) or row_data or None
-        scenario_name = resolve_call_scenario_name(
-            source_scenario_name=harness_scenario.name or None,
-            call_scenario_name=call.scenario.name,
-            call_scenario_type=call.scenario.scenario_type,
-            call_scenario_dataset_id=call.scenario.dataset_id,
-            has_harness_source=True,
-            scenario_key=(
-                harness_scenario.scenario_key
-                or str(metadata.get("harness_scenario_key") or "")
-            ),
-            suite_doc=suite_doc,
-            scenario_metadata=sources.scenario_metadata,
-            call_metadata=metadata,
-        )
-    if goal == call.scenario.name and scenario_name != call.scenario.name:
-        goal = scenario_name
     return {
         "scenario": scenario_name,
         "scenario_details": str(situation) if situation else None,
@@ -1145,15 +1136,12 @@ _FAILURE_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 def _failure_fields(receipt: Mapping[str, Any]) -> dict[str, str | None]:
     failure = receipt.get("failure")
     failure = failure if isinstance(failure, Mapping) else {}
-    domain, code = failure.get("domain"), failure.get("code")
-    normalized_code = (
-        code if isinstance(code, str) and _FAILURE_CODE.fullmatch(code) else None
-    )
-    if normalized_code == "check_broken":
-        domain = "grading"
+    domain, code = failure_domain_of(failure), failure.get("code")
     return {
         "failure_domain": domain if domain in HARNESS_FAILURE_DOMAINS else None,
-        "failure_code": normalized_code,
+        "failure_code": (
+            code if isinstance(code, str) and _FAILURE_CODE.fullmatch(code) else None
+        ),
     }
 
 
@@ -1250,6 +1238,10 @@ def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
     code = failure.get("code")
     if code == EGRESS_BLOCKED:
         return egress_blocked_message(blocked_hosts_from(failure))
+    if isinstance(code, str) and code in REGISTRY_TRIAL_FAILURES:
+        from simulate.services.harness_failure_attribution import receipt_failure_copy
+
+        return receipt_failure_copy(code)
     if isinstance(code, str) and code in _FIXED_FAILURE_REASONS:
         return _FIXED_FAILURE_REASONS[code]
     if code not in _READER_FAILURES:
@@ -1427,6 +1419,7 @@ def build_call_rows(
             if goal["subject_kind"] == "worker"
         }
         outcome = call_outcome(call, live_eval_configs, specs)
+        stored_evals = call.eval_outputs if isinstance(call.eval_outputs, dict) else {}
         for evaluation in evaluations:
             is_worker_eval = evaluation["subject_kind"] == "worker"
             is_sub_goal = evaluation["name"] in receipt_sub_goals
@@ -1474,7 +1467,13 @@ def build_call_rows(
                 "required_evals_failed": [
                     evaluation["name"]
                     for evaluation in evaluations
-                    if evaluation["required"] and evaluation["passed"] is False
+                    if evaluation["required"]
+                    and _eval_outcome(
+                        stored_evals.get(evaluation["id"]),
+                        live_eval_configs[evaluation["id"]],
+                        specs,
+                    )
+                    in ("failed", "error")
                 ],
                 "execution_status": call.status,
                 "harness_outcome_status": (

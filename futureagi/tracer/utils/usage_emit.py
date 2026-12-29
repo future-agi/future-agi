@@ -3,11 +3,27 @@ from __future__ import annotations
 import importlib.util
 
 import structlog
+from django.http.request import RawPostDataException
 
 logger = structlog.get_logger(__name__)
 
 
 _MODE_CACHE_TTL = 300
+
+
+def request_payload_bytes(request) -> int:
+    """Size of the request payload, for usage metering.
+
+    DRF has already read the stream by the time a span is stored, so the raw
+    body is gone; the declared length is what was parsed then.
+    """
+    try:
+        return len(request.body or b"")
+    except RawPostDataException:
+        try:
+            return max(0, int(request.META.get("CONTENT_LENGTH") or 0))
+        except (TypeError, ValueError):
+            return 0
 
 
 def _tracing_billing_mode(org_id_str: str) -> str:
@@ -21,9 +37,9 @@ def _tracing_billing_mode(org_id_str: str) -> str:
     """
     cache_key = f"tracing_billing_mode:{org_id_str}"
     try:
-        from ee.usage.services.emitter import get_redis
+        from ee.usage.services.emitter import get_request_redis
 
-        cached = get_redis().get(cache_key)
+        cached = get_request_redis().get(cache_key)
         if cached is not None:
             return cached if isinstance(cached, str) else cached.decode()
     except Exception:
@@ -40,9 +56,9 @@ def _tracing_billing_mode(org_id_str: str) -> str:
     ) or "storage"
 
     try:
-        from ee.usage.services.emitter import get_redis
+        from ee.usage.services.emitter import get_request_redis
 
-        get_redis().setex(cache_key, _MODE_CACHE_TTL, mode)
+        get_request_redis().setex(cache_key, _MODE_CACHE_TTL, mode)
     except Exception:
         pass
 

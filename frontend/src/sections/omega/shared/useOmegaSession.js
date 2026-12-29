@@ -5,6 +5,7 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { DEFAULT_OMEGA_API_BASE, resolveOmegaApiBase } from "./omegaClient";
 import { createAssertionMinter } from "./sessionAssertion";
 import { OMEGA_STATE, OmegaError, defaultMessage } from "./omegaStates";
+import { checkSignInExpired } from "./signInProbe";
 
 const defaultMint = createAssertionMinter();
 const defaultBase =
@@ -19,11 +20,18 @@ const defaultBase =
  */
 export async function probeOmegaSession({
   mintAssertion = defaultMint,
-  fetchImpl = (...a) => globalThis.fetch(...a),
+  fetchImpl,
   basePath = defaultBase,
 } = {}) {
-  const gateway = fetchImpl(`${basePath}/readyz`, {
-    credentials: "omit",
+  const runFetch = fetchImpl ?? ((...a) => globalThis.fetch(...a));
+  const checkProxy = () =>
+    checkSignInExpired({
+      ...(fetchImpl ? { fetchImpl } : {}),
+      basePath,
+    });
+  const gateway = runFetch(`${basePath}/readyz`, {
+    credentials: "same-origin",
+    cache: "no-store",
     headers: { Accept: "application/json" },
   })
     .then((response) => response.ok)
@@ -31,27 +39,41 @@ export async function probeOmegaSession({
   try {
     await mintAssertion();
   } catch (error) {
-    if (error instanceof OmegaError)
+    if (error instanceof OmegaError) {
+      let signInExpired = error.signInExpired ? true : undefined;
+      if (
+        signInExpired === undefined &&
+        (error.status === null ||
+          error.code === "invalid_session_exchange_response")
+      ) {
+        signInExpired = await checkProxy();
+      }
       return {
         state: error.state,
         code: error.code,
         title: error.title ?? null,
         message: error.message,
         retryAfter: error.retryAfter ?? null,
+        ...(signInExpired !== undefined ? { signInExpired } : {}),
       };
+    }
+    const signInExpired = await checkProxy();
     return {
       state: OMEGA_STATE.UNAVAILABLE,
       code: "session_probe_failed",
       title: "Omega isn't responding",
       message: defaultMessage(OMEGA_STATE.UNAVAILABLE),
+      signInExpired,
     };
   }
   if (!(await gateway)) {
+    const signInExpired = await checkProxy();
     return {
       state: OMEGA_STATE.UNAVAILABLE,
       code: "gateway_unavailable",
       title: "Omega isn't responding",
       message: defaultMessage(OMEGA_STATE.UNAVAILABLE),
+      signInExpired,
     };
   }
   return { state: OMEGA_STATE.READY, code: null, message: null };

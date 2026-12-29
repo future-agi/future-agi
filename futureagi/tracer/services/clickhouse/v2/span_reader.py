@@ -40,6 +40,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from tracer.services.clickhouse.v2 import trajectory_sql
 from tracer.services.clickhouse.v2.id_remap_sql import (
     NIL_UUID,
     remap_left_join,
@@ -63,6 +64,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     CONTENT_STATE_KEY,
     CONTENT_UNAVAILABLE_KEY,
     ENCODING_INLINE,
+    ENCODING_ITEMS_V1,
     TRAJECTORY_HYDRATION_COLUMNS,
     TRAJECTORY_SPAN_COLUMNS,
     TrajectoryContentUnavailable,
@@ -401,6 +403,74 @@ def _utc_text(value: datetime) -> str:
     if value.tzinfo is None:
         raise ValueError("naive datetime")
     return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+# ``root_trace_ids_matching``: the root rows of one chunk of traces in one
+# project, every live version (no FINAL). Both scopes are registered with the
+# logical SQL's fragment allowlist.
+_ROOT_SEARCH_CTE = "WITH rs_traces AS (SELECT arrayJoin(%(tids)s) AS rs_trace_id) "
+_ROOT_SEARCH_ROWS = "rs_rows"
+_ROOT_SEARCH_PROJECT = "project_id = %(pid)s"
+_ROOT_SEARCH_SCOPE = trajectory_sql.scope_fragment(
+    "trace_id IN (SELECT rs_trace_id FROM rs_traces) "
+    "AND (parent_span_id IS NULL OR empty(parent_span_id))"
+)
+_ROOT_SEARCH_ROW_SCOPE = trajectory_sql.scope_fragment(
+    f"{_ROOT_SEARCH_ROWS}.project_id = %(pid)s "  # noqa: S608 - fixed SQL
+    f"AND {_ROOT_SEARCH_ROWS}.trace_id IN (SELECT rs_trace_id FROM rs_traces) "
+    f"AND ({_ROOT_SEARCH_ROWS}.parent_span_id IS NULL "
+    f"OR empty({_ROOT_SEARCH_ROWS}.parent_span_id))"
+)
+# The fallback's pass-through: every compacted root is a candidate.
+_ROOT_SEARCH_COMPACTED = f"payload_encoding = '{ENCODING_ITEMS_V1}'"
+
+
+def _root_search_attrs_sql(alias: str = "") -> str:
+    """The attribute sources of a feed row's input: ``input.value`` or any
+    transcript message's content, matched on ``%(q)s``."""
+    a = f"{alias}." if alias else ""
+    return (
+        f"positionCaseInsensitiveUTF8({a}attrs_string['input.value'], %(q)s) > 0 "
+        "OR arrayExists((rs_k, rs_v) -> "
+        "startsWith(rs_k, 'conversation.transcript.') "
+        "AND endsWith(rs_k, '.message.content') "
+        "AND positionCaseInsensitiveUTF8(rs_v, %(q)s) > 0, "
+        f"mapKeys({a}attrs_string), mapValues({a}attrs_string))"
+    )
+
+
+def _root_search_column_sql(*, compacted_pass_through: bool) -> str:
+    """The search over the stored ``input`` column; with
+    ``compacted_pass_through`` every compacted root matches too."""
+    pass_through = f" OR {_ROOT_SEARCH_COMPACTED}" if compacted_pass_through else ""
+    return (
+        f"{_ROOT_SEARCH_CTE}SELECT DISTINCT trace_id FROM spans "  # noqa: S608 - fixed SQL
+        f"PREWHERE {_ROOT_SEARCH_PROJECT} AND {_ROOT_SEARCH_SCOPE} "
+        f"WHERE is_deleted = 0 AND ({_root_search_attrs_sql()} "
+        f"OR positionCaseInsensitiveUTF8(input, %(q)s) > 0{pass_through})"
+    )
+
+
+def _root_search_logical_sql() -> str:
+    """The search over the logical input text (``logical_text_join_sql``): the
+    column on an inline root, the rebuilt text on a compacted one."""
+    join, text = trajectory_sql.logical_text_join_sql(
+        trajectory_sql.INPUT_SIDE,
+        project_sql=_ROOT_SEARCH_PROJECT,
+        alias=_ROOT_SEARCH_ROWS,
+        join_alias="lc_in",
+        span_scope_sql=_ROOT_SEARCH_SCOPE,
+        row_scope_sql=_ROOT_SEARCH_ROW_SCOPE,
+    )
+    return (
+        f"{_ROOT_SEARCH_CTE}SELECT DISTINCT {_ROOT_SEARCH_ROWS}.trace_id FROM "  # noqa: S608 - fixed SQL
+        "(SELECT trace_id, project_id, parent_span_id, attrs_string, input, "
+        "payload_encoding, payload_envelope FROM spans "
+        f"PREWHERE {_ROOT_SEARCH_PROJECT} AND {_ROOT_SEARCH_SCOPE} "
+        f"WHERE is_deleted = 0) AS {_ROOT_SEARCH_ROWS} {join} "
+        f"WHERE ({_root_search_attrs_sql(_ROOT_SEARCH_ROWS)} "
+        f"OR positionCaseInsensitiveUTF8({text}, %(q)s) > 0)"
+    )
 
 
 # A read "as of" a cutoff keeps a row only when its latest version was written by
@@ -928,6 +998,85 @@ class SessionRootId:
     start_time: datetime
 
 
+@dataclass(frozen=True)
+class SpanUsage:
+    """What a session or a trace used, over every live span of it as Observe's
+    lists count them: the cost (None when a billable span's price is unknown),
+    the tokens, and how many of its traces hold a failed span."""
+
+    cost: float | None
+    tokens: int
+    failed_traces: int
+
+
+def _span_usage_sql(*, key: str, spans: str) -> str:
+    """One row for each ``key`` of ``spans`` (project-scoped, as ``rs``): its
+    usage by the reducer the Sessions and Trace lists share
+    (``usage_aggregate_sql``), so a summary that repeats its model calls counts
+    once and an unknown price is never a zero."""
+    from tracer.services.clickhouse.query_builders.trace_usage import (
+        deterministic_sum_sql,
+        usage_aggregate_sql,
+    )
+
+    usage = usage_aggregate_sql(
+        prefix="rs.", coverage="rs.usage_coverage", materialized=True
+    )
+    return (
+        "SELECT toString(usage_key), "
+        "if(countIf(isNull(usage_cost)) > 0, CAST(NULL, 'Nullable(Float64)'), "
+        f"{deterministic_sum_sql('usage_cost')}), "
+        "sum(usage_tokens), sum(trace_failed) "
+        "FROM (SELECT usage_key, trace_failed, usage_metrics.2 AS usage_cost, "
+        "usage_metrics.3 AS usage_tokens "
+        f"FROM (SELECT {key} AS usage_key, rs.trace_id AS usage_trace, "
+        f"max(rs.span_failed) AS trace_failed, {usage} "
+        f"FROM {spans} GROUP BY usage_key, usage_trace"
+        ") AS trace_usage ARRAY JOIN trace_usage_metrics AS usage_metrics"
+        ") GROUP BY usage_key"
+    )
+
+
+def _usage_span_columns() -> str:
+    """What ``_span_usage_sql`` reads of a span."""
+    from tracer.services.clickhouse.query_builders.trace_usage import (
+        usage_coverage_sql,
+    )
+
+    coverage = usage_coverage_sql(
+        attrs="spans.attrs_string", prefix="spans.", include_summary=True
+    )
+    return (
+        "trace_session_id, trace_id, id, parent_span_id, name, observation_type, "
+        "cost, total_tokens, prompt_tokens, completion_tokens, "
+        "toUInt8(upper(status) = 'ERROR') AS span_failed, "
+        f"{coverage} AS usage_coverage"
+    )
+
+
+def _usage_days(since: datetime | None) -> tuple[str, dict[str, str]]:
+    """The predicate that leaves out the spans of the days before ``since``, and
+    its parameter; nothing without one. By whole days, as the table is
+    partitioned: every version of a row starts in the same hour, so a FINAL read
+    keeps all of them or none."""
+    if since is None:
+        return "", {}
+    day = since.replace(tzinfo=UTC) if since.tzinfo is None else since.astimezone(UTC)
+    return (
+        " AND toDate(start_time) >= toDate(%(since_day)s)",
+        {"since_day": day.date().isoformat()},
+    )
+
+
+def _span_usage(row) -> SpanUsage:
+    _, cost, tokens, failed = row
+    return SpanUsage(
+        cost=None if cost is None else float(cost),
+        tokens=int(tokens or 0),
+        failed_traces=int(failed or 0),
+    )
+
+
 def _deadline_settings(deadline: ReadDeadline | None) -> dict[str, Any]:
     """``_TRACE_UNIT_SETTINGS``, stopping the statement at what is left of
     ``deadline`` (``ReadDeadlineExceeded`` when too little is left to send it)."""
@@ -936,6 +1085,26 @@ def _deadline_settings(deadline: ReadDeadline | None) -> dict[str, Any]:
         cap_ms = deadline.remaining_ms(settings["max_execution_time"] * 1000)
         settings["max_execution_time"] = max(1, (cap_ms + 999) // 1000)
     return settings
+
+
+def _wall_only_settings(
+    base: dict[str, Any], deadline: ReadDeadline | None
+) -> dict[str, Any]:
+    """Keep ``base`` and add only ``max_execution_time`` from ``deadline``."""
+    if deadline is None:
+        return base
+    return {
+        **base,
+        "max_execution_time": _deadline_settings(deadline)["max_execution_time"],
+    }
+
+
+def _norm(v: Any) -> str | None:
+    return (
+        None
+        if v in (None, "", "NULL", "00000000-0000-0000-0000-000000000000")
+        else str(v)
+    )
 
 
 class UnscopedSpanReadError(ValueError):
@@ -2342,6 +2511,56 @@ class CHSpanReader:
             scope=_ReadScope.of(project_id=project_id, project_ids=pids, org_id=org_id),
         )
 
+    def root_trace_ids_matching(
+        self, trace_ids: list[str], needle: str, *, project_id: str | None = None
+    ) -> list[str]:
+        """The traces of ``trace_ids`` in one project whose root span may show
+        ``needle`` (case-insensitive) as a feed row's input: in
+        ``attrs_string['input.value']``, a transcript message's content or the
+        ``input`` column. Ids only, in no order.
+
+        A superset for the caller to confirm: any live version of a root
+        counts (no FINAL). In a project with compacted rows the ``input``
+        side is matched on its logical text (``logical_text_join_sql``).
+        Under the kill switch, or where a compacted root's content cannot be
+        read (a logical-content marker fails the statement), the column is
+        matched and every compacted root is a candidate. ``needle`` reaches
+        the statement only as ``%(q)s``. ``project_id`` is required
+        (``UnscopedSpanReadError``).
+        """
+        _require_scope("root_trace_ids_matching", project_id=project_id)
+        if not trace_ids or not needle:
+            return []
+        pid = str(project_id)
+        params: dict[str, Any] = {
+            "tids": [str(t) for t in trace_ids],
+            "pid": pid,
+            "q": needle,
+        }
+        fallback = _root_search_column_sql(compacted_pass_through=True)
+        try:
+            logical = trajectory_sql.require_logical_reads_for(pid)
+        except TrajectoryHydrationUnavailable:
+            return self._root_trace_ids(fallback, params)
+        if not logical:
+            return self._root_trace_ids(
+                _root_search_column_sql(compacted_pass_through=False), params
+            )
+        try:
+            return self._root_trace_ids(_root_search_logical_sql(), params)
+        except Exception as exc:
+            typed = trajectory_sql.logical_content_error(exc)
+            if typed is None:
+                raise
+            trajectory_sql.report_logical_content_failure(
+                typed, {"project_id": pid}, surface="feed_trace_search"
+            )
+        return self._root_trace_ids(fallback, params)
+
+    def _root_trace_ids(self, sql: str, params: dict[str, Any]) -> list[str]:
+        rows = self._client.query(sql, parameters=params).result_rows
+        return [str(row[0]) for row in rows]
+
     def roots_by_session_ids(
         self, session_ids: list[str], *, project_id: str
     ) -> list[CHSpan]:
@@ -2367,10 +2586,12 @@ class CHSpanReader:
         project_id: str,
         limit: int,
         deadline: ReadDeadline | None = None,
+        every: bool = False,
     ) -> list[SessionRootId]:
         """The earliest live root of each trace in the given sessions of one
         project, as ids only (no span content), ordered by the id asked for,
-        then oldest first.
+        then oldest first. ``every``: all live roots of each trace, the very
+        ones ``roots_by_session_ids`` reads; ``limit`` then counts roots.
 
         Remap-aware like ``roots_by_session_ids``: a root comes back under
         every id asked for that resolves to its session's survivor, and its
@@ -2401,12 +2622,13 @@ class CHSpanReader:
             " GROUP BY trace_id, id"
             ") WHERE root_deleted = 0 AND root_session IN %(raw)s"
             " ORDER BY trace_id, root_start, id"
-            " LIMIT 1 BY trace_id"
+            f"{'' if every else ' LIMIT 1 BY trace_id'}"
             " LIMIT %(limit)s"
         )
         raw_ids = sorted(aliases)
         out: list[SessionRootId] = []
-        traces: set[str] = set()
+        # What was read: a trace or, of ``every`` root, that root.
+        seen: set[tuple[str, ...]] = set()
         for start in range(0, len(raw_ids), _REMAP_ID_BATCH):
             rows = self._client.query(
                 sql,
@@ -2419,9 +2641,10 @@ class CHSpanReader:
             ).result_rows
             for trace_id, span_id, session, started in rows:
                 survivor = aliases.get(str(session))
-                if survivor is None or str(trace_id) in traces:
+                key = (str(trace_id), str(span_id)) if every else (str(trace_id),)
+                if survivor is None or key in seen:
                     continue
-                traces.add(str(trace_id))
+                seen.add(key)
                 out.extend(
                     SessionRootId(
                         trace_session_id=caller,
@@ -2431,10 +2654,61 @@ class CHSpanReader:
                     )
                     for caller in askers[survivor]
                 )
-            if len(traces) >= limit:
+            if len(seen) >= limit:
                 break
         out.sort(key=lambda r: (r.trace_session_id, r.start_time, r.id))
         return out
+
+    def earliest_start(
+        self,
+        *,
+        project_id: str,
+        trace_ids: Iterable[str] = (),
+        session_ids: Iterable[str] = (),
+        deadline: ReadDeadline | None = None,
+    ) -> datetime | None:
+        """When the first span of the given traces, and of the traces of the
+        given sessions, began: from when on a list has to look to hold them.
+
+        In any version and deleted ones too, so it may be earlier than the
+        first live span but never later. Remap-aware for sessions."""
+        found: list[datetime] = []
+        sessions: Iterable[str] = list(session_ids)
+        if sessions:
+            _, sessions = self.resolve_ids("trace_session_id_remap", sessions)
+        for column, wanted in (("trace_id", trace_ids), ("trace_session_id", sessions)):
+            ids = sorted({str(one) for one in wanted if one})
+            for start in range(0, len(ids), _REMAP_ID_BATCH):
+                [(began,)] = self._client.query(
+                    "SELECT minOrNull(start_time) FROM spans"
+                    f" WHERE project_id = %(pid)s AND {column} IN %(ids)s",
+                    parameters={
+                        "pid": str(project_id),
+                        "ids": tuple(ids[start : start + _REMAP_ID_BATCH]),
+                    },
+                    settings=_deadline_settings(deadline),
+                ).result_rows
+                if began is not None:
+                    found.append(began if began.tzinfo else began.replace(tzinfo=UTC))
+        return min(found, default=None)
+
+    def first_hour(
+        self, *, project_id: str, deadline: ReadDeadline | None = None
+    ) -> datetime | None:
+        """The hour in which the first span of a project began, deleted ones
+        too. Grouped by the keys of the hourly projection, which answers it from
+        a row per hour instead of one per span."""
+        [(began,)] = self._client.query(
+            "SELECT minOrNull(hour) FROM ("
+            "SELECT toStartOfHour(start_time) AS hour FROM spans"
+            " WHERE project_id = %(pid)s GROUP BY project_id, hour)",
+            parameters={"pid": str(project_id)},
+            settings=_deadline_settings(deadline),
+        ).result_rows
+        hour: datetime | None = began
+        if hour is None or hour.tzinfo:
+            return hour
+        return hour.replace(tzinfo=UTC)
 
     def span_ids_in_several_traces(
         self,
@@ -2525,6 +2799,136 @@ class CHSpanReader:
             ).result_rows
             result.update((str(trace_id), arrival) for trace_id, arrival in rows)
         return result
+
+    # ─── What sessions and traces used, model spans included (Insights) ──────
+    def usage_by_session_ids(
+        self,
+        session_ids: list[str],
+        *,
+        project_id: str,
+        since: datetime | None = None,
+        deadline: ReadDeadline | None = None,
+    ) -> dict[str, SpanUsage]:
+        """Each session's usage in one project, as Observe's Sessions list
+        counts it: every live span whose latest version names the session, or
+        an id that resolves to it, whether it is a root or a model call below
+        one. Keyed by each id asked for; one that is no UUID, or whose session
+        holds no span, is absent. Only the days from ``since`` on are read
+        (``_usage_days``). One statement for up to
+        ``_SESSION_TRACE_IDS_BATCH_SIZE`` ids, stopped at what is left of
+        ``deadline``."""
+        from tracer.services.clickhouse.v2.id_remap_sql import (
+            literal_survivor_map_subquery,
+        )
+
+        askers, aliases = self.resolve_ids(
+            "trace_session_id_remap", [i for i in session_ids if _as_uuid(i)]
+        )
+        remap = literal_survivor_map_subquery(
+            any_ids_param="remap_ids", survivor_ids_param="remap_survivors"
+        )
+        days, bound = _usage_days(since)
+        # A version that moved a span to another session, or deleted it, still
+        # takes part before membership is asked (``_SESSION_MEMBER_SETTINGS``).
+        sql = _span_usage_sql(
+            key="ts_remap.survivor_id",
+            spans=(
+                f"(SELECT {_usage_span_columns()} FROM spans FINAL "
+                f"WHERE project_id = %(pid)s AND is_deleted = 0{days} "
+                f"AND ({_ROW_KEY_SQL}) IN (SELECT {_ROW_KEY_SQL} FROM spans "
+                f"WHERE project_id = %(pid)s{days} AND trace_session_id IN %(aliases)s)"
+                f") AS rs INNER JOIN ({remap}) AS ts_remap "
+                "ON rs.trace_session_id = ts_remap.any_id"
+            ),
+        )
+        found: dict[str, SpanUsage] = {}
+        for batch in _whole_session_batches(aliases):
+            rows = self._client.query(
+                sql,
+                parameters={
+                    "pid": str(project_id),
+                    "aliases": tuple(batch),
+                    "remap_ids": list(batch),
+                    "remap_survivors": list(batch.values()),
+                    **bound,
+                },
+                settings={**_deadline_settings(deadline), **_SESSION_MEMBER_SETTINGS},
+            ).result_rows
+            for row in rows:
+                usage = _span_usage(row)
+                found.update(dict.fromkeys(askers.get(str(row[0]), ()), usage))
+        return found
+
+    def usage_by_trace_ids(
+        self,
+        trace_ids: list[str],
+        *,
+        project_id: str,
+        since: datetime | None = None,
+        deadline: ReadDeadline | None = None,
+    ) -> dict[str, SpanUsage]:
+        """Each trace's usage in one project, as Observe's Trace list counts
+        it: every live span of the trace. A trace with no span is absent. Only
+        the days from ``since`` on are read (``_usage_days``). One statement
+        for up to ``_ACTIVITY_BATCH`` ids, stopped at what is left of
+        ``deadline``."""
+        days, bound = _usage_days(since)
+        # A span's trace is the same in every version of it, so the trace index
+        # is safe under FINAL; no is_deleted predicate goes with that setting
+        # (``_FINAL_SKIP_INDEX_SETTINGS``).
+        sql = _span_usage_sql(
+            key="rs.trace_id",
+            spans=(
+                f"(SELECT {_usage_span_columns()} FROM spans FINAL "
+                f"WHERE project_id = %(pid)s{days} AND trace_id IN %(ids)s) AS rs"
+            ),
+        )
+        ids = list(dict.fromkeys(str(i) for i in trace_ids if i))
+        found: dict[str, SpanUsage] = {}
+        for start in range(0, len(ids), self._ACTIVITY_BATCH):
+            rows = self._client.query(
+                sql,
+                parameters={
+                    "pid": str(project_id),
+                    "ids": tuple(ids[start : start + self._ACTIVITY_BATCH]),
+                    **bound,
+                },
+                settings={**_deadline_settings(deadline), **_FINAL_SKIP_INDEX_SETTINGS},
+            ).result_rows
+            found.update((str(row[0]), _span_usage(row)) for row in rows)
+        return found
+
+    def models_by_trace_ids(
+        self, trace_ids: list[str], *, project_id: str
+    ) -> dict[str, str]:
+        """The model each trace ran on in one project: a model call reports it
+        on its own span as often as on the root. Of several, the one that took
+        the most tokens, then the most calls. A trace that names none is
+        absent."""
+        # See ``usage_by_trace_ids`` for the setting and the missing is_deleted
+        # predicate: the rows of a deleted span are dropped by FINAL.
+        sql = (
+            "SELECT trace_id, model FROM ("
+            " SELECT trace_id, model, sum(total_tokens) AS used, count() AS calls"
+            " FROM spans FINAL"
+            " WHERE project_id = %(pid)s AND trace_id IN %(ids)s"
+            " GROUP BY trace_id, model"
+            ") WHERE model != ''"
+            " ORDER BY trace_id, used DESC, calls DESC, model LIMIT 1 BY trace_id"
+        )
+        ids = list(dict.fromkeys(str(i) for i in trace_ids if i))
+        found: dict[str, str] = {}
+        for start in range(0, len(ids), self._ACTIVITY_BATCH):
+            rows = self._client.query(
+                sql,
+                parameters={
+                    "pid": str(project_id),
+                    "ids": tuple(ids[start : start + self._ACTIVITY_BATCH]),
+                },
+                settings=_FINAL_SKIP_INDEX_SETTINGS,
+            ).result_rows
+            found.update((str(trace_id), str(model)) for trace_id, model in rows)
+        return found
 
     # ─── What a trace did between its input and output (Insights) ────────────
     _ACTIVITY_KEYS: tuple[str, ...] = (
@@ -2966,16 +3370,67 @@ class CHSpanReader:
     def totals_by_trace_ids(
         self, trace_ids: list[str], project_ids: list[str] | None = None
     ) -> dict[str, tuple[int | None, int | None, int | None]]:
-        """{trace_id: (latency_ms, prompt_tokens, completion_tokens)} summed
-        in CH — replaces materializing every span just to add three ints.
+        """{trace_id: (latency_ms, prompt_tokens, completion_tokens)} computed
+        in CH — replaces materializing every span just to read three ints.
 
-        No FINAL: analytics-aggregate convention (matches the dashboard query
-        builders) — an unmerged duplicate inflates a sum until the merge runs,
-        acceptable for summary stats and far cheaper on fat-row tables.
+        Latency comes from the trace's root span, deduplicated by taking the
+        newest version of each root candidate (``argMax`` by ``_version``) and
+        skipping roots whose newest version is deleted or has a parent,
+        matching the trace list query. Prompt and completion tokens are summed
+        across live rows of all spans without FINAL, so only token sums can be
+        inflated by an unmerged duplicate until the merge runs.
 
         ``project_ids`` (optional) scopes the read to known tenants so the
         primary-key prefix prunes the scan — pass whenever the caller knows the
         traces' project(s); omit for prior (cross-project) behavior."""
+        if not trace_ids:
+            return {}
+        unique_ids = list(dict.fromkeys(trace_ids))
+        where = ["trace_id IN %(trace_ids)s"]
+        base_params: dict[str, Any] = {}
+        if project_ids:
+            where.append("project_id IN %(project_ids)s")
+            base_params["project_ids"] = tuple(project_ids)
+        scope = " AND ".join(where)
+        sql = (
+            "SELECT t.trace_id, r.lat, t.pt, t.ct FROM ("
+            " SELECT trace_id, sum(prompt_tokens) AS pt, "
+            " sum(completion_tokens) AS ct "
+            f" FROM spans WHERE {scope} AND is_deleted = 0 "
+            " GROUP BY trace_id"
+            ") AS t LEFT JOIN ("
+            " SELECT trace_id, max(latest_lat) AS lat FROM ("
+            "  SELECT project_id, trace_id, id, "
+            "  argMax(latency_ms, _version) AS latest_lat, "
+            "  argMax(parent_span_id, _version) AS latest_parent, "
+            "  argMax(is_deleted, _version) AS latest_is_deleted "
+            f"  FROM spans WHERE {scope} AND id IN ("
+            f"   SELECT id FROM spans WHERE {scope} AND parent_span_id = ''"
+            "  ) "
+            "  GROUP BY project_id, trace_id, id "
+            "  HAVING latest_is_deleted = 0 AND latest_parent = ''"
+            " ) GROUP BY trace_id"
+            ") AS r ON r.trace_id = t.trace_id"
+        )
+        result: dict[str, tuple[int | None, int | None, int | None]] = {}
+        for start in range(0, len(unique_ids), _FEED_TRACE_BATCH_SIZE):
+            batch = unique_ids[start : start + _FEED_TRACE_BATCH_SIZE]
+            rows = self._client.query(
+                sql,
+                parameters={**base_params, "trace_ids": tuple(batch)},
+            ).result_rows
+            for tid, lat, pt, ct in rows:
+                result[str(tid)] = (
+                    int(lat) if lat else None,
+                    int(pt) if pt else None,
+                    int(ct) if ct else None,
+                )
+        return result
+
+    def cost_by_trace_ids(
+        self, trace_ids: list[str], project_ids: list[str] | None = None
+    ) -> dict[str, float | None]:
+        """{trace_id: summed span cost}; None where a priced span's cost is unknown."""
         if not trace_ids:
             return {}
         where = ["trace_id IN %(trace_ids)s", "is_deleted = 0"]
@@ -2984,21 +3439,11 @@ class CHSpanReader:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
         rows = self._client.query(
-            "SELECT trace_id, sum(latency_ms) AS lat, "
-            "sum(prompt_tokens) AS pt, sum(completion_tokens) AS ct "
-            "FROM spans "
-            f"WHERE {' AND '.join(where)} "
-            "GROUP BY trace_id",
+            f"SELECT trace_id, {_COMPLETE_COST_SUM} AS cost FROM spans "
+            f"WHERE {' AND '.join(where)} GROUP BY trace_id",
             parameters=params,
         ).result_rows
-        return {
-            str(tid): (
-                int(lat) if lat else None,
-                int(pt) if pt else None,
-                int(ct) if ct else None,
-            )
-            for tid, lat, pt, ct in rows
-        }
+        return {str(tid): _known_cost(c) for tid, c in rows}
 
     # ─── Children of a parent span ────────────────────────────────────────────
     def list_by_parent(
@@ -3922,16 +4367,16 @@ class CHSpanReader:
             for sid, pid, tid in rows
         }
 
-    def root_ids_by_trace_ids(
-        self, trace_ids: list[str], project_ids: list[str] | None = None
-    ) -> dict[str, tuple[str, str | None]]:
-        """``{trace_id: (root_span_id, project_id)}`` reading only id/trace_id/
-        project_id — leaner than ``roots_by_trace_ids`` (whose lean select still
-        reads input/output), to dodge the CH OOM (code 241) on fat voice roots.
-        ``project_ids`` (optional) prunes the scan via the sort-key prefix.
-        Ordered so the first parentless span per trace wins."""
+    def _root_id_rows(
+        self,
+        trace_ids: list[str],
+        *,
+        project_ids: list[str] | None = None,
+        org_id: str | None = None,
+        deadline: ReadDeadline | None = None,
+    ) -> list[tuple[str, str, str | None]]:
         if not trace_ids:
-            return {}
+            return []
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = [
             "trace_id IN %(trace_ids)s",
@@ -3941,28 +4386,59 @@ class CHSpanReader:
         if project_ids:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
+        if org_id:
+            where.append("org_id = %(oid)s")
+            params["oid"] = str(org_id)
         rows = self._client.query(
             "SELECT id, toString(trace_id) AS trace_id_str, "
             "toString(project_id) AS project_id_str FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
             "ORDER BY trace_id, start_time, id",
             parameters=params,
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
+            settings=_wall_only_settings(_FINAL_SKIP_INDEX_SETTINGS, deadline),
         ).result_rows
+        return [(str(sid), str(tid), _norm(pid)) for sid, tid, pid in rows]
 
-        def _norm(v: Any) -> str | None:
-            return (
-                None
-                if v in (None, "", "NULL", "00000000-0000-0000-0000-000000000000")
-                else str(v)
-            )
-
+    def root_ids_by_trace_ids(
+        self,
+        trace_ids: list[str],
+        project_ids: list[str] | None = None,
+        *,
+        deadline: ReadDeadline | None = None,
+    ) -> dict[str, tuple[str, str | None]]:
+        """``{trace_id: (root_span_id, project_id)}`` reading only id/trace_id/
+        project_id — leaner than ``roots_by_trace_ids`` (whose lean select still
+        reads input/output), to dodge the CH OOM (code 241) on fat voice roots.
+        ``project_ids`` (optional) prunes the scan via the sort-key prefix.
+        Ordered so the first parentless span per trace wins."""
+        rows = self._root_id_rows(trace_ids, project_ids=project_ids, deadline=deadline)
         result: dict[str, tuple[str, str | None]] = {}
         for sid, tid, pid in rows:
-            tid = str(tid)
             if tid not in result:  # first root per trace wins
-                result[tid] = (str(sid), _norm(pid))
+                result[tid] = (sid, pid)
         return result
+
+    def all_root_ids_by_trace_ids(
+        self,
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        org_id: str | None = None,
+        deadline: ReadDeadline | None = None,
+    ) -> list[tuple[str, str | None]]:
+        """Every parentless span's ``(span_id, project_id)`` for ``trace_ids``,
+        reading only id/trace_id/project_id in ``(trace_id, start_time, id)``
+        order without collapsing multi-root traces."""
+        _require_scope(
+            "all_root_ids_by_trace_ids", project_id=project_id, org_id=org_id
+        )
+        rows = self._root_id_rows(
+            trace_ids,
+            project_ids=[str(project_id)] if project_id else None,
+            org_id=org_id,
+            deadline=deadline,
+        )
+        return [(sid, pid) for sid, _tid, pid in rows]
 
     def _reads_ids_at_once(
         self, trace_ids: list[str], project_ids: list[str] | None

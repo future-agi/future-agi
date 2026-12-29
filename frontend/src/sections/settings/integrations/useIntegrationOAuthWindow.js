@@ -316,7 +316,9 @@ export default function useIntegrationOAuthWindow({
       // because that moves the window into a new browsing context group.
       // Keep the token and pending entry so the window can still report its
       // outcome and close itself; open(), dismiss() and unmount clear them.
-      setStatus("checking");
+      // The outcome can be set but not drawn yet, and then this check still
+      // runs once for the old state: it moves on from "waiting" only.
+      setStatus((now) => (now === "waiting" ? "checking" : now));
       Promise.resolve(refresh())
         .catch(() => null)
         .then(() => {

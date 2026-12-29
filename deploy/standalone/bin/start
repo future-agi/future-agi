@@ -428,6 +428,15 @@ resolve_standalone_memory_limits() {
   done
 }
 
+# How long supervisord lets the gateway end at a stop. docker-compose.yml sets it
+# beside the stop_grace_period that covers it. An older Compose file gives the
+# container 60 s only, so without it the gateway keeps supervisord's 10 s.
+resolve_standalone_gateway_stop() {
+  export STANDALONE_GATEWAY_STOP_SECONDS="${STANDALONE_GATEWAY_STOP_SECONDS:-10}"
+  [[ "$STANDALONE_GATEWAY_STOP_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] \
+    || fail "STANDALONE_GATEWAY_STOP_SECONDS must be a number of seconds from 1 to 9999, got '${STANDALONE_GATEWAY_STOP_SECONDS}'"
+}
+
 # The gateway of this image is the only one and has no Redis, so it counts the
 # tool-call limits of runs and virtual servers itself unless the operator says no.
 resolve_standalone_tool_limits() {
@@ -630,6 +639,17 @@ EOF
   export INTEGRATION_ENCRYPTION_KEY
 }
 
+# The accounts that people connect to the LLM gateway are encrypted with
+# GATEWAY_POOL_MASTER_KEY. Without a path the gateway writes them into its own
+# folder in this container, so they go with the container; on /data they stay.
+# Without the key it makes a new one at every start and could read nothing of
+# the file, and an account it cannot read is not fetched from the app again.
+resolve_standalone_account_pools() {
+  if [ -n "${GATEWAY_POOL_MASTER_KEY:-}" ]; then
+    export GATEWAY_POOL_STORE_PATH="${GATEWAY_POOL_STORE_PATH:-/data/account-pools.json}"
+  fi
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -746,11 +766,13 @@ install -d -m 0755 /var/lib/nginx
 # The LLM gateway keeps uploaded files and stored responses here: this
 # container's Redis holds nothing over a restart. Set and empty turns it off.
 export AGENTCC_STATE_DIR="${AGENTCC_STATE_DIR-/data/gateway}"
+resolve_standalone_account_pools
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
 resolve_standalone_memory_limits
 resolve_standalone_tool_limits
+resolve_standalone_gateway_stop
 resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Development (docker-compose.dev.yml, ./bin/dev): reload the API, and the

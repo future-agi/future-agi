@@ -1,6 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { format } from "date-fns";
-import { getDateRangeDisplayEnd } from "../dateRange";
+import { dateRangeText, getDateRangeDisplayEnd } from "../dateRange";
+
+describe("a range in words", () => {
+  const now = new Date(2026, 11, 27);
+  it.each([
+    ["2026-11-27 00:00:00", "2026-12-28 00:00:00", "27 Nov to 27 Dec"],
+    ["2026-12-19 00:00:00", "2026-12-20 00:00:00", "19 Dec"],
+    ["2026-12-19 00:00:00", "2026-12-19 23:59:59", "19 Dec"],
+    ["2026-12-19 17:28:00", "2026-12-19 17:45:00", "19 Dec, 17:28 to 17:45"],
+    ["2026-12-19 00:00:00", "2026-12-19 06:30:00", "19 Dec, 00:00 to 06:30"],
+    [
+      "2026-12-19 17:28:00",
+      "2026-12-21 00:00:00",
+      "19 Dec, 17:28 to 21 Dec, 00:00",
+    ],
+    [
+      "2025-12-27 00:00:00",
+      "2026-12-28 00:00:00",
+      "27 Dec 2025 to 27 Dec 2026",
+    ],
+  ])("%s to %s is %s", (start, end, text) => {
+    expect(dateRangeText([start, end], now)).toBe(text);
+  });
+
+  it("is nothing for what is not a range", () => {
+    for (const value of [undefined, [], ["2026-12-19"], ["a", "b"]])
+      expect(dateRangeText(value, now)).toBeNull();
+  });
+});
 
 describe("date-only range labels", () => {
   // The remote runner must execute this suite separately with TZ=UTC,

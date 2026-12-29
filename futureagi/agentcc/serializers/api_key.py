@@ -30,6 +30,56 @@ def _validate_allowed_ips(value):
         raise serializers.ValidationError(str(exc)) from exc
 
 
+MAX_ACCESS_PATTERN_LENGTH = 256
+MAX_ACCESS_PATTERN_WILDCARDS = 8
+
+
+def _validate_access_patterns(value, *, field_label: str) -> list[str]:
+    cleaned: list[str] = []
+    for raw in value:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+            raise serializers.ValidationError(
+                f"Malformed {field_label.lower()} pattern {raw!r}: "
+                "whitespace and control characters are not allowed."
+            )
+        pattern = raw.strip(" ")
+        if not pattern:
+            raise serializers.ValidationError(
+                f"{field_label} patterns cannot be empty or whitespace-only."
+            )
+        if pattern == "-" or pattern.startswith("--"):
+            raise serializers.ValidationError(
+                f"Malformed {field_label.lower()} pattern {raw!r}: "
+                "leading '-' must be followed by a non-empty pattern."
+            )
+        if pattern.startswith("-") and not pattern[1:].strip():
+            raise serializers.ValidationError(
+                f"Malformed {field_label.lower()} pattern {raw!r}: "
+                "leading '-' must be followed by a non-empty pattern."
+            )
+        if "," in pattern:
+            raise serializers.ValidationError(
+                f"Malformed {field_label.lower()} pattern {raw!r}: "
+                "commas are not allowed inside a single pattern."
+            )
+        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in pattern):
+            raise serializers.ValidationError(
+                f"Malformed {field_label.lower()} pattern {raw!r}: "
+                "whitespace and control characters are not allowed."
+            )
+        if len(pattern) > MAX_ACCESS_PATTERN_LENGTH:
+            raise serializers.ValidationError(
+                f"{field_label} pattern exceeds {MAX_ACCESS_PATTERN_LENGTH} characters."
+            )
+        if pattern.count("*") > MAX_ACCESS_PATTERN_WILDCARDS:
+            raise serializers.ValidationError(
+                f"Malformed {field_label.lower()} pattern {raw!r}: "
+                f"at most {MAX_ACCESS_PATTERN_WILDCARDS} '*' wildcards are allowed."
+            )
+        cleaned.append(pattern)
+    return list(dict.fromkeys(cleaned))
+
+
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
     # Whether the secret the last rotation replaced still authenticates. The
     # previous secret's hash is never returned.
@@ -147,10 +197,10 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     name = serializers.CharField(max_length=255, required=False)
     owner = serializers.CharField(max_length=255, required=False, allow_blank=True)
     allowed_models = serializers.ListField(
-        child=serializers.CharField(), required=False
+        child=serializers.CharField(trim_whitespace=False), required=False
     )
     allowed_providers = serializers.ListField(
-        child=serializers.CharField(), required=False
+        child=serializers.CharField(trim_whitespace=False), required=False
     )
     allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
     metadata = serializers.DictField(required=False)
@@ -172,6 +222,12 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     def validate_allowed_ips(self, value):
         return _validate_allowed_ips(value)
 
+    def validate_allowed_models(self, value):
+        return _validate_access_patterns(value, field_label="Model")
+
+    def validate_allowed_providers(self, value):
+        return _validate_access_patterns(value, field_label="Provider")
+
     def validate_expires_at(self, value):
         if value is not None and value <= timezone.now():
             raise serializers.ValidationError("Expiry must be in the future.")
@@ -188,10 +244,14 @@ class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
         max_length=255, required=False, default="", allow_blank=True
     )
     allowed_models = serializers.ListField(
-        child=serializers.CharField(), required=False, default=list
+        child=serializers.CharField(trim_whitespace=False),
+        required=False,
+        default=list,
     )
     allowed_providers = serializers.ListField(
-        child=serializers.CharField(), required=False, default=list
+        child=serializers.CharField(trim_whitespace=False),
+        required=False,
+        default=list,
     )
     metadata = serializers.DictField(required=False, default=dict)
     metadata_enforcement = serializers.ChoiceField(
@@ -226,6 +286,12 @@ class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
 
     def validate_allowed_ips(self, value):
         return _validate_allowed_ips(value)
+
+    def validate_allowed_models(self, value):
+        return _validate_access_patterns(value, field_label="Model")
+
+    def validate_allowed_providers(self, value):
+        return _validate_access_patterns(value, field_label="Provider")
 
     def validate_expires_at(self, value):
         if value is not None and value <= timezone.now():

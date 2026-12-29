@@ -22,10 +22,12 @@ of the caller's organization.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import time
 import uuid
+from datetime import timedelta
 from typing import NamedTuple, TypedDict
 
 import structlog
@@ -33,7 +35,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import TooManyFieldsSent
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Prefetch
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.gzip import gzip_page
@@ -92,6 +94,7 @@ from tracer.services.instant_eval_run import (
     _unit_of,
     _view,
     _workflow_gone,
+    asked_order,
     check_credits,
     compute_split,
     compute_summary,
@@ -492,10 +495,17 @@ class InstantEvalStartRequestSerializer(InstantEvalScopeSerializer):
     # Where the question came from (a change explanation, a topic, a view):
     # the run's way back, its split by version and what it checks.
     origin = InstantEvalOriginSerializer(required=False, allow_null=True)
+    # A question asked of a topic: hand back the run that just started asking
+    # it of the same rows, rather than read (and charge) them a second time.
+    reuse_existing = serializers.BooleanField(required=False, default=False)
 
 
 class InstantEvalStartSerializer(serializers.Serializer):
     task_id = serializers.CharField()
+    # Whether an earlier start's run was handed back (``reuse_existing``), and
+    # the questions it asks: that start may have saved its own.
+    reused = serializers.BooleanField()
+    config_ids = serializers.ListField(child=serializers.CharField())
     unit = serializers.CharField()
     population = serializers.IntegerField()
     rows_requested = serializers.IntegerField()
@@ -720,8 +730,9 @@ CREDIT_CHECK_UNAVAILABLE = (
 )
 
 # Refusals that say what is left, so a smaller run may fit: the free tier's
-# credits, or a pause budget the run would cross.
-CAP_CODES = ("FREE_TIER_LIMIT", "BUDGET_LIMIT")
+# credits (none, once the Developer plan's are used up), or a pause budget the
+# run would cross.
+CAP_CODES = ("FREE_TIER_LIMIT", "DEVELOPER_CREDITS_EXHAUSTED", "BUDGET_LIMIT")
 
 
 def credit_check_unavailable(gm):
@@ -730,12 +741,31 @@ def credit_check_unavailable(gm):
     )
 
 
-def shown_credits_per_answer() -> float | None:
+def _credits_per_answer(org=None) -> float | None:
+    """Read the rate for an organization, retaining compatibility with old
+    zero-argument test doubles while the production helper accepts ``org``."""
+    try:
+        parameters = inspect.signature(credits_per_answer).parameters.values()
+    except (TypeError, ValueError):
+        # A callable without an inspectable signature should receive the
+        # organization. Production billing helpers have a normal signature.
+        return credits_per_answer(org)
+    accepts_positional = any(
+        parameter.kind
+        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        for parameter in parameters
+    ) or any(
+        parameter.kind == inspect.Parameter.VAR_POSITIONAL for parameter in parameters
+    )
+    return credits_per_answer(org) if accepts_positional else credits_per_answer()
+
+
+def shown_credits_per_answer(org=None) -> float | None:
     """The rate for what only shows credits (a run's summary, History): no
     credits shown, rather than a page that won't open, while a Cloud's
     billing config fails to load. Whatever starts answers refuses instead."""
     try:
-        return credits_per_answer()
+        return _credits_per_answer(org)
     except CreditCheckUnavailable:
         return None
 
@@ -782,6 +812,12 @@ def _credit_count(credits: float) -> str:
 
 
 def _credit_message(result, credits: float, left: float | None, fits, unit) -> str:
+    if result.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
+        # Sign-up and added credits: none of them come back next month.
+        return (
+            f"This run needs about {_credit_count(credits)}; your credits are used "
+            "up. Add credits or upgrade your plan in billing to run it."
+        )
     if result.error_code in CAP_CODES and left is not None:
         budget = result.error_code == "BUDGET_LIMIT"
         some = left >= 0.05
@@ -1254,7 +1290,7 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
         # any number of questions can be judged from it.
         try:
             # Read once: every figure below is priced at it.
-            rate = credits_per_answer()
+            rate = _credits_per_answer(org)
             chosen_credits = _credits(chosen_rows, questions, rate)
             refused = check_credits(org, chosen_credits)
             ceiling = check_credits(
@@ -1313,6 +1349,69 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
 
 
 # ─── Start ───────────────────────────────────────────────────────────────────
+# Two tabs, or two people, that start one step do so within this long.
+_SAME_START = timedelta(minutes=10)
+
+
+def _run_name(configs) -> str:
+    """What a run is called: its first question, as far as a name holds it."""
+    return f"{INSTANT_TASK_PREFIX} · {_question(configs[0])['question']}"[:255]
+
+
+def _asked(configs) -> list[dict]:
+    """The questions as they were saved: each in full, with its answers, their
+    definitions, what it reads and its unit."""
+    return [(config.config or {}).get("instant_eval") or {} for config in configs]
+
+
+def _same_topic_runs(project, topic_id, configs) -> list:
+    """The runs that started just now and ask the topic the same questions as
+    ``configs``, newest first. A name holds only the start of a long question,
+    so the questions themselves are compared; two people can each have saved
+    the same one."""
+    runs = (
+        InstantEvalRun.objects.filter(
+            project=project,
+            cancelled_at__isnull=True,
+            created_at__gt=timezone.now() - _SAME_START,
+            eval_task__deleted=False,
+            eval_task__name=_run_name(configs),
+            eval_task__filters__instant_topic__topic_id=str(topic_id),
+        )
+        .exclude(eval_task__run_type=RunType.CONTINUOUS)
+        .exclude(eval_task__status=EvalTaskStatus.FAILED)
+        .select_related("eval_task")
+        .prefetch_related(
+            Prefetch(
+                "eval_task__evals", queryset=CustomEvalConfig.objects.using("default")
+            )
+        )
+        .order_by("-created_at")
+    )
+    asked = _asked(configs)
+    return [
+        run
+        for run in runs
+        if _asked(asked_order(run.eval_task, list(run.eval_task.evals.all()))) == asked
+    ]
+
+
+def _started(run, *, population, credits, reused=False) -> dict:
+    """A started run, as Start answers it."""
+    return {
+        "task_id": str(run.eval_task_id),
+        "reused": reused,
+        "config_ids": (run.eval_task.filters or {}).get("instant_config_ids") or [],
+        "unit": run.unit,
+        "population": population,
+        "rows_requested": run.rows_requested,
+        "is_sample": run.rows_requested < population,
+        "credits_estimate": credits,
+        "date_preset": run.date_preset,
+        "label": run.label,
+    }
+
+
 class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -1351,8 +1450,12 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             return self._gm.bad_request("Those questions aren't saved in this project.")
         if missing := _jev_key_missing(self._gm, project, configs.values()):
             return missing
+        ordered = [configs[c] for c in dict.fromkeys(wanted)]
+        reuses = data["reuse_existing"] and data.get("topic")
         active = _active_runs(org)
-        if len(active) >= max_active():
+        if len(active) >= max_active() and not (
+            reuses and _same_topic_runs(project, data["topic"]["topic_id"], ordered)
+        ):
             return _busy_response(self._gm, active)
         try:
             # Every user the view lists is counted before a run starts.
@@ -1397,7 +1500,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 code="instant_eval_too_large",
             )
         try:
-            rate = credits_per_answer()
+            rate = _credits_per_answer(org)
             credits = _credits(rows, questions, rate)
             refused = check_credits(org, credits)
         except CreditCheckUnavailable:
@@ -1411,8 +1514,6 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             not data.get("confirm") or (confirmed is not None and rows > confirmed)
         ):
             return _confirm_response(self._gm, f"Reading {rows:,} rows", rows, credits)
-        ordered = [configs[c] for c in dict.fromkeys(wanted)]
-        first = _question(ordered[0])["question"]
         filters = {
             "project_id": str(project.id),
             rows_service.RUN_MARKER: True,
@@ -1437,12 +1538,24 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             Organization.objects.select_for_update(no_key=True).filter(
                 id=org.id
             ).first()
+            if reuses and topic is not None:
+                for run in _same_topic_runs(project, topic["topic_id"], ordered):
+                    if (run.date_from, run.date_to, run.rows_requested) == (
+                        population.date_from,
+                        population.date_to,
+                        requested,
+                    ):
+                        return self._gm.success_response(
+                            _started(
+                                run, population=count, credits=credits, reused=True
+                            )
+                        )
             active = _active_runs(org)
             if len(active) >= max_active():
                 return _busy_response(self._gm, active)
             task = EvalTask.objects.create(
                 project=project,
-                name=f"{INSTANT_TASK_PREFIX} · {first}"[:255],
+                name=_run_name(ordered),
                 filters=filters,
                 sampling_rate=100,
                 spans_limit=rows,
@@ -1476,16 +1589,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             )
             _start_workflow_on_commit(task, replace=False)
         return self._gm.success_response(
-            {
-                "task_id": str(task.id),
-                "unit": unit,
-                "population": count,
-                "rows_requested": requested,
-                "is_sample": requested < count,
-                "credits_estimate": credits,
-                "date_preset": run.date_preset,
-                "label": run.label,
-            }
+            _started(run, population=count, credits=credits)
         )
 
 
@@ -1557,7 +1661,9 @@ def _prepared_run(task, params, rate=_UNREAD) -> InstantEvalRun | None:
     if run is not None:
         return run
     if rate is _UNREAD:
-        rate = shown_credits_per_answer()
+        # The project's organization, by id: only its plan is looked up.
+        org = task.project.organization_id
+        rate = shown_credits_per_answer(org)
     unit = _unit_of(task, None, params)
     rows = _first_read_rows(task, unit)
     with force_primary(), transaction.atomic():
@@ -1792,7 +1898,7 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
         if not _can_read_workspace(request.user, task.project):
             return self._gm.not_found("Project not found")
         # Read once per poll: the run's credits and what it has used so far.
-        price = shown_credits_per_answer()
+        price = shown_credits_per_answer(_org(request))
         try:
             run = _prepared_run(task, params, price)
             if run is None:
@@ -1810,7 +1916,7 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
         if run.last_tz != view.tz.key:
             InstantEvalRun.objects.filter(id=run.id).update(last_tz=view.tz.key)
         status = _status(task, run)
-        live = status in ACTIVE
+        live = view.live
         split = params.get("split")
         if split is not None:
             return self._split(request, task, run, view, questions, price, split)
@@ -2161,7 +2267,7 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         if missing := _jev_key_missing(self._gm, task.project, _questions(task)):
             return missing
         if run is not None:
-            rate = credits_per_answer()
+            rate = _credits_per_answer(_org(request))
             left = _rows_left(task, run)
             credits = _credits(left, run.questions, rate)
             if refused := check_credits(_org(request), credits):
@@ -2242,7 +2348,7 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
             return missing
         if run is not None:
             # Each failed entry is one answer to read again.
-            rate = credits_per_answer()
+            rate = _credits_per_answer(_org(request))
             credits = _credits(failed.count(), 1, rate)
             if refused := check_credits(_org(request), credits):
                 return _credit_refusal(self._gm, refused, credits, run.unit, 1, 0, rate)
@@ -2349,7 +2455,7 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
                 f"A run reads at most {max_rows():,} rows; this would read {rows:,}.",
                 code="instant_eval_too_large",
             )
-        rate = credits_per_answer()
+        rate = _credits_per_answer(_org(request))
         credits = _credits(_rows_for(run.unit, added), run.questions, rate)
         if refused := check_credits(_org(request), credits):
             return _credit_refusal(

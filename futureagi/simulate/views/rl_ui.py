@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import viewer_denied
 from simulate.serializers.rl_ui import (
     RlUiAttemptDetailSerializer,
     RlUiAttemptListSerializer,
@@ -29,6 +31,9 @@ from simulate.serializers.rl_ui import (
     RlUiScenariosQuerySerializer,
     RlUiSupportSerializer,
     RlUiWorkspaceRunListSerializer,
+    RlUiWorkspaceRunsDeleteRequestSerializer,
+    RlUiWorkspaceRunsDeleteResponseSerializer,
+    RlUiWorkspaceRunsQuerySerializer,
 )
 from simulate.services import rl_ui, rl_ui_runs
 from simulate.services.hosted_harness import HostedHarnessError
@@ -196,13 +201,38 @@ class RlUiWorkspaceRunsView(_RlUiView):
     """Runs of every environment of the workspace, for the RL training page."""
 
     @validated_request(
-        query_serializer=RlUiRunsQuerySerializer,
+        query_serializer=RlUiWorkspaceRunsQuerySerializer,
         responses={200: RlUiWorkspaceRunListSerializer},
     )
     def get(self, request):
         page, page_size = self._page_args(request)
         return Response(
-            rl_ui_runs.list_workspace_runs(request, page=page, page_size=page_size)
+            rl_ui_runs.list_workspace_runs(
+                request,
+                page=page,
+                page_size=page_size,
+                query=request.validated_query_data,
+            )
+        )
+
+
+class RlUiWorkspaceRunsDeleteView(_RlUiView):
+    @viewer_denied("delete training runs")
+    @validated_request(
+        request_serializer=RlUiWorkspaceRunsDeleteRequestSerializer,
+        responses={200: RlUiWorkspaceRunsDeleteResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    def post(self, request):
+        filters = dict(request.validated_data)
+        return Response(
+            rl_ui_runs.delete_workspace_runs(
+                request,
+                run_refs=filters.pop("run_refs"),
+                select_all=filters.pop("select_all"),
+                expected_count=filters.pop("expected_count", None),
+                filters=filters,
+            )
         )
 
 
@@ -249,6 +279,17 @@ class RlUiRunDetailView(_RlUiView):
             require_lock=False,
         )
         return Response(rl_ui_runs.get_run(request, target, run_ref))
+
+    @viewer_denied("delete a training run")
+    @swagger_auto_schema(responses={204: "Deleted"})
+    def delete(self, request, run_ref, environment_id=None, suite_release_id=None):
+        rl_ui.delete_run(
+            request,
+            run_ref,
+            environment_id=environment_id,
+            suite_release_id=suite_release_id,
+        )
+        return Response(status=204)
 
 
 class RlUiHeldOutView(_RlUiView):
@@ -299,8 +340,12 @@ class RlUiCompareView(_RlUiView):
         responses={200: RlUiCompareSerializer},
     )
     def get(self, request, environment_id=None, suite_release_id=None):
+        # compare_runs asks for the active lock itself, unless ``lock`` names one.
         target = self._target(
-            request, environment_id=environment_id, suite_release_id=suite_release_id
+            request,
+            environment_id=environment_id,
+            suite_release_id=suite_release_id,
+            require_lock=False,
         )
         return Response(
             rl_ui_runs.compare_runs(
@@ -309,5 +354,6 @@ class RlUiCompareView(_RlUiView):
                 runs_param=request.query_params.get("runs"),
                 checkpoints_param=request.query_params.get("checkpoints"),
                 run_param=request.query_params.get("run"),
+                lock_id=request.validated_query_data.get("lock"),
             )
         )

@@ -6,6 +6,7 @@ from agentcc.services import connector_catalog_parts, mcp_credential_placement
 from agentcc.services.connector_catalog_filter import filter_app_providers
 from agentcc.views import connector_catalog as catalog_views
 
+_PACKAGED = connector_catalog_parts._PACKAGED.with_suffix(".json.gz")
 _GATEWAY_BUNDLE = (
     Path(__file__).resolve().parents[3]
     / "agentcc-gateway"
@@ -121,24 +122,15 @@ def test_catalog_view_loader_falls_back_to_gateway_bundle_with_nonzero_apps(
 
 
 def test_backend_catalog_bundle_packaged_for_docker_images(monkeypatch, tmp_path):
-    packaged = catalog_views._DEFAULT_GZ_BUNDLE_PATH
+    packaged = _PACKAGED
     assert packaged.exists(), f"expected packaged backend catalog at {packaged}"
     assert packaged.read_bytes() == _GATEWAY_BUNDLE.read_bytes()
 
-    # Simulate container layout where sibling agentcc-gateway checkout is absent.
     monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
-    monkeypatch.setattr(
-        catalog_views, "_DEFAULT_BUNDLE_PATH", tmp_path / "missing-catalog.json"
-    )
-    monkeypatch.setattr(
-        catalog_views,
-        "_GATEWAY_FALLBACK_BUNDLE_PATH",
-        tmp_path / "missing-gateway-catalog.json.gz",
-    )
     monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
     monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
 
-    assert catalog_views._bundle_path() == packaged
+    assert connector_catalog_parts.bundle_path() == packaged
     bundle = catalog_views._load_catalog_bundle()
     assert len(bundle["apps"]) > 0
 
@@ -175,7 +167,7 @@ _SELF_MANAGED_TENANT_APPS = (
 
 def _bundles():
     return (
-        ("django copy", catalog_views._DEFAULT_GZ_BUNDLE_PATH),
+        ("django copy", _PACKAGED),
         ("gateway bundle", _GATEWAY_BUNDLE),
     )
 
@@ -219,7 +211,7 @@ def test_self_managed_tenant_apps_accept_a_customer_domain_in_both_bundles():
 
 
 def test_self_managed_tenant_apps_refuse_demo_ip_and_malformed_hosts():
-    parts = connector_catalog_parts.load(catalog_views._DEFAULT_GZ_BUNDLE_PATH)
+    parts = connector_catalog_parts.load(_PACKAGED)
     assert parts is not None
     for app_id, header_name, good_urls, placeholder in _SELF_MANAGED_TENANT_APPS:
         version, declared = parts.credential_parts(app_id, "futureagi-rest")
@@ -292,9 +284,7 @@ def test_six_template_rest_apps_are_sunset_and_not_active_in_catalog(monkeypatch
     monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
     monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
 
-    raw_bundle = json.loads(
-        gzip.decompress(catalog_views._DEFAULT_GZ_BUNDLE_PATH.read_bytes())
-    )
+    raw_bundle = json.loads(gzip.decompress(_PACKAGED.read_bytes()))
     apps_by_id = {app["id"]: app for app in raw_bundle.get("apps", [])}
     for app_id in _TEMPLATE_SUNSET_APPS:
         assert app_id in apps_by_id, f"missing {app_id} in shipped catalog bundle"

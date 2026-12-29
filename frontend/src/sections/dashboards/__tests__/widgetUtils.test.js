@@ -10,8 +10,10 @@ import {
   buildHorizontalBarRows,
   describeUnscoredEvaluations,
   formatDistributionBucketLabel,
+  formatUtcBucketTimestamp,
   fromAxisConfigPayload,
   getAggColumnLabel,
+  getBucketDateFormat,
   getDistributionConfigError,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
@@ -47,6 +49,7 @@ import {
   resolveVisibleSeries,
   seriesHasDataPoints,
   toAxisConfigPayload,
+  getTableDateFormat,
 } from "../widgetUtils";
 import { ALL_AGGREGATIONS } from "../constants";
 
@@ -394,6 +397,38 @@ describe("getDashboardMetricSeriesState", () => {
     query_sampled: false,
     series: [{ name: "total", data: [point] }],
   };
+
+  it("carries the API's breakdown cap onto every series of the metric", () => {
+    // series_shown differs from the series count, so it is read, not counted.
+    const series = Array.from({ length: 3 }, (_, i) => ({
+      name: `user-${i}`,
+      data: [{ ...point, value: i + 1 }],
+    }));
+    const state = getDashboardMetricSeriesState([
+      {
+        ...completeMetric,
+        aggregation: "count",
+        series,
+        series_total: 150,
+        series_truncated: true,
+        series_shown: 100,
+      },
+    ]);
+    expect(state.series).toHaveLength(3);
+    for (const entry of state.series) {
+      expect(entry).toMatchObject({
+        seriesTotal: 150,
+        seriesTruncated: true,
+        seriesShown: 100,
+      });
+    }
+
+    const plain = getDashboardMetricSeriesState([completeMetric]);
+    expect(plain.series[0]).toMatchObject({
+      seriesTotal: null,
+      seriesTruncated: false,
+    });
+  });
 
   it("fails sampled and degraded metrics closed", () => {
     const degradedMetric = {
@@ -815,6 +850,38 @@ describe("groupPieSeries", () => {
         ],
       },
     ]);
+  });
+
+  it("marks a capped metric's group with the API's counts and leaves Other unchanged", () => {
+    // 100 returned series: 5 null, 20 zero, 75 positive.
+    const ys = Array.from({ length: 100 }, (_, i) => {
+      if (i < 5) return null;
+      if (i < 25) return 0;
+      return i;
+    });
+    const series = ys.map((y, i) =>
+      s(0, "Traces", "count", "", `user-${i}`, [y]),
+    );
+    const truncated = series.map((entry) => ({
+      ...entry,
+      seriesTruncated: true,
+      seriesTotal: 150,
+      seriesShown: 100,
+    }));
+
+    const [group] = groupPieSeries(truncated);
+    expect(group).toMatchObject({
+      seriesTruncated: true,
+      seriesTotal: 150,
+      seriesShown: 100,
+    });
+    expect(group.slices.at(-1).name).toBe("Other (66)");
+
+    const [plain] = groupPieSeries(series);
+    expect(plain).not.toHaveProperty("seriesTruncated");
+    expect(plain).not.toHaveProperty("seriesTotal");
+    expect(plain).not.toHaveProperty("seriesShown");
+    expect(plain.slices.at(-1).name).toBe("Other (66)");
   });
 
   it("keeps metrics separate even when they share a name but differ by aggregation", () => {
@@ -2418,5 +2485,90 @@ describe("buildHorizontalBarRows", () => {
     expect(rows[0].total).toBe(1000);
     expect(rows[0].segments).toHaveLength(2);
     expect(maxVal).toBe(1000);
+  });
+});
+
+describe("formatUtcBucketTimestamp", () => {
+  const utcMidnight = Date.UTC(2026, 11, 15, 0, 0, 0);
+
+  it("formats UTC bucket timestamps without local-timezone date drift", () => {
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM d")).toBe("Dec 15");
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM dd, yyyy")).toBe(
+      "Dec 15, 2026",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "yyyy-MM-dd")).toBe(
+      "2026-12-15",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM yyyy")).toBe("Dec 2026");
+    expect(formatUtcBucketTimestamp(utcMidnight, "HH:mm")).toBe("00:00");
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM d, HH:mm")).toBe(
+      "Dec 15, 00:00",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "'W'w MMM d")).toBe(
+      "W51 Dec 15",
+    );
+  });
+
+  it("accepts ISO strings and returns empty string for invalid values", () => {
+    expect(
+      formatUtcBucketTimestamp("2026-12-15T00:00:00+00:00", "MMM dd, yyyy"),
+    ).toBe("Dec 15, 2026");
+    expect(formatUtcBucketTimestamp(null, "MMM d")).toBe("");
+    expect(formatUtcBucketTimestamp("", "MMM d")).toBe("");
+    expect(formatUtcBucketTimestamp("not-a-date", "MMM d")).toBe("");
+  });
+});
+
+describe("getTableDateFormat", () => {
+  it("maps each granularity to its expected table/header date pattern", () => {
+    expect(getTableDateFormat("minute")).toBe("HH:mm");
+    expect(getTableDateFormat("hour")).toBe("MMM d, HH:mm");
+    expect(getTableDateFormat("week")).toBe("'W'w MMM d");
+    expect(getTableDateFormat("month")).toBe("MMM yyyy");
+    expect(getTableDateFormat("day")).toBe("MMM d");
+    expect(getTableDateFormat(undefined)).toBe("MMM d");
+  });
+});
+
+describe("getBucketDateFormat", () => {
+  it("distinguishes hourly and minute buckets in tooltip and export variants", () => {
+    const t0 = Date.UTC(2026, 11, 23, 9, 0, 0);
+    const t1 = Date.UTC(2026, 11, 23, 10, 0, 0);
+
+    const hourTooltipFmt = getBucketDateFormat("hour");
+    expect(formatUtcBucketTimestamp(t0, hourTooltipFmt)).toBe(
+      "Dec 23, 2026 09:00",
+    );
+    expect(formatUtcBucketTimestamp(t1, hourTooltipFmt)).toBe(
+      "Dec 23, 2026 10:00",
+    );
+
+    const minExportFmt = getBucketDateFormat("minute", { variant: "export" });
+    expect(formatUtcBucketTimestamp(t0, minExportFmt)).toBe("2026-12-23 09:00");
+    expect(formatUtcBucketTimestamp(t1, minExportFmt)).toBe("2026-12-23 10:00");
+
+    expect(getBucketDateFormat("day")).toBe("MMM dd, yyyy");
+    expect(getBucketDateFormat("day", { variant: "export" })).toBe(
+      "yyyy-MM-dd",
+    );
+    expect(getBucketDateFormat("month")).toBe("MMM yyyy");
+    expect(getBucketDateFormat("month", { variant: "export" })).toBe("yyyy-MM");
+    expect(formatUtcBucketTimestamp(t0, "yyyy-MM")).toBe("2026-12");
+  });
+
+  it("maps compact table formats and normalizes missing/uppercase granularity", () => {
+    expect(getBucketDateFormat("minute", { variant: "compact" })).toBe("HH:mm");
+    expect(getBucketDateFormat("hour", { variant: "compact" })).toBe(
+      "MMM d, HH:mm",
+    );
+    expect(getBucketDateFormat("week", { variant: "compact" })).toBe(
+      "'W'w MMM d",
+    );
+    expect(getBucketDateFormat("month", { variant: "compact" })).toBe(
+      "MMM yyyy",
+    );
+    expect(getBucketDateFormat("day", { variant: "compact" })).toBe("MMM d");
+    expect(getBucketDateFormat(undefined)).toBe("MMM dd, yyyy");
+    expect(getBucketDateFormat("HOUR")).toBe("MMM d, yyyy HH:mm");
   });
 });

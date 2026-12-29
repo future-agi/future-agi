@@ -141,6 +141,9 @@ def test_unfiltered_metrics_use_their_qualified_source(observe_type, metric_id):
         # The hourly states count deleted spans, so that route first asks which
         # hours hold any.
         assert "is_deleted = 1" in analytics.statements.pop(0)
+        if observe_type == "trace":
+            # They hold no traces either: the bars are read beside them.
+            assert "uniqExact(trace_id)" in analytics.statements.pop()
     assert len(analytics.statements) == 1
     if metric_id == "cost":
         assert _is_raw_span_statement(analytics.statements[0])
@@ -466,6 +469,7 @@ SESSION_SUM_METRICS = [
     "tokens",
     "total_cost",
     "total_tokens",
+    "total_traces_count",
 ]
 
 
@@ -499,6 +503,16 @@ def test_unfiltered_session_sum_metrics_schedule_the_exact_snapshot(
     assert identity["filters"] == filters
     assert identity["metric_id"] == metric_id
     assert response["query_status"] == "pending"
+
+
+def test_session_catalog_duration_reads_the_average_duration_series(monkeypatch):
+    response, rollup, scheduled = _session_graph("duration", [WINDOW], monkeypatch)
+
+    assert scheduled == []
+    rollup.assert_called_once()
+    assert rollup.call_args.kwargs["metric_id"] == "avg_duration"
+    assert rollup.call_args.kwargs["filters"] == [WINDOW]
+    assert response["metric_statistic"] == "mean"
 
 
 # ---------------------------------------------------------------------------

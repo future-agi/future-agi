@@ -16,6 +16,7 @@ from agentcc.models import (
     AgentccAPIKey,
     AgentccOrgConfig,
     AgentccRequestLog,
+    AgentccSavedLogRetention,
     AgentccSpendLedger,
 )
 from agentcc.services import retention
@@ -61,9 +62,11 @@ pytestmark = [pytest.mark.django_db, pytest.mark.integration, pytest.mark.api]
 
 class TestDurableSpendLedger:
     def test_spend_summary_matches_before_and_after_retention_purge(
-        self, admin_client, organization, workspace
+        self, admin_client, organization, workspace, settings
     ):
         """Totals across org, key, user, and model stay equal after logs expire."""
+        # Where the private part of Cloud lies beside this one, only the switch deletes.
+        settings.RETENTION_DELETES_DATA = True
         # Pin to the 20th of the month so a 10-day-old log stays in the same
         # monthly window while crossing a 7-day retention cutoff.
         fixed_now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=UTC)
@@ -80,6 +83,9 @@ class TestDurableSpendLedger:
             version=1,
             is_active=True,
             privacy={"retention": {"request_log_days": 7}},
+        )
+        AgentccSavedLogRetention.objects.create(
+            organization=organization, request_log_days=7
         )
 
         # Expired logs: explicit auth_key_name, ID-only key, cache hit, soft-deleted.

@@ -22,14 +22,18 @@ unavailable, ``PIIScrubError``, any other scrub failure), the detail is
 projected with hide_io instead, so the link still opens with its structure
 and without its content. The hide_io projection is pure Python and needs no
 engine. Masking runs inside an unauthenticated request, so it is bounded:
-past SHARED_MASK_MAX_CHARS scanned characters or SHARED_MASK_MAX_SECONDS, and
-for a detail-limited (oversized) trace, the whole detail is hidden instead.
+past SHARED_MASK_MAX_CHARS scanned characters or SHARED_MASK_MAX_SECONDS a
+value is hidden instead of masked, and a detail-limited (oversized) trace is
+hidden whole.
 
 Last, every value of every projection, in every mode, is passed through the
 platform credential scrub (``tfc.logging.credential_scrub.scrub_value``),
 independent of the project: provider keys and bearer values never leave
 through a share link. The scrub is depth-capped, so it runs per span entry
-and never over the span tree itself: a deep tree keeps every level.
+and never over the span tree itself: a deep tree keeps every level. The
+content one request scrubs is bounded (SHARED_SCRUB_MAX_CHARS,
+SHARED_SCRUB_MAX_SECONDS): a value past the bound is hidden, the rest of the
+page stays.
 """
 
 import json
@@ -43,11 +47,13 @@ from tracer.utils import pii_scrubber
 logger = structlog.get_logger(__name__)
 
 # The most a public request may mask: characters of distinct leaf strings
-# handed to Presidio, and wall time from the first leaf. Past either, the
-# whole projection is hidden instead.
+# handed to Presidio, and wall time from the first leaf. A value past either is
+# hidden on its own.
 SHARED_MASK_MAX_CHARS = 200_000
 SHARED_MASK_MAX_SECONDS = 5.0
-SHARED_SCRUB_MAX_CHARS = 5_000_000
+# The most content a public request may scrub of credentials: characters, and
+# wall time from the first value. A value past either is hidden on its own.
+SHARED_SCRUB_MAX_CHARS = 25_000_000
 SHARED_SCRUB_MAX_SECONDS = 5.0
 
 _SCRUB_FAILED = "[hidden: scrub-failed]"
@@ -153,7 +159,10 @@ _ROLLUP_SPAN_STRUCTURAL_KEYS = frozenset(
 
 # Annotations reach only a restricted link (the view drops them for public
 # links) and are human-authored, not stored trace content: they pass as built.
-_ENTRY_PASSTHROUGH_KEYS = frozenset({"annotations", "shared_annotations"})
+# annotation_unavailable is a flag: the annotations could not be read.
+_ENTRY_PASSTHROUGH_KEYS = frozenset(
+    {"annotations", "shared_annotations", "annotation_unavailable"}
+)
 
 # Derived from the span tree: counts, totals, span names, flags.
 _ENVELOPE_PASSTHROUGH_KEYS = frozenset(
@@ -163,6 +172,7 @@ _ENVELOPE_PASSTHROUGH_KEYS = frozenset(
         "capture_coverage",
         "detail_limited",
         "detail_limited_reason",
+        "spans_truncated",
         "active_cluster_id",
     }
 )
@@ -243,15 +253,12 @@ class _Masker:
     def _leaf(self, value):
         if value in self.memo:
             return self.memo[value]
-        self.scanned += len(value)
-        if self.scanned > SHARED_MASK_MAX_CHARS or time.monotonic() > self.deadline:
+        scanned = self.scanned + len(value)
+        if scanned > SHARED_MASK_MAX_CHARS or time.monotonic() > self.deadline:
             raise _MaskBudgetExceeded()
+        self.scanned = scanned
         self.memo[value] = pii_scrubber.scrub_pii_in_string(value, strict=True)
         return self.memo[value]
-
-
-def _keep(value):
-    return value
 
 
 def _hide_io(value):
@@ -262,6 +269,54 @@ def _hide_io(value):
     if isinstance(value, list):
         return []
     return _HIDDEN_IO
+
+
+class _KeepWithinBudget:
+    """Content as stored while the request's scrub budget lasts.
+
+    A value that no longer fits is hidden on its own, so a long trace keeps
+    what fits and shows the rest as hidden. Every kept value still goes
+    through the credential scrub.
+    """
+
+    def __init__(self) -> None:
+        self._budget = _ScrubBudget()
+        self._warned = False
+
+    def __call__(self, value):
+        scanned = self._budget.scanned
+        try:
+            self._budget.account(value)
+        except _ScrubBudgetExceeded:
+            self._budget.scanned = scanned
+            if not self._warned:
+                self._warned = True
+                logger.warning("shared_trace_scrub_budget_exceeded")
+            return _hide_io(value)
+        return value
+
+
+class _MaskWithinBudget:
+    """Content with its PII masked while the request's mask budget lasts.
+
+    A value that no longer fits is hidden on its own. Any other masking error
+    is raised, and the caller hides the content of the whole projection.
+    """
+
+    def __init__(self) -> None:
+        self._mask = _Masker()
+        self._keep = _KeepWithinBudget()
+        self._warned = False
+
+    def __call__(self, value):
+        try:
+            masked = self._mask(value)
+        except _MaskBudgetExceeded:
+            if not self._warned:
+                self._warned = True
+                logger.warning("shared_trace_pii_mask_budget_exceeded")
+            return _hide_io(value)
+        return self._keep(masked)
 
 
 def _scrubbed_pair(key, value, *, budget: _ScrubBudget | None = None):
@@ -440,7 +495,7 @@ def _projected(value, mode, project):
         try:
             if not pii_scrubber._ensure_engines():
                 raise pii_scrubber.PIIScrubError("PII engines unavailable.")
-            return project(value, _Masker(), _ScrubBudget())
+            return project(value, _MaskWithinBudget(), None)
         except Exception as exc:  # noqa: BLE001 - fail closed to hide_io if PII masking fails; never expose raw error
             # Never the value: a scrub error message may quote it.
             logger.warning(
@@ -450,11 +505,7 @@ def _projected(value, mode, project):
     if mode == "hide_io":
         return project(value, _hide_io, None)
     # Privacy disabled: content as stored, still credential-scrubbed per value.
-    try:
-        return project(value, _keep, _ScrubBudget())
-    except _ScrubBudgetExceeded:
-        logger.warning("shared_trace_scrub_budget_exceeded")
-        return project(value, _hide_io, None)
+    return project(value, _KeepWithinBudget(), None)
 
 
 def project_shared_trace_detail(detail, project_id):
@@ -495,7 +546,7 @@ _FEED_SPEC = _spec(
         ),
     ),
     overview=_spec(
-        {"events_over_time", "representative_total"},
+        {"events_over_time", "representative_total", "users_in_window"},
         pattern_summary=_spec({"insights"}, key_moments=_each(_spec())),
         representative_traces=_each(
             _spec(
@@ -509,7 +560,7 @@ _FEED_SPEC = _spec(
         ),
     ),
     traces=_spec(
-        {"aggregates", "total"},
+        {"aggregates", "total", "total_exact"},
         traces=_each(
             _spec({"id", "timestamp", "latency_ms", "tokens", "cost", "score", "turns"})
         ),

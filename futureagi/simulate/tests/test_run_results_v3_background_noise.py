@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rest_framework import serializers
 
-from simulate.models import CallExecution
+from simulate.models import CallExecution, HostedHarnessScenario, Scenarios
 from simulate.services.run_results_v3 import _background_noise_fields, build_call_rows
 from simulate.views.run_results_v3 import (
     CallExecutionV3DetailResponseSerializer,
@@ -28,7 +28,7 @@ def _fake_call(*, call_type: str = CallExecution.SimulationCallType.VOICE):
         simulation_call_type=call_type,
         status=CallExecution.CallStatus.COMPLETED,
         call_metadata={"harness_scenario_key": "s1"},
-        scenario=SimpleNamespace(name="Car caller", metadata={}),
+        scenario=Scenarios(name="Car caller"),
         scenario_id=None,
         eval_outputs={},
         overall_score=None,
@@ -103,25 +103,19 @@ def test_build_call_rows_includes_background_noise_fields() -> None:
     chat_call = _fake_call(call_type=CallExecution.SimulationCallType.TEXT)
     execution = SimpleNamespace(run_test_id=uuid.uuid4(), status="completed")
     scenarios = {
-        str(voice_call.id): SimpleNamespace(
+        str(voice_call.id): HostedHarnessScenario(
+            scenario_key="s1",
             background_noise="vehicle",
-            dataset_row_id=None,
             name="Car caller",
             instruction="Call from car",
             tests="Resolve",
-            persona=None,
-            sub_goals=[],
-            branch=None,
         ),
-        str(chat_call.id): SimpleNamespace(
+        str(chat_call.id): HostedHarnessScenario(
+            scenario_key="s1",
             background_noise="quiet line",
-            dataset_row_id=None,
             name="Chat user",
             instruction="Chat",
             tests="Resolve",
-            persona=None,
-            sub_goals=[],
-            branch=None,
         ),
     }
 
@@ -193,15 +187,12 @@ def test_build_call_execution_detail_includes_background_noise_fields(
 ) -> None:
     call = _fake_call(call_type=call_type)
     scenarios = {
-        str(call.id): SimpleNamespace(
+        str(call.id): HostedHarnessScenario(
+            scenario_key="s1",
             background_noise="vehicle",
-            dataset_row_id=None,
             name="Car caller",
             instruction="Call from car",
             tests="Resolve",
-            persona=None,
-            sub_goals=[],
-            branch=None,
         ),
     }
     eval_qs = MagicMock()

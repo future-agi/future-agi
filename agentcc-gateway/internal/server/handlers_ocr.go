@@ -93,6 +93,10 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	if refusal := h.stoppedRunRefusal(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 	req.Model = rc.Model
 	h.resolveContentMode(rc, orgCfg)
 	req.KeepText = rc.Privacy.ContentMode == models.ContentModeFull && orgOptedIntoFullContent(orgCfg)
@@ -150,6 +154,7 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		recordServedBy(rc, provider)
 		rc.OCRResponse = resp
 		// The model sent, which a route may have put in place of the
 		// requested one: x-agentcc-model-used, the request log and the
@@ -175,10 +180,10 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 	// Mistral) get their own body back: the gateway decoded it only to meter
 	// it, and re-encoding would drop every field it does not model.
 	if raw := rc.OCRResponse.Raw(); len(raw) > 0 {
-		w.Write(raw)
+		sendAnswer(ctx, w, raw)
 		return
 	}
-	json.NewEncoder(w).Encode(rc.OCRResponse)
+	writeAnswer(ctx, w, rc.OCRResponse)
 }
 
 // orgOptedIntoFullContent reports whether the org itself set

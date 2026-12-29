@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -434,6 +435,7 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 			if info, ok := db.Get(pm.ID); ok {
 				enrichModelObject(&em, info)
 			}
+			enrichStatedFreePricing(&em, db, pm.ID, pm.Provider, "")
 		}
 		existing = append(existing, em)
 	}
@@ -690,13 +692,13 @@ const accountPoolReservationKey = "account_pool_reservation_id"
 // metaAccountPoolModel holds the asked model's key on the connected account, which a rate limit rests.
 const metaAccountPoolModel = "account_pool_model"
 
-// metaAccountPoolNextServed is set when the next call for the model, which rests on the account after a 429, is served elsewhere.
-const metaAccountPoolNextServed = "account_pool_next_served"
+// metaAccountPoolWait is how many seconds after an account's 429 the caller's next call can be served.
+const metaAccountPoolWait = "account_pool_wait"
 
 // estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
 // caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
-// native GenAI maxOutputTokens), falling back to the model's output cap when no output limit is
-// set, and priced with the same model pricing the settle step uses.
+// native GenAI maxOutputTokens), falling back to accountPoolFallbackOutputCap when no output limit
+// is set, and priced with the same model pricing the settle step uses.
 func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, model string) (int64, float64) {
 	if h == nil || rc == nil {
 		return 0, 0
@@ -739,22 +741,17 @@ func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, mod
 	return total, usd
 }
 
-// accountPoolFallbackOutputCap returns the model's output cap (falling back to the gateway's
-// default reserve output when the model is unknown in ModelDB) so requests without max_tokens
-// or maxOutputTokens do not under-reserve pooled quota.
+// accountPoolFallbackOutputCap returns the output reserved for a request without max_tokens or
+// maxOutputTokens: the model's output cap, at most managed.reserve_default_output_tokens, as
+// credit holds do (billing.DefaultMaxOut). Reserving the whole model cap (128,000 tokens on some
+// models) would refuse a few parallel calls while the account's caps are almost unused; the
+// tokens really used are recorded when each call ends.
 func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model string) int {
-	if modelOut := h.modelMaxOutput(rc.Provider, model); modelOut > 0 {
-		return modelOut
+	modelOut := h.modelMaxOutput(rc.Provider, model)
+	if modelOut <= 0 && rc.Model != "" && rc.Model != model {
+		modelOut = h.modelMaxOutput(rc.Provider, rc.Model)
 	}
-	if rc.Model != "" && rc.Model != model {
-		if modelOut := h.modelMaxOutput(rc.Provider, rc.Model); modelOut > 0 {
-			return modelOut
-		}
-	}
-	if h.reserveDefaultOutputTokens > 0 {
-		return h.reserveDefaultOutputTokens
-	}
-	return 0
+	return billing.DefaultMaxOut(modelOut, h.reserveDefaultOutputTokens)
 }
 
 // releaseAccountPoolReservation drops the request's outstanding quota reservation, if any.
@@ -788,8 +785,8 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 	if len(req.Tools) > 0 {
 		tools = make([]string, 0, len(req.Tools))
 		for _, t := range req.Tools {
-			if t.Function.Name != "" {
-				tools = append(tools, t.Function.Name)
+			if name := t.OwnName(); name != "" {
+				tools = append(tools, name)
 			}
 		}
 	}
@@ -1219,7 +1216,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 		// The caller's deadline bounds each attempt's context, not ctx.
 		bounded, release := withRequestDeadline(ctx, rc)
 		defer release()
-		if models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(bounded, err) {
+		if models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(bounded, err) || models.NotTheProviders(err) {
 			return
 		}
 	}
@@ -1258,8 +1255,16 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 			if status == http.StatusUnauthorized {
 				h.markAccountPoolReauth(accountID, own)
 			}
-			if status == http.StatusTooManyRequests && h.nextCallServed(ctx, rc) {
-				rc.Metadata[metaAccountPoolNextServed] = "true"
+			if status == http.StatusTooManyRequests {
+				// The next call is served by something else, or it is told how long the account
+				// rests: this one is told the same.
+				wait := time.Second
+				if !h.nextCallServed(ctx, rc) {
+					wait = time.Until(h.accountPoolMgr.Quota().RestUntil(accountID, accountpool.RestingModel(rc.Metadata[metaAccountPoolModel], err)))
+				}
+				if wait > 0 {
+					rc.Metadata[metaAccountPoolWait] = strconv.Itoa(int(math.Ceil(wait.Seconds())))
+				}
 			}
 		}
 		return
@@ -1391,7 +1396,7 @@ func rehydrateAccountPoolOnce(
 		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
 		return payload, retryable, errors.New("control plane state returned status " + strconv.Itoa(resp.StatusCode))
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := answer.Decode(resp.Body, 16<<20, &payload); err != nil {
 		return payload, false, err
 	}
 	return payload, false, nil

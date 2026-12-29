@@ -10,6 +10,7 @@ import { useCanManageDeployments } from "../../code/manageRole";
 import { observeSettingOf } from "../api/deploymentsApi";
 import { useDeployment } from "../api/queries";
 import AccessTokenNotice from "../components/AccessTokenNotice";
+import CallExample from "../components/CallExample";
 import CopyField from "../components/CopyField";
 import DeployIcon from "../components/DeployIcon";
 import { errorCopy, ownWords } from "../components/DeploymentErrorState";
@@ -22,6 +23,7 @@ import { envTooLargeCopy } from "../lib/envSize";
 import { isBusy, shortDigest } from "../lib/format";
 import { startWaitWords } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
+import { traceRuleOf } from "../lib/observeState";
 import { redeployChanges } from "../lib/redeploy";
 import { replicaFilesNote } from "../lib/replicaFiles";
 import { normalizeScaling, tracesProjectOf } from "../lib/scalingTracing";
@@ -67,7 +69,14 @@ const contentWords = ({ captureContent }) =>
   captureContent ? "with inputs and outputs" : "without inputs and outputs";
 
 /** What will be sent, before it is sent. */
-export function DeployReview({ bundle, settings, checks, replicaFiles }) {
+export function DeployReview({
+  bundle,
+  settings,
+  checks,
+  replicaFiles,
+  tracesSent,
+  studioPage,
+}) {
   const changes = redeployChanges(settings, checks);
   const before = changes?.scaling.before;
   const scaling = normalizeScaling(settings.scaling);
@@ -145,13 +154,17 @@ export function DeployReview({ bundle, settings, checks, replicaFiles }) {
       <Row label="Observe tracing">
         {unreported(changes?.tracing) ? (
           "Stays as it is"
+        ) : tracing.enabled && tracesSent === false ? (
+          "On, but this server does not send deployment traces to Observe"
         ) : tracing.enabled ? (
           <>
             {"On → "}
             <Box component="span" sx={mono}>
               {project}
             </Box>
-            {` · ${contentWords(tracing)}`}
+            {traceRuleOf(settings.base)?.noContent
+              ? " · without inputs and outputs, which this server keeps out"
+              : ` · ${contentWords(tracing)}`}
           </>
         ) : (
           "Off"
@@ -168,10 +181,16 @@ export function DeployReview({ bundle, settings, checks, replicaFiles }) {
           />
         )}
       </Row>
-      <Row label="Studio page">
-        {settings.studio ? "Served" : "Off"}
-        <ReviewChange change={changes?.studio} />
-      </Row>
+      {(studioPage !== false || settings.studio || changes?.studio.changed) && (
+        <Row label="Studio page">
+          {!settings.studio
+            ? "Off"
+            : studioPage === false
+              ? "Served, but nobody can open it at a public address"
+              : "Served"}
+          <ReviewChange change={changes?.studio} />
+        </Row>
+      )}
     </Box>
   );
 }
@@ -182,6 +201,10 @@ DeployReview.propTypes = {
   checks: PropTypes.object.isRequired,
   /** What the server says about files (lib/replicaFiles.js). */
   replicaFiles: PropTypes.object,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** False where nobody can open the Studio page of a deployment. */
+  studioPage: PropTypes.bool,
 };
 
 /** The revision this wizard started, as EE reports it now. */
@@ -281,6 +304,7 @@ export function DeployTracker({ id, revision, onEdit }) {
             label="deployment URL"
             testId="deploy-url"
           />
+          <CallExample deployment={detail} />
           <Box
             sx={{
               display: "flex",
@@ -390,9 +414,29 @@ export function CreateError({ error, names = [] }) {
       unexplained(error)
     : null;
   return (
-    <Alert severity="error" variant="outlined" data-testid="deploy-error">
+    <Alert
+      severity="error"
+      variant="outlined"
+      data-testid="deploy-error"
+      action={
+        error.signInExpired ? (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => window.location.reload()}
+          >
+            {copy.reloadLabel || "Reload page"}
+          </Button>
+        ) : undefined
+      }
+    >
       {!reason && <strong>{copy.title}. </strong>}
       {reason || copy.description || error.message}
+      {error.signInExpired && (
+        <Box component="span" sx={{ display: "block", mt: 0.5 }}>
+          The deployment may have started all the same: look in the list first.
+        </Box>
+      )}
       {copy.hint && (
         <Box component="span" sx={{ display: "block", mt: 0.5 }}>
           {copy.hint}

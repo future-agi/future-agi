@@ -207,6 +207,7 @@ export default function EditTopics({
   measure,
   units,
   labels,
+  basic = false,
   canReorder = true,
   onOrder,
   onDone,
@@ -800,6 +801,7 @@ export default function EditTopics({
           projectId={projectId}
           lens={lens}
           units={units}
+          basic={basic}
           onClose={() => setDrawer(null)}
           onAdd={(fields) =>
             edit({ op: "add", ...fields }, addedText(fields.name, lens.name), {
@@ -826,6 +828,8 @@ EditTopics.propTypes = {
     many: PropTypes.string,
   }).isRequired,
   labels: PropTypes.object,
+  // Whether the project is read without a model.
+  basic: PropTypes.bool,
   // False while a search narrows the list: an order needs every topic.
   canReorder: PropTypes.bool,
   // Called once a new order is saved, to sort the list by it.

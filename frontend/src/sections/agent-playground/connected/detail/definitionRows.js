@@ -1,7 +1,11 @@
-import { frameworkLabel } from "../../connect/frameworkLabels";
-import { isLiveKitProvider } from "src/sections/agents/constants";
+import { frameworkLabel } from "src/sections/common/agents/frameworkLabels";
+import { isLiveKitProvider } from "src/api/agents/agentConstants";
 import { TOOL_SHAPES_DOCS_HREF } from "src/sections/simulate/environments/workspace/workspace.constants";
-import { humanize, sourceLabel } from "../connectedAgentLabels";
+import {
+  humanize,
+  isEnteredSource,
+  sourceLabel,
+} from "src/sections/common/agents/connectedAgentLabels";
 import { FLOW_NOT_DESCRIBED } from "./agentFlow";
 
 export { TOOL_SHAPES_DOCS_HREF };
@@ -34,8 +38,8 @@ const pick = (...values) => values.find((v) => v != null && v !== "") ?? null;
  * exception: the agent's source when the snapshot doesn't say.
  */
 const livesIn = (agent, version, config) =>
-  config.provider === "others" && agent.source === "phone"
-    ? "phone"
+  ["others", "http"].includes(config.provider) && isEnteredSource(agent.source)
+    ? agent.source
     : pick(config.provider, version.source?.kind, agent.source);
 
 export const factsOf = (agent = {}, version = {}, stored = null) => {

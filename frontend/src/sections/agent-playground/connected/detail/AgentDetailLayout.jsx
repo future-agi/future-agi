@@ -11,12 +11,14 @@ import {
   CAPABILITY,
   useFeatureAllowed,
 } from "src/hooks/useCapabilities";
+import ReturnToTopicBanner from "src/sections/simulate/environments/workspace/ReturnToTopicBanner";
+import { CONNECTING_AGENT } from "src/sections/simulate/environments/workspace/returnToTopic";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import AgentDetailHeader, {
   AgentDetailHeaderSkeleton,
 } from "./AgentDetailHeader";
 import AgentReadingState from "./AgentReadingState";
-import AgentVersionSelect from "./AgentVersionSelect";
+import AgentVersionSelect from "src/sections/common/agents/AgentVersionSelect";
 import { DETAIL_TABS, agentDetailPath } from "./agentDetailTabs";
 import useAgentRoute from "./useAgentRoute";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -103,6 +105,10 @@ export default function AgentDetailLayout() {
           flexDirection: "column",
         }}
       >
+        <ReturnToTopicBanner
+          environmentId={CONNECTING_AGENT}
+          linkedProjectId={agent ? agent.observeProject?.id ?? null : undefined}
+        />
         {agent ? (
           <AgentDetailHeader
             agent={agent}

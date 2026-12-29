@@ -50,6 +50,7 @@ function expectBlockedOffEntry(
 }
 
 beforeEach(() => {
+  delete session.signInExpired;
   Object.assign(session, {
     state: "ready",
     code: null,
@@ -605,6 +606,56 @@ describe("Sandboxes list page when only the gateway check fails", () => {
     expect(screen.queryByText(/Omega isn't responding/)).toBeNull();
   });
 
+  it("lists the sandboxes when both /readyz and /healthz answer 401 and the sandbox list answers 200", async () => {
+    const fetchImpl = vi.fn(async (url) => {
+      if (url === `${BASE}/readyz` || url === `${BASE}/healthz`) {
+        return new Response("", { status: 401 });
+      }
+      if (url === `${BASE}/workspace/sandboxes`) {
+        return json(200, { sandboxes: [sandboxView()] });
+      }
+      throw new TypeError(`Unexpected request to ${url}`);
+    });
+    await probeFails(fetchImpl);
+    renderSandboxes(<SandboxesListPage />, { api: realApi(fetchImpl) });
+    expect(await screen.findAllByTestId("sandbox-row")).toHaveLength(1);
+    expect(screen.queryByTestId("sandbox-error-state")).toBeNull();
+    expect(
+      screen.queryByText("Your sign-in to this site has expired"),
+    ).toBeNull();
+  });
+
+  it("shows the expired sign-in words and Reload page when opened with sign-in already gone", async () => {
+    const fetchSpy = vi.fn(async (url, init) => {
+      if (url === `${BASE}/healthz` && init?.redirect === "manual") {
+        return { type: "opaqueredirect", status: 0, ok: false };
+      }
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      Object.assign(session, {
+        state: "unavailable",
+        code: "session_exchange_unavailable",
+        title: "Omega isn't available here",
+        message: "Omega isn't responding right now.",
+      });
+      renderSandboxes(<SandboxesListPage />, { api: fakeApi() });
+      expect(
+        await screen.findByText("Your sign-in to this site has expired"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Reload page" }),
+      ).toBeInTheDocument();
+      expect(fetchSpy).toHaveBeenCalledWith(
+        `${BASE}/healthz`,
+        expect.objectContaining({ redirect: "manual" }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("says Sandboxes can't be reached when the sandbox call gets no answer either, and Try again asks again", async () => {
     Object.assign(session, {
       state: "unavailable",
@@ -986,5 +1037,42 @@ describe("Sandboxes list: search, filters, sorting, ids and times", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("sandboxes-stale-banner")).toBeNull(),
     );
+  });
+
+  it("shows the expired sign-in banner with Reload page when refresh fails on an open list", async () => {
+    let expired = false;
+    const api = fakeApi({
+      list: vi.fn(async () => {
+        if (expired) {
+          throw new OmegaError({
+            state: "unavailable",
+            status: null,
+            code: "network_error",
+            signInExpired: true,
+          });
+        }
+        return {
+          sandboxes: [sandboxView()],
+          caps: CAPS,
+          provider: PROVIDER,
+        };
+      }),
+    });
+    const { queryClient } = renderSandboxes(<SandboxesListPage />, { api });
+    expect(await screen.findByTestId("sandbox-row")).toBeInTheDocument();
+
+    expired = true;
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+
+    const banner = await screen.findByTestId("sandboxes-stale-banner");
+    expect(banner).toHaveTextContent("Your sign-in to this site has expired");
+    expect(banner).toHaveTextContent("Reload the page to sign in again");
+    expect(
+      within(banner).getByRole("button", { name: "Reload page" }),
+    ).toBeInTheDocument();
+    expect(within(banner).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.getByTestId("sandbox-row")).toBeInTheDocument();
   });
 });

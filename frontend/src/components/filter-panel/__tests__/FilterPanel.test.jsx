@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   render,
   screen,
@@ -22,6 +22,17 @@ vi.mock("@mui/material", async (importOriginal) => {
     },
   };
 });
+
+const aiFilterStateRef = vi.hoisted(() => ({ current: {} }));
+vi.mock("src/hooks/use-ai-filter", () => ({
+  useAIFilter: () => ({
+    parseQuery: vi.fn(),
+    loading: false,
+    error: null,
+    limitMessage: null,
+    ...aiFilterStateRef.current,
+  }),
+}));
 
 // A `single` field carries exactly one value, so a second row pointing at it
 // would be merged away on apply while the UI kept showing it as active.
@@ -513,6 +524,42 @@ describe("flushing pending filters on close", () => {
 
     expect(onApply).toHaveBeenCalledTimes(1);
     expect(onApply).toHaveBeenCalledWith(null);
+  });
+});
+
+describe("FilterPanel — AI error caption", () => {
+  afterEach(() => {
+    aiFilterStateRef.current = {};
+  });
+
+  it("shows the server's limit sentence instead of the outage text on a throttled 429", () => {
+    const sentence =
+      "Your workspace used its smart filter limit. Try again in 30 seconds.";
+    aiFilterStateRef.current = { error: sentence, limitMessage: sentence };
+    renderPanel(SINGLE_FIELDS, vi.fn(), {
+      basicOnly: false,
+      showAiFilter: true,
+    });
+
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+    expect(
+      screen.queryByText("AI unavailable, using local parser"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the outage text when the error carries no limit sentence", () => {
+    aiFilterStateRef.current = {
+      error: "AI filter failed",
+      limitMessage: null,
+    };
+    renderPanel(SINGLE_FIELDS, vi.fn(), {
+      basicOnly: false,
+      showAiFilter: true,
+    });
+
+    expect(
+      screen.getByText("AI unavailable, using local parser"),
+    ).toBeInTheDocument();
   });
 });
 

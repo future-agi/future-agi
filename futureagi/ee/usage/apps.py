@@ -46,6 +46,7 @@ class UsageConfig(AppConfig):
         from ee.usage.services.managed_routing import register_managed_routing
 
         rating.check_unconfirmed_flag()
+        rating.check_catalog_at_start()
 
         reason = register_managed_routing()
         state = "on" if reason == "ready" else "off"

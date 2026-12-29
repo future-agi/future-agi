@@ -552,6 +552,13 @@ func waitingCalls(t *testing.T, wait, readTimeout time.Duration, http2 bool) (sr
 			models.WriteError(w, models.ErrRequestTimeout(err.Error()))
 			return
 		}
+		if work, _ := time.ParseDuration(r.Header.Get("X-Work")); work > 0 {
+			select {
+			case <-time.After(work):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		calls.Add(1)
 	}))
 	srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -613,6 +620,81 @@ func TestMaxInFlightBodyBytesWaitDoesNotUseUpTheReadTimeout(t *testing.T) {
 	}
 	if code := send(func() {}, readTimeout+200*time.Millisecond); code != http.StatusRequestTimeout {
 		t.Errorf("a slow body that did not wait = %d, want 408", code)
+	}
+}
+
+// A chunked body can end with the piece that waits. The server waits for the end of the
+// connection then, and a new read timeout would end the call.
+func TestMaxInFlightBodyBytesReadTimeoutDoesNotStartAfterTheBody(t *testing.T) {
+	const readTimeout = 300 * time.Millisecond
+	srv, calls, _, release := waitingCalls(t, 10*time.Second, readTimeout, false)
+	time.AfterFunc(readTimeout/2, release)
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// In one write, so that the first read of the body brings its end too.
+	fmt.Fprintf(conn, "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nX-Work: %v\r\nTransfer-Encoding: chunked\r\n\r\n50\r\n%s\r\n0\r\n\r\n",
+		3*readTimeout, strings.Repeat("a", 80))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || calls.Load() != 1 {
+		t.Errorf("status %d after %d calls, want 200 and 1", resp.StatusCode, calls.Load())
+	}
+}
+
+// A body whose read timeout is over during the wait can still be read after it. One that
+// sends nothing more then is ended by the read timeout.
+func TestMaxInFlightBodyBytesReadTimeoutStopsDuringTheWait(t *testing.T) {
+	const readTimeout = 400 * time.Millisecond
+	for _, tc := range []struct {
+		name                   string
+		http2, chunked, silent bool
+	}{
+		{"HTTP/1", false, false, false}, {"HTTP/1 chunked", false, true, false},
+		{"HTTP/2", true, false, false}, {"HTTP/2 chunked", true, true, false},
+		{"HTTP/1 silent", false, false, true}, {"HTTP/1 chunked silent", false, true, true},
+		{"HTTP/2 silent", true, false, true}, {"HTTP/2 chunked silent", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var released time.Time
+			srv, calls, _, release := waitingCalls(t, 10*time.Second, readTimeout, tc.http2)
+			body, send := io.Pipe()
+			go func() {
+				_, _ = send.Write(make([]byte, 40))
+				time.Sleep(2 * readTimeout)
+				released = time.Now()
+				release()
+				if tc.silent {
+					return
+				}
+				time.Sleep(readTimeout / 2)
+				_, _ = send.Write(make([]byte, 40))
+				_ = send.Close()
+			}()
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/v1/chat/completions", body)
+			if !tc.chunked {
+				req.ContentLength = 80
+			}
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			took := time.Since(released)
+			_ = send.Close()
+			if tc.silent {
+				if resp.StatusCode != http.StatusRequestTimeout || took < readTimeout || took > 5*readTimeout || calls.Load() != 0 {
+					t.Errorf("status %d, %v after the wait, %d calls, want 408 after one read timeout and 0", resp.StatusCode, took, calls.Load())
+				}
+			} else if resp.StatusCode != http.StatusOK || calls.Load() != 1 {
+				t.Errorf("status %d after %d calls, want 200 and 1", resp.StatusCode, calls.Load())
+			}
+		})
 	}
 }
 
@@ -1206,7 +1288,11 @@ func TestMaxInFlightBodyBytesWaitsForItsOwnOrg(t *testing.T) {
 	one, other := bodyTenant{key: "one", hasKey: true}, bodyTenant{key: "other", hasKey: true}
 	now := func(org bodyTenant, n, own int64, want bool) {
 		t.Helper()
-		if waited, ok := b.add(t.Context(), org, n, own); waited || ok != want {
+		ctx := t.Context()
+		if own > 0 {
+			ctx = WithBodyAlreadyRead(ctx) // as inFlightBodyReader does
+		}
+		if waited, ok := b.add(ctx, org, n, own); waited || ok != want {
 			t.Fatalf("%d bytes of %s: waited %v, room %v, want room %v at once", n, org.key, waited, ok, want)
 		}
 	}

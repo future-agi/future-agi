@@ -29,7 +29,12 @@ from tracer.serializers.filters import (
     filter_list_query_param_field,
 )
 from tracer.serializers.project import validate_project_move
-from tracer.serializers.trace import RUN_SCOPE_KEYS, RunScopeQueryMixin
+from tracer.serializers.trace import (
+    RUN_SCOPE_KEYS,
+    JSONOrCommaSeparatedStringListField,
+    RunScopeQueryMixin,
+    validate_attribute_keys,
+)
 from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 from tracer.utils.skill_files_read import (
     events_as_sent,
@@ -566,9 +571,19 @@ class SpanObserveListQuerySerializer(StrictInputSerializer):
             "total, or true to opt in explicitly to lower-bound totals."
         ),
     )
+    attribute_keys = JSONOrCommaSeparatedStringListField(
+        required=False,
+        help_text=(
+            "JSON-encoded list of span attribute keys to serve on each row; "
+            "only these keys are returned, and [] returns none. Omit to "
+            "return every attribute."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        if "attribute_keys" in attrs:
+            attrs["attribute_keys"] = validate_attribute_keys(attrs["attribute_keys"])
         return validate_cursor_exclusivity(self, attrs, page_field="page_number")
 
 
@@ -683,6 +698,12 @@ class SubmitFeedbackActionTypeSerializer(serializers.Serializer):
     )
     custom_eval_config_id = serializers.UUIDField(required=True)
     feedback_id = serializers.UUIDField(required=True)
+    value = serializers.CharField(required=False)
+    # The user's note; stored in Feedback.feedback_improvement, matching
+    # submit_feedback. Feedback.explanation keeps the eval's explanation.
+    explanation = serializers.CharField(
+        required=False, max_length=5000, allow_blank=True
+    )
 
 
 class SubmitFeedbackSerializer(serializers.Serializer):

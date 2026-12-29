@@ -7,6 +7,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
+import { validateContractedRequestConfig } from "src/api/contracts/openapi-contract";
 import {
   DASHBOARD_EXPORT_SCHEMA_VERSION,
   DASHBOARD_IMPORT_MAX_WIDGETS,
@@ -238,6 +239,29 @@ describe("dashboardExportImport helpers", () => {
     ).toMatch(/at most 100 widgets/i);
   });
 
+  it("lets the import contract accept the pixel heights and topics chart the app exports", () => {
+    const importConfig = (widget) =>
+      validateContractedRequestConfig({
+        method: "post",
+        url: "/tracer/dashboard/import/",
+        data: {
+          schema_version: 1,
+          dashboard: { name: "Round trip", widgets: [widget] },
+        },
+      });
+
+    for (const widget of [
+      { name: "Line", height: 320, chart_config: { chart_type: "line" } },
+      { name: "SQL", height: 380 },
+      { name: "Topics", height: 5, chart_config: { chart_type: "topics" } },
+    ]) {
+      const result = importConfig(widget);
+      expect(result.ok, result.error?.message).toBe(true);
+      expect(result.skipped).not.toBe(true);
+    }
+    expect(importConfig({ name: "Too tall", height: 10001 }).ok).toBe(false);
+  });
+
   it("extracts nested validation and message errors cleanly", () => {
     expect(
       extractDashboardImportErrorMessage({
@@ -351,6 +375,32 @@ describe("ImportDashboardDialog", () => {
     await waitFor(() => {
       expect(screen.getByText("dash.json")).toBeInTheDocument();
       expect(screen.getByText("Latency Overview")).toBeInTheDocument();
+    });
+  });
+
+  it("renders preview widget counts for 0, 1, and 2 widgets without a stray space before s", () => {
+    render(
+      <ImportDashboardDialog open onClose={vi.fn()} onImport={vi.fn()} />,
+    );
+
+    const textarea = screen.getByPlaceholderText(/schema_version/i);
+    const widget = VALID_EXPORT_PAYLOAD.dashboard.widgets[0];
+
+    [
+      [[], "Schema v1 · 0 widgets"],
+      [[widget], "Schema v1 · 1 widget"],
+      [[widget, { ...widget, name: "Error Rate" }], "Schema v1 · 2 widgets"],
+    ].forEach(([widgets, expected]) => {
+      fireEvent.change(textarea, {
+        target: {
+          value: JSON.stringify({
+            ...VALID_EXPORT_PAYLOAD,
+            dashboard: { ...VALID_EXPORT_PAYLOAD.dashboard, widgets },
+          }),
+        },
+      });
+      expect(screen.getByText(expected).textContent).toBe(expected);
+      expect(screen.queryByText(/widget\s+s/i)).not.toBeInTheDocument();
     });
   });
 });

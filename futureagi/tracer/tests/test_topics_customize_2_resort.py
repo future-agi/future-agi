@@ -30,7 +30,7 @@ from tracer.models.topics import (
     TopicStatus,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import store
+from tracer.services.topics import analytics, store
 from tracer.tests._topics import live, switch_on, topic
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -228,6 +228,45 @@ def test_a_new_topic_takes_the_units_nearest_its_seed(observe_project, world):
     assert price.status == TopicStatus.ACTIVE
     assert price.sort_progress["finished_at"]
     assert price.sort_progress["done"] == price.sort_progress["total"] == 4
+
+
+def test_resort_stops_when_the_credit_check_is_unavailable(
+    observe_project, world, monkeypatch
+):
+    orders = topic(observe_project, "Orders")
+    centroid(observe_project, orders, X)
+    price = topic(
+        observe_project,
+        "Price match",
+        origin_ref={"seed": {"unit_ids": ["u3"]}},
+        sort_progress=SORTING,
+    )
+    world.fact("u3", Y)
+    world.facts[-1].said = {"label": "Price match", "answer": "Asks for a price match"}
+    world.facts[-1].failure_present = False
+
+    from ee.agenthub.topics import billing, claim
+
+    cap_checks = []
+
+    def unavailable(*args, **kwargs):
+        cap_checks.append((args, kwargs))
+        raise billing.CreditCheckUnavailable("billing is unavailable")
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail(
+            "model claims and billing must not run when credit check is unavailable"
+        )
+
+    monkeypatch.setattr(billing, "cap_reached", unavailable)
+    monkeypatch.setattr(claim, "claims", unexpected_call)
+    monkeypatch.setattr(billing, "charge_units", unexpected_call)
+
+    assert run(observe_project, [price.id]) == {"moved": 1}
+    assert cap_checks
+    assert ("u3", str(price.id), "centroid", 2) in world.assigned
+    price.refresh_from_db()
+    assert price.sort_progress["finished_at"]
 
 
 def test_a_persons_placement_is_left_alone(observe_project, world):
@@ -703,6 +742,24 @@ def test_an_edit_mid_pass_makes_another_pass(observe_project, config, monkeypatc
     assert len(passes) == resort.MAX_PASSES == 3
     # Only the last pass runs to the end whatever lands.
     assert finals == [False, False, True]
+
+
+def test_sessions_moved_after_the_sorting_drop_the_kept_reads(
+    observe_project, config, monkeypatch
+):
+    """Sessions sent back once the topics' progress is written touch no topic
+    and no edit: the re-sort says so, and the reads kept until then are not
+    found again. One that moved none keeps them."""
+    returned = iter([0, 3])
+    monkeypatch.setattr(resort, "_ee_modules", lambda: (None, None))
+    monkeypatch.setattr(resort, "_absorb_merged", lambda *args: 0)
+    monkeypatch.setattr(resort, "_one_pass", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(resort, "_return_stranded", lambda *args: next(returned))
+    before = analytics.lens_stamp(observe_project, "want")
+    assert run(observe_project) == {"moved": 0}
+    assert analytics.lens_stamp(observe_project, "want") == before
+    assert run(observe_project) == {"moved": 3}
+    assert analytics.lens_stamp(observe_project, "want") != before
 
 
 # ─── The activity's gates ────────────────────────────────────────────────────

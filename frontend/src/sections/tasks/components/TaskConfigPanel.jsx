@@ -307,15 +307,17 @@ export const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
             </IconButton>
           </Tooltip>
         )}
-        <Tooltip title="Remove evaluation">
-          <IconButton
-            size="small"
-            onClick={onRemove}
-            sx={{ p: 0.25, color: "text.secondary" }}
-          >
-            <Iconify icon="solar:close-linear" width={14} />
-          </IconButton>
-        </Tooltip>
+        {onRemove && (
+          <Tooltip title="Remove evaluation">
+            <IconButton
+              size="small"
+              onClick={onRemove}
+              sx={{ p: 0.25, color: "text.secondary" }}
+            >
+              <Iconify icon="solar:close-linear" width={14} />
+            </IconButton>
+          </Tooltip>
+        )}
       </Box>
     </Box>
   );
@@ -324,7 +326,7 @@ export const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
 ConfiguredEvalCard.propTypes = {
   evalItem: PropTypes.object.isRequired,
   onEdit: PropTypes.func,
-  onRemove: PropTypes.func.isRequired,
+  onRemove: PropTypes.func,
 };
 
 // ── Main Panel ──
@@ -339,6 +341,9 @@ const TaskConfigPanel = ({
   // the page that owns the footer.
   bottomInset = 80,
   addEvaluationButtonRef,
+  // Show the saved task without edit controls (dataset-source tasks: the
+  // trace edit/save path cannot change them).
+  readOnly = false,
 }) => {
   const [evalPickerOpen, setEvalPickerOpen] = useState(false);
   // The form can open scrolled mid-page (restored scroll, focus); start at top.
@@ -432,19 +437,22 @@ const TaskConfigPanel = ({
 
   const [pendingProject, setPendingProject] = useState(null);
 
+  const hasTaskFilters = (taskFilters?.length ?? 0) > 0;
+
   const handleProjectFieldChange = useCallback(
     (newVal) => {
       if (!newVal || newVal === project) return;
-      if (configuredEvals.length === 0) return;
+      if (configuredEvals.length === 0 && !hasTaskFilters) return;
       setPendingProject(project);
     },
-    [project, configuredEvals.length],
+    [project, configuredEvals.length, hasTaskFilters],
   );
 
   const handleConfirmProjectChange = useCallback(() => {
     replaceEvals([]);
+    setValue("filters", [], { shouldDirty: true });
     setPendingProject(null);
-  }, [replaceEvals]);
+  }, [replaceEvals, setValue]);
 
   const handleCancelProjectChange = useCallback(() => {
     setValue("project", pendingProject, {
@@ -486,7 +494,20 @@ const TaskConfigPanel = ({
 
       let finalEval = { ...evalConfig, template_id: tplId };
       try {
-        if (customEvalConfigId) {
+        if (customEvalConfigId && mode === "edit") {
+          finalEval = {
+            ...evalConfig,
+            id: customEvalConfigId,
+            template_id: tplId,
+            templateId: tplId,
+            config: {
+              ...(evalConfig.config || {}),
+              ...corePayload.config,
+            },
+            mapping: serialized.mapping,
+            pendingUpdate: corePayload,
+          };
+        } else if (customEvalConfigId) {
           const { data: resp } = await axios.patch(
             endpoints.project.updateEvalTaskConfig(customEvalConfigId),
             corePayload,
@@ -541,7 +562,15 @@ const TaskConfigPanel = ({
       }
       setEditingIndex(null);
     },
-    [project, isDatasetSource, addEval, updateEval, editingIndex, configuredEvals],
+    [
+      mode,
+      project,
+      isDatasetSource,
+      addEval,
+      updateEval,
+      editingIndex,
+      configuredEvals,
+    ],
   );
 
   const handleEditEval = useCallback((index) => {
@@ -828,16 +857,20 @@ const TaskConfigPanel = ({
                           : "Select a project to add evaluations"
                   }
                   action={
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      disabled={!isSourceReady}
-                      ref={addEvaluationButtonRef}
-                      onClick={handleAddEval}
-                      startIcon={<Iconify icon="solar:add-linear" width={13} />}
-                    >
-                      Add evaluation
-                    </Button>
+                    readOnly ? null : (
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        disabled={!isSourceReady}
+                        ref={addEvaluationButtonRef}
+                        onClick={handleAddEval}
+                        startIcon={
+                          <Iconify icon="solar:add-linear" width={13} />
+                        }
+                      >
+                        Add evaluation
+                      </Button>
+                    )
                   }
                 />
 
@@ -849,8 +882,12 @@ const TaskConfigPanel = ({
                       <ConfiguredEvalCard
                         key={evalItem.id || index}
                         evalItem={evalItem}
-                        onEdit={() => handleEditEval(index)}
-                        onRemove={() => removeEval(index)}
+                        onEdit={
+                          readOnly ? undefined : () => handleEditEval(index)
+                        }
+                        onRemove={
+                          readOnly ? undefined : () => removeEval(index)
+                        }
                       />
                     ))}
                   </Box>
@@ -966,7 +1003,7 @@ const TaskConfigPanel = ({
         onCancelBtn={handleCancelProjectChange}
         onSubmit={handleConfirmProjectChange}
         title="Switch project?"
-        subTitle="Switching the project will remove the evaluations you've already added to this task."
+        subTitle="Switching the project will remove the evaluations and filters you've added to this task."
         actionBtnTitle="Confirm"
         cancelBtnTitle="Cancel"
         isValid
@@ -984,6 +1021,7 @@ TaskConfigPanel.propTypes = {
   initialProjectName: PropTypes.string,
   bottomInset: PropTypes.number,
   addEvaluationButtonRef: PropTypes.object,
+  readOnly: PropTypes.bool,
 };
 
 export default TaskConfigPanel;

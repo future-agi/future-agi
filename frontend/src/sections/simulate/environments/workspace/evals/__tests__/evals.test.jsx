@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import EvalsStep from "../EvalsStep";
 import { EVALS_COPY } from "../evals.constants";
@@ -1090,6 +1091,53 @@ describe("EvalsStep - Required and threshold on an added eval", () => {
         passThreshold: 0.75,
       }),
     );
+  });
+
+  it("commits a typed percent and closes the editor on Enter", async () => {
+    const user = userEvent.setup();
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    const label = EVALS_COPY.thresholdLabel("no_misselling");
+
+    await user.click(await screen.findByRole("button", { name: label }));
+    const input = screen.getByRole("textbox", { name: label });
+    await user.clear(input);
+    await user.type(input, "85{Enter}");
+
+    expect(screen.queryByRole("textbox", { name: label })).toBeNull();
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(setEvaluationRequirement).toHaveBeenCalledTimes(1),
+    );
+    expect(setEvaluationRequirement).toHaveBeenCalledWith("env-1", "cfg-1", {
+      passThreshold: 0.85,
+    });
+  });
+
+  it("cancels a typed percent on Escape and closes without saving on invalid Enter", async () => {
+    const user = userEvent.setup();
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    const label = EVALS_COPY.thresholdLabel("no_misselling");
+
+    await user.click(await screen.findByRole("button", { name: label }));
+    const escapeInput = screen.getByRole("textbox", { name: label });
+    await user.clear(escapeInput);
+    await user.type(escapeInput, "90{Escape}");
+
+    expect(screen.queryByRole("textbox", { name: label })).toBeNull();
+    expect(screen.getByRole("button", { name: label })).toHaveTextContent(
+      "pass ≥ 60%",
+    );
+
+    await user.click(screen.getByRole("button", { name: label }));
+    const invalidInput = screen.getByRole("textbox", { name: label });
+    await user.clear(invalidInput);
+    await user.type(invalidInput, "abc{Enter}");
+
+    expect(screen.queryByRole("textbox", { name: label })).toBeNull();
+    expect(screen.getByRole("button", { name: label })).toHaveTextContent(
+      "pass ≥ 60%",
+    );
+    expect(setEvaluationRequirement).not.toHaveBeenCalled();
   });
 
   it("sends nothing when the typed percent is unchanged or not a number", async () => {

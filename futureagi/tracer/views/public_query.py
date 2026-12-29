@@ -38,7 +38,6 @@ from rest_framework.views import APIView
 from accounts.authentication import APIKeyAuthentication
 from accounts.key_scopes import SCOPE_FULL, SCOPE_OBSERVE_READ, RequiresKeyScope
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
-from accounts.models.organization import Organization
 from accounts.omega_rate_window import (
     AtomicRateThrottle,
     Window,
@@ -120,6 +119,7 @@ from tracer.services.trace_delete import (  # noqa: F401 - names kept for caller
     _retire_ch_only_dependents,
     audit_deletion,
     delete_traces,
+    retire_thread_results,
 )
 from tracer.services.trace_tags import audit_tagging, tag_traces
 from tracer.views.observation_span import _project_workspace_scope_q
@@ -1217,18 +1217,6 @@ class PublicTraceTagsView(_PublicQueryView):
 # bulk trace export (start and poll)
 # ---------------------------------------------------------------------------
 
-# Queued or running one-shot exports to the default storage (started here or in
-# the app) that one project, and one organization across all its projects, may
-# have at once.
-MAX_CONCURRENT_EXPORTS = 3
-MAX_ORG_CONCURRENT_EXPORTS = 10
-EXPORT_CAP_MESSAGE = (
-    "This project already has the most exports running at once. Wait for one to finish."
-)
-EXPORT_ORG_CAP_MESSAGE = (
-    "This organization already has the most exports running at once. "
-    "Wait for one to finish."
-)
 EXPORT_FAILED_MESSAGE = "Export could not be completed. Please retry."
 EXPORT_UNAVAILABLE_MESSAGE = "Export file is unavailable; start a new export."
 EXPORT_INVALID_MESSAGE = "The export window could not be applied."
@@ -1255,24 +1243,6 @@ def _window_filter(start, end) -> dict:
             }
         ]
     }
-
-
-def _default_storage_exports(organization_id):
-    """The organization's one-shot exports to the default storage.
-
-    These are the only jobs the public routes read or count. A scheduled job
-    or one bound for a customer destination is never one, so a key never
-    reaches a customer's bucket or its credentials. One-shot jobs started in
-    the app hold the same project's traces on the same storage, so they are
-    read and counted too.
-    """
-    from tracer.models.bulk_export import BulkExportJob
-
-    return BulkExportJob.objects.filter(
-        project__organization_id=organization_id,
-        schedule__isnull=True,
-        destination={},
-    )
 
 
 def _first_message(detail) -> str:
@@ -1327,9 +1297,8 @@ class PublicExportStartView(_PublicQueryView):
             validate_export_query,
         )
         from tracer.services.bulk_export import (
-            JOB_TIMEOUT_SECONDS,
-            QUEUED_JOB_TIMEOUT_SECONDS,
-            expire_queued_export,
+            EXPORT_CAP_CODE,
+            enforce_one_shot_export_cap,
             fail_export,
         )
         from tracer.tasks.bulk_export import process_bulk_export
@@ -1348,38 +1317,9 @@ class PublicExportStartView(_PublicQueryView):
             return self._invalid(_first_message(exc.detail))
         organization_id = project.organization_id
         with transaction.atomic():
-            # One count-and-create at a time per organization, so the
-            # project and the organization caps hold under concurrent starts.
-            Organization.objects.select_for_update(no_key=True).only("pk").get(
-                pk=organization_id
-            )
-            now = timezone.now()
-            horizon = now - timedelta(
-                seconds=JOB_TIMEOUT_SECONDS + QUEUED_JOB_TIMEOUT_SECONDS
-            )
-            jobs = _default_storage_exports(organization_id)
-            recent = jobs.filter(created_at__gte=horizon)
-            # A queued job past its queue wait is failed first, as a poll
-            # would, so a lost enqueue does not hold the cap.
-            stale = recent.filter(
-                status="queued",
-                created_at__lte=now - timedelta(seconds=QUEUED_JOB_TIMEOUT_SECONDS),
-            )
-            for job_id in stale.values_list("pk", flat=True):
-                expire_queued_export(job_id, now=now)
-            running = recent.filter(status__in=("queued", "running"))
-            active = list(running.values_list("project_id", flat=True))
-            if active.count(project.pk) >= MAX_CONCURRENT_EXPORTS:
+            if msg := enforce_one_shot_export_cap(project):
                 return self._gm.custom_error_response(
-                    status.HTTP_429_TOO_MANY_REQUESTS,
-                    EXPORT_CAP_MESSAGE,
-                    code="export_limit",
-                )
-            if len(active) >= MAX_ORG_CONCURRENT_EXPORTS:
-                return self._gm.custom_error_response(
-                    status.HTTP_429_TOO_MANY_REQUESTS,
-                    EXPORT_ORG_CAP_MESSAGE,
-                    code="export_limit",
+                    status.HTTP_429_TOO_MANY_REQUESTS, msg, code=EXPORT_CAP_CODE
                 )
             job = BulkExportJob.objects.create(
                 project=project,
@@ -1454,13 +1394,14 @@ class PublicExportDetailView(_PublicQueryView):
         from tracer.services.bulk_export import (
             EXPORT_LIMIT_MESSAGES,
             JOB_TIMEOUT_SECONDS,
+            default_storage_exports,
             expire_queued_export,
             fail_export,
         )
         from tracer.services.export_destination import get_export_destination
 
         project = request.public_project
-        jobs = _default_storage_exports(project.organization_id)
+        jobs = default_storage_exports(project.organization_id)
         job = jobs.filter(project=project, pk=export_id).first()
         if job is None:
             return self._not_found("Export")
@@ -1647,6 +1588,8 @@ class PublicSessionDeleteView(_PublicQueryView):
         body = {"deleted": deleted, "failed": failed}
         if failed:
             return Response(body, status=status.HTTP_207_MULTI_STATUS)
+        # The traces' own results went with them.
+        retire_thread_results(project, session_id)
         return Response(body)
 
     def _read_failed(self, exc: Exception):

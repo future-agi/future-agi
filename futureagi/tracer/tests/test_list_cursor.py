@@ -292,6 +292,79 @@ def test_filter_identity_ignores_labels_but_retains_semantic_routing_metadata():
     )
 
 
+def test_filter_identity_preserves_user_id_only_on_my_annotations():
+    user_a = "11111111-1111-4111-8111-111111111111"
+    user_b = "22222222-2222-4222-8222-222222222222"
+    my_ann_a = {
+        "column_id": "my_annotations",
+        "filter_config": {
+            "col_type": "ANNOTATION",
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": True,
+            "user_id": user_a,
+        },
+    }
+    my_ann_a_camel = {
+        "columnId": "my_annotations",
+        "filterConfig": {
+            "colType": "ANNOTATION",
+            "filterType": "boolean",
+            "filterOp": "equals",
+            "filterValue": True,
+            "userId": user_a,
+        },
+    }
+    my_ann_b = {
+        "column_id": "my_annotations",
+        "filter_config": {
+            "col_type": "ANNOTATION",
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": True,
+            "user_id": user_b,
+        },
+    }
+    my_ann_unbound = {
+        "column_id": "my_annotations",
+        "filter_config": {
+            "col_type": "ANNOTATION",
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": True,
+        },
+    }
+    other_with_extra = {
+        "column_id": "model",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "gpt-4",
+            "user_id": user_a,
+            "extra_key": "ignored",
+        },
+    }
+    other_plain = {
+        "column_id": "model",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "gpt-4",
+        },
+    }
+
+    normalized_a = normalize_filter_conjunction([my_ann_a])
+    normalized_unbound = normalize_filter_conjunction([my_ann_unbound])
+    normalized_other = normalize_filter_conjunction([other_with_extra])
+    assert normalized_a[0]["filter_config"]["user_id"] == user_a
+    assert normalize_filter_conjunction([my_ann_a_camel]) == normalized_a
+    assert "user_id" not in normalized_unbound[0]["filter_config"]
+    assert normalized_other == normalize_filter_conjunction([other_plain])
+    assert len(normalize_filter_conjunction([my_ann_a, my_ann_b])) == 2
+
+
 @pytest.mark.parametrize(
     ("change", "expected_code"),
     [
@@ -313,6 +386,25 @@ def test_cursor_rejects_request_mismatch(change, expected_code):
         decode_list_cursor(token, **decode_args)
     assert exc_info.value.code == expected_code
     assert "cursor" in str(exc_info.value).lower()
+
+
+@pytest.mark.parametrize("asked_first", [True, False])
+def test_cursor_continues_without_the_hint_the_first_read_asked_for(asked_first):
+    """The trace list asks for ``include_skill_links`` with its first read and
+    leaves it out of the ones that continue it."""
+    _, values = _token()
+    plain = values["query"]
+    asked = {**plain, "include_skill_links": True}
+    first, second = (asked, plain) if asked_first else (plain, asked)
+    token, _ = _token(query=first)
+    decoded = decode_list_cursor(
+        token,
+        resource=values["resource"],
+        scope=values["scope"],
+        query=second,
+        page_size=values["page_size"],
+    )
+    assert decoded.seen_rows == values["seen_rows"]
 
 
 def test_cursor_rejects_tenant_auth_and_project_replay():
