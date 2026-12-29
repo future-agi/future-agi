@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -149,6 +150,13 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	f.grant(unboundGrant, defaultWS, intPtr(3), "workspace_member")
 	add("unbound_personal_key_with_default_workspace_grant", defaultWS, "user", nil, &unboundGrant)
 
+	// One grant rule for bound and unbound keys: an operator-level grant on the
+	// default workspace is read-only either way.
+	operatorGrant, _ := f.orgMember(org, intPtr(3), "Member")
+	f.grant(operatorGrant, defaultWS, intPtr(2), "workspace_operator")
+	add("operator_grant_bound_key_on_default_workspace", "", "user", &defaultWS, &operatorGrant)
+	add("operator_grant_unbound_key", "", "user", nil, &operatorGrant)
+
 	// A legacy account (users.organization_id is org, no membership row)
 	// passes owner_member_active. Its bound key is refused, as Django refuses
 	// it with no membership row; its unbound key is refused too, as it holds
@@ -174,10 +182,10 @@ func TestValidateKeyWorkspaceGrantOfBoundPersonalKey(t *testing.T) {
 	}
 }
 
-// The bound-key write decision (orgMembershipLevel for the org level,
-// ownerWorkspaceGrantQuery for the grant) copies levels, role strings and
-// rules from the platform; this pins each copy to the platform source so
-// drift fails here.
+// The personal-key write decision (orgMembershipLevel for the org level,
+// workspaceGrantWritable for the grant) copies levels, role strings and rules
+// from the platform; this pins each copy to the platform source so drift
+// fails here.
 func TestOwnerWorkspaceWriteQueryMatchesPlatformRule(t *testing.T) {
 	read := func(parts ...string) string {
 		t.Helper()
@@ -250,7 +258,7 @@ func TestOwnerWorkspaceWriteQueryMatchesPlatformRule(t *testing.T) {
 		{"authentication.py", authn, "can_write = org_level in (Level.ADMIN, Level.OWNER) or bool(grant_writable)"},
 	} {
 		if !strings.Contains(squash(c.src), squash(c.want)) {
-			t.Errorf("%s no longer has %q; update ownerWorkspaceGrantQuery and orgMembershipLevel to match", c.file, c.want)
+			t.Errorf("%s no longer has %q; update workspaceGrantWritable and orgMembershipLevel to match", c.file, c.want)
 		}
 	}
 
@@ -267,14 +275,52 @@ func TestOwnerWorkspaceWriteQueryMatchesPlatformRule(t *testing.T) {
 		t.Errorf("orgMembershipLevel(%q, %d) = %d, want below Admin as level_or_legacy reads it", wsAdminRole, admin, got)
 	}
 
-	query := squash(ownerWorkspaceGrantQuery)
-	for _, want := range []string{
-		fmt.Sprintf("WHEN g.level = %d THEN false", wsViewer),
-		fmt.Sprintf("WHEN g.level IN (%d, %d) THEN true", wsMember, wsAdmin),
-		fmt.Sprintf("ELSE g.role IN (%s) END", strings.Join(writable, ", ")),
+	// The grant is decided once, by workspaceGrantWritable, for bound and
+	// unbound keys.
+	if orgLevelViewer != wsViewer || orgLevelMember != wsMember || orgLevelAdmin != wsAdmin {
+		t.Errorf("workspace levels viewer/member/admin = %d/%d/%d, platform gives %d/%d/%d",
+			orgLevelViewer, orgLevelMember, orgLevelAdmin, wsViewer, wsMember, wsAdmin)
+	}
+	var goWritable []string
+	for role := range grantWriteRoles {
+		goWritable = append(goWritable, "'"+role+"'")
+	}
+	sort.Strings(goWritable)
+	sort.Strings(writable)
+	if strings.Join(goWritable, ",") != strings.Join(writable, ",") {
+		t.Errorf("grantWriteRoles = %v, WRITE_ACCESS_ROLES gives %v", goWritable, writable)
+	}
+	// The role-text cap: it never makes a WRITE_ACCESS_ROLES role read-only, and
+	// the texts the platform reads as Workspace Viewer stay read-only.
+	for role := range grantWriteRoles {
+		if workspaceSeatTextLevel(role) <= orgLevelViewer {
+			t.Errorf("workspaceSeatTextLevel(%q) reads Viewer; the role is in WRITE_ACCESS_ROLES", role)
+		}
+	}
+	for _, role := range []string{roleValue["WORKSPACE_VIEWER"], roleValue["MEMBER_VIEW_ONLY"], "unknown_role", ""} {
+		if workspaceSeatTextLevel(role) != orgLevelViewer {
+			t.Errorf("workspaceSeatTextLevel(%q) = %d, the platform's seat_text_level gives Viewer", role, workspaceSeatTextLevel(role))
+		}
+	}
+	seat := read("accounts", "models", "workspace.py")
+	if want := "min(seat.level_or_legacy, seat_text_level(seat.role), Level.WORKSPACE_ADMIN)"; !strings.Contains(seat, want) {
+		t.Errorf("workspace.py no longer has %q; update workspaceMembershipWritable to match", want)
+	}
+	for _, c := range []struct {
+		role  string
+		level *int
+		want  bool
+	}{
+		{roleValue["WORKSPACE_MEMBER"], intPtr(wsViewer), false},
+		{roleValue["WORKSPACE_MEMBER"], intPtr(wsMember), true},
+		{roleValue["WORKSPACE_ADMIN"], intPtr(wsAdmin), true},
+		{roleValue["WORKSPACE_OPERATOR"], intPtr(level("WORKSPACE_OPERATOR")), false},
+		{roleValue["WORKSPACE_MEMBER"], nil, true},
+		{roleValue["WORKSPACE_OPERATOR"], nil, false},
+		{roleValue["WORKSPACE_VIEWER"], intPtr(wsMember), false},
 	} {
-		if !strings.Contains(query, want) {
-			t.Errorf("ownerWorkspaceGrantQuery lacks %q, which the platform source gives", want)
+		if got := workspaceGrantWritable(c.role, c.level); got != c.want {
+			t.Errorf("workspaceGrantWritable(%q, %v) = %v, want %v", c.role, c.level, got, c.want)
 		}
 	}
 }
@@ -332,7 +378,7 @@ func TestValidateKeyGrantQueryErrorKeepsKeyColumnChecks(t *testing.T) {
 		t.Fatalf("before the column drop: got res=%+v err=%v", res, err)
 	}
 
-	f.exec(`ALTER TABLE accounts_workspacemembership DROP COLUMN level`)
+	f.exec(`ALTER TABLE accounts_workspacemembership DROP COLUMN organization_membership_id`)
 	if res, err := r.ValidateKey(ctx, api, sec); err == nil || res != nil {
 		t.Fatalf("grant query error: got res=%+v err=%v, want an error", res, err)
 	}
@@ -346,6 +392,49 @@ func TestValidateKeyGrantQueryErrorKeepsKeyColumnChecks(t *testing.T) {
 	if res, err := r.ValidateKey(ctx, retiredAPI, retiredSec); err != nil || res != nil {
 		t.Fatalf("retired key: got res=%+v err=%v, want (nil, nil)", res, err)
 	}
+}
+
+// A schema without the grant level column decides bound and unbound keys from
+// the grant's role, and one without the grant table reads as no grant.
+func TestValidateKeyGrantLegacySchema(t *testing.T) {
+	pool := routingDatabase(t)
+	f := routingFixture{t, pool}
+	ctx := context.Background()
+
+	org := uuid.NewString()
+	defaultWS := f.workspace(org, true, true, false)
+	ws := f.workspace(org, false, true, false)
+	member, _ := f.orgMember(org, intPtr(3), "Member")
+	f.grant(member, ws, intPtr(3), "workspace_member")
+	f.grant(member, defaultWS, intPtr(3), "workspace_member")
+	viewer, _ := f.orgMember(org, intPtr(3), "Member")
+	f.grant(viewer, ws, intPtr(3), "workspace_viewer")
+	memberAPI, memberSec := f.userKey("user", org, &ws, &member)
+	unboundAPI, unboundSec := f.userKey("user", org, nil, &member)
+	viewerAPI, viewerSec := f.userKey("user", org, &ws, &viewer)
+
+	check := func(step, name, api, sec, allowWS string) {
+		t.Helper()
+		res, err := routingResolver(pool, columnsPresent).ValidateKey(ctx, api, sec)
+		if err != nil {
+			t.Fatalf("%s %s: unexpected error %v", step, name, err)
+		}
+		if allowWS == "" && res != nil {
+			t.Errorf("%s %s: want refused (nil), got %+v", step, name, res)
+		}
+		if allowWS != "" && (res == nil || res.WorkspaceID != allowWS) {
+			t.Errorf("%s %s: want accepted in %s, got %+v", step, name, allowWS, res)
+		}
+	}
+
+	f.exec(`ALTER TABLE accounts_workspacemembership DROP COLUMN level`)
+	check("no level column", "member grant bound key", memberAPI, memberSec, ws)
+	check("no level column", "member grant unbound key", unboundAPI, unboundSec, defaultWS)
+	check("no level column", "viewer grant bound key", viewerAPI, viewerSec, "")
+
+	f.exec(`DROP TABLE accounts_workspacemembership`)
+	check("no grant table", "member bound key", memberAPI, memberSec, "")
+	check("no grant table", "member unbound key", unboundAPI, unboundSec, "")
 }
 
 // Through the real authenticator: a demoted Viewer's bound key gets 401 over

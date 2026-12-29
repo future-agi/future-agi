@@ -36,6 +36,7 @@ on:
       - "futureagi/tfc/constants/levels.py"
       - "futureagi/tfc/constants/roles.py"
       - "futureagi/accounts/models/organization_membership.py"
+      - "futureagi/accounts/models/workspace.py"
       - "futureagi/accounts/authentication.py"
       - "futureagi/.ci/clickhouse-storage-policy.xml"
       # The collector's pricing schedule is a copy of this file; go test checks it.
@@ -69,6 +70,7 @@ on:
       - "futureagi/tfc/constants/levels.py"
       - "futureagi/tfc/constants/roles.py"
       - "futureagi/accounts/models/organization_membership.py"
+      - "futureagi/accounts/models/workspace.py"
       - "futureagi/accounts/authentication.py"
       - "futureagi/.ci/clickhouse-storage-policy.xml"
       # The collector's pricing schedule is a copy of this file; go test checks it.
@@ -184,6 +186,7 @@ jobs:
             'futureagi/tfc/constants/levels.py'
             'futureagi/tfc/constants/roles.py'
             'futureagi/accounts/models/organization_membership.py'
+            'futureagi/accounts/models/workspace.py'
             'futureagi/accounts/authentication.py'
             'futureagi/.ci/clickhouse-storage-policy.xml'
             'agentcc-gateway/internal/modeldb/price_schedule.json'

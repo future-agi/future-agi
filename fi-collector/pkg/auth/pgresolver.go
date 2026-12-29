@@ -611,16 +611,23 @@ const systemKeyFounderQuery = `
 // ownerWorkspaceGrantQuery reads, for $1 user, $2 org, $3 workspace, the
 // active grant on the workspace that Django's _key_workspace_permissions
 // (accounts/authentication.py) reads: linked to the user's active org
-// membership, or unlinked. It returns the grant's role and level and whether
-// that grant is writable by Django's rule. Levels come from
-// tfc/constants/levels.py and the writable roles from
-// RolePermissions.WRITE_ACCESS_ROLES in tfc/constants/roles.py; keep them in
-// step.
+// membership, or unlinked. It returns the grant's role and level;
+// workspaceGrantWritable decides.
 const ownerWorkspaceGrantQuery = `
-		SELECT COALESCE(g.role, ''), g.level,
-		       COALESCE(CASE WHEN g.level = 1 THEN false
-		                     WHEN g.level IN (3, 8) THEN true
-		                     ELSE g.role IN ('Owner', 'Admin', 'Member', 'workspace_admin', 'workspace_member') END, false)
+		SELECT COALESCE(g.role, ''), g.level
+		FROM accounts_organization_membership m
+		JOIN accounts_workspacemembership g
+		  ON g.user_id = m.user_id AND g.workspace_id = $3
+		 AND g.is_active = true AND g.deleted = false
+		 AND (g.organization_membership_id = m.id OR g.organization_membership_id IS NULL)
+		WHERE m.user_id = $1 AND m.organization_id = $2
+		  AND m.is_active = true AND m.deleted = false
+		LIMIT 1`
+
+// ownerWorkspaceGrantLegacyQuery is ownerWorkspaceGrantQuery for a schema
+// without accounts_workspacemembership.level.
+const ownerWorkspaceGrantLegacyQuery = `
+		SELECT COALESCE(g.role, '')
 		FROM accounts_organization_membership m
 		JOIN accounts_workspacemembership g
 		  ON g.user_id = m.user_id AND g.workspace_id = $3
@@ -796,6 +803,34 @@ func workspaceMembershipWritable(role string, level *int) bool {
 	return effective > orgLevelViewer
 }
 
+// grantWriteRoles is RolePermissions.WRITE_ACCESS_ROLES (tfc/constants/roles.py).
+var grantWriteRoles = map[string]bool{
+	"Owner": true, "Admin": true, "Member": true,
+	"workspace_admin": true, "workspace_member": true,
+}
+
+// workspaceGrantWritable is the collector's one rule for whether a workspace
+// grant lets a personal key below org Admin write, for bound and unbound keys.
+// It is Django's grant rule in _key_workspace_permissions
+// (accounts/authentication.py): level Viewer is read-only, Member and Admin
+// are writable, any other level (or none) is writable when the role is in
+// WRITE_ACCESS_ROLES. A role text that caps a stale level below writable
+// (workspaceMembershipWritable) also makes it read-only.
+func workspaceGrantWritable(role string, level *int) bool {
+	if !workspaceMembershipWritable(role, level) {
+		return false
+	}
+	if level != nil {
+		switch *level {
+		case orgLevelViewer:
+			return false
+		case orgLevelMember, orgLevelAdmin:
+			return true
+		}
+	}
+	return grantWriteRoles[role]
+}
+
 const personalKeyOrgRoleWithLevelQuery = `
 		SELECT m.role, m.level
 		FROM accounts_organization_membership m
@@ -889,7 +924,7 @@ func (r *PGResolver) resolvePersonalKeyDefaultWorkspace(ctx context.Context, poo
 				return "", false, err
 			}
 		}
-		if workspaceMembershipWritable(role, level) {
+		if workspaceGrantWritable(role, level) {
 			return wsID, true, nil
 		}
 	}
@@ -1099,22 +1134,24 @@ func (r *PGResolver) systemKeyFounderActive(ctx context.Context, pool *pgxpool.P
 }
 
 // ownerCanWriteWorkspace reports whether userID, below org Admin, may write
-// to workspaceID of orgID through a grant (see ownerWorkspaceGrantQuery). No
-// grant is no write access. A grant is writable only when Django's rule says
-// so and its role text does not cap a stale level below writable
-// (workspaceMembershipWritable). It reads the same pool as the key.
+// to workspaceID of orgID through a grant (see ownerWorkspaceGrantQuery),
+// decided by workspaceGrantWritable. No grant, or no grant table, is no write
+// access; a schema without the grant level column reads the role only, as
+// resolvePersonalKeyDefaultWorkspace does. It reads the same pool as the key.
 func (r *PGResolver) ownerCanWriteWorkspace(ctx context.Context, pool *pgxpool.Pool, orgID, userID, workspaceID string) (bool, error) {
 	var role string
 	var level *int
-	var writable bool
-	err := pool.QueryRow(ctx, ownerWorkspaceGrantQuery, userID, orgID, workspaceID).Scan(&role, &level, &writable)
-	if err == pgx.ErrNoRows {
+	err := pool.QueryRow(ctx, ownerWorkspaceGrantQuery, userID, orgID, workspaceID).Scan(&role, &level)
+	if isUndefinedColumn(err) {
+		err = pool.QueryRow(ctx, ownerWorkspaceGrantLegacyQuery, userID, orgID, workspaceID).Scan(&role)
+	}
+	if err == pgx.ErrNoRows || isUndefinedTable(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return writable && workspaceMembershipWritable(role, level), nil
+	return workspaceGrantWritable(role, level), nil
 }
 
 // projectPIIRedactionExpr reads a tracer_project row's PII redaction setting,
