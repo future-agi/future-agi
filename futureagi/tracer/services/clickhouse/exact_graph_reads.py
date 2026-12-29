@@ -76,7 +76,10 @@ from tracer.services.clickhouse.query_builders.session_filters import (
     TOPIC_FILTER_COL,
     build_session_id_filter_clause,
 )
-from tracer.services.clickhouse.query_builders.time_series import graph_cost_flags_sql
+from tracer.services.clickhouse.query_builders.time_series import (
+    DERIVED_ATTRIBUTE_METRIC_ADDITIVE_COLUMNS,
+    graph_cost_flags_sql,
+)
 from tracer.services.clickhouse.query_builders.trace_usage import (
     source_summary_sql,
     usage_coverage_sql,
@@ -1744,6 +1747,24 @@ def _merge_exact_trace_contribution_rows(
         )
         for rows, columns in batches
     )
+    derived_specs = [
+        (sum_column, count_column, output_column)
+        for sum_column, count_column, output_column in DERIVED_ATTRIBUTE_METRIC_ADDITIVE_COLUMNS.values()
+        if batches
+        and all(
+            (sum_column in columns and count_column in columns)
+            or (
+                bool(rows)
+                and all(
+                    isinstance(row, dict)
+                    and sum_column in row
+                    and count_column in row
+                    for row in rows
+                )
+            )
+            for rows, columns in batches
+        )
+    ]
     merged: dict[Any, dict[str, Any]] = {}
     for rows, columns in batches:
         for row in rows:
@@ -1765,6 +1786,11 @@ def _merge_exact_trace_contribution_rows(
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "error_count": 0,
+                    **{
+                        field: 0.0 if field == sum_column else 0
+                        for sum_column, count_column, _ in derived_specs
+                        for field in (sum_column, count_column)
+                    },
                 },
             )
             state["latency_sum"] += int(_row_value(row, columns, "latency_sum", 0) or 0)
@@ -1789,6 +1815,13 @@ def _merge_exact_trace_contribution_rows(
                 _row_value(row, columns, "completion_tokens", 0) or 0
             )
             state["error_count"] += int(_row_value(row, columns, "error_count", 0) or 0)
+            for sum_column, count_column, _ in derived_specs:
+                state[sum_column] += float(
+                    _row_value(row, columns, sum_column, 0.0) or 0.0
+                )
+                state[count_column] += int(
+                    _row_value(row, columns, count_column, 0) or 0
+                )
 
     if len(merged) > EXACT_GRAPH_MAX_RESULT_ROWS:
         raise ExactGraphReadError(
@@ -1819,6 +1852,14 @@ def _merge_exact_trace_contribution_rows(
                 "prompt_tokens": state["prompt_tokens"],
                 "completion_tokens": state["completion_tokens"],
                 "error_rate": state["error_count"] * 100.0 / denominator,
+                **{
+                    output_column: (
+                        state[sum_column] / state[count_column]
+                        if state[count_column]
+                        else None
+                    )
+                    for sum_column, count_column, output_column in derived_specs
+                },
             }
         )
     encoded_size = len(
@@ -1842,6 +1883,8 @@ def _merge_exact_trace_contribution_rows(
     ]
     if has_coverage:
         columns.extend(coverage_fields)
+    if derived_specs:
+        columns.extend(output_column for _, _, output_column in derived_specs)
     return rows, columns
 
 
@@ -2026,6 +2069,7 @@ def read_exact_system_graph(
             observe_type=observe_type,
             start_date=start_date,
             end_date=end_date,
+            metric_id=metric_id,
         )
         metrics = builder.format_result([], [])
         return _finalize_exact_graph_payload(
@@ -2051,6 +2095,7 @@ def read_exact_system_graph(
         start_date=start_date,
         end_date=end_date,
         annotation_label_ids=annotation_label_ids,
+        metric_id=metric_id,
     )
     exact_filter_plan = compile_exact_graph_row_predicates(
         filters,
