@@ -33,6 +33,12 @@ vi.mock("src/contexts/OrganizationContext", () => ({
     isReady: true,
   }),
 }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
+}));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { id: "actor" } }),
 }));
