@@ -637,6 +637,7 @@ func (ks *KeyStore) lookupOrFetch(ctx context.Context, hash string) *APIKey {
 
 // SharedKeyCopyLife is how long a replica's copy of a key it created or changed lasts
 // for the others, which take it while the control plane's list does not have the key yet.
+// The copy of an ephemeral key, which that list never has, lasts until the key expires.
 const SharedKeyCopyLife = 15 * time.Minute
 
 // copyOutdatedLocked reports whether the control plane has said more about a key than
