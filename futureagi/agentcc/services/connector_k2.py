@@ -25,6 +25,7 @@ logger = structlog.get_logger(__name__)
 
 RUNTIME_URL_ENV = "AGENTCC_CONNECTORS_RUNTIME_URL"
 REST_RUNTIME_URL_ENV = "AGENTCC_REST_CONNECTORS_RUNTIME_URL"
+ALLOW_INSECURE_RUNTIME_URL_ENV = "AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL"
 _TEMPLATE_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,31})\}")
 _URL_VAR_VALUE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _FORBIDDEN_AUTHORIZE_PARAMS = frozenset(
@@ -54,11 +55,31 @@ class Pilot:
     authorize_params: tuple[tuple[str, str], ...]
 
 
+def _allow_insecure_runtime_url() -> bool:
+    """Return True only when internal-dev plain-HTTP runtime URLs are explicitly enabled."""
+    val = getattr(settings, ALLOW_INSECURE_RUNTIME_URL_ENV, None)
+    if val is None:
+        val = os.environ.get(ALLOW_INSECURE_RUNTIME_URL_ENV, "")
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in {"1", "true", "yes"}
+
+
 def runtime_url() -> str | None:
-    """Return the configured connectors runtime base URL if valid, else None."""
+    """Return the configured connectors runtime base URL if valid, else None.
+
+    Stays HTTPS-strict (plus loopback) by default. Plain ``http://`` operator
+    addresses (such as internal Docker Compose ``http://agentcc-connectors:8090``)
+    are accepted only when ``AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL`` is
+    explicitly truthy.
+    """
     raw = getattr(settings, RUNTIME_URL_ENV, None) or os.environ.get(
         RUNTIME_URL_ENV, ""
     )
+    base = raw.strip().rstrip("/") if isinstance(raw, str) else ""
+    if base.startswith("http://") and _allow_insecure_runtime_url():
+        address = base.removeprefix("http://")
+        return base if mcp_safe_fetch.is_operator_address(address) else None
     return _normalize_base_url(raw)
 
 
@@ -274,15 +295,37 @@ from agentcc.services import microsoft_connect_gate as microsoft  # noqa: E402
 logger = structlog.get_logger(__name__)
 
 PILOT_GROUPS = {
-    "google_drive": "google",
     "gmail": "google",
+    "google_drive": "google",
+    "google-drive": "google",
     "google_calendar": "google",
+    "google-calendar": "google",
     "google_docs": "google",
+    "google-docs": "google",
     "google_sheets": "google",
+    "google-sheets": "google",
+    "google_slides": "google",
+    "google-slides": "google",
+    "google_meet": "google",
+    "google-meet": "google",
+    "google_bigquery": "google",
+    "google-bigquery": "google",
+    "google_analytics": "google",
+    "google-analytics": "google",
+    "google_tasks": "google",
+    "google-tasks": "google",
     "microsoft_teams": "microsoft",
+    "microsoft-teams": "microsoft",
     "microsoft_outlook": "microsoft",
+    "microsoft-outlook": "microsoft",
     "microsoft_onedrive": "microsoft",
+    "microsoft-onedrive": "microsoft",
     "microsoft_sharepoint": "microsoft",
+    "microsoft-sharepoint": "microsoft",
+    "microsoft_excel": "microsoft",
+    "microsoft-excel": "microsoft",
+    "microsoft_entra": "microsoft",
+    "microsoft-entra": "microsoft",
 }
 VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
 PROVIDER_ID = "futureagi-rest"
