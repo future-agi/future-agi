@@ -1288,8 +1288,7 @@ def test_monthly_anomaly_reaches_a_verdict_from_daily_totals(
     series.assert_called_once_with(monthly, start, end, 86400, null_on_no_spend=True)
     log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
     assert (
-        f"(2550.00 to 3450.00; mean 3000.00 over the last {days} days)"
-        in log.message
+        f"(2550.00 to 3450.00; mean 3000.00 over the last {days} days)" in log.message
     )
     user_alert_monitor.refresh_from_db()
     assert user_alert_monitor.last_evaluation_state == "anomaly"

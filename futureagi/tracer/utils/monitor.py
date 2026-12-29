@@ -1238,7 +1238,7 @@ def _anomaly_history(
         f"{int(start.timestamp())}:{int(end.timestamp())}:{int(zero_fill)}"
     )
     try:
-        cached = cache.get(key)
+        cached: list[float | None] | None = cache.get(key)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         logger.warning(
             "monitor_anomaly_history_cache_unread", monitor_id=str(monitor.id)
