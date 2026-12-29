@@ -162,6 +162,9 @@ func (g *BlocklistGuardrail) Stage() guardrails.Stage { return guardrails.StageP
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *BlocklistGuardrail) ChecksRequestOnly() {}
 
+// ChecksMessageTexts marks that Check also reads each message of an answer by itself.
+func (g *BlocklistGuardrail) ChecksMessageTexts() {}
+
 // MutatesInput tells the dynamic scheduler to run remediation before parallel
 // readers and publish only a completed check's private copy.
 func (g *BlocklistGuardrail) MutatesInput() bool { return g.remediation != RemediationBlock }
