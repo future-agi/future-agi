@@ -160741,7 +160741,7 @@ export const tracerBulkExportsListQueryFiltersDefault = `{}`;
 
 export const TracerBulkExportsListQueryParams = zod.object({
   project_id: zod.guid(),
-  row_type: zod.enum(["traces", "spans", "sessions"]),
+  row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
   filters: zod.string().default(tracerBulkExportsListQueryFiltersDefault),
 });
 

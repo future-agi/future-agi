@@ -107470,7 +107470,7 @@ export const TracerAlertsOptionsListKind = {
 
 export type TracerBulkExportsListParams = {
   project_id: string;
-  row_type: TracerBulkExportsListRowType;
+  row_type?: TracerBulkExportsListRowType;
   filters?: string;
 };
 
