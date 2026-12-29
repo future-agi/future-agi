@@ -30,7 +30,7 @@
 
 import { useSyncExternalStore } from "react";
 
-import { checkSignInExpired } from "../shared/signInProbe";
+import { HEALTHZ_PROBE, probeSignInHealthz } from "../shared/signInProbe";
 
 const DEFAULT_OMEGA_API_BASE = "/omega/api";
 // The rule of shared/omegaClient.js resolveOmegaApiBase. Not imported from
@@ -161,13 +161,23 @@ function question({
     const checkProxy = (fallback) => {
       if (done) return;
       const remaining = Math.max(1, timeoutMs - (Date.now() - startedAt));
-      checkSignInExpired({
+      probeSignInHealthz({
         ...(fetchImpl ? { fetchImpl } : {}),
         url,
         timeoutMs: remaining,
       }).then(
-        (expired) => finish(expired ? GATEWAY_STATE.SIGN_IN_EXPIRED : fallback),
-        () => finish(fallback),
+        (outcome) => {
+          if (outcome === HEALTHZ_PROBE.EXPIRED) {
+            finish(GATEWAY_STATE.SIGN_IN_EXPIRED);
+          } else if (outcome === HEALTHZ_PROBE.LIVE) {
+            finish(GATEWAY_STATE.UP);
+          } else if (outcome === HEALTHZ_PROBE.SILENT) {
+            finish(GATEWAY_STATE.SILENT);
+          } else {
+            finish(fallback);
+          }
+        },
+        () => finish(GATEWAY_STATE.SILENT),
       );
     };
     const controller =

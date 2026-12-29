@@ -26,6 +26,9 @@ func New(cfg map[string]interface{}) *HallucinationGuardrail {
 func (g *HallucinationGuardrail) Name() string            { return "hallucination-detection" }
 func (g *HallucinationGuardrail) Stage() guardrails.Stage { return guardrails.StagePost }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *HallucinationGuardrail) ChecksRequestOnly() {}
+
 // Check looks for hallucination indicators in LLM responses.
 func (g *HallucinationGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if input == nil || input.Response == nil {

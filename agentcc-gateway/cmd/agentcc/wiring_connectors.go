@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 
 	"github.com/futureagi/agentcc-gateway/catalog/connectors"
@@ -86,6 +87,9 @@ func initConnectors(d *wiringDeps) error {
 		}
 		d.connectorCatalog = catalogparts.FromManifest(cat.Records)
 		d.connectorManifest = cat.Records
+		// Reading a catalog takes several times the memory of the records it
+		// leaves. Give that back now, before the gateway serves its first call.
+		debug.FreeOSMemory()
 		slog.Info("connector catalog loaded", "source", cat.Source, "apps", len(cat.Records.Apps))
 	} else {
 		d.connectorCatalog = &lazyEmbeddedCatalog{}

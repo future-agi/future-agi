@@ -7,6 +7,7 @@ import structlog
 from channels.db import database_sync_to_async
 from django.core.cache import cache
 
+from model_hub.utils.websocket_constants import CacheKeyPatterns
 from sockets.direct_prompt_job import DirectPromptJob
 
 logger = structlog.get_logger(__name__)
@@ -30,6 +31,9 @@ class WebSocketDirectManager:
         self._final_activity: dict | None = None
         self._error: str | None = None
         self._published = False
+        # Stays True once a check of this run found a stop flag, also after
+        # cleanup_streaming_data deletes that flag.
+        self.stop_seen = False
         logger.info(
             f"WebSocketDirectManager initialized: channel={self.channel_name}, session={self.session_uuid}"
         )
@@ -329,9 +333,21 @@ class WebSocketDirectManager:
         )
 
     @database_sync_to_async
-    def is_streaming_stopped(self, template_id: str, version: str):
-        key = self._streaming_status_key(template_id, version)
-        return cache.get(key) == "stopped"
+    def is_streaming_stopped(self, template_id: str, version: str) -> bool:
+        """Whether this run was stopped by a socket frame or by its session.
+
+        The stop-streaming endpoint names only the session, so it sets the
+        session flag. The flag belongs to one connection: it stops the runs of
+        this session and of no other.
+        """
+        status_key = self._streaming_status_key(template_id, version)
+        session_key = CacheKeyPatterns.STOP_SESSION_UUID.format(
+            session_uuid=self.session_uuid
+        )
+        stopped = bool(cache.get(status_key) == "stopped" or cache.get(session_key))
+        if stopped:
+            self.stop_seen = True
+        return stopped
 
     @database_sync_to_async
     def set_stop_streaming(self, template_id: str, version: str):

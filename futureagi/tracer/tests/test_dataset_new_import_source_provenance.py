@@ -215,3 +215,83 @@ def test_write_spans_to_dataset_supports_session_id_key_and_no_source_context():
         "source_trace_id": trace_id,
         "source_session_id": session_id,
     }
+
+
+@pytest.mark.django_db
+def test_add_rows_skips_what_a_new_dataset_from_observe_already_holds():
+    """Both imports follow one rule: the rows this import writes are found by
+    the Add rows deduplication, for a session and for a trace."""
+    from model_hub.services.dataset_imports import skip_duplicates, source_items
+
+    org = Organization.objects.create(name=f"Org-{uuid.uuid4().hex[:8]}")
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"OneRule-{uuid.uuid4().hex[:8]}",
+        organization=org,
+    )
+    input_col = Column.no_workspace_objects.create(
+        dataset=dataset,
+        name="input",
+        data_type="text",
+        source="OTHERS",
+    )
+    project_id = str(uuid.uuid4())
+    session = str(uuid.uuid4())
+    other_session = str(uuid.uuid4())
+    traces = [str(uuid.uuid4()), str(uuid.uuid4())]
+    spans = [f"span_{uuid.uuid4().hex[:12]}" for _ in traces]
+    # One session of two traces: this import writes one row per trace.
+    reader = _FakeExportReader(
+        {
+            span: {
+                "id": span,
+                "input": "hello",
+                "trace_id": trace,
+                "trace_session_id": session,
+            }
+            for span, trace in zip(spans, traces, strict=True)
+        }
+    )
+    with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+        write_spans_to_dataset(
+            spans,
+            dataset.id,
+            [
+                {
+                    "column_id": str(input_col.id),
+                    "column_name": "input",
+                    "span_field": "input",
+                }
+            ],
+            project_id=project_id,
+            org_id=str(org.id),
+            source_context={"kind": "session", "project_id": project_id},
+        )
+    assert Row.no_workspace_objects.filter(dataset=dataset, deleted=False).count() == 2
+
+    # Add rows names a session by the id its traces sent, and carries its own id.
+    session_items = source_items(
+        [
+            {"session_id": "sent-by-the-app", "source_session_ids": [session]},
+            {"session_id": "another-one", "source_session_ids": [other_session]},
+        ],
+        [{}, {}],
+        "sessions",
+    )
+    kept, skipped = skip_duplicates(dataset, session_items, "source_session_id")
+    assert skipped == [{"temp_id": "0", "session_id": "sent-by-the-app"}]
+    assert [item["session_id"] for item in kept] == ["another-one"]
+    assert skip_duplicates(dataset, session_items, "none") == (session_items, [])
+
+    new_trace = str(uuid.uuid4())
+    trace_items = source_items(
+        [
+            {"trace_id": traces[0], "session_id": session},
+            {"trace_id": new_trace, "session_id": session},
+        ],
+        [{}, {}],
+        "traces",
+    )
+    kept, skipped = skip_duplicates(dataset, trace_items, "source_trace_id")
+    assert skipped == [{"temp_id": "0", "trace_id": traces[0]}]
+    # A trace is matched by its own id: another trace of a held session is new.
+    assert [item["trace_id"] for item in kept] == [new_trace]

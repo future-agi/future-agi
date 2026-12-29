@@ -68,6 +68,7 @@ from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     hours_to_replay,
 )
 from tracer.services.clickhouse.query_builders.time_series import (
+    DERIVED_ATTRIBUTE_METRIC_OUTPUT_COLUMNS,
     TimeSeriesQueryBuilder,
     graph_cost_flags_sql,
 )
@@ -118,7 +119,11 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 # counted spans as traces, and that ended with a bucket after the window. From
 # here on a worker writes its version into the payload (GRAPH_PAYLOAD_VERSION_FIELD),
 # which covers an older worker that takes a current-version job.
-OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 7
+# 9 (8 is taken by the eval and annotation versions): retires session snapshots
+# where first/last message in/not_in compiled to 0 = 1.
+# 10: retires snapshots where time_to_first_token and agent_talk_percentage fell
+# back to latency.
+OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 10
 # The same, for observe-eval-graph, which used the system version (7) until
 # now. 8: also retires Pass/Fail snapshots that plotted the pass rate for a
 # "Failed" selection. An older worker stamps 7 into GRAPH_PAYLOAD_VERSION_FIELD,
@@ -724,7 +729,17 @@ _SYSTEM_METRIC_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "output_tokens": ("output_tokens", ("value", "completion_tokens")),
     "cost": ("cost", ("value", "cost")),
     "error_rate": ("error_rate", ("value", "error_rate")),
+    "time_to_first_token": (
+        "time_to_first_token",
+        ("value", "time_to_first_token"),
+    ),
+    "agent_talk_percentage": (
+        "agent_talk_percentage",
+        ("value", "agent_talk_percentage"),
+    ),
 }
+
+_RAW_ONLY_SYSTEM_METRICS = frozenset({"cost", *DERIVED_ATTRIBUTE_METRIC_OUTPUT_COLUMNS})
 
 
 def _resolved_system_metric(
@@ -2248,6 +2263,7 @@ def _fetch_direct_raw_system_metric_graph(
         raw_trace_candidate_params=(
             seed_candidate.params if seed_candidate is not None else None
         ),
+        metric_id=metric_id,
     )
     empty_window = start_date >= end_date
     if empty_window:
@@ -2296,10 +2312,16 @@ def _fetch_direct_raw_system_metric_graph(
             raise BoundedGraphReadError("runtime_read_too_large") from exc
         rows = list(result.data or [])
         columns = list(result.columns or [])
+        expected_columns = _TRACE_ROLLUP_RESULT_COLUMNS
+        derived_output_column = DERIVED_ATTRIBUTE_METRIC_OUTPUT_COLUMNS.get(
+            str(metric_id or "").strip().lower()
+        )
+        if derived_output_column is not None:
+            expected_columns = expected_columns | {derived_output_column}
         _require_rollup_result_shape(
             rows,
             columns,
-            expected_columns=_TRACE_ROLLUP_RESULT_COLUMNS,
+            expected_columns=expected_columns,
         )
         query_count = seed_probe_count + 1
     response = format_system_metric_graph(
@@ -2680,12 +2702,12 @@ def fetch_system_metric_graph_ch(
         metric_id=metric_id,
         observe_type=normalized_observe_type,
     )
-    # Hourly states contain neither current-row cost flags nor a latest winner.
-    # Monetary series use the existing bounded/cached path, just like latency.
+    # Hourly states contain neither current-row cost flags nor attribute-derived
+    # metrics (TTFT, agent talk %). Route those through the bounded/cached path.
     if (
         not _active_filters(filters)
         and not publishes_latency("trace", metric_id)
-        and str(metric_id or "").strip().lower() != "cost"
+        and str(metric_id or "").strip().lower() not in _RAW_ONLY_SYSTEM_METRICS
     ):
         if not bool(getattr(analytics, "supports_per_query_read_settings", True)):
             return degraded_graph_response(

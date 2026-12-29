@@ -60,11 +60,26 @@ export function conversationOfCells(cells = {}) {
   return Object.values(cells).find((v) => asConversation(v)) ?? null;
 }
 
+// What the customer said in a turn. A turn is `{role, content}`, or the
+// `{input, output}` pair an imported session keeps for each of its traces.
+const customerText = (turn) => {
+  if (turn?.role === "customer" || turn?.role === "user")
+    return typeof turn.content === "string" ? turn.content : "";
+  if (turn?.role == null && turn?.input != null) {
+    const said = unwrapTextEnvelope(turn.input);
+    return typeof said === "string" ? said : clipText(said, 2000);
+  }
+  return "";
+};
+
 /** The opening customer message of a conversation ('' when none). */
 export function openingMessage(conv) {
   const turns = asConversation(conv)?.turns ?? [];
-  const first = turns.find((t) => t.role === "customer" || t.role === "user");
-  return typeof first?.content === "string" ? first.content : "";
+  for (const turn of turns) {
+    const said = customerText(turn);
+    if (said) return said;
+  }
+  return "";
 }
 
 /**
@@ -75,10 +90,8 @@ export function openingMessage(conv) {
 export function conversationSummary(conv, { endsChars = 40 } = {}) {
   const turns = asConversation(conv)?.turns ?? [];
   const toolCalls = turns.reduce((n, t) => n + (t.tool_calls?.length ?? 0), 0);
-  const lastCustomer = [...turns]
-    .reverse()
-    .find((t) => t.role === "customer" || t.role === "user");
-  const ends = clipText(lastCustomer?.content ?? "", endsChars);
+  const lastSaid = [...turns].reverse().map(customerText).find(Boolean);
+  const ends = clipText(lastSaid ?? "", endsChars);
   const dots = turns.map((t) => {
     const v = t.evals?.helpfulness ?? t.eval ?? null;
     if (v === "Pass" || v === true) return "pass";
@@ -342,11 +355,12 @@ export const SOURCE_PREVIEW_MAX_IDS = 200;
  * only for `Resolution = Fail`. failures_only is always sent because the
  * server defaults it to true.
  */
-export function sourceCountBody({ sourceKind, projectId, resolution }) {
+export function sourceCountBody({ sourceKind, projectId, resolution, window }) {
   return {
     project: projectId,
     source_kind: sourceKind === "traces" ? "traces" : "sessions",
     failures_only: resolution === "Fail",
+    ...realWindowBody(window),
   };
 }
 
@@ -384,6 +398,24 @@ export function sourceIdsOf(result, sourceKind) {
 }
 
 // ------------------------------------------------- the served imports route
+
+// The windows the served routes read (SOURCE_WINDOWS in
+// tracer/services/dataset_sources.py); 7 days when a request names none.
+export const REAL_IMPORT_WINDOWS = Object.freeze(["24h", "7d", "14d", "30d"]);
+export const REAL_IMPORT_DEFAULT_WINDOW = "7d";
+
+/** The window a served sheet reads: the picked one when the routes take it. */
+export const realWindowOf = (windowId) =>
+  REAL_IMPORT_WINDOWS.includes(windowId)
+    ? windowId
+    : REAL_IMPORT_DEFAULT_WINDOW;
+
+/** `{window}` for a served request, or nothing for the default window. */
+export const realWindowBody = (windowId) =>
+  REAL_IMPORT_WINDOWS.includes(windowId) &&
+  windowId !== REAL_IMPORT_DEFAULT_WINDOW
+    ? { window: windowId }
+    : {};
 
 // The fields each served source row carries (model_hub dataset_imports:
 // trace_rows and session_rows); a mapping may name only these.
@@ -441,7 +473,9 @@ export function realImportProblem(state) {
   if (ids.length > REAL_IMPORT_MAX_ITEMS)
     return `Select up to ${REAL_IMPORT_MAX_ITEMS} ${noun} per import.`;
   if (resolution === "Fail" && !ids.length)
-    return `No failing ${noun} in the last 7 days.`;
+    return `No failing ${noun} in the ${windowChipLabel(
+      realWindowOf(state.window),
+    ).toLowerCase()}.`;
   return null;
 }
 
@@ -472,8 +506,10 @@ export function previewSourceLabel(item) {
 /**
  * The served imports body (ImportRequestSerializer, without `op`) for the
  * sheet state, or null when realImportProblem() names a reason. Only
- * declared fields: no filters, window, include or split. An existing
- * dataset wins over a new one; a re-imported session or trace is skipped.
+ * declared fields: no filters, include or split, and a window only when
+ * nothing is pinned. An existing dataset wins over a new one (`target:
+ * {new: {name, kind}}` creates it); a re-imported session or trace is
+ * skipped.
  */
 export function realImportBody(state) {
   if (realImportProblem(state)) return null;
@@ -486,7 +522,7 @@ export function realImportBody(state) {
     source: {
       kind: sourceKind,
       project_id: projectId,
-      ...(ids.length ? { [key]: [...ids] } : {}),
+      ...(ids.length ? { [key]: [...ids] } : realWindowBody(state.window)),
     },
     target,
     shape: sourceKind === "traces" ? "per_trace" : "row",
@@ -527,144 +563,13 @@ export function realSavedSourceBody({ name, previewed }) {
 }
 
 /**
- * Body for `POST /tracer/dataset/preview_sources/` when creating a new dataset
- * from Observe sessions or traces in real-backend mode.
+ * What a preview depends on: its body without the new dataset's name, which
+ * the route checks again at commit, so typing a name reads nothing.
  */
-export function realNewPreviewBody(state) {
-  if (realImportProblem({ ...state, isNew: true })) return null;
-  const { sourceKind, projectId, resolution } = state;
-  const ids = realIdsOf(state);
-  const key = sourceKind === "traces" ? "trace_ids" : "session_ids";
-  return {
-    project: projectId,
-    source_kind: sourceKind,
-    failures_only: resolution === "Fail",
-    ...(ids.length ? { [key]: [...ids] } : {}),
-  };
-}
-
-/**
- * Convert `/tracer/dataset/preview_sources/` items into the preview-pane item
- * shape, grouping root spans by session when `sourceKind === "sessions"`.
- */
-export function normalizeObserveSourcePreview(result, sourceKind) {
-  const rawItems = result?.items ?? [];
-  let items;
-  if (sourceKind === "sessions") {
-    const groups = new Map();
-    for (const row of rawItems) {
-      const sid = row?.session_id;
-      if (!sid) continue;
-      if (!groups.has(sid)) groups.set(sid, []);
-      groups.get(sid).push(row);
-    }
-    items = [...groups.entries()].map(([sessionId, rows]) => ({
-      temp_id: `session:${sessionId}`,
-      status: "new",
-      kind: "conversation",
-      label: sessionId,
-      source: {
-        kind: "session",
-        session_id: sessionId,
-        session_name: sessionId,
-        trace_id: rows[0]?.trace_id ?? null,
-        span_ids: rows.map((r) => r.span_id).filter(Boolean),
-      },
-      cells: {
-        session_id: sessionId,
-        name: rows
-          .map((r) => r.name)
-          .filter(Boolean)
-          .join(", "),
-      },
-      warnings: [],
-    }));
-  } else {
-    items = rawItems
-      .filter((row) => row?.span_id)
-      .map((row) => ({
-        temp_id: `trace:${row.span_id}`,
-        status: "new",
-        kind: "trace",
-        label: row.name || row.trace_id || row.span_id,
-        source: {
-          kind: "trace",
-          trace_id: row.trace_id ?? null,
-          span_id: row.span_id,
-          session_id: row.session_id ?? null,
-          session_name: row.session_id ?? null,
-        },
-        cells: {
-          ...(row.trace_id ? { trace_id: row.trace_id } : {}),
-          ...(row.session_id ? { session_id: row.session_id } : {}),
-          name: row.name || "",
-        },
-        warnings: [],
-      }));
-  }
-  return {
-    items,
-    total: items.length,
-    matching: Number.isInteger(result?.matching)
-      ? result.matching
-      : items.length,
-    limited: Boolean(result?.limited),
-    summary: {
-      add: items.length,
-      skip_duplicates: 0,
-      needs_review: 0,
-      rejected: 0,
-    },
-  };
-}
-
-/**
- * Payload for `POST /tracer/dataset/add_to_new_dataset/` (`bulk_sync: true`)
- * when creating a new dataset from Observe sessions or traces in `SheetBody`.
- */
-export function realNewDatasetCommitBody({
-  projectId,
-  newName,
-  sourceKind,
-  items = [],
-  unchecked = new Set(),
-  addAgain = new Set(),
-  expected = "empty",
-}) {
-  const kept = items.filter((item) => isIncluded(item, unchecked, addAgain));
-  const isSessions = sourceKind === "sessions";
-  const mappingConfig = [
-    { col_name: "input", span_field: "input", data_type: "text" },
-    { col_name: "output", span_field: "output", data_type: "text" },
-  ];
-  if (expected === "production_output") {
-    mappingConfig.push({
-      col_name: "expected_output",
-      span_field: "output",
-      data_type: "text",
-    });
-  }
-  if (isSessions) {
-    mappingConfig.push({
-      col_name: "session_id",
-      span_field: "session_id",
-      data_type: "text",
-    });
-  }
-  const sessionIds = [
-    ...new Set(kept.map((item) => item.source?.session_id).filter(Boolean)),
-  ];
-  const spanIds = [
-    ...new Set(kept.map((item) => item.source?.span_id).filter(Boolean)),
-  ];
-  return {
-    project: projectId,
-    new_dataset_name: newName,
-    bulk_sync: true,
-    source_kind: isSessions ? "session" : "trace",
-    ...(isSessions ? { session_ids: sessionIds } : { span_ids: spanIds }),
-    mapping_config: mappingConfig,
-  };
+export function realPreviewKey(body) {
+  if (!body?.target?.new) return JSON.stringify(body ?? null);
+  const { name: _name, ...rest } = body.target.new;
+  return JSON.stringify({ ...body, target: { new: rest } });
 }
 
 /**
@@ -831,6 +736,16 @@ export function pagedText(preview) {
   const total = Number(preview.total ?? preview.matching);
   if (!Number.isFinite(total)) return null;
   return `Showing the first ${shown.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} · the import runs in the background`;
+}
+
+/**
+ * How many sessions or traces a served preview matched. The served route
+ * lists only the items it adds (`total`) and counts the ones the dataset
+ * already holds in `summary.skip_duplicates`, so the match is both.
+ */
+export function servedMatchCount(preview) {
+  if (!Number.isInteger(preview?.total)) return null;
+  return preview.total + (preview.summary?.skip_duplicates ?? 0);
 }
 
 /**

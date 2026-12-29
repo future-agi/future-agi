@@ -106,9 +106,13 @@ class BulkExportCreateView(APIView):
                     )
                 }
             )
+        # Downloads lists only the exports the caller started.
         jobs = list(
             BulkExportJob.objects.filter(
-                project=project, schedule__isnull=True, destination={}
+                project=project,
+                created_by=request.user,
+                schedule__isnull=True,
+                destination={},
             ).order_by("-created_at")[:RECENT_EXPORTS_LIMIT]
         )
         return Response({"jobs": [_status(_settle_stale_job(job)) for job in jobs]})
@@ -179,9 +183,11 @@ class BulkExportDetailView(APIView):
 
     @validated_request(responses={200: BulkExportStatusSerializer, **ERROR_RESPONSES})
     def get(self, request, job_id):
+        # Only the member who started an export reads its status and link.
         job = get_object_or_404(
             BulkExportJob.objects.filter(
-                project__in=project_queryset_for_request(request)
+                project__in=project_queryset_for_request(request),
+                created_by=request.user,
             ),
             pk=job_id,
         )

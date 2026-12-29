@@ -8,6 +8,7 @@ the commit nothing is changed and the answer says so.
 
 import json
 from contextlib import contextmanager
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -443,7 +444,9 @@ def test_stale_challenge_does_not_consume_valid_totp_code(api_client, user):
     user.save(update_fields=["password"])
     device, _uri, secret = create_totp_device(user)
     totp = pyotp.TOTP(secret)
-    assert confirm_totp_device(user, totp.now()) is True
+    setup_time = timezone.now() - timedelta(seconds=30)
+    with patch("accounts.services.totp_service.timezone.now", return_value=setup_time):
+        assert confirm_totp_device(user, totp.at(setup_time)) is True
     device.refresh_from_db()
     device.last_used_at = None
     device.save(update_fields=["last_used_at"])
