@@ -30,6 +30,7 @@ from simulate.services.agent_fix_runs import refuse_outside_the_epoch
 from simulate.services.connected_agent_config import (
     chat_transport_of,
     is_chat_endpoint,
+    is_websocket_url,
     runtime_connection,
 )
 from simulate.services.harness_agent_versions import (
@@ -236,6 +237,9 @@ def _configured_connector(definition: AgentDefinition) -> str:
 def _first_version_connector(definition: AgentDefinition) -> str:
     if is_chat_endpoint(
         definition.provider, definition.agent_type, definition.websocket_url
+    ) or (
+        str(definition.provider or "").strip().lower() == "http"
+        and not is_websocket_url(definition.websocket_url)
     ):
         return "http"
     return _configured_connector(definition)

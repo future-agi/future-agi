@@ -11,7 +11,12 @@ from simulate.serializers.requests.agent_definition import (
     AgentDefinitionFilterSerializer,
 )
 from simulate.services.agent_overview import _resolve_agent_source, annotate_agent_rows
-from simulate.services.agent_versions import _configured_connector
+from simulate.services.agent_versions import (
+    _FIRST_VERSION_KINDS,
+    _configured_connector,
+    _first_version_connector,
+    unchecked_version_message,
+)
 
 AGENTS = "/simulate/agent-definitions/"
 
@@ -113,6 +118,40 @@ class TestChatEndpointSourceResolution:
 
         invalid = AgentDefinitionFilterSerializer(data={"source": "not-a-source"})
         assert not invalid.is_valid()
+
+    def test_first_version_connector_keeps_http_for_build_made_http_agents(self):
+        http_without_url = _stub(provider="http", agent_type="text", websocket_url="")
+        http_with_https = _stub(
+            provider="http",
+            agent_type="text",
+            websocket_url="https://agent.acme.test/chat",
+        )
+        others_with_https = _stub(
+            provider="others",
+            agent_type="text",
+            websocket_url="https://agent.acme.test/chat",
+        )
+        http_with_ws = _stub(
+            provider="http",
+            agent_type="text",
+            websocket_url="wss://agent.acme.test/ws",
+        )
+        others_with_ws = _stub(
+            provider="others",
+            agent_type="text",
+            websocket_url="wss://agent.acme.test/ws",
+        )
+
+        assert _first_version_connector(http_without_url) == "http"
+        assert _first_version_connector(http_with_https) == "http"
+        assert _first_version_connector(others_with_https) == "http"
+        assert "http" in _FIRST_VERSION_KINDS
+        assert "Add a version of the agent" in unchecked_version_message(
+            http_without_url, "v1"
+        )
+        assert _first_version_connector(http_with_ws) == "chat_endpoint"
+        assert _first_version_connector(others_with_ws) == "chat_endpoint"
+        assert "chat_endpoint" not in _FIRST_VERSION_KINDS
 
 
 @pytest.mark.django_db
