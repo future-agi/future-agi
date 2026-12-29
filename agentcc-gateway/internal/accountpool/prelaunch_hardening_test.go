@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // TestFileStoreUpdateDoesNotResurrectDeletedAccount verifies P1 #1:
@@ -110,6 +113,32 @@ func TestOAuthRefreshLatestReReadsStoreAndDetachesContext(t *testing.T) {
 	}
 	if tokenCalls.Load() != 1 {
 		t.Fatalf("expected still 1 token endpoint call, got %d", tokenCalls.Load())
+	}
+}
+
+// The body of a request keeps no others waiting while its account gets a new token.
+func TestATokenRefreshKeepsNoBodyWaiting(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	t.Cleanup(func() { allowInsecureLoopbackForTest.Store(false) })
+	left := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-left:
+		case <-time.After(5 * time.Second):
+			t.Error("the body still has its turn while the token is refreshed")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "new", "refresh_token": "next", "expires_in": 3600})
+	}))
+	defer srv.Close()
+
+	ctx := models.WithBodyLine(t.Context(), sync.OnceFunc(func() { close(left) }))
+	soon := time.Now().Add(30 * time.Second)
+	got, err := NewOAuthManager(srv.Client()).EnsureFreshTokenLatest(ctx, "acct-1", func() (CredentialMaterial, error) {
+		return CredentialMaterial{AccessToken: "old", RefreshToken: "last", TokenURL: srv.URL, ExpiresAt: &soon}, nil
+	}, nil)
+	if err != nil || got.AccessToken != "new" {
+		t.Fatalf("refresh = %q, %v, want the new token", got.AccessToken, err)
 	}
 }
 

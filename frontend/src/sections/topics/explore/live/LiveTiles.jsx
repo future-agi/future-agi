@@ -17,7 +17,7 @@ import MapTilePreview from "./MapTilePreview";
 // Never generate or retrieve a map, evals or a cohort query just to draw a
 // tile, and never draw a chart that is not this project's: a tile with
 // nothing to draw shows its view's icon. Silent failures draws the topics the
-// overview already flags as failing with no error, the Map tile the groups of
+// overview already flags as failing with few errors, the Map tile the groups of
 // the map's own read; Evals has nothing in the overview, so it is its icon.
 const icons = {
   moved: "solar:sort-vertical-linear",
@@ -132,10 +132,10 @@ function spendPairs(topics) {
   return { rows, hot: top && top.ratio >= 1.5 ? top : null };
 }
 
-// The quiet topics' struggle signal, from the overview's No errors read
+// The quiet topics' struggle signal, from the overview's Few errors read
 // (`silent`: the topic's rate and the project's), strongest first; the
-// strongest is red. They logged no errors, so nothing shows left of the
-// centre line.
+// strongest is red. They logged few or no errors, so nothing shows left of
+// the centre line.
 function silentRows(topics) {
   const rows = topics
     .filter((t) => t.sessions > 0 && Number.isFinite(t.silent?.rate))

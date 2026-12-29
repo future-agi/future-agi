@@ -2382,6 +2382,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         (
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
+        "SessionListQueryBuilderV2.build_session_span_attributes_query": filed(
+            PROJECT_SET,
+            why=(
+                "requested custom-column values of a page's live member spans, for "
+                "the (project, session) pairs the list view passes in, each project "
+                "checked against the builder's project ids"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
         "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
@@ -3679,6 +3687,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "SQL string-trim expression helper (trim(BOTH ... FROM {expression})) "
                 "inside recording evidence statements for caller-provided trace keys"
+            ),
+        ),
+    },
+    "tracer.services.trace_delete": {
+        "_span_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "span ids, and nothing else, of the traces of deleted sessions in "
+                "the one project the session delete took from "
+                "Project.no_workspace_objects"
             ),
         ),
     },

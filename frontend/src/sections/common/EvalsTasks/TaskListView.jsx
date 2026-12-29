@@ -31,6 +31,7 @@ import {
   shouldPollTaskStatus,
 } from "./task_status";
 import { useResumeEvalTask } from "./useResumeEvalTask";
+import { extractTaskDatasetSource } from "src/sections/tasks/datasetSourceApi";
 import { compactSamplingLabel } from "src/sections/tasks/components/simpleSamplingPolicy";
 
 const POLL_INTERVAL_MS = 5000;
@@ -560,6 +561,9 @@ const TaskListView = ({
         size: 140,
         cell: ({ getValue, row }) => {
           const status = getValue()?.toLowerCase();
+          // Pause and Resume drive the trace workflow. A dataset task re-runs
+          // from its own page.
+          const isDatasetTask = Boolean(extractTaskDatasetSource(row.original));
           return (
             <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
               {status === "failed" && row.original.failure_reason ? (
@@ -571,7 +575,7 @@ const TaskListView = ({
               ) : (
                 <StatusBadge status={status} />
               )}
-              {status === "running" && (
+              {!isDatasetTask && status === "running" && (
                 <Tooltip
                   title={
                     canManageTasks
@@ -602,7 +606,7 @@ const TaskListView = ({
                   </span>
                 </Tooltip>
               )}
-              {isResumableTaskStatus(status) && (
+              {!isDatasetTask && isResumableTaskStatus(status) && (
                 <Tooltip
                   title={
                     canManageTasks

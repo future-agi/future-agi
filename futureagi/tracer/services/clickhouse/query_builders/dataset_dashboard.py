@@ -21,6 +21,7 @@ from tracer.services.clickhouse.query_builders.dashboard import (
     InvalidMetricCombinationError,
 )
 from tracer.services.clickhouse.query_builders.dashboard_base import (
+    CALENDAR_PRESETS,
     FILTER_OPERATORS,
     GRANULARITY_TO_CH,
     PRESET_RANGES,
@@ -29,6 +30,7 @@ from tracer.services.clickhouse.query_builders.dashboard_base import (
     _generate_time_buckets,
     _parse_dt,
     rescale_rate_to_percent,
+    resolve_calendar_preset,
 )
 
 # Allowed characters for safe string interpolation
@@ -192,14 +194,8 @@ class DatasetQueryBuilder(DashboardQueryBuilderBase):
         if custom_start and custom_end:
             return _parse_dt(custom_start), _parse_dt(custom_end)
 
-        if preset == "today":
-            return now.replace(hour=0, minute=0, second=0, microsecond=0), now
-        if preset == "yesterday":
-            yesterday = now - timedelta(days=1)
-            return (
-                yesterday.replace(hour=0, minute=0, second=0, microsecond=0),
-                yesterday.replace(hour=23, minute=59, second=59, microsecond=999999),
-            )
+        if preset in CALENDAR_PRESETS:
+            return resolve_calendar_preset(preset, tr.get("timezone"), now)
 
         delta = PRESET_RANGES.get(preset)
         if delta:
