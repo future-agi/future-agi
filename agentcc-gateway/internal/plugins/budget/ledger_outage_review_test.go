@@ -40,6 +40,10 @@ func (l *outageLedger) GetSpend(org, level, key, period string) (float64, map[st
 	return l.total, nil, true
 }
 
+func (l *outageLedger) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	return readEach(l.GetSpend, org, levels)
+}
+
 func (l *outageLedger) Available() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

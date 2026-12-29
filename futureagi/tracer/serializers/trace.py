@@ -85,11 +85,12 @@ def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
 
 
 def validate_attribute_keys(keys: Iterable[str] | None) -> list[str]:
-    """Requested attribute_keys, deduped in order, within the list-query budget."""
-    deduped = tuple(dict.fromkeys(keys or ()))
-    _refuse_attribute_keys_over_budget(deduped)
-    _refuse_reserved_attribute_keys(deduped)
-    return list(deduped)
+    """De-duplicate requested attribute keys and refuse an over-budget or
+    reserved list."""
+    attribute_keys = tuple(dict.fromkeys(keys or ()))
+    _refuse_attribute_keys_over_budget(attribute_keys)
+    _refuse_reserved_attribute_keys(attribute_keys)
+    return list(attribute_keys)
 
 
 class TraceSerializer(serializers.ModelSerializer):
@@ -711,6 +712,15 @@ class TraceExportQuerySerializer(StrictInputSerializer):
             "columns. Comma-separated simple keys remain supported."
         ),
     )
+    bookmarked = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "true lists only traces bookmarked in the project, false only "
+            "non-bookmarked traces; omit for all traces."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -719,6 +729,7 @@ class TraceExportQuerySerializer(StrictInputSerializer):
 
 
 class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
+    bookmarked = None  # type: ignore[assignment]  # DRF: None drops the inherited field
     page = serializers.IntegerField(
         required=False,
         default=1,

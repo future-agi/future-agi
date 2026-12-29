@@ -1,5 +1,6 @@
 import concurrent.futures
 import copy
+import functools
 import hashlib
 import json
 import math
@@ -231,6 +232,7 @@ from tracer.services.clickhouse.v2.span_selectors import (
     merge_content_rows,
     merged_row_span_attributes,
 )
+from tracer.services.current_tags import current_tag_names
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
@@ -731,6 +733,8 @@ def _span_cursor_order_for_partial_page(
 class AddObservationSpanAnnotationsSerializer(serializers.Serializer):
     observation_span_id = serializers.CharField(required=False, allow_blank=True)
     trace_id = serializers.UUIDField(required=False)
+    # Pins the span or trace id to the project it was opened from.
+    project_id = serializers.UUIDField(required=False, allow_null=True)
     annotation_values = serializers.DictField(child=serializers.JSONField())
     notes = serializers.CharField(required=False, allow_blank=True)
 
@@ -740,6 +744,58 @@ class AddObservationSpanAnnotationsSerializer(serializers.Serializer):
                 "observation_span_id or trace_id is required."
             )
         return attrs
+
+
+def _resolve_span_to_annotate(
+    request,
+    organization,
+    *,
+    observation_span_id: str | None,
+    trace_id: Any,
+    project_id: Any,
+) -> Any:
+    """The span ``add_annotations`` writes to: the Postgres row when there is
+    one, else the collector span from ClickHouse (for a trace id, its root
+    span), tenant-scoped and pinned to ``project_id`` when given."""
+    from model_hub.utils.annotation_queue_helpers import resolve_source_object
+
+    lookup: dict[str, Any] = {"id": observation_span_id}
+    if not observation_span_id:
+        lookup = {"trace_id": trace_id, "parent_span_id__isnull": True}
+    if project_id:
+        lookup["project_id"] = project_id
+    try:
+        return ObservationSpan.objects.using("default").get(
+            _project_workspace_scope_q(request),
+            project__organization=organization,
+            **lookup,
+        )
+    except ObservationSpan.DoesNotExist:
+        pass
+
+    scope = {
+        "organization": organization,
+        "workspace": getattr(request, "workspace", None),
+        "project_id": str(project_id) if project_id else None,
+    }
+    if observation_span_id:
+        return resolve_source_object("observation_span", observation_span_id, **scope)
+    trace_source = resolve_source_object("trace", str(trace_id), **scope)
+    return getattr(trace_source, "root_span", None)
+
+
+def _collector_span_project_version(request, organization, span) -> Any:
+    """The run of a collector span, only within the caller's scope and the
+    span's own project; ``None`` otherwise."""
+    project_version_id = getattr(span, "project_version_id", None)
+    if not project_version_id:
+        return None
+    return ProjectVersion.no_workspace_objects.filter(
+        _project_workspace_scope_q(request),
+        id=project_version_id,
+        project_id=span.project_id,
+        project__organization=organization,
+    ).first()
 
 
 def _validate_add_annotation_value(
@@ -3097,10 +3153,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             raw_tags = request.data.get("tags")
             if raw_tags is None:
                 return self._gm.bad_request("tags field is required")
-            try:
-                tags = normalize_tag_items(raw_tags)
-            except InvalidTagsError as exc:
-                return self._gm.bad_request(str(exc))
             span = (
                 ObservationSpan.objects.using("default")
                 .select_related("project")
@@ -3118,6 +3170,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
             if project is None:
                 return self._gm.bad_request("Observation span not found")
+            try:
+                tags = normalize_tag_items(
+                    raw_tags,
+                    existing_names=functools.partial(
+                        current_tag_names,
+                        entity_type=ENTITY_SPAN,
+                        project_id=project.id,
+                        entity_id=str(span_id),
+                        postgres_tags=span.tags if span is not None else None,
+                    ),
+                )
+            except InvalidTagsError as exc:
+                return self._gm.bad_request(str(exc))
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_span_rows([row])
             tags = clamp_redacted_tag_items(row["tags"])
@@ -6346,22 +6411,22 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             if organization is None:
                 return self._gm.forbidden_response("Organization context is required.")
 
-            try:
-                if observation_span_id:
-                    observation_span = ObservationSpan.objects.using("default").get(
-                        _project_workspace_scope_q(request),
-                        id=observation_span_id,
-                        project__organization=organization,
-                    )
-                elif trace_id:
-                    observation_span = ObservationSpan.objects.using("default").get(
-                        _project_workspace_scope_q(request),
-                        trace_id=trace_id,
-                        project__organization=organization,
-                        parent_span_id__isnull=True,
-                    )
-            except ObservationSpan.DoesNotExist:
-                raise Exception("Observation span not found")  # noqa: B904
+            observation_span = _resolve_span_to_annotate(
+                request,
+                organization,
+                observation_span_id=observation_span_id,
+                trace_id=trace_id,
+                project_id=data.get("project_id"),
+            )
+            if observation_span is None:
+                raise Exception("Observation span not found")
+            is_pg_span = isinstance(observation_span, ObservationSpan)
+            if is_pg_span:
+                project_version = observation_span.project_version
+            else:
+                project_version = _collector_span_project_version(
+                    request, organization, observation_span
+                )
 
             failed_labels = []
             failed_reasons = {}
@@ -6520,8 +6585,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
                     # update projectversion annotations
 
-                    if observation_span.project_version is not None:
-                        annotation = observation_span.project_version.annotations
+                    if project_version is not None:
+                        annotation = project_version.annotations
                         organization = _get_request_organization(request)
                         if (
                             annotation is not None
@@ -6531,9 +6596,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             # organization: leave it and the run unchanged.
                             logger.warning(
                                 "span_annotation_run_annotation_skipped",
-                                project_version_id=str(
-                                    observation_span.project_version.pk
-                                ),
+                                project_version_id=str(project_version.pk),
                             )
                         elif annotation is not None:
                             annotation.labels.add(annotation_label)
@@ -6541,11 +6604,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         else:
                             annotation = Annotations.objects.create(
                                 organization=organization,
-                                name=f"Annotation for {observation_span.project_version.name}",
+                                name=f"Annotation for {project_version.name}",
                             )
                             annotation.labels.add(annotation_label)
-                            observation_span.project_version.annotations = annotation
-                            observation_span.project_version.save()
+                            project_version.annotations = annotation
+                            project_version.save()
                 except AnnotationsLabels.DoesNotExist:
                     failed_labels.append(label_id)
                     failed_reasons[str(label_id)] = "Annotation label not found"
@@ -6572,7 +6635,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 except Exception:
                     logger.exception("Error in auto-completing queue items")
 
-            if notes is not None:
+            # A collector span keeps its note on the queue item only: a span
+            # note keyed by span id alone could show on another copy of the id.
+            if notes is not None and is_pg_span:
                 note_org = _get_request_organization(request) or getattr(
                     observation_span.project, "organization", None
                 )
@@ -6616,6 +6681,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     "success_labels": success_labels,
                 }
             )
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as e:
             logger.exception(f"Error in adding annotations: {str(e)}")
 

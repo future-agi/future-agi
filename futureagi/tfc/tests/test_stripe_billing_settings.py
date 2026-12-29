@@ -98,3 +98,14 @@ def test_self_hosted_allows_unset_or_blank_stripe_and_cloud_allows_stripe():
         },
         cloud=True,
     )
+
+
+def test_settings_declares_stripe_api_base_and_client_reads_it(settings):
+    from tfc.stripe_client import stripe_api_base
+
+    assert hasattr(settings, "STRIPE_API_BASE")
+    settings.STRIPE_LIVE = False
+    settings.STRIPE_API_BASE = "http://stripe-mock.internal:12111/"
+    assert stripe_api_base() == "http://stripe-mock.internal:12111"
+    settings.STRIPE_API_BASE = ""
+    assert stripe_api_base() is None

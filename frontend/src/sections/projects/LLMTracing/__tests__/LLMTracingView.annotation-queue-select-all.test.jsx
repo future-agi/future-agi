@@ -9,6 +9,7 @@ import {
   FILTER_FOR_NON_ANNOTATED,
 } from "../common";
 import LLMTracingView from "../LLMTracingView";
+import { topicParamOf } from "src/sections/topics/explore/topicFilterStore";
 
 const harness = vi.hoisted(() => {
   const createStore = (initialState) => {
@@ -371,6 +372,9 @@ vi.mock("../GraphSection/PrimaryGraph", () => ({ default: () => null }));
 vi.mock("../GraphSection/AgentGraph", () => ({ default: () => null }));
 vi.mock("../GraphSection/AgentPath", () => ({ default: () => null }));
 vi.mock("../SelectAllBanner", () => ({ default: () => null }));
+vi.mock("src/sections/topics/explore/TopicFilterBar", () => ({
+  default: () => null,
+}));
 vi.mock("../FilterChips", () => ({ default: () => null }));
 vi.mock("../TracingControls", () => ({ default: () => null }));
 vi.mock("../CustomColumnDialog", () => ({ default: () => null }));
@@ -508,6 +512,62 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
         }),
       );
     });
+  });
+
+  it("hands Add to dataset the Trace list's topic under select-all", async () => {
+    const topic = "want:0b8f6c1e-2d3a-4f5b-9c7d-1e2f3a4b5c6d";
+    const previousUrl = window.location.href;
+    window.history.pushState({}, "", `?topic=${encodeURIComponent(topic)}`);
+    try {
+      const user = userEvent.setup();
+      await renderView();
+
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Header select all traces",
+        }),
+      );
+
+      await waitFor(() => {
+        expect(harness.addDatasetProps).toEqual(
+          expect.objectContaining({
+            currentTab: "trace",
+            selectAll: true,
+            // The same param the Trace grid reads for its list request.
+            selectAllTopic: topicParamOf(window.location.search),
+          }),
+        );
+      });
+      expect(harness.addDatasetProps.selectAllTopic).toBe(topic);
+    } finally {
+      window.history.pushState({}, "", previousUrl);
+    }
+  });
+
+  it("hands Add to dataset no topic on the Spans tab", async () => {
+    const topic = "want:0b8f6c1e-2d3a-4f5b-9c7d-1e2f3a4b5c6d";
+    const previousUrl = window.location.href;
+    window.history.pushState({}, "", `?topic=${encodeURIComponent(topic)}`);
+    harness.selectedTab = "spans";
+    try {
+      const user = userEvent.setup();
+      await renderView();
+
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Header select all spans",
+        }),
+      );
+
+      await waitFor(() => {
+        expect(harness.addDatasetProps).toEqual(
+          expect.objectContaining({ currentTab: "spans", selectAll: true }),
+        );
+      });
+      expect(harness.addDatasetProps.selectAllTopic).toBeUndefined();
+    } finally {
+      window.history.pushState({}, "", previousUrl);
+    }
   });
 
   it("hands Add to dataset the span grid's filters under select-all", async () => {
