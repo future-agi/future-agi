@@ -1503,6 +1503,8 @@ class EvaluationRunner:
         from model_hub.services.experiment_utils import is_user_eval_stopped
 
         metric_id = getattr(self, "user_eval_metric_id", None)
+        if metric_id is None:
+            return False
         if not self._is_dataset_run() or not is_user_eval_stopped(metric_id):
             return False
         try:
