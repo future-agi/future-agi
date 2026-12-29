@@ -183362,6 +183362,8 @@ export const tracerFeedIssuesTracesListQueryLimitMax = 500;
 export const tracerFeedIssuesTracesListQueryOffsetDefault = 0;
 export const tracerFeedIssuesTracesListQueryOffsetMin = 0;
 
+export const tracerFeedIssuesTracesListQuerySearchMax = 200;
+
 export const TracerFeedIssuesTracesListQueryParams = zod.object({
   limit: zod
     .number()
@@ -183372,6 +183374,7 @@ export const TracerFeedIssuesTracesListQueryParams = zod.object({
     .number()
     .min(tracerFeedIssuesTracesListQueryOffsetMin)
     .default(tracerFeedIssuesTracesListQueryOffsetDefault),
+  search: zod.string().max(tracerFeedIssuesTracesListQuerySearchMax).optional(),
 });
 
 export const tracerFeedIssuesTracesListResponseStatusDefault = true;
@@ -183403,6 +183406,7 @@ export const TracerFeedIssuesTracesListResponse = zod.object({
       }),
     ),
     total: zod.number(),
+    total_exact: zod.boolean(),
   }),
 });
 
@@ -199653,6 +199657,7 @@ export const TracerSharedReadResponse = zod.object({
           }),
         ),
         total: zod.number(),
+        total_exact: zod.boolean(),
       })
       .optional(),
     trends: zod

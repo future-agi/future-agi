@@ -1,7 +1,7 @@
 /* eslint-disable react/prop-types */
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { fireEvent, render, screen, userEvent } from "src/utils/test-utils";
 import TracesTab from "../TracesTab";
 import { SharedIssueContext } from "../../sharedIssueContext";
 
@@ -70,6 +70,46 @@ describe("TracesTab on a shared issue", () => {
     }
     for (const [projectId, enabled] of mocks.useGetProjectDetails.mock.calls) {
       expect(projectId && enabled).toBeFalsy();
+    }
+  });
+
+  it("filters the snapshot rows locally and shows no pager", () => {
+    mocks.useErrorFeedTraces.mockClear();
+    const snapshot = {
+      token: "tok",
+      traces: {
+        ...shared.traces,
+        traces: [
+          { id: "trace-a", input: "refund my order" },
+          { id: "trace-b", input: "cancel my plan" },
+        ],
+      },
+    };
+    render(
+      <SharedIssueContext.Provider value={snapshot}>
+        <TracesTab error={{ cluster_id: "E-1", project_id: "p-1" }} />
+      </SharedIssueContext.Provider>,
+    );
+    const search = screen.getByPlaceholderText(
+      "Search traces or conversations",
+    );
+
+    fireEvent.change(search, { target: { value: "REFUND" } });
+    expect(screen.getByText("refund my order")).toBeInTheDocument();
+    expect(screen.queryByText("cancel my plan")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "trace-b" } });
+    expect(screen.getByText("cancel my plan")).toBeInTheDocument();
+    expect(screen.queryByText("refund my order")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "nowhere" } });
+    expect(
+      screen.getByText('No linked traces match "nowhere"'),
+    ).toBeInTheDocument();
+
+    expect(screen.queryByLabelText("Next page")).not.toBeInTheDocument();
+    for (const [clusterId] of mocks.useErrorFeedTraces.mock.calls) {
+      expect(clusterId).toBeFalsy();
     }
   });
 });

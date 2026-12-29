@@ -136692,6 +136692,13 @@
                         "type": "integer",
                         "default": 0,
                         "minimum": 0
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
                     }
                 ],
                 "responses": {
@@ -377650,7 +377657,8 @@
             "required": [
                 "aggregates",
                 "traces",
-                "total"
+                "total",
+                "total_exact"
             ],
             "type": "object",
             "properties": {
@@ -377666,6 +377674,10 @@
                 "total": {
                     "title": "Total",
                     "type": "integer"
+                },
+                "total_exact": {
+                    "title": "Total exact",
+                    "type": "boolean"
                 }
             }
         },

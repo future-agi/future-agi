@@ -24,7 +24,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from tracer.services.clickhouse.v2 import span_reader, trajectory_hydration
+from tracer.services.clickhouse.v2 import (
+    span_reader,
+    trajectory_hydration,
+    trajectory_sql,
+)
 from tracer.services.clickhouse.v2.span_reader import (
     _FINAL_SKIP_INDEX_SETTINGS,
     CHSpanReader,
@@ -34,6 +38,7 @@ from tracer.services.clickhouse.v2.span_reader import (
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     ENCODING_ITEMS_V1,
+    TrajectoryHydrationUnavailable,
     content_unavailable_sides,
 )
 from tracer.tests.trajectory_envelope_fixtures import single_message_envelope
@@ -116,7 +121,12 @@ UNSCOPED_CALLS = {
     "list_root_spans_by_trace_ids": lambda r, **kw: r.list_root_spans_by_trace_ids(
         [TRACE], **kw
     ),
+    "root_trace_ids_matching": lambda r, **kw: r.root_trace_ids_matching(
+        [TRACE], "refund", **kw
+    ),
 }
+# Reads that take one project only (``project_id``), never ``project_ids``.
+PROJECT_ID_ONLY = frozenset({"root_trace_ids_matching"})
 
 
 @pytest.mark.parametrize("method", sorted(UNSCOPED_CALLS))
@@ -132,7 +142,7 @@ def test_unscoped_trace_reads_raise(method, scope):
     assert client.calls == []  # refused before any SQL
 
 
-@pytest.mark.parametrize("method", sorted(UNSCOPED_CALLS))
+@pytest.mark.parametrize("method", sorted(set(UNSCOPED_CALLS) - PROJECT_ID_ONLY))
 def test_empty_project_ids_scope_reads_nothing(method):
     """An empty project set (a tenant with no projects) is a scope that
     admits no row: nothing is read and nothing comes back."""
@@ -142,7 +152,9 @@ def test_empty_project_ids_scope_reads_nothing(method):
     assert client.calls == []
 
 
-@pytest.mark.parametrize("method", sorted(set(UNSCOPED_CALLS) - {"get"}))
+@pytest.mark.parametrize(
+    "method", sorted(set(UNSCOPED_CALLS) - {"get"} - PROJECT_ID_ONLY)
+)
 def test_project_ids_scope_binds_an_in_predicate(method):
     """Every scoped read takes the caller's projects (``project_ids``), so an
     org-wide caller can pin its projects instead of ``org_id``, which a
@@ -241,6 +253,146 @@ def test_scoped_read_sql_is_unchanged(method, settings):
     assert sent_params == params
     expected_settings = {} if method == "get" else _FINAL_SKIP_INDEX_SETTINGS
     assert sent_settings == expected_settings
+
+
+# ── root text search (feed Traces tab) ────────────────────────────────────────
+
+# A search text no generated SQL holds.
+SEARCH_NEEDLE = "Quokka-Refund"
+# The fallback's pass-through of every compacted root.
+COMPACTED_PASS_THROUGH = f"OR payload_encoding = '{ENCODING_ITEMS_V1}'"
+
+
+def _logical_reads(monkeypatch, outcome):
+    """``require_logical_reads_for`` answers ``outcome`` for the read's one
+    project, or raises it (the kill switch)."""
+
+    def _require(project_ids, state=None):
+        assert project_ids == OWN
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(trajectory_sql, "require_logical_reads_for", _require)
+
+
+def _answering_client():
+    """Answers ``TRACE`` to every statement, the logical one (its relation
+    names ``trajectory_items``) included."""
+    return _RecordingClient(rows=[(TRACE,)], items=[(TRACE,)])
+
+
+def _search(client):
+    return _reader(client).root_trace_ids_matching(
+        [TRACE], SEARCH_NEEDLE, project_id=OWN
+    )
+
+
+def _assert_bound_search(sql, params):
+    """The needle is only ever bound, the read is pinned to the project, and
+    no FINAL merge is asked for."""
+    assert params == {"tids": [TRACE], "pid": OWN, "q": SEARCH_NEEDLE}
+    assert "%(q)s" in sql
+    assert SEARCH_NEEDLE.lower() not in sql.lower()
+    assert "FINAL" not in sql
+    assert "PREWHERE project_id = %(pid)s" in sql
+    # Every source a feed row reads its input from (feed._row_input_text).
+    assert "attrs_string['input.value']" in sql
+    assert "startsWith(rs_k, 'conversation.transcript.')" in sql
+    assert "endsWith(rs_k, '.message.content')" in sql
+    assert (
+        "positionCaseInsensitiveUTF8(input, %(q)s) > 0" in sql or "rs_rows.input" in sql
+    )
+
+
+@pytest.mark.parametrize("compacted", [False, True], ids=["inline", "compacted"])
+def test_root_trace_search_binds_the_needle_in_the_project(monkeypatch, compacted):
+    """A project with compacted rows matches the input side on its logical
+    text, its relation pinned to the project; one without matches the
+    column. Neither passes compacted roots through unread."""
+    _logical_reads(monkeypatch, compacted)
+    client = _answering_client()
+
+    assert _search(client) == [TRACE]
+
+    [(sql, params, _settings)] = client.calls
+    _assert_bound_search(sql, params)
+    assert COMPACTED_PASS_THROUGH not in sql
+    if compacted:
+        assert "LEFT ANY JOIN" in sql
+        assert "positionCaseInsensitiveUTF8(if(" in sql
+        assert "lc_in.lc_text" in sql
+        assert "PREWHERE (project_id = %(pid)s) AND payload_encoding" in sql
+    else:
+        assert "lc_" not in sql
+        assert "positionCaseInsensitiveUTF8(input, %(q)s) > 0" in sql
+
+
+def test_root_trace_search_under_the_kill_switch_passes_compacted_roots(
+    monkeypatch,
+):
+    """No item can be read: the column is matched and every compacted root
+    is a candidate, never dropped as a non-match."""
+    _logical_reads(monkeypatch, TrajectoryHydrationUnavailable("kill_switch"))
+    client = _answering_client()
+
+    assert _search(client) == [TRACE]
+
+    [(sql, params, _settings)] = client.calls
+    _assert_bound_search(sql, params)
+    assert COMPACTED_PASS_THROUGH in sql
+    assert "lc_" not in sql
+
+
+class _MarkerError(Exception):
+    """A statement a logical-content marker failed (``throwIf``)."""
+
+    code = trajectory_sql.THROW_IF_ERROR_CODE
+
+
+class _FailingLogicalClient(_RecordingClient):
+    """Fails the logical statement with ``error``; answers the rest."""
+
+    def __init__(self, error, rows=()):
+        super().__init__(rows=rows)
+        self._error = error
+
+    def query(self, sql, parameters=None, settings=None):
+        result = super().query(sql, parameters, settings)
+        if "lc_in" in sql:
+            raise self._error
+        return result
+
+
+def test_root_trace_search_falls_back_when_compacted_content_is_unreadable(
+    monkeypatch,
+):
+    """A compacted root whose content is gone or not yet visible fails the
+    logical statement; the chunk is read again with compacted roots passed
+    through."""
+    _logical_reads(monkeypatch, True)
+    error = _MarkerError(
+        f"DB::Exception: {trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}: while executing"
+    )
+    client = _FailingLogicalClient(error, rows=[(TRACE,)])
+
+    assert _search(client) == [TRACE]
+
+    [(logical_sql, _, _), (fallback_sql, params, _)] = client.calls
+    assert "lc_in" in logical_sql
+    assert COMPACTED_PASS_THROUGH not in logical_sql
+    _assert_bound_search(fallback_sql, params)
+    assert COMPACTED_PASS_THROUGH in fallback_sql
+    assert "lc_" not in fallback_sql
+
+
+def test_root_trace_search_raises_any_other_failure(monkeypatch):
+    _logical_reads(monkeypatch, True)
+    client = _FailingLogicalClient(RuntimeError("connection reset"))
+
+    with pytest.raises(RuntimeError, match="connection reset"):
+        _search(client)
+    assert len(client.calls) == 1
 
 
 def _items_v1_row(project_id, *, span_id, input_hash, content):
