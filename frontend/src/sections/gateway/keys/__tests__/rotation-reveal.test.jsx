@@ -257,10 +257,13 @@ describe("rotation enforcement notes", () => {
     expect(fixture.post).toHaveBeenCalledTimes(1);
   });
 
-  it("lets a person try again when the key changed meanwhile", async () => {
+  it.each([
+    ["the key changed meanwhile", "key_changed_meanwhile"],
+    ["its budget did not move to the new key", "key_budget_not_moved"],
+  ])("lets a person try again when %s", async (_why, code) => {
     fixture.post.mockRejectedValueOnce(
-      Object.assign(new Error("This key was changed. Try again."), {
-        code: "key_changed_meanwhile",
+      Object.assign(new Error("This key was not replaced. Try again."), {
+        code,
       }),
     );
     const user = userEvent.setup();

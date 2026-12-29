@@ -267,6 +267,7 @@ export function openOmegaStream(path, options = {}) {
         onState(step.result);
         if (
           step.result.state === OMEGA_STATE.UNAVAILABLE &&
+          !step.result.signInExpired &&
           target.resumable &&
           failures < maxReconnects
         ) {

@@ -90,6 +90,8 @@ import * as listCursorPagination from "src/utils/listCursorPagination";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
 import { rereadTopics } from "../../../topics/explore/observe/observeTopicColumn";
 import { useTopicFilterMeta } from "../../../topics/explore/topicFilterStore";
+import { ATTRIBUTE_KEY_BUDGET } from "src/api/contracts/filter-contract";
+import { ATTRIBUTE_KEY_BUDGET_MESSAGE } from "src/sections/projects/LLMTracing/traceAttributeRequest";
 
 const sessionResponse = ({
   rows = [],
@@ -2167,4 +2169,101 @@ describe("SessionGrid opening a session", () => {
       open.mockRestore();
     },
   );
+});
+
+describe("SessionGrid custom columns", () => {
+  const base = [{ id: "session_id", isVisible: true }];
+  const custom = (id, isVisible = true) => ({
+    id,
+    groupBy: "Custom Columns",
+    isVisible,
+  });
+  const element = (columns) => (
+    <SessionGrid
+      updateObj={{ session_id: true }}
+      columns={columns}
+      setColumns={vi.fn()}
+      filters={[{ column_id: "created_at" }]}
+      projectId="project-1"
+      cellHeight="Short"
+      onSelectionChanged={vi.fn()}
+      className=""
+      onGridReady={vi.fn()}
+    />
+  );
+
+  beforeEach(() => {
+    getMock.mockReset();
+    gridState.props = null;
+    gridState.api = null;
+    getMock.mockResolvedValue(
+      sessionResponse({ rows: [row(1)], hasMore: false, nextCursor: null }),
+    );
+  });
+
+  it("asks the list for the visible custom columns only", async () => {
+    render(
+      element([...base, custom("custom.child_tag"), custom("hidden", false)]),
+    );
+    await getRows(makeParams());
+    expect(getMock.mock.calls[0][1].params.attribute_keys).toBe(
+      JSON.stringify(["custom.child_tag"]),
+    );
+  });
+
+  it("sends no attribute keys without custom columns", async () => {
+    render(element(base));
+    await getRows(makeParams());
+    expect(getMock.mock.calls[0][1].params).not.toHaveProperty(
+      "attribute_keys",
+    );
+  });
+
+  it("reads the list again from the start when a custom column is hidden or shown", async () => {
+    const shown = [...base, custom("custom.child_tag")];
+    const view = render(element(shown));
+    await getRows(makeParams());
+
+    const before = gridState.props.serverSideDatasource;
+    view.rerender(element([...base, custom("custom.child_tag", false)]));
+    expect(gridState.props.serverSideDatasource).not.toBe(before);
+    await getRows(makeParams());
+    expect(getMock.mock.calls[1][1].params).not.toHaveProperty(
+      "attribute_keys",
+    );
+
+    const hidden = gridState.props.serverSideDatasource;
+    view.rerender(element(shown));
+    expect(gridState.props.serverSideDatasource).not.toBe(hidden);
+    await getRows(makeParams());
+    expect(getMock).toHaveBeenCalledTimes(3);
+    expect(getMock.mock.calls[2][1].params.attribute_keys).toBe(
+      JSON.stringify(["custom.child_tag"]),
+    );
+    expect(getMock.mock.calls[2][1].params).not.toHaveProperty("cursor");
+  });
+
+  it("says the custom columns are over budget instead of the generic failure", async () => {
+    enqueueSnackbarMock.mockReset();
+    getMock.mockReset();
+    getMock.mockRejectedValue({
+      response: {
+        status: 400,
+        data: { code: ATTRIBUTE_KEY_BUDGET.overBudgetCode },
+      },
+    });
+    render(element([...base, custom("custom.child_tag")]));
+    const params = makeParams();
+    await getRows(params);
+    expect(params.fail).toHaveBeenCalledOnce();
+    expect(params.success).not.toHaveBeenCalled();
+    expect(enqueueSnackbarMock).toHaveBeenCalledWith(
+      ATTRIBUTE_KEY_BUDGET_MESSAGE,
+      { variant: "error" },
+    );
+    expect(enqueueSnackbarMock).not.toHaveBeenCalledWith(
+      "Session data could not be loaded. Please retry.",
+      expect.anything(),
+    );
+  });
 });

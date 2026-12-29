@@ -529,3 +529,44 @@ def test_run_cost_and_native_run_budget_forward_org_id(
     )
     assert spent == 0.12
     assert native_calls[0][1] == str(organization.id)
+
+
+def test_v2_rate_is_not_guessed_when_the_plan_cannot_be_read(monkeypatch):
+    """A failed plan lookup raises; the Developer rate would misstate the spend."""
+
+    def unavailable(_org):
+        raise RuntimeError("billing database unavailable")
+
+    rate = SimpleNamespace(plan_usd={"developer": "0.10", "scale": "0.05"}, usd=None)
+    pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_mod.load_catalog = lambda: SimpleNamespace(
+        usage_rates={"simulate_text_tokens": rate}
+    )
+    views_mod = types.ModuleType("ee.cloud.billing.billing_v2_views")
+    views_mod._subscription = unavailable
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.pricing_v2 = pv2_mod
+    billing_pkg.billing_v2_views = views_mod
+    cloud_pkg = types.ModuleType("ee.cloud")
+    cloud_pkg.billing = billing_pkg
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.billing_v2_views", views_mod)
+    monkeypatch.setattr(harness_usage, "_org_uses_v2_pricing", lambda _org_id: True)
+    monkeypatch.setattr(
+        "accounts.models.organization.Organization.objects",
+        SimpleNamespace(
+            filter=lambda **_: SimpleNamespace(first=lambda: SimpleNamespace(id="org"))
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="billing database unavailable"):
+        harness_usage._v2_dimension_unit_usd("text_sim_tokens", org_id="org")
+
+    # Without the Cloud billing views, as in OSS, the list rate stands.
+    monkeypatch.delattr(billing_pkg, "billing_v2_views")
+    monkeypatch.delitem(sys.modules, "ee.cloud.billing.billing_v2_views")
+    assert harness_usage._v2_dimension_unit_usd(
+        "text_sim_tokens", org_id="org"
+    ) == Decimal("0.10")
