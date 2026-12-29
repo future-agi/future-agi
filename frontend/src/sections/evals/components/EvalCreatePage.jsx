@@ -358,6 +358,8 @@ function EvalCreateForm() {
   const [jevMapping, setJevMapping] = useState({});
   const [passThreshold, setPassThreshold] = useState(0.5);
   const [choiceScores, setChoiceScores] = useState({});
+  // Why the choices on screen cannot be saved (OutputTypeConfig).
+  const [choiceError, setChoiceError] = useState("");
   const [multiChoice, setMultiChoice] = useState(false);
   const [description, setDescription] = useState("");
   const [checkInternet, setCheckInternet] = useState(false);
@@ -1098,6 +1100,7 @@ function EvalCreateForm() {
     !!name.trim() &&
     !nameError &&
     !jevBlockedReason &&
+    !choiceError &&
     (evalType === "code" ? !!code.trim() : singleHasInstructionVariables);
   const canSaveComposite = compositeName.trim() && selectedChildren.length > 0;
   // Single evals require a successful test run before save. Composites
@@ -1451,6 +1454,7 @@ function EvalCreateForm() {
                       onOutputTypeChange={setOutputType}
                       choiceScores={choiceScores}
                       onChoiceScoresChange={setChoiceScores}
+                      onChoiceErrorChange={setChoiceError}
                       passThreshold={passThreshold}
                       onPassThresholdChange={setPassThreshold}
                       multiChoice={multiChoice}
@@ -1868,6 +1872,8 @@ function EvalCreateForm() {
                     }
                   } else if (jevBlockedReason) {
                     saveDisabledReason = jevBlockedReason;
+                  } else if (choiceError) {
+                    saveDisabledReason = choiceError;
                   } else if (nameError) {
                     saveDisabledReason = nameError;
                   } else if (!name.trim()) {
