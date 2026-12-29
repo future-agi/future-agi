@@ -21,7 +21,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.deletion import ProtectedError, RestrictedError
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.functions import Coalesce, Greatest, Lower
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.encoding import force_bytes
@@ -616,7 +616,13 @@ class WorkspaceInviteAPIView(APIView):
                     get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                 )
 
-            if workspace_invite_has_deactivated_account(emails):
+            # The check locks the account rows, so it needs a transaction. It is
+            # a short one: the accounts are locked and read again with the writes.
+            with cooperative_pg_response_writer(), transaction.atomic():
+                has_deactivated_account = workspace_invite_has_deactivated_account(
+                    emails
+                )
+            if has_deactivated_account:
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
             # Preflight every address once (case-insensitively, covering both
@@ -625,7 +631,6 @@ class WorkspaceInviteAPIView(APIView):
             results = []
             errors = []
             resolved_batch: list[tuple[str, User | None]] = []
-            invited_accounts: list[User | None] = []
             first_workspace = workspaces.first()
 
             from accounts.services.invite_identity import (
@@ -636,9 +641,7 @@ class WorkspaceInviteAPIView(APIView):
             for raw_email in emails:
                 email = raw_email.strip().lower()
                 try:
-                    invited_accounts.append(
-                        resolve_invite_account(raw_email, allow_new=True)
-                    )
+                    resolve_invite_account(raw_email, allow_new=True)
                 except InviteAddressRefused:
                     errors.append(
                         {
@@ -751,18 +754,28 @@ class WorkspaceInviteAPIView(APIView):
 
             pending_emails: list[tuple[str, str, dict, list[str]]] = []
 
-            with transaction.atomic():
+            with cooperative_pg_response_writer(), transaction.atomic():
                 # Batch-lock ALL existing target users -> org memberships ->
                 # workspace seats in canonical PK order before iterating so
                 # concurrent multi-user invites cannot deadlock AB-BA.
-                accounts_to_lock = [target for _, target in resolved_batch]
+                # Invited accounts from other organizations join too: the loop
+                # locks them, and every account row comes before the first
+                # membership row. Accounts are matched on the lowercased
+                # address, as in the check above, since the loop looks them up
+                # by it and two accounts can differ only in letter case.
+                addresses = [email for email, _ in resolved_batch]
+                member_ids = [target.pk for _, target in resolved_batch if target]
+                invited_accounts = (
+                    User.objects.using("default")
+                    .alias(email_lower=Lower("email"))
+                    .filter(Q(email_lower__in=addresses) | Q(pk__in=member_ids))
+                )
+                accounts_to_lock = list(invited_accounts)
                 if stored_ws_level >= Level.WORKSPACE_ADMIN:
                     # The caller's rows join the same ordered statements, so
                     # their organization role stays as read below until the
-                    # writes commit. Invited accounts from other organizations
-                    # join too: the loop locks them, and every account row
-                    # comes before the first membership row.
-                    accounts_to_lock += [user, *invited_accounts]
+                    # writes commit.
+                    accounts_to_lock.append(user)
                 locked_org_mems, _locked_seats = lock_accounts_memberships_and_seats(
                     organization,
                     accounts_to_lock,
@@ -782,6 +795,19 @@ class WorkspaceInviteAPIView(APIView):
                     ]:
                         return self._gm.forbidden_response(
                             get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                        )
+                # Read every invited account again under the same locks and
+                # before the first write, so one deactivated since the check
+                # above refuses the whole request, whichever organization it
+                # belongs to.
+                for account in invited_accounts.all():
+                    if account.is_deactivated:
+                        logger.info(
+                            "workspace_invite_refused_deactivated_account",
+                            user_id=str(account.pk),
+                        )
+                        return self._gm.bad_request(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
                         )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
