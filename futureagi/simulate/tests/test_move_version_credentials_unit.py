@@ -8,6 +8,7 @@ directly against the service code.
 from __future__ import annotations
 
 import contextlib
+import socket
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -35,6 +36,7 @@ def _ctx(
     target_connector: str = "livekit",
     current_provider: str = "vapi",
     current_target: str = "asst_v1",
+    target_id: str = "target-2",
     same_platform: bool = False,
     livekit_url: str = "wss://room.example.livekit.cloud",
     cleaned_secrets: dict[str, str] | None = None,
@@ -46,6 +48,7 @@ def _ctx(
         current_provider=current_provider,
         current_target=current_target,
         target_connector=target_connector,
+        target_id=target_id,
         same_platform=same_platform,
         livekit_url=livekit_url,
         cleaned_secrets=dict(cleaned_secrets or {}),
@@ -228,6 +231,30 @@ def test_validate_move_credentials_returns_false_when_livekit_server_unreachable
         assert av._validate_move_credentials(ctx) is False
 
 
+def test_validate_move_credentials_returns_false_when_livekit_host_does_not_resolve():
+    url = "wss://missing.example.livekit.cloud"
+    ctx = _ctx(
+        target_connector="livekit",
+        livekit_url=url,
+        cleaned_secrets={
+            "LIVEKIT_URL": url,
+            "LIVEKIT_API_KEY": "lk-key",
+            "LIVEKIT_API_SECRET": "lk-secret",
+        },
+    )
+
+    with (
+        patch(PROBES, side_effect=probe_all),
+        patch(
+            "tfc.utils.ssrf_guard.socket.getaddrinfo",
+            side_effect=socket.gaierror(socket.EAI_NONAME, "no such host"),
+        ) as lookup,
+    ):
+        assert av._validate_move_credentials(ctx) is False
+
+    lookup.assert_called_once_with("missing.example.livekit.cloud", None)
+
+
 @pytest.mark.parametrize(
     ("target_connector", "secret_key", "expected_url"),
     [
@@ -279,6 +306,78 @@ def test_validate_move_credentials_returns_false_on_vapi_network_error():
         assert av._validate_move_credentials(ctx) is False
 
 
+@pytest.mark.parametrize(
+    ("lookup", "verified"),
+    [
+        ({"return_value": _mock_response(200)}, True),
+        ({"return_value": _mock_response(429)}, False),
+        ({"return_value": _mock_response(503)}, False),
+        ({"side_effect": requests.ConnectionError("down")}, False),
+    ],
+)
+def test_validate_move_credentials_looks_up_the_target_with_an_accepted_key(
+    lookup, verified
+):
+    ctx = _ctx(
+        target_connector="vapi",
+        target_id="asst_v2",
+        livekit_url="",
+        cleaned_secrets={"VAPI_API_KEY": "good-key"},
+    )
+
+    with (
+        patch(PROBES, side_effect=probe_all),
+        patch(
+            "simulate.services.harness_credential_probes.requests.request",
+            return_value=_mock_response(200),
+        ),
+        patch(
+            "simulate.services.harness_credential_probes.requests.get", **lookup
+        ) as looked_up,
+    ):
+        assert av._validate_move_credentials(ctx) is verified
+
+    assert looked_up.call_args.args[0] == "https://api.vapi.ai/assistant/asst_v2"
+
+
+@pytest.mark.parametrize(
+    ("target_connector", "secret_key", "label"),
+    [
+        ("vapi", "VAPI_API_KEY", "Vapi assistant"),
+        ("retell", "RETELL_API_KEY", "Retell voice agent"),
+        ("retell_chat", "RETELL_API_KEY", "Retell chat agent"),
+    ],
+)
+def test_validate_move_credentials_refuses_a_target_the_key_cannot_reach(
+    target_connector, secret_key, label
+):
+    ctx = _ctx(
+        target_connector=target_connector,
+        target_id="missing-id",
+        livekit_url="",
+        cleaned_secrets={secret_key: "good-key"},
+    )
+
+    with (
+        patch(PROBES, side_effect=probe_all),
+        patch(
+            "simulate.services.harness_credential_probes.requests.request",
+            return_value=_mock_response(200),
+        ),
+        patch(
+            "simulate.services.harness_credential_probes.requests.get",
+            return_value=_mock_response(404),
+        ),
+    ):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            av._validate_move_credentials(ctx)
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.message == (
+        f"{label} ID was not found or is not accessible with {secret_key}"
+    )
+
+
 def test_validate_move_credentials_never_reads_parent_secrets_on_destination_change():
     ctx = _ctx(
         target_connector="retell",
@@ -302,6 +401,10 @@ def test_validate_move_credentials_never_reads_parent_secrets_on_destination_cha
 
     with (
         patch(PROBES, side_effect=fake_probe),
+        patch(
+            "simulate.services.harness_credential_probes.requests.get",
+            return_value=_mock_response(200),
+        ),
         patch(
             "simulate.services.agent_versions.stored_version_values",
             side_effect=AssertionError("must not read parent secrets on moved target"),
@@ -467,7 +570,9 @@ def test_move_version_defers_promotion_and_definition_mutation_when_probe_unveri
     assert returned is created_version
     runtime_qs.update.assert_called_once()
     updated_payload = runtime_qs.update.call_args.kwargs["agent_payload"]
-    assert updated_payload[hav.PENDING_MOVE_KEY] == {
+    held = updated_payload[hav.PENDING_MOVE_KEY]
+    assert held.pop("requested_at")
+    assert held == {
         "target_provider": "livekit_bridge",
         "target_connector": "livekit",
         "target_id": "worker-pending",
@@ -480,11 +585,15 @@ def test_becomes_production_allows_deferred_move_while_parent_is_production():
     version = SimpleNamespace(id=uuid4(), agent_definition_id=uuid4())
     runtime = SimpleNamespace(
         id=uuid4(),
-        parent=SimpleNamespace(agent_version_id=parent_version_id),
         agent_payload={hav.PENDING_MOVE_KEY: {"target_provider": "livekit_bridge"}},
     )
 
     with (
+        patch.object(
+            hav,
+            "_replaced_runtime",
+            return_value=SimpleNamespace(agent_version_id=parent_version_id),
+        ),
         patch.object(
             hav,
             "_keeps_production",
@@ -783,6 +892,7 @@ def test_activate_agent_version_promotes_passed_deferred_move_draft():
             return_value=rt_qs,
         ),
         patch.object(AgentVersion._base_manager, "filter", return_value=ver_qs),
+        patch.object(hav, "_replaced_runtime", return_value=runtime.parent),
         patch.object(hav, "becomes_production", return_value=True),
         patch.object(hav, "values_only", return_value=False),
         patch.object(

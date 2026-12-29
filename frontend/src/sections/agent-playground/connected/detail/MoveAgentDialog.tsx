@@ -174,7 +174,17 @@ export default function MoveAgentDialog({
         ...(secretValues ? { secret_values: secretValues } : {}),
       },
       {
-        onSuccess: () => {
+        onSuccess: (data: { version?: { status?: string } }) => {
+          if (data?.version?.status === "draft") {
+            enqueueSnackbar(
+              `The new key is being checked. ${agent.name} moves to ${
+                samePlatform ? "its new ID" : platform.name
+              } once the key passes.`,
+              { variant: "info" },
+            );
+            onClose();
+            return;
+          }
           enqueueSnackbar(
             samePlatform
               ? `${agent.name} now points at its new ID — same agent and history. Sync to read it as the next version.`

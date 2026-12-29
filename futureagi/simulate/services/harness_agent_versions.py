@@ -130,8 +130,6 @@ QUIET_REQUESTS_KEY = "requested_quietly"
 # A version made before versions were recorded, recorded by the first build that named
 # it once its check passed; it marks no owner, so the agent stays as it was.
 RECORDED_AT_BUILD = "recorded_at_build"
-# Move metadata held on a draft whose credentials could not be verified inline;
-# applied to the definition and observability provider once preflight promotes it.
 PENDING_MOVE_KEY = "pending_move"
 _OWN_PAYLOAD_KEYS = (
     "legacy_secret_refs",
@@ -2330,6 +2328,11 @@ def create_agent_version(
             payload["definition_owner"] = base["definition_owner"]
         for name in _OWN_PAYLOAD_KEYS:
             payload.pop(name, None)
+        values_change = trigger == Trigger.CREDENTIALS and (
+            env is None or not agent_payload
+        )
+        if values_change and PENDING_MOVE_KEY in base:
+            payload[PENDING_MOVE_KEY] = base[PENDING_MOVE_KEY]
         kept_keys = kept_provider_keys(
             connector, getattr(parent_facts, "source_kind", None), parent_row
         )
@@ -3614,19 +3617,14 @@ def probe_credential_values(
 def rejected_value_names(
     values: Mapping[str, str], *, among: Iterable[str] | None = None
 ) -> list[str]:
-    tried = {str(name).upper(): str(value) for name, value in values.items() if value}
-    wanted = None if among is None else {str(name).upper() for name in among}
-    if wanted is not None:
-        probed = _probed_with(wanted)
-        tried = {name: value for name, value in tried.items() if name in probed}
-    rejected: set[str] = set()
-    for result in _probe_values(tried):
-        if not result.rejected:
-            continue
-        if wanted is not None and not wanted.intersection(result.aliases):
-            continue
-        rejected.update(result.aliases)
-    return sorted(rejected)
+    return sorted(
+        {
+            alias
+            for result in probe_credential_values(values, among=among)
+            if result.rejected
+            for alias in result.aliases
+        }
+    )
 
 
 def stored_rejections(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
@@ -4811,7 +4809,9 @@ def activate_agent_version(version: AgentVersion) -> list[Any]:
     ):
         moved: list[Any] | ProductionOutcome = "has_production"
         if becomes_production(version, runtime):
-            values = parent is not None and values_only(runtime, parent)
+            replaced = _replaced_runtime(version, runtime)
+            replaced_id = replaced.agent_version_id if replaced is not None else None
+            values = replaced is not None and values_only(runtime, replaced)
             pending_move = bool(payload.get(PENDING_MOVE_KEY))
             is_production = AgentVersion._base_manager.filter(
                 id=version.id, status=AgentVersion.StatusChoices.ACTIVE
@@ -4824,14 +4824,10 @@ def activate_agent_version(version: AgentVersion) -> list[Any]:
                 # with nothing to rebuild. Production moved since: offered as any
                 # other.
                 moved = _activate_production(
-                    version, only_from=parent_version_id, values=True, once=True
+                    version, only_from=replaced_id, values=True, once=True
                 )
             elif moved == "has_production" and pending_move:
-                # A deferred hosted-platform move passed preflight: promote it
-                # while its parent is still production and apply the move.
-                moved = _activate_production(
-                    version, only_from=parent_version_id, once=True
-                )
+                moved = _activate_production(version, only_from=replaced_id, once=True)
         if moved == "has_production":
             offered = [
                 str(environment.id)
@@ -5725,6 +5721,18 @@ def environment_policy(environment: HostedHarnessJob) -> str:
 ProductionOutcome = Literal["promoted", "has_production", "discarded"]
 
 
+def _moved_again(version: AgentVersion) -> bool:
+    asked = dict(
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=version.agent_definition_id,
+            agent_payload__has_key=PENDING_MOVE_KEY,
+        ).values_list(
+            "agent_version_id", f"agent_payload__{PENDING_MOVE_KEY}__requested_at"
+        )
+    )
+    return version.id in asked and asked[version.id] < max(asked.values())
+
+
 def _keeps_production(
     version: AgentVersion,
     *,
@@ -5755,6 +5763,7 @@ def _keeps_production(
                 id=version.id, status=Statuses.ARCHIVED
             ).exists()
         )
+        or ((only_if_none or once) and _moved_again(version))
     )
 
 
@@ -5843,8 +5852,6 @@ def make_production(
         agent_payload__has_key=PENDING_MOVE_KEY,
     ).exists()
     with transaction.atomic():
-        # Acquire definition lock before lock_agent_production and runtime lock to
-        # match create_agent_version and move_version lock order.
         locked_def = (
             AgentDefinition.no_workspace_objects.select_for_update()
             .filter(pk=version.agent_definition_id)
@@ -5911,6 +5918,14 @@ def make_production(
     return "promoted"
 
 
+def _replaced_runtime(
+    version: AgentVersion, runtime: HarnessAgentVersionRuntime
+) -> HarnessAgentVersionRuntime | None:
+    if PENDING_MOVE_KEY in (runtime.agent_payload or {}):
+        return _side_row(_last_in_production(version))
+    return runtime.parent
+
+
 def becomes_production(
     version: AgentVersion, runtime: HarnessAgentVersionRuntime
 ) -> bool:
@@ -5920,14 +5935,16 @@ def becomes_production(
     move) and was never production before."""
     if not _keeps_production(version, only_if_none=True):
         return True
-    parent = runtime.parent
+    replaced = _replaced_runtime(version, runtime)
     return (
-        parent is not None
+        replaced is not None
         and (
-            values_only(runtime, parent)
+            values_only(runtime, replaced)
             or bool((runtime.agent_payload or {}).get(PENDING_MOVE_KEY))
         )
-        and not _keeps_production(version, only_from=parent.agent_version_id, once=True)
+        and not _keeps_production(
+            version, only_from=replaced.agent_version_id, once=True
+        )
     )
 
 

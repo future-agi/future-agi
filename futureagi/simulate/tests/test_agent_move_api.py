@@ -1,6 +1,6 @@
 """API and service tests for moving a hosted agent via POST /versions/change/ (kind=move)."""
 
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from rest_framework import status
@@ -15,6 +15,7 @@ from simulate.models import (
 from simulate.models import TestExecution as SimulationExecution
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_overview import annotate_agent_rows
+from simulate.services.agent_versions import move_version
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
     PENDING_MOVE_KEY,
@@ -754,7 +755,6 @@ def test_move_to_livekit_with_rejected_credentials_returns_422_and_preserves_pro
     assert "lk-dead-key" not in raw_body
     assert "lk-dead-secret" not in raw_body
 
-    # Probe received only the new destination's values, never the old Vapi key.
     assert seen_values == [
         {
             "LIVEKIT_URL": "wss://bad.example.livekit.cloud",
@@ -763,7 +763,6 @@ def test_move_to_livekit_with_rejected_credentials_returns_422_and_preserves_pro
         }
     ]
 
-    # Production version, definition fields, and observability remain intact.
     agent.refresh_from_db()
     v1.refresh_from_db()
     obs.refresh_from_db()
@@ -799,7 +798,6 @@ def test_same_platform_livekit_move_reusing_server_url_rejects_invalid_keys(
             )
         ]
 
-    # Omit LIVEKIT_URL so move_version inherits current_server for probing.
     with patch(PROBES, side_effect=reject_livekit):
         response = _change(
             auth_client,
@@ -1056,7 +1054,6 @@ def test_move_with_unreachable_provider_keeps_draft_until_preflight_passes(
     assert body["created"] is True
     assert body["version"]["status"] == "draft"
 
-    # Unverified credentials must not displace production or mutate definition/obs.
     agent.refresh_from_db()
     v1.refresh_from_db()
     obs.refresh_from_db()
@@ -1071,7 +1068,6 @@ def test_move_with_unreachable_provider_keeps_draft_until_preflight_passes(
     assert obs.enabled is True
     assert PENDING_MOVE_KEY in (runtime_v2.agent_payload or {})
 
-    # Once preflight passes, v2 promotes to production and applies the move cleanly.
     with patch(NUDGE):
         result = _preflight(v2)
     assert result.status == HarnessAgentVersionRuntime.PreflightStatus.PASSED
@@ -1221,3 +1217,213 @@ def test_move_to_livekit_with_valid_credentials_promotes_and_updates_definition(
     assert agent.provider == "livekit_bridge"
     assert agent.assistant_id == ""
     assert agent.api_key == ""
+
+
+def _held_move(client, agent, provider, assistant_id, secret_key, value):
+    unreachable = ProbeResult(
+        provider=provider,
+        label=provider.title(),
+        aliases=(secret_key,),
+        ok=False,
+        message="unreachable",
+        retryable=True,
+        reason_code="unreachable",
+    )
+    with patch(PROBES, return_value=[unreachable]):
+        response = _change(
+            client,
+            agent,
+            kind="move",
+            provider=provider,
+            assistant_id=assistant_id,
+            secret_values={secret_key: value},
+        )
+    assert response.status_code in (
+        status.HTTP_200_OK,
+        status.HTTP_202_ACCEPTED,
+    ), response.content
+    assert response.json()["version"]["status"] == "draft"
+    return AgentVersion.no_workspace_objects.get(pk=response.json()["version"]["id"])
+
+
+def _changed_key(client, agent, secret_key, value, **body):
+    response = _change(
+        client, agent, kind="credentials", secret_values={secret_key: value}, **body
+    )
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    return AgentVersion.no_workspace_objects.get(pk=response.json()["version"]["id"])
+
+
+def test_a_new_key_on_a_waiting_move_moves_the_agent_once_it_passes(
+    auth_client, organization, workspace
+):
+    agent, v1 = _hosted_vapi_agent(organization, workspace)
+    held = _held_move(
+        auth_client, agent, "retell", "agent_r2", "RETELL_API_KEY", "retell-key-1"
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=held).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED
+    )
+
+    fixed = _changed_key(
+        auth_client,
+        agent,
+        "RETELL_API_KEY",
+        "retell-key-2",
+        source_version_id=str(held.pk),
+    )
+    agent.refresh_from_db()
+    assert (agent.provider, agent.assistant_id) == ("vapi", "asst_v1")
+
+    with patch(NUDGE):
+        _preflight(fixed)
+
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    assert agent.active_version.pk == fixed.pk
+    assert v1.status == AgentVersion.StatusChoices.ARCHIVED
+    assert (agent.provider, agent.assistant_id) == ("retell", "agent_r2")
+
+
+def test_a_new_key_on_a_waiting_move_still_moves_the_agent_when_promoted_by_hand(
+    auth_client, organization, workspace
+):
+    agent, _v1 = _hosted_vapi_agent(organization, workspace)
+    held = _held_move(
+        auth_client, agent, "retell", "agent_r2", "RETELL_API_KEY", "retell-key-1"
+    )
+    fixed = _changed_key(
+        auth_client,
+        agent,
+        "RETELL_API_KEY",
+        "retell-key-2",
+        source_version_id=str(held.pk),
+    )
+    production = _changed_key(auth_client, agent, "VAPI_API_KEY", "vapi-new-key")
+
+    with patch(NUDGE):
+        _preflight(production)
+        _preflight(fixed)
+        agent.refresh_from_db()
+        assert agent.active_version.pk == production.pk
+        assert (agent.provider, agent.assistant_id) == ("vapi", "asst_v1")
+
+        promoted = auth_client.post(
+            f"{AGENTS}{agent.id}/versions/{fixed.pk}/production/", {}, format="json"
+        )
+
+    assert promoted.status_code == status.HTTP_200_OK, promoted.content
+    agent.refresh_from_db()
+    assert agent.active_version.pk == fixed.pk
+    assert (agent.provider, agent.assistant_id) == ("retell", "agent_r2")
+
+
+@pytest.mark.parametrize("older_first", [True, False])
+def test_the_newest_waiting_move_wins_whichever_passes_first(
+    auth_client, organization, workspace, older_first
+):
+    agent, _v1 = _hosted_vapi_agent(organization, workspace)
+    older = _held_move(
+        auth_client, agent, "vapi", "asst_v2", "VAPI_API_KEY", "vapi-key-2"
+    )
+    newer = _held_move(
+        auth_client, agent, "vapi", "asst_v3", "VAPI_API_KEY", "vapi-key-3"
+    )
+
+    with patch(NUDGE):
+        for version in (older, newer) if older_first else (newer, older):
+            _preflight(version)
+
+    agent.refresh_from_db()
+    assert agent.active_version.pk == newer.pk
+    assert agent.assistant_id == "asst_v3"
+
+
+def test_a_waiting_move_asked_for_again_is_the_newest(
+    auth_client, organization, workspace
+):
+    agent, _v1 = _hosted_vapi_agent(organization, workspace)
+    first = _held_move(
+        auth_client, agent, "vapi", "asst_v2", "VAPI_API_KEY", "vapi-key-2"
+    )
+    other = _held_move(
+        auth_client, agent, "vapi", "asst_v3", "VAPI_API_KEY", "vapi-key-3"
+    )
+    again = _held_move(
+        auth_client, agent, "vapi", "asst_v2", "VAPI_API_KEY", "vapi-key-2"
+    )
+    assert again.pk == first.pk
+
+    with patch(NUDGE):
+        _preflight(other)
+        _preflight(first)
+
+    agent.refresh_from_db()
+    assert agent.active_version.pk == first.pk
+    assert agent.assistant_id == "asst_v2"
+
+
+def test_the_same_move_sent_while_the_first_lands_returns_its_version(
+    auth_client, organization, workspace
+):
+    agent, _v1 = _hosted_vapi_agent(organization, workspace)
+    move = {
+        "provider": "retell",
+        "assistant_id": "agent_r2",
+        "secret_values": {"RETELL_API_KEY": "retell-key"},
+    }
+    landed = []
+
+    def first_lands_meanwhile(values):
+        if not landed:
+            landed.append(None)
+            landed[0] = move_version(
+                AgentDefinition.no_workspace_objects.get(pk=agent.pk), **move
+            )
+        return []
+
+    with patch(PROBES, side_effect=first_lands_meanwhile):
+        repeated = _change(auth_client, agent, kind="move", **move)
+
+    assert repeated.status_code == status.HTTP_202_ACCEPTED, repeated.content
+    assert repeated.json()["version"]["id"] == str(landed[0].pk)
+    assert repeated.json()["version"]["status"] == "active"
+    agent.refresh_from_db()
+    assert agent.versions.count() == 2
+    assert (agent.provider, agent.assistant_id) == ("retell", "agent_r2")
+
+
+def test_move_to_an_id_the_key_cannot_reach_keeps_production(
+    auth_client, organization, workspace
+):
+    agent, v1 = _hosted_vapi_agent(organization, workspace)
+    accepted = ProbeResult(
+        provider="vapi",
+        label="Vapi",
+        aliases=("VAPI_API_KEY",),
+        ok=True,
+        message="Vapi accepted VAPI_API_KEY",
+    )
+
+    with (
+        patch(PROBES, return_value=[accepted]),
+        patch(
+            "simulate.services.harness_credential_probes.requests.get",
+            return_value=Mock(status_code=404),
+        ),
+    ):
+        response = _change(
+            auth_client,
+            agent,
+            kind="move",
+            provider="vapi",
+            assistant_id="asst_missing",
+            secret_values={"VAPI_API_KEY": "vapi-valid-key"},
+        )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert "Vapi assistant ID was not found" in response.json()["error"]
+    agent.refresh_from_db()
+    assert agent.assistant_id == "asst_v1"
+    assert agent.versions.count() == 1
+    assert agent.active_version.pk == v1.pk

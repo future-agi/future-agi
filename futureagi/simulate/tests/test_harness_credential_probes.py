@@ -120,6 +120,20 @@ def test_vapi_target_probe_reports_unknown_assistant_id(get):
     assert get.call_args.args[0].endswith("/assistant/missing%2Fassistant")
 
 
+@pytest.mark.parametrize(
+    ("status", "retryable"), [(429, True), (503, True), (400, False)]
+)
+@patch("simulate.services.harness_credential_probes.requests.get")
+def test_target_probe_reports_a_provider_outage_as_retryable(get, status, retryable):
+    get.return_value = Mock(status_code=status)
+
+    result = probe_provider_target("vapi", "asst_1", {"VAPI_API_KEY": "valid-key"})
+
+    assert result is not None and result.ok is False
+    assert result.retryable is retryable
+    assert result.rejected is False
+
+
 def test_target_probe_waits_for_the_dedicated_provider_key():
     assert probe_provider_target("retell", "agent", {}) is None
 
@@ -1971,7 +1985,6 @@ def test_every_livekit_probe_refuses_a_url_that_is_not_https_or_wss(request, pos
 @pytest.mark.parametrize(
     "address",
     [
-        socket.gaierror(socket.EAI_NONAME, "no such host"),
         UnicodeError(),
         "10.0.0.5",
         "127.0.0.1",
@@ -2261,6 +2274,25 @@ def test_a_livekit_probe_connects_to_the_address_it_checked_without_a_proxy(
 
     assert connected == [("93.184.215.14", 443)]
     assert result is not None and result.ok is False
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+
+
+@pytest.mark.parametrize("entry", sorted(LIVEKIT_PROBES))
+@patch(FETCH)
+def test_livekit_lookup_failure_before_send_is_retryable(fetch, public_hosts, entry):
+    from tfc.utils.ssrf_guard import assert_url_host_public
+
+    public_hosts.side_effect = assert_url_host_public
+    with patch(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo",
+        side_effect=socket.gaierror(socket.EAI_NONAME, "no such host"),
+    ):
+        result = LIVEKIT_PROBES[entry]()
+
+    fetch.assert_not_called()
+    assert result is not None and result.ok is False
+    assert result.retryable is True
+    assert result.rejected is False
     assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
 
 

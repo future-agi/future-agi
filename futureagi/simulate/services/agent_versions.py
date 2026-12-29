@@ -1291,6 +1291,7 @@ class _MoveContext:
     current_provider: str
     current_target: str
     target_connector: str
+    target_id: str
     same_platform: bool
     livekit_url: str
     cleaned_secrets: dict[str, str]
@@ -1440,6 +1441,7 @@ def _prepare_move_context(
         current_provider=current_provider,
         current_target=current_target,
         target_connector=target_connector,
+        target_id=target_id,
         same_platform=same_platform,
         livekit_url=livekit_url,
         cleaned_secrets=cleaned_secrets,
@@ -1469,7 +1471,6 @@ def _validate_move_credentials(ctx: _MoveContext) -> bool:
     if not fresh_secrets:
         return True
 
-    # Never send a parent version's stored secrets to a moved destination.
     values: dict[str, str] = (
         {} if ctx.destination_changed else dict(stored_version_values(ctx.parent.id))
     )
@@ -1493,6 +1494,16 @@ def _validate_move_credentials(ctx: _MoveContext) -> bool:
     values.update(fresh_secrets)
 
     results = probe_credential_values(values, among=fresh_secrets.keys())
+    if (
+        ctx.target_connector != "livekit"
+        and results
+        and all(result.ok for result in results)
+    ):
+        from simulate.services.harness_credential_probes import probe_provider_target
+
+        target = probe_provider_target(ctx.target_connector, ctx.target_id, values)
+        if target is not None:
+            results.append(target)
     rejected: set[str] = set()
     hard_invalid: set[str] = set()
     hard_message = ""
@@ -1552,8 +1563,6 @@ def move_version(
             status_code=400,
         )
 
-    # Probe credentials outside the definition row lock so external I/O never
-    # blocks concurrent reads or writes on the agent.
     pre_ctx = _prepare_move_context(
         definition,
         target_provider=target_provider,
@@ -1588,10 +1597,9 @@ def move_version(
         )
         if ctx.is_noop:
             return ctx.parent
-        if (
-            ctx.livekit_url != pre_ctx.livekit_url
-            or ctx.destination_changed != pre_ctx.destination_changed
-            or (not ctx.destination_changed and ctx.parent.id != pre_ctx.parent.id)
+        if ctx.livekit_url != pre_ctx.livekit_url or (
+            not pre_ctx.destination_changed
+            and (ctx.destination_changed or ctx.parent.id != pre_ctx.parent.id)
         ):
             raise HostedHarnessError(
                 "credentials_need_reentry",
@@ -1671,6 +1679,7 @@ def move_version(
                     "target_connector": ctx.target_connector,
                     "target_id": target_id,
                     "from_target": ctx.current_target,
+                    "requested_at": timezone.now().isoformat(),
                 },
             }
             HarnessAgentVersionRuntime.no_workspace_objects.filter(

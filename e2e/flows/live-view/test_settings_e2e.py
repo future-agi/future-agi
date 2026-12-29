@@ -533,6 +533,13 @@ def test_e2e_credential_probe_fixture_only_accepts_synthetic_retell_prefix(
     hav_mod._probe_values = _orig_probe
     probes_mod = types.ModuleType("simulate.services.harness_credential_probes")
     probes_mod.ProbeResult = _ProbeResult
+    target_calls: list[tuple[str, str]] = []
+
+    def _orig_target(connector: str, target_id: str, values: dict[str, str]) -> Any:
+        target_calls.append((connector, target_id))
+        return _ProbeResult(provider="retell_target", ok=False)
+
+    probes_mod.probe_provider_target = _orig_target
 
     monkeypatch.setitem(sys.modules, "simulate.services", sim_services)
     monkeypatch.setitem(
@@ -555,9 +562,21 @@ def test_e2e_credential_probe_fixture_only_accepts_synthetic_retell_prefix(
     assert res_fixture[0].provider == "retell"
     assert res_fixture[0].ok is True
     assert orig_calls == []
+    assert (
+        probes_mod.probe_provider_target(
+            "retell", "agent_1", {"RETELL_API_KEY": "retell-e2e-secret-abc123-4411"}
+        )
+        is None
+    )
+    assert target_calls == []
 
     # Non-fixture Retell keys still run the original probe implementation.
     res_real = hav_mod._probe_values({"RETELL_API_KEY": "not-a-fixture-key"})
     assert len(res_real) == 1
     assert res_real[0].rejected is True
     assert orig_calls == [{"RETELL_API_KEY": "not-a-fixture-key"}]
+    target_real = probes_mod.probe_provider_target(
+        "retell", "agent_1", {"RETELL_API_KEY": "not-a-fixture-key"}
+    )
+    assert target_real.ok is False
+    assert target_calls == [("retell", "agent_1")]

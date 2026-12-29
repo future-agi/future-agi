@@ -519,6 +519,7 @@ def _install_e2e_credential_probe_fixture() -> None:
     keys still run the real credential probes."""
     with _e2e_probe_fixture_lock:
         from simulate.services import harness_agent_versions as _hav
+        from simulate.services import harness_credential_probes as _probes
         from simulate.services.harness_credential_probes import ProbeResult
 
         if getattr(_hav, "_e2e_probe_fixture_installed", False):
@@ -542,7 +543,16 @@ def _install_e2e_credential_probe_fixture() -> None:
                 ]
             return _orig_probe_values(values)
 
+        _orig_probe_target = _probes.probe_provider_target
+
+        def _e2e_probe_target(connector, target_id, values):
+            retell_key = str((values or {}).get("RETELL_API_KEY") or "").strip()
+            if retell_key.startswith(_E2E_RETELL_FIXTURE_PREFIX):
+                return None
+            return _orig_probe_target(connector, target_id, values)
+
         _hav._probe_values = _e2e_probe_values
+        _probes.probe_provider_target = _e2e_probe_target
         _hav._e2e_probe_fixture_installed = True
 
 
