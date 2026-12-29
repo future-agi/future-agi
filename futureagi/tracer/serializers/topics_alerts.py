@@ -171,9 +171,9 @@ class TopicAlertNowSerializer(serializers.Serializer):
     # where there are too few units to judge.
     value = serializers.FloatField(allow_null=True)
     level = TopicAlertLevelSerializer()
-    # For a rate asked for without a line: the goal the pages would suggest
-    # from the days the check reads, and whether the topic is behind. Null
-    # otherwise, and where there is none.
+    # The goal the pages would suggest from the days the check reads, for a count
+    # (units a day) and for a rate asked for without a line, and whether the
+    # rate is behind. Null otherwise, and where there is none.
     goal = serializers.FloatField(allow_null=True)
     behind = serializers.BooleanField(allow_null=True)
 

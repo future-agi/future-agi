@@ -52,6 +52,13 @@ def test_dashboard_bounded_granularity_coarsens_only_above_ceiling(
 
 
 @pytest.mark.unit
+def test_dashboard_bounded_granularity_keeps_minute_for_unaligned_seven_days():
+    now = datetime(2026, 6, 1, 0, 0, 30, 123456, tzinfo=UTC)
+    start = now - timedelta(days=7)
+    assert _dashboard_bounded_granularity("minute", start, now) == "minute"
+
+
+@pytest.mark.unit
 def test_dashboard_bounded_granularity_returns_none_when_even_month_exceeds_ceiling():
     start = datetime(1000, 1, 1, 0, 0, tzinfo=UTC)
     end = datetime(2000, 1, 1, 0, 0, tzinfo=UTC)

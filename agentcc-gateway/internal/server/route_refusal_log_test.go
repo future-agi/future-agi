@@ -420,8 +420,8 @@ func TestRouteRefusalIsCountedInMetrics(t *testing.T) {
 	// The provider label is whatever the route stage had chosen when it
 	// refused: none for a missing locked provider, the model's for a key
 	// refused it.
-	requests := regexp.MustCompile(`(?m)^agentcc_requests_total\{model="m-chat",provider="[^"]*",status="error"\} 1$`)
-	errors := regexp.MustCompile(`(?m)^agentcc_errors_total\{model="m-chat",provider="[^"]*"\} 1$`)
+	requests := regexp.MustCompile(`(?m)^agentcc_requests_total\{model="m-chat",provider="[^"]*",status="error",status_class="4xx",status_code="(403|404)"\} 1$`)
+	errors := regexp.MustCompile(`(?m)^agentcc_errors_total\{model="m-chat",provider="[^"]*",status_class="4xx",status_code="(403|404)"\} 1$`)
 	for _, tc := range []struct {
 		name, key, lock string
 		counted         bool

@@ -267,6 +267,62 @@ def test_an_open_suggestion_is_updated_not_duplicated(project, namer):
     assert namer == []
 
 
+def test_a_suggestion_named_by_its_words_is_named_once_the_model_can(
+    project, namer, monkeypatch
+):
+    """The night it was found the model could not be used. Later nights only
+    counted it, so "refund · status" stayed on the map until someone decided."""
+    from ee.agenthub.topics import naming
+
+    group(project, REFUND, 40)
+    (item,) = emerging.find_emerging(str(project.id), LENS, model_allowed=False)
+    assert item.proposed_name == "refund · status"
+
+    # Still no answer: the words stay.
+    with monkeypatch.context() as down:
+        down.setattr(
+            naming, "name_group", lambda *_, **__: ("status · refund", "", "keywords")
+        )
+        emerging.find_emerging(str(project.id), LENS)
+    item.refresh_from_db()
+    assert item.proposed_name == "refund · status"
+
+    emerging.find_emerging(str(project.id), LENS)
+    item.refresh_from_db()
+    assert item.proposed_name == "Refund status questions"
+    assert item.description == "Asks where a refund is."
+
+    # Named, it is not asked about again.
+    asked = len(namer)
+    emerging.find_emerging(str(project.id), LENS)
+    assert len(namer) == asked == 1
+    assert TopicReviewItem.objects.filter(project=project).count() == 1
+
+
+def test_emerging_suggestions_fall_back_when_the_credit_check_is_unavailable(
+    project, namer, monkeypatch
+):
+    from ee.agenthub.topics import billing
+
+    group(project, REFUND, 40)
+    cap_checks = []
+
+    def unavailable(*args, **kwargs):
+        cap_checks.append((args, kwargs))
+        raise billing.CreditCheckUnavailable("billing is unavailable")
+
+    def unexpected_charge(*args, **kwargs):
+        pytest.fail("charge_units must not be called when credit check is unavailable")
+
+    monkeypatch.setattr(billing, "cap_reached", unavailable)
+    monkeypatch.setattr(billing, "charge_units", unexpected_charge)
+
+    (item,) = emerging.find_emerging(str(project.id), LENS)
+    assert cap_checks
+    assert item.proposed_name == "refund · status"
+    assert namer == []
+
+
 def _remove(project, facts):
     """As deleting their sessions does, after the run loaded them."""
     ids = [fact.unit_id for fact in facts]

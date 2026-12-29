@@ -695,6 +695,7 @@ def test_concurrent_code_exchanges_on_postgres_yield_one_token(user, workspace):
     assert MCPOAuthCode.objects.get(code="pg-race-code").used is True
 
 
+@pytest.mark.usefixtures("memory_grants")
 class TestSDKTokenEndpointCodeReplay:
     @pytest.fixture(autouse=True)
     def _synthetic_principals_active(self, monkeypatch):

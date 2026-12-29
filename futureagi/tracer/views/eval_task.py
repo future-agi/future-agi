@@ -3,7 +3,7 @@ import json
 import math
 import uuid as uuid_module
 from collections import Counter, defaultdict
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from itertools import islice
@@ -100,6 +100,10 @@ from tracer.serializers.eval_task import (
     EvalTaskUpdateResponseSerializer,
     EvalTaskUsageQuerySerializer,
     EvalTaskUsageResponseSerializer,
+)
+from tracer.serializers.eval_task_conditions import (
+    lock_task_graph,
+    validate_run_condition,
 )
 from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
@@ -1576,6 +1580,12 @@ def _locked_matching_live_task(validated_data, *, can_see_project):
         return None
     if validated_data.get("sampling_policy"):
         return None
+    if (
+        validated_data.get("run_condition")
+        or validated_data.get("webhook_url")
+        or validated_data.get("webhook_condition")
+    ):
+        return None
     project_id = validated_data["project"].id
     # The base manager adds no workspace filter, so no outer join: Postgres
     # refuses to lock the nullable side of one.
@@ -1603,6 +1613,8 @@ def _locked_matching_live_task(validated_data, *, can_see_project):
             sampling_rate=validated_data.get("sampling_rate"),
         )
         .filter(Q(sampling_policy__isnull=True) | Q(sampling_policy={}))
+        .filter(Q(run_condition__isnull=True) | Q(run_condition={}))
+        .filter(webhook_url="")
         .exclude(status__in=[EvalTaskStatus.DELETED, EvalTaskStatus.FAILED])
         .annotate(
             eval_total=Count("evals", filter=Q(evals__deleted=False), distinct=True),
@@ -2376,8 +2388,39 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     def _locked_detail_edit(self, request, *args, **kwargs):
         # Validation resolves the pin and checks queued work against this exact
         # revision. A concurrent edit/freeze must not slip in before save.
+        lock_cm: AbstractContextManager[Any] = nullcontext()
+        if any(key in request.data for key in ("run_condition", "evals", "project")):
+            lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
+            lookup_value = kwargs.get(lookup_url_kwarg)
+            unlocked_task = None
+            if lookup_value is not None:
+                try:
+                    parsed_lookup = uuid_module.UUID(str(lookup_value))
+                    unlocked_task = (
+                        self.get_queryset()
+                        .filter(**{self.lookup_field: parsed_lookup})
+                        .first()
+                    )
+                except (TypeError, ValueError):
+                    unlocked_task = None
+            target_project = None
+            raw_project = request.data.get("project")
+            if raw_project:
+                try:
+                    parsed_project_id = uuid_module.UUID(str(raw_project))
+                    target_project = (
+                        self._scope_project_queryset(Project.objects.all())
+                        .filter(id=parsed_project_id)
+                        .first()
+                    )
+                except (TypeError, ValueError):
+                    target_project = None
+            if unlocked_task is not None:
+                lock_cm = lock_task_graph(
+                    instance=unlocked_task, project=target_project
+                )
         try:
-            with transaction.atomic():
+            with lock_cm, transaction.atomic():
                 self._locking_detail_edit = True
                 try:
                     return super().update(request, *args, **kwargs)
@@ -2616,7 +2659,14 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         refusal = _unresolved_mapping_refusal(serializer.validated_data)
                         if refusal:
                             return self._gm.bad_request(refusal)
-                    eval_task = serializer.save()
+                    if serializer.validated_data.get("run_condition"):
+                        with lock_task_graph(
+                            project=serializer.validated_data["project"]
+                        ):
+                            validate_run_condition(serializer.validated_data)
+                            eval_task = serializer.save()
+                    else:
+                        eval_task = serializer.save()
 
         except ValidationError as exc:
             return self._gm.bad_request(exc.detail)
@@ -3844,7 +3894,22 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             edit_type = validated_data["edit_type"]
 
             # Get eval task with row-level locking to prevent concurrent modifications
-            with transaction.atomic():
+            needs_graph_lock = (
+                "run_condition" in validated_data or "evals" in validated_data
+            )
+            unlocked_task = (
+                self._scope_eval_task_queryset(EvalTask.no_workspace_objects)
+                .filter(id=eval_task_id)
+                .first()
+                if needs_graph_lock
+                else None
+            )
+            graph_lock = (
+                lock_task_graph(instance=unlocked_task)
+                if unlocked_task is not None
+                else nullcontext()
+            )
+            with graph_lock, transaction.atomic():
                 try:
                     # Lock only the EvalTask row. Workspace scoping joins through
                     # nullable Project.workspace for legacy rows, and PostgreSQL
@@ -4050,6 +4115,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 task_serializer = self.get_serializer(
                     eval_task, data=update_fields, partial=True
                 )
+                task_serializer.context["preserved_eval_ids"] = preserved_hidden_evals
                 resolving_population = (
                     eval_task.sampling_policy is not None
                     or update_fields.get("sampling_policy") is not None
@@ -4243,12 +4309,22 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             "spans_limit",
             "evals",
             "run_type",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
         ]
 
         for field in allowed_fields:
             value = validated_data.get(field)
             if value is not None or (
-                field in ("sampling_policy", "weekly_spend_limit_usd")
+                field
+                in (
+                    "sampling_policy",
+                    "weekly_spend_limit_usd",
+                    "run_condition",
+                    "webhook_url",
+                    "webhook_condition",
+                )
                 and field in validated_data
             ):
                 update_fields[field] = value
@@ -4336,6 +4412,15 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "last_run": queryset.last_run,
                 "run_type": queryset.run_type,
                 "row_type": queryset.row_type,
+                # Decimal text, matching the request serializers' DecimalField.
+                "weekly_spend_limit_usd": (
+                    None
+                    if queryset.weekly_spend_limit_usd is None
+                    else str(queryset.weekly_spend_limit_usd)
+                ),
+                "run_condition": queryset.run_condition,
+                "webhook_configured": bool(queryset.webhook_url),
+                "webhook_condition": queryset.webhook_condition,
             }
 
             _ensure_eval_task_response_bounded(result)

@@ -52,6 +52,7 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.llm_handler import (
     LLMHandler,
 )
+from model_hub.utils.model_endpoints import capture_llm_messages
 from tfc.temporal.experiments import provider_policy
 
 # ---------------------------------------------------------------------------
@@ -243,6 +244,29 @@ def test_llm_handler_all_four_paths_route_via_org_gateway(
             assert hdrs[PROVIDER_HINT_HEADER] == "openai"
         else:
             assert PROVIDER_KEY_HEADER not in hdrs
+
+
+@pytest.mark.parametrize("own_key", [True, False])
+def test_an_experiment_row_keeps_the_messages_it_sent(own_key):
+    """An evaluation that reads the prompt ("Answers the request") is scored
+    from them, whichever way the call took."""
+    ctx = _make_ctx(uses_saved_provider_key=own_key)
+    client = MagicMock()
+    client.chat.completions.create.return_value = _fake_completion()
+
+    with (
+        patch(
+            "agentcc.services.platform_key.get_org_gateway_client",
+            return_value=(client, MagicMock()),
+        ),
+        patch("litellm.completion", return_value=_fake_completion()) as direct,
+        capture_llm_messages() as sent,
+    ):
+        LLMHandler(ctx).execute_sync()
+
+    assert client.chat.completions.create.called is own_key
+    assert direct.called is not own_key
+    assert sent["messages"] == [{"role": "user", "content": "hi"}]
 
 
 def test_llm_eval_judge_byok_routing_and_non_byok_fallback_preserved():

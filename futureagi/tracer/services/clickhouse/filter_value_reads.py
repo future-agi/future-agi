@@ -101,8 +101,8 @@ _SYSTEM_VALUE_SOURCE_COLUMNS = {
     "trace_name": "name",
     "span_name": "name",
     "session": "trace_session_id",
-    "user": "end_user_id",
-    "user_id": "end_user_id",
+    # End-user names are not read from spans: their values are the end-user
+    # dimension's (``ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS``).
     "tag": "tags",
     "prompt_name": "prompt_version_id",
     "prompt_version": "prompt_version_id",

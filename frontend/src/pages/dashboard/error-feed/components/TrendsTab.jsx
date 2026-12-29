@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import {
   Box,
   Stack,
@@ -14,6 +14,7 @@ import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import { useErrorFeedTrends } from "src/api/errorFeed/error-feed";
 import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
+import { viewerTimeZone } from "src/sections/common/format/fmt";
 import { useEndErrorFeedTabTimer } from "../errorFeedActionTimers";
 import { useSharedIssue } from "../sharedIssueContext";
 import { LoadingScreen } from "src/components/loading-screen";
@@ -37,13 +38,14 @@ function EventsLineChart({ eventsData }) {
   useEffect(() => {
     if (!eventsData?.length || !chartRef.current) return;
 
+    // Buckets are calendar days: parse them as local midnight, not UTC.
     const areaData = eventsData.map((d) => ({
-      x: new Date(d.date).getTime(),
+      x: parseISO(d.date).getTime(),
       y: d.errors,
     }));
     // "Traffic" = total attempted = errors + passing (scanner-wide context).
     const trafficData = eventsData.map((d) => ({
-      x: new Date(d.date).getTime(),
+      x: parseISO(d.date).getTime(),
       y: (d.errors ?? 0) + (d.passing ?? 0),
     }));
 
@@ -582,9 +584,16 @@ MetricCards.propTypes = { metrics: PropTypes.array.isRequired };
 export default function TrendsTab({ error }) {
   const clusterId = error?.cluster_id;
   const shared = useSharedIssue();
-  const fetched = useErrorFeedTrends(shared ? null : clusterId, {
+  const zoned = useErrorFeedTrends(shared ? null : clusterId, {
+    days: TRENDS_WINDOW_DAYS,
+    tz: viewerTimeZone(),
+  });
+  // A browser zone the server refuses must not take the tab down: ask again
+  // without it. The response's time_zone then names UTC in the titles.
+  const utc = useErrorFeedTrends(shared || !zoned.isError ? null : clusterId, {
     days: TRENDS_WINDOW_DAYS,
   });
+  const fetched = zoned.isError ? utc : zoned;
   const data = shared ? shared.trends : fetched.data;
   const isLoading = shared ? false : fetched.isLoading;
   const loadFailed = !shared && fetched.isError && !data;
@@ -644,20 +653,26 @@ export default function TrendsTab({ error }) {
 
       {/* Events over time */}
       {data.events_over_time?.length > 0 && (
-        <SectionCard title="Events Over Time" icon="solar:chart-2-linear">
+        <SectionCard
+          title={`Events Over Time (${data.time_zone})`}
+          icon="solar:chart-2-linear"
+        >
           <EventsLineChart eventsData={data.events_over_time} />
         </SectionCard>
       )}
 
       {/* Score trends */}
-      <SectionCard title="Score Trends" icon="solar:graph-up-linear">
+      <SectionCard
+        title={`Score Trends (${data.time_zone})`}
+        icon="solar:graph-up-linear"
+      >
         <ScoreTrends scoreTrends={data.score_trends ?? []} />
       </SectionCard>
 
       {/* Activity heatmap */}
       {hasHeatmapData && (
         <SectionCard
-          title="Activity Heatmap (errors by hour, last 30 days)"
+          title={`Activity Heatmap (errors by hour, last 30 days, ${data.time_zone})`}
           icon="solar:widget-4-linear"
         >
           <ActivityHeatmap data={data.activity_heatmap} />

@@ -43,6 +43,11 @@ vi.mock("src/pages/auth/jwt/register", () => ({
     <div data-testid="register-page-rendered">Register form ready</div>
   ),
 }));
+vi.mock("src/pages/auth/jwt/unlock-account", () => ({
+  default: () => (
+    <div data-testid="unlock-account-page-rendered">Unlock page ready</div>
+  ),
+}));
 vi.mock("src/sections/auth/jwt/setup-org", () => ({
   default: () => (
     <div data-testid="setup-org-page-rendered">Setup org ready</div>
@@ -82,6 +87,14 @@ describe("Router auth fast path", () => {
     expect(await screen.findByTestId("login-page-rendered")).toBeTruthy();
     expect(screen.queryByTestId("splash-screen")).toBeNull();
     expect(mocks.initGoogleAnalytics).not.toHaveBeenCalled();
+  });
+
+  it("opens the emailed sign-in unlock link on its own page", async () => {
+    renderAt("/auth/jwt/unlock-account?token=synthetic-token");
+
+    expect(
+      await screen.findByTestId("unlock-account-page-rendered"),
+    ).toBeTruthy();
   });
 
   it("still holds dashboard routes behind SplashScreen while deployment-info is loading", () => {

@@ -1155,6 +1155,30 @@ describe("usePropertyCatalog", () => {
     expect(result.current.cursorChainStopped).toBe(false);
   });
 
+  it("sends dashboard_query only when the caller scopes to dashboard sources", async () => {
+    mocks.get.mockResolvedValue({ data: { result: page() } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result, rerender } = renderHook(
+      ({ dashboardQuery }) =>
+        usePropertyCatalog({ role: "metric", dashboardQuery }),
+      {
+        initialProps: { dashboardQuery: false },
+        wrapper: createQueryWrapper(queryClient),
+      },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mocks.get.mock.calls[0][1].params).not.toHaveProperty(
+      "dashboard_query",
+    );
+    rerender({ dashboardQuery: true });
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    expect(mocks.get.mock.calls[1][1].params).toEqual(
+      expect.objectContaining({ role: "metric", dashboard_query: true }),
+    );
+  });
+
   it("starts a fresh first page when a picker cache scope changes", async () => {
     mocks.get
       .mockResolvedValueOnce({

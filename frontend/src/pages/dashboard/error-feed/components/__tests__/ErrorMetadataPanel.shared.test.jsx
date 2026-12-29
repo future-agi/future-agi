@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import ErrorMetadataPanel from "../ErrorMetadataPanel";
 import { SharedIssueContext } from "../../sharedIssueContext";
 import { useErrorFeedStore } from "../../store";
+import { palette } from "src/theme/palette";
 
 const mocks = vi.hoisted(() => ({
   useOrgMembersInfinite: vi.fn(() => ({
@@ -59,7 +60,7 @@ const shared = {
   sidebar: {
     timeline: { age_days: 5 },
     evaluations: [
-      { label: "Groundedness", type: "deterministic", result: "FAIL", value: "Failed check" },
+      { label: "Groundedness", type: "deterministic", result: "failed", value: "Failed" },
     ],
     co_occurring_issues: [],
   },
@@ -99,7 +100,7 @@ describe("ErrorMetadataPanel on a shared issue", () => {
       data: {
         ...shared.sidebar,
         evaluations: [
-          { label: "Tool schema", type: "deterministic", result: "FAIL", value: "Mismatch" },
+          { label: "Tool schema", type: "deterministic", result: "unscored", value: "Mismatch" },
         ],
       },
       isLoading: false,
@@ -151,6 +152,48 @@ describe("ErrorMetadataPanel on a shared issue", () => {
       screen.queryByRole("link", { name: /TH-1/ }),
     ).not.toBeInTheDocument();
     expect(screen.getByText("TH-1")).toBeInTheDocument();
+  });
+});
+
+describe("ErrorMetadataPanel Checks colours", () => {
+  it("colours each check by the verdict the API sends", () => {
+    const { status } = palette("light");
+    useErrorFeedStore.setState({ selectedTraceIdByCluster: {} });
+    render(
+      <SharedIssueContext.Provider
+        value={{
+          ...shared,
+          sidebar: {
+            ...shared.sidebar,
+            evaluations: [
+              { label: "Refund policy", type: "deterministic", result: "failed", value: "Failed" },
+              { label: "Groundedness", type: "llm_judge", result: "passed", score: 0.9 },
+              { label: "Sentiment", type: "deterministic", result: "unscored", value: "positive" },
+            ],
+          },
+        }}
+      >
+        <ErrorMetadataPanel error={error} />
+      </SharedIssueContext.Provider>,
+    );
+
+    const dotOf = (label) =>
+      within(
+        screen.getByText(label).closest("[data-testid='error-check-row']"),
+      ).getByRole("img");
+    expect(dotOf("Refund policy")).toHaveStyle({
+      backgroundColor: status.danger.solid,
+    });
+    expect(dotOf("Groundedness")).toHaveStyle({
+      backgroundColor: status.success.solid,
+    });
+    const unscored = dotOf("Sentiment");
+    expect(unscored).not.toHaveStyle({ backgroundColor: status.danger.solid });
+    expect(unscored).not.toHaveStyle({ backgroundColor: status.success.solid });
+    // The header counts agree with the dots: the unscored check is no pass.
+    expect(screen.getByTestId("error-checks")).toHaveTextContent(
+      "1 failed · 1 passed · 1 unscored",
+    );
   });
 });
 

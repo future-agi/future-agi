@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
   assertImmutableAttachmentFacts, assertReadyAttachmentOccurrences,
-  readAttachmentOccurrences, readAttachmentRefs, readAttachmentRoots, readAttachmentMessages, readAttachmentSessions,
+  readAttachmentAttributeKeys, readAttachmentOccurrences, readAttachmentRoots, readAttachmentMessages, readAttachmentSessions,
   type AttachmentReader, type AttachmentRow, type AttachmentSeedFacts,
 } from '../lib/attachment-probe';
 
@@ -158,7 +158,7 @@ for (const [field, changed] of [
 test('H0: CH reads bind exact project/trace/parent and always use FINAL', async () => {
   test.setTimeout(120_000);
   const { probe, calls } = transport([]);
-  expect(await readAttachmentRefs(probe, scope.projectId, seed.trace_id)).toStrictEqual([]);
+  expect(await readAttachmentAttributeKeys(probe, scope.projectId, seed.trace_id)).toStrictEqual([]);
   expect(await readAttachmentRoots(probe, scope.projectId, seed.trace_id)).toStrictEqual([]);
   expect(await readAttachmentMessages(probe, scope.projectId, seed.trace_id, seed.span_id)).toStrictEqual([]);
   expect(await readAttachmentSessions(probe, scope.projectId, seed.trace_id)).toStrictEqual([]);
@@ -173,4 +173,20 @@ test('H0: CH reads bind exact project/trace/parent and always use FINAL', async 
   });
   expect(calls[2].sql).toContain('id={s:String}');
   expect(calls[2].sql).toContain("input, JSONExtractString(attributes_extra, 'input.value') AS input_attribute");
+});
+
+test('H0: attachment keys are read from every attribute column, and a span without one is still listed', async () => {
+  test.setTimeout(120_000);
+  const { probe, calls } = transport([
+    { id: 'a', map_keys: ['ordinary', 'fi.attachment.schema_version'], extra: '{"fi.attachment.refs":"[]","turn.audio":"x"}' },
+    { id: 'b', map_keys: ['ordinary'], extra: '{}' },
+    { id: 'c', map_keys: [], extra: '' },
+  ]);
+  expect(await readAttachmentAttributeKeys(probe, scope.projectId, seed.trace_id)).toStrictEqual([
+    { id: 'a', keys: ['fi.attachment.refs', 'fi.attachment.schema_version'] },
+    { id: 'b', keys: [] },
+    { id: 'c', keys: [] },
+  ]);
+  for (const column of ['mapKeys(attrs_string)', 'mapKeys(attrs_number)', 'mapKeys(attrs_bool)', 'attributes_extra'])
+    expect(calls[0].sql).toContain(column);
 });

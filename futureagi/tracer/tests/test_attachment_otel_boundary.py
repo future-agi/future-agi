@@ -16,7 +16,14 @@ from tracer.services.attachments.reads import (
     StatusPage,
     Truncation,
 )
-from tracer.services.attachments.references import NONCE, REFS, SCHEMA, SESSION
+from tracer.services.attachments.references import (
+    NONCE,
+    PREFIX,
+    REFS,
+    SCHEMA,
+    SESSION,
+    is_attachment_key,
+)
 from tracer.services.attachments.view_enrichment import (
     enrich_observations,
     enrich_trace_detail,
@@ -62,10 +69,8 @@ def test_new_refs_cannot_enter_legacy_upload_or_network():
                 NONCE: B,
                 MEDIA_KEY: content,
             }
-            result = process_attributes(attributes, org_id=A)
-            assert json.loads(result[REFS]) == [REF]
-            assert result[MEDIA_KEY] == content
-            assert SESSION not in result and NONCE not in result
+            # The content keeps its own reference; no attachment attribute stays.
+            assert process_attributes(attributes, org_id=A) == {MEDIA_KEY: content}
         upload.assert_not_called()
 
 
@@ -899,17 +904,29 @@ def test_livekit_job_root_is_a_voice_call_only_with_attachments():
         assert _livekit_root(name="agent_session", **job) == "unknown"
 
 
+# A turn recording and its place in the span, as the SDK names both.
+TURN = {
+    **REF,
+    "direction": "output",
+    "purpose": "turn_recording",
+    "message_index": 2,
+    "part_index": 1,
+    "turn_id": "turn-3",
+}
+
+
 @pytest.mark.parametrize("bulk", [False, True])
 @pytest.mark.parametrize("valid", [True, False])
-def test_persisted_refs_round_trip_through_conversion_and_attribute_split(bulk, valid):
-    from tracer.services.attachments.control_plane import _references
+def test_an_ingested_span_stores_no_reference_and_reads_placement_from_the_projection(
+    bulk, valid
+):
     from tracer.services.clickhouse.v2.adapter import split_attributes
     from tracer.utils import otel
 
     project = SimpleNamespace(id=C, trace_type="observe")
     attrs = {
         SCHEMA: 1,
-        REFS: json.dumps([REF if valid else {**REF, "unknown": 1}]),
+        REFS: json.dumps([TURN if valid else {**TURN, "unknown": 1}]),
         SESSION: A,
         NONCE: B,
         "nested": '{"value":7}',
@@ -937,14 +954,41 @@ def test_persisted_refs_round_trip_through_conversion_and_attribute_split(bulk, 
             if bulk
             else otel.convert_otel_span_to_observation_span(span, A)
         )
-    stored = result["observation_span"]["span_attributes"]
-    assert stored["nested"] == {"value": 7}
-    assert SESSION not in stored and NONCE not in stored
-    strings, _, _, extra = split_attributes(stored)
-    assert _references(SimpleNamespace(attrs_string=strings)) == (
-        {B: REF} if valid else {}
+    observation = result["observation_span"]
+    assert observation["span_attributes"]["nested"] == {"value": 7}
+    # The generic columns every attribute read, filter, picker, query and copy
+    # is built from: the four stored maps, and the older copy of the attributes.
+    for stored in (observation["span_attributes"], observation["eval_attributes"]):
+        assert not [key for key in stored if is_attachment_key(key)]
+        columns = json.dumps(split_attributes(stored), default=str)
+        assert "nested" in columns
+        for value in (PREFIX, A, B, TURN["mime_type"], TURN["turn_id"]):
+            assert value not in columns
+
+    # The span's authorized projection is what serves the reference, with the
+    # placement the upload recorded.
+    target = ReadTarget(Scope(A, B, C), Parent(A, ROOT))
+    row = {
+        "id": ROOT,
+        "trace": A,
+        "span_attributes": observation["span_attributes"],
+    }
+    reader = Mock()
+    reader.list_authorized.return_value = [
+        AuthorizedStatus(
+            target, TURN, "ready", True, True, datetime.now(UTC) + timedelta(hours=1)
+        )
+    ]
+    enrich_trace_detail(
+        request=_voice_request(),
+        result={
+            "trace": {"project": C, "id": A},
+            "observation_spans": [{"observation_span": row}],
+        },
+        reader=reader,
     )
-    assert REFS not in extra
+    assert [item["reference"] for item in row["attachments"]] == [TURN]
+    assert not [key for key in row["span_attributes"] if is_attachment_key(key)]
 
 
 def test_partial_standalone_waits_without_requesting_blob_facts():

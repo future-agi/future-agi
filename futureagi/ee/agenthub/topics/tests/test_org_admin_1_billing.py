@@ -569,6 +569,45 @@ def test_failed_emit_stays_against_cap_and_retries_once(
     assert billing.month_to_date(project) == first
 
 
+def test_failed_ack_keeps_ledger_pending_then_replays_with_same_event_id(
+    cloud, organization, project, monkeypatch
+):
+    from tracer.models.topics import TopicCreditEntry
+
+    _config(project, credit_cap=5.0)
+    attempts = []
+
+    def ack(event):
+        attempts.append(str(event.event_id))
+        return len(attempts) > 1
+
+    monkeypatch.setattr("ee.usage.services.emitter.emit_with_ack", ack)
+    assert billing.charge_units(organization, project, 3, _spend(), "ack-retry") == 0
+    owed = TopicCreditEntry.objects.get()
+    assert owed.emitted is False
+    owed.occurred_at = datetime.now(UTC) - timedelta(hours=1)
+    owed.save(update_fields=["occurred_at"])
+    assert billing.send_unsent() == 1
+    owed.refresh_from_db()
+    assert owed.emitted is True
+    assert attempts == [str(owed.pk), str(owed.pk)]
+
+
+def test_unsent_older_than_two_days_is_replayed(
+    cloud, organization, project, monkeypatch
+):
+    from tracer.models.topics import TopicCreditEntry
+
+    _config(project)
+    billing.owe_units(organization, project, 5, _spend(), "old-retry")
+    owed = TopicCreditEntry.objects.get()
+    owed.occurred_at = datetime.now(UTC) - timedelta(days=3)
+    owed.save(update_fields=["occurred_at"])
+    monkeypatch.setattr("ee.usage.services.emitter.emit_with_ack", lambda event: True)
+    assert billing.send_unsent() == 1
+    assert TopicCreditEntry.objects.get().emitted is True
+
+
 # ─── A charge its batch never sent ───────────────────────────────────────────
 def test_a_charge_left_behind_is_sent_once_as_it_was_recorded(
     cloud, organization, project, emitted

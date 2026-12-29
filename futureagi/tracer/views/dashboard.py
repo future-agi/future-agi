@@ -42,6 +42,7 @@ from tracer.models.project import Project
 from tracer.serializers.dashboard import (
     DASHBOARD_EXPORT_SCHEMA_VERSION,
     DASHBOARD_GRANULARITIES,
+    DASHBOARD_METRIC_SOURCES,
     DashboardCreateUpdateSerializer,
     DashboardDetailResponseSerializer,
     DashboardDetailSerializer,
@@ -185,6 +186,7 @@ from tracer.services.dashboard_metrics_catalog import (
     resolve_property_catalog_agent_scope,
     resolve_property_catalog_project_scope,
 )
+from tracer.services.dashboard_result import with_series_shown
 from tracer.services.dataset_choice_values import (
     InvalidChoiceCell,
     evaluation_choice_labels,
@@ -1633,7 +1635,8 @@ def _dashboard_rollup_expression(metric):
     return None
 
 
-# Widest window the widget editor offers at minute (7 days), inclusive of both ends.
+# Widest window the widget editor offers at minute (7 days); an unaligned 7-day
+# window spans one extra partial minute bucket.
 _DASHBOARD_MAX_TIME_BUCKETS = int(timedelta(days=7) / timedelta(minutes=1)) + 1
 _DASHBOARD_GRANULARITY_ORDER = DASHBOARD_GRANULARITIES  # minute..month
 
@@ -3027,6 +3030,11 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         "level": query_params.get("level", ""),
                         "property_kind": "",
                         "role": query_params.get("role", ""),
+                        "sources": (
+                            DASHBOARD_METRIC_SOURCES
+                            if query_params.get("dashboard_query")
+                            else ()
+                        ),
                         "per_eval_config": query_params.get("per_eval_config", False),
                         "search": query_params.get("search", ""),
                     },
@@ -6586,12 +6594,15 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         except Http404:
             return self._gm.not_found("Dashboard not found.")
 
-        widgets = instance.widgets.filter(deleted=False).order_by(
-            "position", "created_at"
+        from tracer.sql_workbench.service import live_sql_widget_presentation
+
+        widgets = list(
+            instance.widgets.filter(deleted=False).order_by("position", "created_at")
         )
+        shown = live_sql_widget_presentation(widgets)
         exported_widgets = [
             {
-                "name": widget.name,
+                "name": shown[str(widget.id)][0],
                 "description": widget.description,
                 "position": widget.position,
                 "width": widget.width,
@@ -6599,7 +6610,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 "query_config": stored_dashboard_query_for_read(
                     deepcopy(widget.query_config or {})
                 ),
-                "chart_config": deepcopy(widget.chart_config or {}),
+                "chart_config": deepcopy(shown[str(widget.id)][1] or {}),
             }
             for widget in widgets
         ]
@@ -6683,6 +6694,17 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             dashboard__workspace=self.request.workspace,
             dashboard__deleted=False,
         )
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if getattr(self, "action", None) == "list" and not getattr(
+            self, "swagger_fake_view", False
+        ):
+            from tracer.sql_workbench.service import live_sql_widget_presentation
+
+            widgets = list(self.get_queryset().select_related("dashboard__workspace"))
+            context["sql_widgets"] = live_sql_widget_presentation(widgets)
+        return context
 
     def _get_trace_query_timeout_ms(self, trace_config):
         return DashboardViewSet._get_trace_query_timeout_ms(self, trace_config)
@@ -6865,6 +6887,30 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Failed to duplicate widget.")
 
     def _execute_ch_query_config(
+        self,
+        query_config,
+        workspace,
+        *,
+        refresh=False,
+        _exact_worker=False,
+        cache_identity_override=None,
+        _read_deadline=None,
+    ):
+        """Execute a query_config; every result, cached or fresh, leaves here."""
+        response = self._execute_ch_query_config_inner(
+            query_config,
+            workspace,
+            refresh=refresh,
+            _exact_worker=_exact_worker,
+            cache_identity_override=cache_identity_override,
+            _read_deadline=_read_deadline,
+        )
+        data = getattr(response, "data", None)
+        if isinstance(data, dict) and "result" in data:
+            data["result"] = with_series_shown(data["result"])
+        return response
+
+    def _execute_ch_query_config_inner(
         self,
         query_config,
         workspace,

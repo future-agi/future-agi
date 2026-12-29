@@ -129,15 +129,13 @@ def test_workspace_runs_filters_paging_and_environment_list(
     assert listed == sorted(listed) and "zebra bank" in listed
 
     at_beta = beta.created_at.isoformat()
-    # Each filter alone, then together with AND. With one on, the environment with no
-    # run is left out; after is inclusive, before is exclusive.
+    # Each filter alone, then together with AND; after is inclusive, before is exclusive.
     for params, names in (
         ({"search": "ALPHA"}, ["alpha-ckpt"]),
         ({"search": "zebra bank"}, ["omega"]),  # The environment's name.
         ({"status": "running"}, ["beta"]),
         ({"trains": "agent"}, ["gamma"]),
         ({"environment_id": str(second.environment_id)}, ["delta"]),
-        ({"environment_id": str(waiting.environment_id)}, []),
         ({"suite_release_id": str(retail.id)}, ["omega"]),
         ({"suite_release_id": str(uuid.uuid4())}, []),
         ({"started_after": at_beta}, ["beta", "gamma"]),
@@ -151,6 +149,22 @@ def test_workspace_runs_filters_paging_and_environment_list(
         assert body["count"] == len(names), params
         assert body["environments"] == environments, params
     assert read(search="  ")["count"] == 6  # A blank search is no filter.
+
+    waiting_id = str(waiting.environment_id)
+    waiting_name = next(
+        one["name"] for one in environments if one["environment_id"] == waiting_id
+    )
+
+    def finds_waiting(**params):
+        rows = read(**params)["results"]
+        return (waiting_id, None) in [
+            (row["environment_id"], row["run"]) for row in rows
+        ]
+
+    for params in ({"search": waiting_name.upper()}, {"environment_id": waiting_id}):
+        assert finds_waiting(**params), params
+        assert not finds_waiting(**params, status="finished"), params
+    assert not finds_waiting(search="alpha")
 
     # Count and paging follow the filters; the environment list stays whole.
     paged = read(trains="model", page=2, page_size=3)
@@ -399,6 +413,15 @@ def test_delete_hides_a_run_and_its_attempts_everywhere(
     assert viewer.delete(url(f"tr_{done.id}")).status_code == 403
     for outsider in _outsiders(user, env.organization):
         refused(outsider.delete(url(f"tr_{done.id}")), 404, "environment_not_found")
+    tested = RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    tested.update(state=RlEvaluation.State.RUNNING)
+    refused(signed_in_client.delete(url(f"tr_{done.id}")), 409, "held_out_running")
+    assert signed_in_client.get(WORKSPACE_RUNS).json()["deletable_count"] == 0
+    skipped = signed_in_client.post(
+        f"{WORKSPACE_RUNS}delete/", {"run_refs": [f"tr_{done.id}"]}, format="json"
+    )
+    assert skipped.json() == {"deleted": 0, "skipped": 1}
+    tested.update(state=RlEvaluation.State.COMPLETED)
     assert not RlTrainingRun.all_objects.filter(deleted=True).exists()
 
     # The hosted run now belongs to the run, so it is hidden with it.
@@ -512,3 +535,156 @@ def test_delete_a_ready_environments_run(signed_in_client, user, workspace, rows
     rows_read.clear()
     assert signed_in_client.get(WORKSPACE_RUNS).json()["results"] == []
     assert rows_read == []  # Its attempt is not read for the list either.
+
+
+def test_workspace_runs_ordering_and_counts(
+    signed_in_client, user, workspace, lock, storage
+):
+    env = lock.environment
+    key = _key(env.organization, workspace, user, kind="rl_trainer")
+    apple = _run(lock, key, "apple", hours_ago=4)
+    banana = _run(lock, key, "Banana", hours_ago=3, state="running")
+    _make_session(lock, api_key=key, training_run=banana, reward=0.0)
+    cherry = _run(lock, key, "cherry", hours_ago=2, state="cancelled")
+    _training_run(env, key, "no-attempts")
+    _held_out_result(lock, key, apple, [1.0, 0.0], "futureagi.reward.v3")
+    _held_out_result(lock, key, banana, [1.0, 1.0], "futureagi.reward.v3")
+    uncovered = _held_out_result(lock, key, cherry, [1.0], "futureagi.reward.v3")
+    RlEvaluation.no_workspace_objects.filter(id=uncovered.id).update(total=10)
+    by_harness = _held_out_result(
+        lock, key, _run(lock, key, "date", hours_ago=1), [1.0], "futureagi.reward.v3"
+    )
+    RlEvaluation.no_workspace_objects.filter(id=by_harness.id).update(
+        harnesses=["harness-with-no-trials"]
+    )
+    second = _locked_environment(user, workspace, storage, "second")
+    _run(second, key, "elder", hours_ago=5)
+    _locked_environment(user, workspace, storage, "waiting")
+
+    def read(**params):
+        resp = signed_in_client.get(WORKSPACE_RUNS, params)
+        assert resp.status_code == 200, resp.content
+        return resp.json()
+
+    shown_value = {
+        "name": lambda run: run["name"].casefold(),
+        "started_at": lambda run: run["started_at"],
+        "attempts": lambda run: run["attempts"],
+        "training_pass_rate": lambda run: run["training_pass_rate"],
+        "held_out": lambda run: (run["held_out"] or {}).get("pass_rate"),
+        "status": lambda run: run["state"],
+    }
+    for field, value_of in shown_value.items():
+        for ordering in (field, f"-{field}"):
+            rows = read(ordering=ordering)["results"]
+            assert [bool(row["run"]) for row in rows] == [True] * 6 + [False], ordering
+            values = [value_of(row["run"]) for row in rows[:-1]]
+            scored = [value for value in values if value is not None]
+            assert values == sorted(scored, reverse=ordering.startswith("-")) + [
+                None
+            ] * (6 - len(scored)), ordering
+    assert read(ordering="-held_out", page_size=1)["results"][0]["run"]["name"] == (
+        "Banana"
+    )
+    refused = signed_in_client.get(WORKSPACE_RUNS, {"ordering": "credits"})
+    assert refused.status_code == 400
+
+    _make_session(lock, api_key=key)
+    everything, finished = read(), read(status="finished", page_size=1)
+    assert (everything["count"], everything["named_count"]) == (8, 6)
+    for body in (everything, finished):
+        assert {
+            one["environment_id"]: one["run_count"] for one in body["environments"]
+        } == {
+            row["environment_id"]: row["environment_run_count"]
+            for row in everything["results"]
+        }
+        assert sum(body["status_counts"].values()) == 6
+        assert body["status_counts"]["cancelled"] == 1
+    states = [
+        row["run"]["state"]
+        for row in everything["results"]
+        if row["run"] and row["run"]["kind"] != "untagged"
+    ]
+    assert everything["status_counts"] == {
+        state: states.count(state) for state in ("running", "finished", "cancelled")
+    }
+    assert everything["deletable_count"] == 6 - states.count("running")
+    assert (
+        finished["named_count"]
+        == finished["deletable_count"]
+        == states.count("finished")
+    )
+    in_env = read(status="finished", environment_id=str(env.id), page_size=1)
+    assert in_env["results"][0]["environment_run_count"] == in_env["named_count"]
+
+
+def test_delete_many_runs(
+    signed_in_client, user, workspace, lock, storage, chat_agent, trainer, started
+):
+    env = lock.environment
+    key = _key(env.organization, workspace, user, kind="rl_trainer")
+    kept, first, second = (
+        _run(lock, key, name, hours_ago=3) for name in ("kept", "first", "second")
+    )
+    live = _run(lock, key, "live", hours_ago=2, state="running")
+    agent = _run(lock, key, "agent", hours_ago=1, trains="agent")
+    _make_session(lock, api_key=key)
+    other = _locked_environment(user, workspace, storage, "other")
+    elsewhere = _run(other, key, "elsewhere", hours_ago=4)
+    hosted = _start(trainer, {"checkpoint": "ckpt-a"}).json()["run_id"]
+
+    def delete(client=signed_in_client, **body):
+        return client.post(f"{WORKSPACE_RUNS}delete/", body, format="json")
+
+    def gone():
+        return set(
+            RlTrainingRun.all_objects.filter(deleted=True).values_list(
+                "name", flat=True
+            )
+        )
+
+    refs = [f"tr_{run.id}" for run in (first, second)]
+    for bad in (
+        {},
+        {"select_all": False, "run_refs": []},
+        {"select_all": True},
+        {"select_all": True, "expected_count": 0, "states": "finished"},
+        {"select_all": True, "expected_count": 0, "status": "done"},
+    ):
+        assert delete(**bad).status_code == 400, bad
+    assert (
+        delete(_viewer_client(env.organization, workspace), run_refs=refs).status_code
+        == 403
+    )
+    for outsider in _outsiders(user, env.organization):
+        assert delete(outsider, run_refs=refs).json() == {"deleted": 0, "skipped": 2}
+        everything = delete(outsider, select_all=True, expected_count=0)
+        assert everything.json() == {"deleted": 0, "skipped": 0}
+    assert gone() == set()
+
+    asked = [refs[0], f"tr_{live.id}", f"hr_{hosted}", "untagged", "tr_nothing"]
+    assert delete(run_refs=asked).json() == {"deleted": 1, "skipped": 4}
+    assert gone() == {"first"}
+
+    everything_but = {
+        "select_all": True,
+        "run_refs": [f"tr_{kept.id}"],
+        "environment_id": str(env.id),
+        "trains": "model",
+    }
+    listed = signed_in_client.get(
+        WORKSPACE_RUNS, {"environment_id": str(env.id), "trains": "model"}
+    ).json()
+    assert listed["deletable_count"] == 2
+    for outdated in (0, 2):
+        refused = delete(**everything_but, expected_count=outdated)
+        assert (refused.status_code, refused.json()["error"]) == (409, "runs_changed")
+    assert gone() == {"first"}
+    done = delete(**everything_but, expected_count=1)
+    assert done.json() == {"deleted": 1, "skipped": 2}
+    assert gone() == {"first", "second"}
+    assert {f"tr_{run.id}" for run in (kept, live, agent, elsewhere)} <= _refs(
+        signed_in_client.get(WORKSPACE_RUNS).json()
+    )
+    assert RlSession.no_workspace_objects.filter(training_run=second).count() == 1
