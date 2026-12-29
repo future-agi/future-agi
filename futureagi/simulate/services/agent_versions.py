@@ -1740,6 +1740,7 @@ def set_environment_policy(
     from simulate.services.harness_versioning.read import (
         environment_agent_definition_id,
     )
+    from simulate.services.harness_versioning.validation import drop_waiting_moves
     from simulate.services.harness_versioning.versions import move_default
     from simulate.services.hosted_harness import agent_version_pickable
 
@@ -1795,6 +1796,10 @@ def set_environment_policy(
             )
         elif policy == POLICY_PINNED:
             record_hand_move(locked, user, locked.agent_version_id)
+            if locked.agent_version_id is not None:
+                drop_waiting_moves(locked, locked.agent_version_id)
+        elif policy == POLICY_FOLLOW and locked.agent_version_id is not None:
+            drop_waiting_moves(locked, locked.agent_version_id)
         logger.info(
             "harness_environment_policy_set",
             environment_id=str(locked.id),
