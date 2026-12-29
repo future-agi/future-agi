@@ -54,6 +54,7 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
+    STAGE_CANCELLING,
     STATUS_APPLYING_SOURCES,
     STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
@@ -133,6 +134,7 @@ logger = structlog.get_logger(__name__)
 _TERMINAL_FAILED = frozenset(
     {HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED}
 )
+_TERMINAL_STATES = _TERMINAL_FAILED | {HostedHarnessJob.State.COMPLETED}
 
 # A run that is winding down, or being cancelled, is still a run from the
 # outside; reporting it as "building" would say the environment is not ready.
@@ -864,6 +866,8 @@ def row_stage_for(
     from simulate.services.harness_design_review import READING, stored_review
     from simulate.services.harness_source_preview import source_review_stage
 
+    if job.cancel_requested_at is not None and job.state not in _TERMINAL_STATES:
+        return STAGE_CANCELLING
     if (stored_review(job) or {}).get("status") == READING:
         return job.current_stage
     review = _resolved_source_review(job, source_review)
