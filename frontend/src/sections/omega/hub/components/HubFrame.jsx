@@ -18,11 +18,15 @@ export const HUB_PAGE_CONTAINER = "hub-page";
 export const hubPageQuery = (condition) =>
   `@container ${HUB_PAGE_CONTAINER} ${condition}`;
 
+// Wide enough for the Hub home's four columns of cards.
+const PAGE_WIDTH = 1400;
+
 // The frame every Hub page uses: an optional back link, a title with one line
 // of description, at most one action group, then the content; above them, while
 // the Hub is paused, what waits and what still works. It matches the
-// other Omega tabs (p: 2, m2 title, s1 description). A page may pass a wider
-// `maxWidth` (the Hub home uses 1400 px for four columns of cards).
+// other Omega tabs (m2 title, s1 description). Every page has the same width
+// (PAGE_WIDTH) and padding, so the tab row and Publish stay put from one tab
+// to the next.
 export default function HubFrame({
   title,
   documentTitle,
@@ -32,7 +36,6 @@ export default function HubFrame({
   nav,
   children,
   testId,
-  maxWidth = 1280,
 }) {
   const isPaused = useIsProductPaused();
   const pageTitle =
@@ -44,7 +47,7 @@ export default function HubFrame({
         flex: 1,
         minWidth: 0,
         width: "100%",
-        maxWidth,
+        maxWidth: PAGE_WIDTH,
         mx: "auto",
         display: "flex",
         flexDirection: "column",
@@ -122,5 +125,4 @@ HubFrame.propTypes = {
   nav: PropTypes.node,
   children: PropTypes.node,
   testId: PropTypes.string,
-  maxWidth: PropTypes.number,
 };
