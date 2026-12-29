@@ -6,6 +6,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import EvalPickerProvider from "../context/EvalPickerProvider";
+import { useEvalPickerContext } from "../context/EvalPickerContext";
 import EvalPickerConfigFull from "../EvalPickerConfigFull";
 import { serializeEvalConfig } from "../serializeEvalConfig";
 import { initialEvalFromRow, serializeEvalEdit } from "../savedSimulationEval";
@@ -87,7 +88,13 @@ vi.mock("src/sections/evals/components/CodeEvalEditor", () => ({
 }));
 
 vi.mock("src/sections/evals/components/OutputTypeConfig", () => ({
-  default: () => <div />,
+  default: ({ passThreshold, onPassThresholdChange }) => (
+    <input
+      aria-label="Pass threshold"
+      value={passThreshold}
+      onChange={(e) => onPassThresholdChange(Number(e.target.value))}
+    />
+  ),
 }));
 
 vi.mock("src/sections/evals/components/FewShotExamples", () => ({
@@ -452,5 +459,62 @@ describe("a saved simulation eval's version", () => {
     expect(saved.config).not.toHaveProperty("version_pin");
     expect(saved.config.run_config).not.toHaveProperty("version_pin");
     expect(saved.config.run_config).not.toHaveProperty("pinned_version_id");
+  });
+});
+
+describe("a saved simulation eval's threshold, with no version pinned", () => {
+  const SelectedEvalConfig = ({ onSave }) => {
+    const { selectedEval } = useEvalPickerContext();
+    return (
+      <EvalPickerConfigFull
+        evalData={selectedEval}
+        onBack={vi.fn()}
+        onSave={onSave}
+        isSaving={false}
+      />
+    );
+  };
+
+  it.each([
+    ["keeps a saved 0.8", 0.8, null, 0.8],
+    ["keeps a saved 0", 0, null, 0],
+    ["keeps a saved 1", 1, null, 1],
+    ["saves a changed value", 0.8, "0.3", 0.3],
+  ])("%s", async (_case, saved, typed, expected) => {
+    const onSave = vi.fn();
+    const row = {
+      id: "cfg-1",
+      name: "groundedness",
+      template_id: "tpl-v-1",
+      mapping: { output: "old.path" },
+      config: {
+        required: true,
+        pass_threshold: saved,
+        run_config: { data_injection: { call_context: true } },
+      },
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EvalPickerProvider
+          source="simulation"
+          sourceId="src-1"
+          initialEval={initialEvalFromRow(row)}
+        >
+          <SelectedEvalConfig onSave={onSave} />
+        </EvalPickerProvider>
+      </QueryClientProvider>,
+    );
+
+    const threshold = await screen.findByLabelText("Pass threshold");
+    await waitFor(() => expect(threshold).toHaveValue(String(saved)));
+    if (typed) fireEvent.change(threshold, { target: { value: typed } });
+    const update = screen.getByRole("button", { name: /Update Evaluation/i });
+    await waitFor(() => expect(update).toBeEnabled());
+    fireEvent.click(update);
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+
+    const { config } = serializeEvalEdit(onSave.mock.calls[0][0], row);
+    expect(config.pass_threshold).toBe(expected);
+    expect(config.run_config.pass_threshold).toBe(expected);
   });
 });
