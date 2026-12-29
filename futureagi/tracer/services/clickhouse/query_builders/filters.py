@@ -51,6 +51,54 @@ from tracer.utils.score_filter import (
     SCORE_FILTER_TYPE,
     parse_score_filter_value,
 )
+from tracer.utils.semantic_conventions import AttributeAliases
+
+PROMPT_NAME_ATTR_KEYS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *AttributeAliases.PROMPT_TEMPLATE_NAME,
+            *AttributeAliases.PROMPT_NAME,
+            "prompt.name",
+            "fi.prompt.name",
+            "prompt_template_name",
+            "langfuse.observation.prompt.name",
+            "prompt_name",
+        )
+    )
+)
+
+PROMPT_VERSION_ATTR_KEYS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *AttributeAliases.PROMPT_TEMPLATE_VERSION,
+            "llm.prompt_template.version",
+            "prompt.version",
+            "fi.prompt.version",
+            "prompt_template_version",
+            "langfuse.observation.prompt.version",
+            "prompt_version",
+        )
+    )
+)
+
+
+def _prompt_attr_expression(
+    string_keys: tuple[str, ...],
+    *,
+    number_keys: tuple[str, ...] = (),
+) -> str:
+    """Resolve a prompt property across OTLP, OpenInference, and legacy attrs."""
+    arms = [
+        f"mapContains(span_attr_str, '{key}') "
+        f"AND span_attr_str['{key}'] != '', "
+        f"span_attr_str['{key}']"
+        for key in string_keys
+    ]
+    arms.extend(
+        f"mapContains(span_attr_num, '{key}'), toString(span_attr_num['{key}'])"
+        for key in number_keys
+    )
+    return f"multiIf({', '.join(arms)}, CAST(NULL AS Nullable(String)))"
 
 
 class FilterTranslationError(ValueError):
@@ -1651,6 +1699,14 @@ class ClickHouseFilterBuilder:
     # from silently opting into provider normalization; raw status is exposed
     # by its actual provider attribute key, ``call.status``.
     VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS = VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS
+
+    PROMPT_SYSTEM_METRIC_EXPRS: dict[str, str] = {
+        "prompt_name": _prompt_attr_expression(PROMPT_NAME_ATTR_KEYS),
+        "prompt_version": _prompt_attr_expression(
+            PROMPT_VERSION_ATTR_KEYS,
+            number_keys=PROMPT_VERSION_ATTR_KEYS,
+        ),
+    }
 
     # These are string fields on the curated EndUser dimension (v2 `end_users`),
     # not columns on spans. Route them centrally here so trace/span/session/voice
@@ -3689,6 +3745,12 @@ class ClickHouseFilterBuilder:
         ):
             return self.SYSTEM_METRIC
 
+        if (
+            col_id in self.PROMPT_SYSTEM_METRIC_EXPRS
+            and col_type == self.NORMAL
+        ):
+            return self.SYSTEM_METRIC
+
         # Preserve native and legacy aliases, after honoring explicit raw keys.
         if col_id in self.SYSTEM_METRIC_MAP and col_type != self.SYSTEM_METRIC:
             return self.SYSTEM_METRIC
@@ -4140,6 +4202,37 @@ class ClickHouseFilterBuilder:
                         f"AND {inner})"
                     )
                 inner = self._system_metric_content_guard(col_id, inner)
+        elif col_id in self.PROMPT_SYSTEM_METRIC_EXPRS:
+            expr = self.PROMPT_SYSTEM_METRIC_EXPRS[col_id]
+            if filter_op in NO_VALUE_OPS:
+                if self.query_mode == self.QUERY_MODE_SPAN:
+                    return (
+                        f"({expr}) IS NULL"
+                        if filter_op == "is_null"
+                        else f"({expr}) IS NOT NULL"
+                    )
+                return self._scope_span_attr_inner(
+                    f"({expr}) IS NOT NULL",
+                    negate_trace_membership=(filter_op == "is_null"),
+                    latest_physical_state=True,
+                )
+            scalar_value = (
+                str(filter_value)
+                if filter_op in ("equals", "not_equals")
+                and filter_value is not None
+                and not isinstance(filter_value, (list, tuple))
+                else filter_value
+            )
+            value_predicate = self._build_expr_condition(
+                expr,
+                filter_op,
+                scalar_value,
+                case_insensitive=True,
+            )
+            if not value_predicate:
+                return None
+            # Guard with isNotNull so ClickHouse nullable NOT IN skips absent attrs.
+            inner = f"isNotNull({expr}) AND ({value_predicate})"
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = (
                 self.DISPLAY_TRACE_NAME_EXPR
