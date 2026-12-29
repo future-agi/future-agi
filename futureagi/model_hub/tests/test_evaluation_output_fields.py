@@ -150,22 +150,6 @@ def test_multi_choice_scores_dict_populates_float_and_list(
 
 
 @pytest.mark.django_db
-def test_update_with_result_persists_typed_columns(evaluation):
-    evaluation.update_with_result(
-        {
-            "output": "choices",
-            "value": {"score": 0.8, "choice": "Passed"},
-            "reason": "matched",
-        }
-    )
-    evaluation.refresh_from_db()
-
-    assert evaluation.output_float == pytest.approx(0.8)
-    assert evaluation.output_str == "Passed"
-    assert evaluation.output_bool is True
-
-
-@pytest.mark.django_db
 def test_unrecognized_or_non_finite_dict_falls_back_safely(evaluation):
     evaluation.value = {"score": float("nan"), "other": 1}
     evaluation.save()

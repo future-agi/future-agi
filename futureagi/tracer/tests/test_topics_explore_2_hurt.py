@@ -797,24 +797,14 @@ def fakes(monkeypatch, fake_stats):
         "split",
         SimpleNamespace(eligible=lambda prop: (True, None), split=fake_split),
     )
-    monkeypatch.setattr(
-        hurt,
-        "measures",
-        SimpleNamespace(
-            unit_of=lambda m: {
-                "resolution_rate": "pct",
-                "ended_badly": "pct",
-                "cost_per_session": "usd",
-            }.get(m, "pct")
-        ),
-    )
+    # The catalog's units: a numeric attribute is a score.
     monkeypatch.setattr(
         hurt,
         "measure_meta",
         lambda project, lens, m: {
             "id": m,
             "label": "Resolution rate" if m == "resolution_rate" else m,
-            "unit": "pct",
+            "unit": {"cost_per_session": "usd", "attr:tokens": "score"}.get(m, "pct"),
             "higher_is_better": m != "ended_badly",
         },
     )
@@ -874,6 +864,14 @@ def test_compute_ranks_the_default_attributes(fakes):
 def test_non_rate_measure_is_forced(fakes):
     out = run(measure_id="cost_per_session")
     assert out["scope_tag"] == "What users want · Resolution rate (this grouping)"
+    assert {c["measure"] for c in fakes.calls} == {"resolution_rate"}
+
+
+def test_a_numeric_attribute_measure_is_forced(fakes):
+    # The project-free table reads every attribute as a rate; the catalog
+    # knows tokens is a number, so the grouping's default rate is used.
+    run(measure_id="attr:tokens")
+    assert fakes.calls
     assert {c["measure"] for c in fakes.calls} == {"resolution_rate"}
 
 

@@ -731,7 +731,7 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 	if len(enforcement) > 0 {
 		enforcementMode = enforcement[0]
 	}
-	return ks.create(name, owner, models, providers, metadata, enforcementMode, nil)
+	return ks.create(name, owner, models, providers, metadata, enforcementMode, nil, "")
 }
 
 // CreateExpiring is Create for a key that authenticates only until expiresAt
@@ -739,7 +739,7 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 // never usable without it, and a later key sync keeps that expiry (see
 // APIKey.createdExpiresAt). The caller checks that expiresAt is in the future.
 func (ks *KeyStore) CreateExpiring(name, owner string, models, providers []string, metadata map[string]string, enforcement string, expiresAt *time.Time) (*APIKey, string) {
-	return ks.create(name, owner, models, providers, metadata, enforcement, expiresAt)
+	return ks.create(name, owner, models, providers, metadata, enforcement, expiresAt, "")
 }
 
 // Metadata in which the control plane gives a key limits of its own, and which of them
@@ -811,7 +811,32 @@ func metadataExpiry(metadata map[string]string, now time.Time) *time.Time {
 	return nil
 }
 
-func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time) (*APIKey, string) {
+// KeyTypePlatformSandbox is the type of a key the platform mints for one of
+// its own sandbox runs. Such a key may call the gateway's own providers, not
+// only its org's, and is otherwise a customer key: its model list, expiry,
+// budget and limits all hold. Only CreatePlatformSandbox sets it; the key
+// sync and the config file never do.
+const KeyTypePlatformSandbox = "platform_sandbox"
+
+// ErrPlatformSandboxKeyUnbounded is CreatePlatformSandbox's refusal of a key
+// with no model list or no expiry within maxHeldEphemeralKeyLife.
+var ErrPlatformSandboxKeyUnbounded = errors.New("a platform_sandbox key requires models and an expires_at at most 24 hours ahead")
+
+// CreatePlatformSandbox is CreateExpiring for a KeyTypePlatformSandbox key.
+// The key must name its models and expire within maxHeldEphemeralKeyLife, so
+// its reach into the gateway's own providers is always bounded.
+func (ks *KeyStore) CreatePlatformSandbox(name, owner string, models, providers []string, metadata map[string]string, enforcement string, expiresAt *time.Time) (*APIKey, string, error) {
+	ks.mu.RLock()
+	now := ks.now()
+	ks.mu.RUnlock()
+	if len(models) == 0 || expiresAt == nil || expiresAt.Sub(now) > maxHeldEphemeralKeyLife {
+		return nil, "", ErrPlatformSandboxKeyUnbounded
+	}
+	key, rawKey := ks.create(name, owner, models, providers, metadata, enforcement, expiresAt, KeyTypePlatformSandbox)
+	return key, rawKey, nil
+}
+
+func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time, keyType string) (*APIKey, string) {
 	// Own the authority map: the caller cannot mutate it after Create.
 	ownedMetadata := make(map[string]string, len(metadata))
 	for name, value := range metadata {
@@ -861,6 +886,7 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 		Name:             name,
 		Owner:            owner,
 		Status:           "active",
+		KeyType:          keyType,
 		Source:           source,
 		AllowedModels:    models,
 		AllowedProviders: providers,

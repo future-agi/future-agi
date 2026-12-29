@@ -345,9 +345,9 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
       const at = Number(BigInt(row.created_us) / 1000n);
       expect(at >= from && at < to, `ledger row at ${iso(at)} inside [${result.time_range.start}, ${result.time_range.end})`).toBe(true);
     }
-    // _generate_time_buckets: from the window start's minute through its end, one per minute.
+    // _generate_time_buckets: from the window start's minute, end exclusive, one per minute.
     const buckets: number[] = [];
-    for (let bucket = Math.floor(from / MINUTE_MS) * MINUTE_MS; bucket <= to; bucket += MINUTE_MS) buckets.push(bucket);
+    for (let bucket = Math.floor(from / MINUTE_MS) * MINUTE_MS; bucket < to; bucket += MINUTE_MS) buckets.push(bucket);
     expect(result.metrics.map(({ id, name, unit, aggregation }) => ({ id, name, unit, aggregation })))
       .toEqual([{ id: s.templateId, name: s.templateName, unit: '', aggregation: 'pass_rate' }]);
     const [metric] = result.metrics;

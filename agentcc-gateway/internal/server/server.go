@@ -2208,6 +2208,10 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		if writeBatchOutcomeUnknown(w, err) {
 			return
 		}
+		if errors.Is(err, batch.ErrCallerRefused) {
+			rejectDelegated(w)
+			return
+		}
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
