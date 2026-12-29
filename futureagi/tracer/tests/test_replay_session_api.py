@@ -1492,4 +1492,6 @@ def test_create_response_matches_its_declared_schema(auth_client, observe_projec
     assert response.status_code == status.HTTP_201_CREATED, response.content
     payload = result(response)
     assert set(payload) == set(CreateReplaySessionResponseSerializer().fields)
-    assert set(payload["suggestions"]) <= set(ReplaySessionSuggestionsSerializer().fields)
+    assert set(payload["suggestions"]) <= set(
+        ReplaySessionSuggestionsSerializer().fields
+    )

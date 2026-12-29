@@ -48,7 +48,7 @@ _REPLAY_SELECT_ALL_WALL_MS: int = getattr(
 
 def _session_alias_map(
     replay_type: str,
-    ids: Optional[list[str]] = None,
+    ids: list[str] | None = None,
     select_all: bool = False,
 ) -> dict[str, str]:
     """``{raw session id -> the stored id it belongs to}`` through the session
@@ -72,7 +72,7 @@ def _build_trace_query(
     replay_type: str,
     ids: Optional[list[str]] = None,
     select_all: bool = False,
-    aliases: Optional[dict[str, str]] = None,
+    aliases: dict[str, str] | None = None,
 ) -> QuerySet:
     """
     Build base Trace queryset based on replay parameters.
@@ -509,7 +509,7 @@ def _newest(
     trace_query: QuerySet,
     unit: str,
     limit: int,
-    aliases: Optional[dict[str, str]] = None,
+    aliases: dict[str, str] | None = None,
 ) -> QuerySet:
     if unit == "session" and aliases:
         # Rank each session once, across every id its traces carry.
@@ -548,7 +548,7 @@ def get_transcripts(
     ids: Optional[list[str]] = None,
     select_all: bool = False,
     limit: int | None = None,
-    aliases: Optional[dict[str, str]] = None,
+    aliases: dict[str, str] | None = None,
 ) -> Optional[dict[str, dict]]:
     """
     Get transcripts from sessions or traces as a dictionary keyed by session/trace ID.
@@ -720,7 +720,7 @@ def _chspan_to_legacy_dict(span) -> dict:
 
 
 def _get_transcripts_from_session_query(
-    trace_query: QuerySet, aliases: Optional[dict[str, str]] = None
+    trace_query: QuerySet, aliases: dict[str, str] | None = None
 ) -> dict[str, list[dict]]:
     """
     Get transcripts from a session-filtered trace queryset, ordered by root span start time.

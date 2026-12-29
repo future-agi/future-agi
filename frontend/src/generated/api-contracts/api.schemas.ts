@@ -83812,23 +83812,6 @@ export interface CreateReplaySessionApi {
   filters?: CreateReplaySessionApiFiltersItem[];
 }
 
-export type ReplaySessionSuggestionsApiOriginalVoiceConfig = {
-  [key: string]: string;
-};
-
-export interface ReplaySessionSuggestionsApi {
-  /** @minLength 1 */
-  agent_name: string;
-  agent_description: string;
-  /** @minLength 1 */
-  agent_type: string;
-  /** @minLength 1 */
-  scenario_name: string;
-  /** @minLength 1 */
-  version_name: string;
-  original_voice_config?: ReplaySessionSuggestionsApiOriginalVoiceConfig;
-}
-
 export type CreateReplaySessionResponseApiReplayType =
   (typeof CreateReplaySessionResponseApiReplayType)[keyof typeof CreateReplaySessionResponseApiReplayType];
 
@@ -83847,6 +83830,23 @@ export const CreateReplaySessionResponseApiCurrentStep = {
   generating: "generating",
   completed: "completed",
 } as const;
+
+export type ReplaySessionSuggestionsApiOriginalVoiceConfig = {
+  [key: string]: string;
+};
+
+export interface ReplaySessionSuggestionsApi {
+  /** @minLength 1 */
+  agent_name: string;
+  agent_description: string;
+  /** @minLength 1 */
+  agent_type: string;
+  /** @minLength 1 */
+  scenario_name: string;
+  /** @minLength 1 */
+  version_name: string;
+  original_voice_config?: ReplaySessionSuggestionsApiOriginalVoiceConfig;
+}
 
 export interface CreateReplaySessionResponseApi {
   readonly id?: string;

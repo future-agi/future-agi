@@ -1,3 +1,5 @@
+from typing import cast
+
 import structlog
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
@@ -244,7 +246,7 @@ class ReplaySessionView(ViewSet):
             return self._gm.create_response(response_data)
 
         except ValidationError as e:
-            return self._gm.bad_request(format_validation_error(e))
+            return cast(Response, self._gm.bad_request(format_validation_error(e)))
 
         except Exception as e:
             logger.exception("Error creating replay session", error=str(e))
@@ -293,7 +295,7 @@ class ReplaySessionView(ViewSet):
                 replay_session.select_all
                 and replay_session.replay_type == ReplayType.SESSION
             ):
-                return self._gm.bad_request(STALE_SELECT_ALL_MESSAGE)
+                return cast(Response, self._gm.bad_request(STALE_SELECT_ALL_MESSAGE))
 
             project = replay_session.project
             check_ee_feature(
