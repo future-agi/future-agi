@@ -104868,6 +104868,7 @@ export const SimulateAgentDefinitionsListSourceItem = {
   bland: "bland",
   eleven_labs: "eleven_labs",
   phone: "phone",
+  chat_endpoint: "chat_endpoint",
 } as const;
 
 export type SimulateAgentDefinitionsListEnvironmentsItem =

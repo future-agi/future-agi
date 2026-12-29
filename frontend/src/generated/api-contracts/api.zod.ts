@@ -86631,6 +86631,7 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
         "bland",
         "eleven_labs",
         "phone",
+        "chat_endpoint",
       ]),
     )
     .optional(),

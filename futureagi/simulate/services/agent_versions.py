@@ -4,6 +4,7 @@ version is production; and whether an environment follows it or is pinned."""
 
 from __future__ import annotations
 
+import re
 import tarfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -208,6 +209,10 @@ def _runtime(version: AgentVersion | None) -> HarnessAgentVersionRuntime | None:
     )
 
 
+_CHAT_ENDPOINT_URL_REGEX = r"^\s*(?:https?|wss?)://\S"
+_CHAT_ENDPOINT_URL_RE = re.compile(_CHAT_ENDPOINT_URL_REGEX, re.IGNORECASE)
+
+
 def _configured_connector(definition: AgentDefinition) -> str:
     connector = str(definition.provider or "")
     connector = _CONNECTOR_ALIASES.get(connector, connector)
@@ -219,6 +224,12 @@ def _configured_connector(definition: AgentDefinition) -> str:
         and not str(definition.websocket_url or "").strip()
     ):
         return "phone"
+    if connector == "http" or (
+        connector == "others"
+        and definition.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+        and bool(_CHAT_ENDPOINT_URL_RE.match(str(definition.websocket_url or "")))
+    ):
+        return "chat_endpoint"
     return connector
 
 
@@ -247,6 +258,15 @@ def configured_connector_expression() -> Case:
             & ~Q(assistant_id__regex=r"\S")
             & ~Q(websocket_url__regex=r"\S"),
             then=Value("phone"),
+        ),
+        When(
+            Q(provider="http")
+            | Q(
+                provider="others",
+                agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                websocket_url__iregex=_CHAT_ENDPOINT_URL_REGEX,
+            ),
+            then=Value("chat_endpoint"),
         ),
         default=F("provider"),
         output_field=CharField(),

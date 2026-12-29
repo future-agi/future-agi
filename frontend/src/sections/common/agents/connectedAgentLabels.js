@@ -17,6 +17,7 @@ const SOURCE_LABELS = {
   bland: "Bland.ai",
   eleven_labs: "ElevenLabs",
   phone: "Phone",
+  chat_endpoint: "Chat endpoint",
 };
 
 const enumField = (id, label, labels) => ({

@@ -37,8 +37,9 @@ const pick = (...values) => values.find((v) => v != null && v !== "") ?? null;
  * exception: the agent's source when the snapshot doesn't say.
  */
 const livesIn = (agent, version, config) =>
-  config.provider === "others" && agent.source === "phone"
-    ? "phone"
+  config.provider === "others" &&
+  (agent.source === "phone" || agent.source === "chat_endpoint")
+    ? agent.source
     : pick(config.provider, version.source?.kind, agent.source);
 
 export const factsOf = (agent = {}, version = {}, stored = null) => {
