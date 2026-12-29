@@ -279,9 +279,49 @@ def test_deselected_trace_is_subtracted_from_the_topic(
     assert _dispatched_span_ids(mock_task) == [kept_root]
 
 
-@pytest.mark.parametrize(
-    "case", ["unknown", "malformed", "other_project", "topics_off"]
-)
+@ACTIONS
+@patch("tracer.views.dataset.process_spans_chunk_task")
+@patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+def test_topics_off_ignores_list_topic_like_the_trace_list(
+    mock_check_allowed,
+    mock_task,
+    auth_client,
+    observe_project,
+    existing_dataset,
+    ch_seed,
+    monkeypatch,
+    action,
+):
+    mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+    mock_task.delay.return_value = None
+    param, _, traces = _topic_scenario(ch_seed, observe_project, "traces")
+    monkeypatch.setattr(gate, "topics_enabled", lambda _request: False)
+
+    listed = auth_client.post(
+        TRACE_LIST_URL,
+        {
+            "project_id": str(observe_project.id),
+            "page_number": 0,
+            "page_size": 25,
+            "filters": [_window()],
+            "topic": param,
+        },
+        format="json",
+    )
+    response = _add(
+        auth_client, action, observe_project, existing_dataset, list_topic=param
+    )
+
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    listed_ids = {row["trace_id"] for row in listed.json()["result"]["table"]}
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    trace_of_root = {root: trace for trace, root in traces}
+    added = {trace_of_root[span_id] for span_id in _dispatched_span_ids(mock_task)}
+    assert len(added) == len(traces)
+    assert added == listed_ids
+
+
+@pytest.mark.parametrize("case", ["unknown", "malformed", "other_project"])
 @ACTIONS
 @patch("tracer.views.dataset.process_spans_chunk_task")
 @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
@@ -294,7 +334,6 @@ def test_unresolvable_list_topic_is_refused_and_creates_no_dataset(
     organization,
     workspace,
     ch_seed,
-    monkeypatch,
     action,
     case,
 ):
@@ -305,7 +344,7 @@ def test_unresolvable_list_topic_is_refused_and_creates_no_dataset(
         param = f"want:{uuid.uuid4()}"
     elif case == "malformed":
         param = "not-a-topic"
-    elif case == "other_project":
+    else:
         other = Project.no_workspace_objects.create(
             name=f"Other Observe Project {uuid.uuid4().hex[:8]}",
             organization=organization,
@@ -314,8 +353,6 @@ def test_unresolvable_list_topic_is_refused_and_creates_no_dataset(
             trace_type="observe",
         )
         param = f"want:{_topics.topic(other, 'Theirs').id}"
-    else:
-        monkeypatch.setattr(gate, "topics_enabled", lambda _request: False)
     before = Dataset.no_workspace_objects.count()
 
     response = _add(

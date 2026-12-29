@@ -1017,7 +1017,12 @@ def _list_topic_entries(
     request, project_id, list_topic: str, filters: list[dict]
 ) -> list[dict]:
     """The id-list filter the Trace list appends for its ``topic``: the same
-    window and cap, so the selection holds the traces the grid counted."""
+    window and cap, so the selection holds the traces the grid counted.
+    With Topics off the list ignores its topic, so the selection does too."""
+    from tracer.services.topics.gate import topics_enabled
+
+    if not topics_enabled(request):
+        return []
     try:
         return resolve_topic_filter_within_cap(
             request,
