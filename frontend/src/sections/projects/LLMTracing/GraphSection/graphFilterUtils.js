@@ -11,6 +11,9 @@ const isNativeScopeFilter = (filter) =>
 export const isCreatedAtFilter = (f) =>
   f?.column_id === CREATED_AT && isNativeScopeFilter(f);
 
+export const isProjectScopeFilter = (f) =>
+  f?.column_id === "project_id" && isNativeScopeFilter(f);
+
 // Default created_at entry derived from the date picker, added only when the
 // combined filters don't already carry an explicit created_at filter.
 export const buildDefaultDateEntry = (existingFilters, dateFilter) => {
@@ -88,9 +91,7 @@ export const selectPanelGraphFilters = (
  * multi-project, negative, or otherwise non-equality predicate.
  */
 export const singleProjectIdFromFilters = (filters) => {
-  const projectFilters = (filters || []).filter(
-    (filter) => filter?.column_id === "project_id" && isNativeScopeFilter(filter),
-  );
+  const projectFilters = (filters || []).filter(isProjectScopeFilter);
   if (projectFilters.length !== 1) return null;
 
   const config = projectFilters[0]?.filter_config || {};

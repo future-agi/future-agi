@@ -23,16 +23,18 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { statusColors } from "src/utils/runStatus";
 import {
-  LOG_KEPT_DAYS,
   firstErrorOf,
   formatClock,
   formatSpan,
-  logText,
   shareOf,
   stepEndedOnWarning,
   summaryOf,
-  triggerTextDownload,
 } from "./sandboxLogUtils";
+import {
+  LOG_KEPT_DAYS,
+  logText,
+  triggerTextDownload,
+} from "src/api/simulate-environments/sandboxLogText";
 import useLogClock from "./useLogClock";
 
 const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";

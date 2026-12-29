@@ -102,6 +102,7 @@ from accounts.utils import (
     EmailDomainBlocked,
     WorkEmailRequired,
     build_password_reset_link,
+    check_signup_values,
     first_signup,
     invite_resend_skip_event,
     mark_invite_acceptance_reporting_pending,
@@ -761,11 +762,49 @@ def user_signup(request):
             if refused is not None:
                 return refused
 
+        # Only the listed fields reach account creation.
+        if oss_mode:
+            allowed_fields = {
+                "email",
+                "full_name",
+                "company_name",
+                "password",
+            }
+        else:
+            allowed_fields = {
+                "email",
+                "full_name",
+                "company_name",
+                "allow_email",
+            }
+
+        sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
+
+        # A refusal follows from the submitted values alone. The address is
+        # looked up only once they pass.
+        try:
+            check_signup_values(sanitized_data)
+        except Exception:
+            # No account was created, so this signup does not count.
+            _refund_signup_slots(reserved_slots)
+            raise
+
+        # An account is stored under the normalized form of its address, so an
+        # internationalized domain is looked up in both spellings.
+        stored_email = User.objects.normalize_email(email)
+
         # An existing account reserves its mailbox, including a legacy spelling.
         # Return a uniform response without confirming account existence.
-        if User.objects.using("default").filter(email__iexact=email).exists():
+        if (
+            User.objects.using("default")
+            .filter(Q(email__iexact=email) | Q(email__iexact=stored_email))
+            .exists()
+        ):
             uniform_response = oss_open_mode or not oss_mode
-            if not uniform_response:
+            if uniform_response:
+                # Hash once, as creating an account does.
+                make_password(sanitized_data.get("password") or None)
+            else:
                 _refund_signup_slots(reserved_slots)
             logger.info(
                 "signup_rejected",
@@ -785,24 +824,6 @@ def user_signup(request):
             return _gm.bad_request(
                 "Unable to complete sign-up with the provided details."
             )
-
-        # Allowlist fields to prevent hidden-parameter attacks
-        if oss_mode:
-            allowed_fields = {
-                "email",
-                "full_name",
-                "company_name",
-                "password",
-            }
-        else:
-            allowed_fields = {
-                "email",
-                "full_name",
-                "company_name",
-                "allow_email",
-            }
-
-        sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
         try:
             # Off OSS the password is emailed, never set here, so only the

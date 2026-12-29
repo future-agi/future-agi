@@ -4,7 +4,7 @@ import {
   MAX_TRANSCRIPT_CHARS,
   MAX_TRANSCRIPTS,
 } from "src/api/simulate-environments/evidenceImports";
-import { sessionTracesLink } from "src/sections/projects/Insights/insightsLinks";
+import { paths } from "src/routes/paths";
 
 // What the import review says. One term per thing: an "import" holds "cases",
 // each from one Observe session or call, one dataset row, or one transcript a
@@ -19,13 +19,13 @@ export const EVIDENCE_ACTION_ID = "create-environment-test";
 // The kinds Observe keeps; a transcript or a dataset row comes from outside it.
 export const OBSERVE_KINDS = new Set(["session", "call", "trace"]);
 
-// Where Observe shows a case's source: a session's traces around when it ran, or
-// the call's or trace's own trace. None for evidence from outside Observe.
+// Where Observe shows a case's source: the session's own page, or the call's or
+// trace's own trace. None for evidence from outside Observe.
 export const observeHref = (projectId, kind, one) => {
   if (!OBSERVE_KINDS.has(kind) || !projectId || !one.source_id) return null;
   return kind !== "session"
     ? `/dashboard/observe/${projectId}/trace/${encodeURIComponent(one.source_id)}`
-    : sessionTracesLink(projectId, one.source_id, one.started_at);
+    : paths.dashboard.observeSession(projectId, one.source_id);
 };
 
 // A transcript or dataset import nobody marked as production: the mark is

@@ -158,6 +158,14 @@ describe("comparing a reply with an earlier one", () => {
     ).toEqual({ of: 2, kind: "all", n: 6 });
     expect(repeats("Something new", [{ n: 1, text: reply }])).toBeNull();
   });
+
+  it("finds a short question that is asked again, and no mere courtesy", () => {
+    const again = (text) => repeats(text, [{ n: 3, text }])?.kind;
+    expect(again("Is there anything else I can help with?")).toBe("reply");
+    expect(again("OK.")).toBeUndefined();
+    expect(again("OK, thank you!")).toBeUndefined();
+    expect(again("Congratulations everybody!")).toBeUndefined();
+  });
 });
 
 describe("what the user repeats of a reply", () => {

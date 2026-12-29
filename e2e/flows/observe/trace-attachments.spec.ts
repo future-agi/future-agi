@@ -8,7 +8,7 @@ import type { TestActor } from '../../lib/provisioning';
 import { sendOtlpExport, type OtlpKeyValue, type OtlpSpan } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
 import { assertReadyAttachmentOccurrences, assertImmutableAttachmentFacts, readAttachmentOccurrences,
-  readAttachmentRefs, readAttachmentRoots, readAttachmentMessages, readAttachmentSessions,
+  readAttachmentAttributeKeys, readAttachmentRoots, readAttachmentMessages, readAttachmentSessions,
   type AttachmentSeedFacts, type AttachmentRow } from '../../lib/attachment-probe';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
@@ -307,7 +307,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
     ],
     backendChecks: [
       'PG: exactly the five seeded occurrences have their own scope, capture binding, trace/span and placement, ready Attachment-owned verified MIME/length/sha256 equal to the pre-upload ledger, and complete immutable version and storage binding',
-      'CH spans FINAL: each parent carries exactly the seeded refs, both voice roots remain parentless conversation roots, and stored input plus trace-detail input retain image/PDF fi-attachment occurrence URIs independently of placement and carrier construction',
+      'CH spans FINAL: every seeded span is stored and none holds a fi.attachment.* attribute in any attribute column, both voice roots remain parentless conversation roots, and stored input plus trace-detail input retain image/PDF fi-attachment occurrence URIs independently of placement and carrier construction',
       'API: voice detail projects each call\'s recording as ready on its own parent span with a mixed Ogg/Opus manifest of 7,000 ms (LiveKit) and 200 ms (Pipecat), and the trace detail projects exactly the seeded attachments as ready and carries the tool span\'s seeded input and output, which Conversation never renders',
       'API: the viewer gateway serves all five originals with fixture length/MIME/sha256, recording Range/HEAD and renewal preserve exact bytes, anonymous media is denied and resolve without credentials is 401; a known authorized attachment UUID used as an occurrence is not_found',
       'API: the waveform uses the selected peaks grant, its actual gateway bytes and their dimension header; the unavailable-peaks slider remains keyboard operable',
@@ -328,7 +328,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
   page.on('request', r => { if (r.resourceType() === 'media') media.push(new URL(r.url()).pathname); });
   try {
     const { suffix, voiceProject, traceProject, livekitTraceId, pipecatTraceId, traceId,
-      livekitRoot, livekitSession, pipecatRoot, llmSpan, livekitRecording, pipecatRecording,
+      livekitRoot, livekitSession, pipecatRoot, traceRoot, llmSpan, livekitRecording, pipecatRecording,
       image, audio, document, traced, userText, expectedMessageInput,
       lookupSpan, inventorySpan, toolCanaries } = await test.step('seed: original synthetic F01 media and SDK-shaped trees', async () => {
       const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -438,7 +438,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       }) });
 
       return { suffix, voiceProject, traceProject, livekitTraceId, pipecatTraceId, traceId,
-        livekitRoot, livekitSession, pipecatRoot, llmSpan, livekitRecording, pipecatRecording,
+        livekitRoot, livekitSession, pipecatRoot, traceRoot, llmSpan, livekitRecording, pipecatRecording,
         image, audio, document, traced, userText, expectedMessageInput, lookupSpan, inventorySpan, toolCanaries };
     }, { timeout: 90_000 });
     const allSeeded = [livekitRecording, pipecatRecording, ...traced.seeded];
@@ -469,20 +469,22 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       }))) });
     });
 
-    await test.step('storage: CH spans FINAL carry the refs; both voice roots are conversation roots', async () => {
-      const refs = async (projectId: string, traceKey: string) => (await readAttachmentRefs(probe, projectId, traceKey))
-        .map(row => ({ id: row.id, occurrences: (JSON.parse(row.refs) as { occurrence_id: string }[]).map(r => r.occurrence_id).sort() }));
+    await test.step('storage: CH spans FINAL hold no attachment attribute; both voice roots are conversation roots', async () => {
+      // carriers() sent all four keys on three of these spans; each span is listed, so a missing one fails.
+      const withoutKeys = (...spanIds: string[]) => [...spanIds].sort().map(id => ({ id, keys: [] as string[] }));
       const roots = (traceKey: string) => readAttachmentRoots(probe, voiceProject, traceKey);
       const storedMessages = async () => (await readAttachmentMessages(probe, traceProject, traceId, llmSpan))
         .map(row => ({ id: row.id, input: JSON.parse(row.input), input_attribute: JSON.parse(row.input_attribute) }));
-      // Collector refs and roots share one SPAN_VISIBLE budget, retaining exact sets.
+      // Attribute keys and roots share one SPAN_VISIBLE budget, retaining exact sets.
       await expect.poll(async () => [
-        await refs(voiceProject, livekitTraceId), await refs(voiceProject, pipecatTraceId), await refs(traceProject, traceId),
+        await readAttachmentAttributeKeys(probe, voiceProject, livekitTraceId),
+        await readAttachmentAttributeKeys(probe, voiceProject, pipecatTraceId),
+        await readAttachmentAttributeKeys(probe, traceProject, traceId),
         [...await roots(livekitTraceId), ...await roots(pipecatTraceId)], await storedMessages(),
       ], POLL.SPAN_VISIBLE).toStrictEqual([
-        [{ id: livekitSession, occurrences: [livekitRecording.occurrenceId] }],
-        [{ id: pipecatRoot, occurrences: [pipecatRecording.occurrenceId] }],
-        [{ id: llmSpan, occurrences: traced.seeded.map(item => item.occurrenceId).sort() }],
+        withoutKeys(livekitRoot, livekitSession, lookupSpan),
+        withoutKeys(pipecatRoot, inventorySpan),
+        withoutKeys(traceRoot, llmSpan),
         [{ id: livekitRoot, name: LIVEKIT_ROOT, observation_type: CONVERSATION },
           { id: pipecatRoot, name: PIPECAT_ROOT, observation_type: CONVERSATION }],
         [{ id: llmSpan, input: expectedMessageInput, input_attribute: expectedMessageInput }],

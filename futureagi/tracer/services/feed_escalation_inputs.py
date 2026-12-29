@@ -3,8 +3,9 @@
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
 from django.db.models import CharField, Count, F, Min, OuterRef, Q, Subquery, Value
-from django.db.models.functions import Cast, Coalesce, Concat
+from django.db.models.functions import Cast, Coalesce, Concat, Least
 from django.db.models.query import QuerySet
 
 from tracer.models.trace_error_analysis import ErrorClusterTraces
@@ -16,6 +17,8 @@ from tracer.services.feed_escalation_policy import (
     WINDOW,
     Counts,
 )
+
+logger = structlog.get_logger(__name__)
 
 
 class CountUnavailable(ValueError):
@@ -56,27 +59,46 @@ def evidence_since(boundary: datetime) -> datetime:
     return boundary - WINDOW - BASELINE_WINDOW - PROCESSING_ALLOWANCE
 
 
-def _aggregate(qs, *, identity, trace, boundary, now, unit="findings") -> Counts:
+def _with_event_time(qs: QuerySet[Any]) -> QuerySet[Any]:
+    # A row is written after its span ends, so its creation time bounds a
+    # source clock that runs ahead. The issue's first/last seen keep the
+    # reported time; counts need a time bounded by receipt.
+    annotated: QuerySet[Any] = qs.annotate(event_at=Least("occurred_at", "created_at"))
+    return annotated
+
+
+def _aggregate(
+    qs, *, cluster_id, identity, trace, boundary, now, unit="findings"
+) -> Counts:
     # Rows recorded before the range cannot count, so a missing time there
     # must not block evaluation (pre-upgrade history is never repaired).
     if qs.filter(
         occurred_at__isnull=True, created_at__gte=evidence_since(boundary)
     ).exists():
         raise CountUnavailable("Required occurrence timestamp is unavailable")
-    if qs.filter(occurred_at__gt=now).exists():
-        raise CountUnavailable("Occurrence timestamp is in the future")
-    current = Q(occurred_at__gte=boundary - WINDOW, occurred_at__lt=boundary)
-    historical = Q(
-        occurred_at__gte=boundary - WINDOW - BASELINE_WINDOW,
-        occurred_at__lt=boundary - WINDOW,
-    )
-    result = qs.filter(
-        occurred_at__gte=boundary - WINDOW - BASELINE_WINDOW, occurred_at__lte=now
-    ).aggregate(
-        current=Count(identity, distinct=True, filter=current),
-        historical=Count(identity, distinct=True, filter=historical),
-        traces=Count(trace, distinct=True, filter=current),
-        next_occurrence=Min("occurred_at", filter=Q(occurred_at__gte=boundary)),
+    skewed = qs.filter(
+        created_at__gte=evidence_since(boundary), occurred_at__gt=now
+    ).count()
+    if skewed:
+        logger.warning(
+            "feed_escalation_future_occurrence",
+            cluster_id=str(cluster_id),
+            rows=skewed,
+        )
+    lower = boundary - WINDOW - BASELINE_WINDOW
+    current = Q(event_at__gte=boundary - WINDOW, event_at__lt=boundary)
+    historical = Q(event_at__gte=lower, event_at__lt=boundary - WINDOW)
+    result = (
+        _with_event_time(qs)
+        # The occurred_at bound keeps the occurrence index usable and drops
+        # NULLs; event_at <= occurred_at, so it loses nothing.
+        .filter(occurred_at__gte=lower, event_at__gte=lower)
+        .aggregate(
+            current=Count(identity, distinct=True, filter=current),
+            historical=Count(identity, distinct=True, filter=historical),
+            traces=Count(trace, distinct=True, filter=current),
+            next_occurrence=Min("event_at", filter=Q(event_at__gte=boundary)),
+        )
     )
     return Counts(
         result["current"],
@@ -171,6 +193,7 @@ def count_occurrences(
             )
         result = _aggregate(
             members,
+            cluster_id=cluster.pk,
             identity="occurrence_identity",
             trace="eval_logger__trace_id",
             boundary=boundary,
@@ -179,9 +202,8 @@ def count_occurrences(
         )
         if cluster.eval_target_type == "session":
             session_ids = list(
-                members.filter(
-                    occurred_at__gte=boundary - WINDOW, occurred_at__lt=boundary
-                )
+                _with_event_time(members)
+                .filter(event_at__gte=boundary - WINDOW, event_at__lt=boundary)
                 .values_list("eval_logger__trace_session_id", flat=True)
                 .distinct()
             )
@@ -217,6 +239,7 @@ def count_occurrences(
     if hasattr(cluster, "issue_state"):
         return _aggregate(
             current_memberships().filter(cluster=cluster),
+            cluster_id=cluster.pk,
             identity="finding_id",
             trace="trace_id",
             boundary=boundary,
@@ -230,6 +253,7 @@ def count_occurrences(
     )
     return _aggregate(
         findings,
+        cluster_id=cluster.pk,
         identity="id",
         trace="scan_result__trace_id",
         boundary=boundary,

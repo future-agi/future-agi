@@ -614,12 +614,19 @@ describe("The list of change explanations", () => {
     ).toHaveTextContent("Recovered on Dec 3");
   });
 
-  it("says a saved change is still true", async () => {
+  it("says a saved change is still true, and when that was last seen", async () => {
+    const [first, ...rest] = ROWS;
+    const checked = {
+      ...first,
+      snapshot_at: "2026-11-30T00:00:00+00:00",
+      truth_checked_at: "2026-12-01T09:00:00+00:00",
+    };
+    listed([checked, ...rest]);
     renderPage();
     await screen.findAllByTestId("why-list-row");
     const [still, recovered] = rowsIn("Moved your numbers");
     expect(within(still).getByTestId("why-row-still-true")).toHaveTextContent(
-      "Still true",
+      "Still true on Dec 1",
     );
     expect(within(recovered).queryByTestId("why-row-still-true")).toBeNull();
     const [noise] = rowsIn(NOISE);

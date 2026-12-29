@@ -120,6 +120,9 @@ describe("a step in an Ask answer's share", () => {
     expect(askWhyAnswer(["Yes", "No"], null)).toBe("No");
     expect(askWhyAnswer(["Yes", "No"], "Yes")).toBe("Yes");
     expect(askWhyAnswer(["Refund", "Billing"], null)).toBe("");
+    // Where the page knows which answer is bad, that one.
+    expect(askWhyAnswer(["Yes", "No"], null, "Yes")).toBe("Yes");
+    expect(askWhyAnswer(["Yes", "No"], "No", "Yes")).toBe("No");
   });
 });
 
