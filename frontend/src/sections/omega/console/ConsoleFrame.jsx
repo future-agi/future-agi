@@ -6,12 +6,19 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import { Helmet } from "react-helmet-async";
 
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
 import {
   badgeText,
@@ -33,11 +40,17 @@ import {
   consoleFrameAttributes,
   consoleOrigin,
 } from "./console-config";
-import { CONSOLE_LABEL, consoleGateCopy } from "./console-copy";
+import {
+  CONSOLE_LABEL,
+  CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID,
+  consoleExpiredSignInCopy,
+  consoleGateCopy,
+} from "./console-copy";
 import ConsoleViewerPanel from "./ConsoleViewerPanel";
 import { createConsoleTelemetry } from "./console-telemetry";
 import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 import { useConsoleKey } from "./use-console-key";
+import { useConsoleSignInExpired } from "./useConsoleSignInExpired";
 import { useHostNavigateMessages } from "./use-host-navigate";
 import { useHostWorkspaceMessages } from "./use-host-workspaces";
 
@@ -82,6 +95,7 @@ export default function ConsoleFrame({
   const frame = useMemo(() => consoleFrameAttributes(src), [src]);
   const containerRef = useRef(null);
   const [status, setStatus] = useState(EMBED_STATUS.connecting);
+  const { expired: signInExpired } = useConsoleSignInExpired({ status });
   const key = useConsoleKey(mintAssertion ? { mintAssertion } : undefined);
   const { setFrameShown } = useConsoleChrome();
   const telemetry = useMemo(() => createConsoleTelemetry(), []);
@@ -95,14 +109,20 @@ export default function ConsoleFrame({
     ADMIN_ROLES.has(currentWorkspaceRole);
 
   const connected = status === EMBED_STATUS.connected;
+  const reloadPage = useCallback(() => {
+    window.location.reload();
+  }, []);
   const copy = useMemo(() => {
+    if (signInExpired) {
+      return consoleExpiredSignInCopy({ onReload: reloadPage });
+    }
     // The no-answer panel names, for an admin, where this frame looked for
     // the Console.
     const words = consoleGateCopy(key.mintFailure, { src, admin });
     // Waiting for the Console to confirm its key is still part of opening it,
     // so the pending panel keeps the same words.
     return { ...words, checking: words.connecting };
-  }, [key.mintFailure, src, admin]);
+  }, [signInExpired, reloadPage, key.mintFailure, src, admin]);
 
   const { onStatusChange: keyStatusChange } = key;
   const onStatusChange = useCallback(
@@ -207,6 +227,26 @@ export default function ConsoleFrame({
       <Helmet defer={false}>
         <title>{title}</title>
       </Helmet>
+      {connected && signInExpired ? (
+        <Alert
+          severity="warning"
+          data-testid="omega-console-sign-in-expired"
+          sx={{ flexShrink: 0, minWidth: 0 }}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={reloadPage}
+              data-testid={CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              {SIGN_IN_EXPIRED_ACTION}
+            </Button>
+          }
+        >
+          {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
+        </Alert>
+      ) : null}
       <EmbeddedSurface
         src={src}
         expectedOrigin={expectedOrigin || undefined}
