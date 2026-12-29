@@ -107,7 +107,7 @@ def alert_email_worker_available():
 
 def send_alert_email(alert, event_type, context=None):
     """Send one event as an email of its own (send_alert_email_activity)."""
-    subject = f"[Agentcc] Alert: {event_type.replace('.', ' ').title()}"
+    subject = f"[Future AGI] Alert: {event_type.replace('.', ' ').title()}"
     body = _render_email_body(alert.name, event_type, context or {})
     result = deliver_email(alert, alert.recipients, subject, body)
     if result.get("success"):
@@ -137,7 +137,7 @@ def _render_email_body(alert_name, event_type, context):
     return f"""
     <div style="font-family:sans-serif;max-width:600px;margin:0 auto">
         <div style="background:#1a1a2e;color:#fff;padding:16px 24px;border-radius:8px 8px 0 0">
-            <h2 style="margin:0;font-size:18px">Agentcc Gateway Alert</h2>
+            <h2 style="margin:0;font-size:18px">Future AGI Gateway Alert</h2>
         </div>
         <div style="padding:24px;border:1px solid #e0e0e0;border-top:none;border-radius:0 0 8px 8px">
             <p style="margin:0 0 8px"><strong>Alert:</strong> {alert_name}</p>
@@ -145,7 +145,7 @@ def _render_email_body(alert_name, event_type, context):
             {details_html}
             <hr style="margin:16px 0;border:none;border-top:1px solid #e0e0e0">
             <p style="color:#888;font-size:12px;margin:0">
-                This alert was sent by Agentcc Gateway. Manage alerts in your dashboard settings.
+                This alert was sent by Future AGI Gateway. Manage alerts in your dashboard settings.
             </p>
         </div>
     </div>
@@ -499,9 +499,9 @@ def send_alert_digest(alert, pending):
     event_types = sorted(pending)
     labels = [event_label(event) for event in event_types]
     if len(labels) == 1:
-        subject = f"[Agentcc] Alert: {labels[0]}"
+        subject = f"[Future AGI] Alert: {labels[0]}"
     else:
-        subject = f"[Agentcc] Alert: {alert.name}: {', '.join(labels)}"
+        subject = f"[Future AGI] Alert: {alert.name}: {', '.join(labels)}"
     body = _render_digest_body(
         alert, [(event, pending[event]) for event in event_types]
     )
@@ -517,11 +517,11 @@ def send_test_email(alert, recipient=None):
     result = deliver_email(
         alert,
         [recipient] if recipient else alert.recipients,
-        f"[Agentcc] Alert: {event_label('test.email')}",
+        f"[Future AGI] Alert: {event_label('test.email')}",
         _render_email_body(
             alert.name,
             "test.email",
-            {"message": "This is a test email from Agentcc Gateway."},
+            {"message": "This is a test email from Future AGI Gateway."},
         ),
         look_again=True,
     )
@@ -668,7 +668,7 @@ def _render_digest_body(alert, items):
     return f"""
     <div style="font-family:sans-serif;max-width:600px;margin:0 auto">
         <div style="background:#1a1a2e;color:#fff;padding:16px 24px;border-radius:8px 8px 0 0">
-            <h2 style="margin:0;font-size:18px">Agentcc Gateway Alert</h2>
+            <h2 style="margin:0;font-size:18px">Future AGI Gateway Alert</h2>
         </div>
         <div style="padding:24px;border:1px solid #e0e0e0;border-top:none;border-radius:0 0 8px 8px">
             <p style="margin:0 0 8px"><strong>Alert:</strong> {html.escape(str(alert.name))}</p>
