@@ -119,7 +119,7 @@ var omittedParams = map[ChatRoute]map[string]bool{
 	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
 		"parallel_tool_calls", "functions", "is_error", "input_audio", "file", "image", "cache_control", "custom_tools"),
-	RouteAccount: names("n", "functions", "custom_tools"),
+	RouteAccount: names("n", "functions", "file", "custom_tools"),
 }
 
 // someSent holds the settings on a route's list of which the provider takes some
@@ -175,7 +175,7 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 		case "image":
 			left = left && partsLeft(route, req, "image_url") > 0
 		case "file", "input_audio":
-			left = left || partsLeft(route, req, param.name) > 0
+			left = left || partsLeft(route, req, param.name) > 0 || param.name == "file" && fileLinksLeft(route, req)
 		case "cache_control":
 			left = left && leavesCacheMarks(route, req)
 		}
