@@ -45,7 +45,7 @@ func flushRoutes() []flushRoute {
 		rt.name, rt.path, rt.body = name, path, body
 		return rt
 	}
-	return []flushRoute{
+	routes := []flushRoute{
 		overChat("chat", "/v1/chat/completions", `{"model":"gpt-5.5","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
 		overChat("completions", "/v1/completions", `{"model":"gpt-5.5","stream":true,"prompt":"hi"}`),
 		overChat("messages over chat", "/v1/messages", fmt.Sprintf(flushMessages, "gpt-5.5")),
@@ -69,6 +69,9 @@ func flushRoutes() []flushRoute {
 			"event: thread.message.delta\ndata: {\"id\":\"msg\",\"object\":\"thread.message.delta\",\"delta\":{\"content\":[{\"index\":0,\"type\":\"text\",\"text\":{\"value\":\"%s\"}}]}}\n\n",
 			"event: done\ndata: [DONE]\n\n", "event: error\ndata: {\"error\":{\"message\":\"down\",\"type\":\"server_error\"}}\n\n"},
 	}
+	overMessages := routes[4]
+	overMessages.name, overMessages.path, overMessages.body = "responses over messages", "/v1/responses", `{"model":"claude-sonnet-5-5","stream":true,"input":"hi"}`
+	return append(routes, overMessages)
 }
 
 // texts are the events with the words from to to-1 of rt.
@@ -372,13 +375,16 @@ func TestEventsThatArriveTogetherLeaveTogether(t *testing.T) {
 				t.Errorf("%d flushes for %d events that came one by one", each, words)
 			}
 			// The other routes have a queue in between. How full it is depends on the machine.
-			if relayed := strings.HasPrefix(rt.start, "event:") || rt.start == ""; relayed && flushes > words/4 {
+			if queued := strings.Contains(rt.name, " over ") || strings.HasPrefix(rt.start, "data:"); !queued && flushes > words/4 {
 				t.Errorf("%d flushes for %d events that came together", flushes, words)
 			}
+			rest := together.text()
 			for i := range words {
-				if !strings.Contains(together.text(), flushWord(i)) {
-					t.Fatalf("word %d is missing", i)
+				at := strings.Index(rest, flushWord(i))
+				if at < 0 {
+					t.Fatalf("word %d is missing, or not in its place", i)
 				}
+				rest = rest[at:]
 			}
 		})
 	}
