@@ -296,7 +296,9 @@ def test_approved_huggingface_model_loads_with_exact_args(hf_loader, model_id):
 def test_builtin_text_embedding_without_params_still_loads(builtin_loaders):
     result = _infer("text_embedding")
 
-    builtin_loaders.text.assert_called_once_with("all-MiniLM-L6-v2")
+    builtin_loaders.text.assert_called_once_with(
+        "all-MiniLM-L6-v2", trust_remote_code=False
+    )
     assert result["embeddings"] == [[0.3, 0.4]]
 
 

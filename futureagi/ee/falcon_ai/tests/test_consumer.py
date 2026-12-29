@@ -543,6 +543,33 @@ class TestFalconAIConsumer:
         assert float(properties["raw_cost_usd"]) == pytest.approx(expected)
         assert float(properties["gateway_cost_usd"]) == gateway_cost
 
+    @pytest.mark.parametrize("month", [1, 2])
+    @pytest.mark.parametrize(("gateway_cost", "expected"), [(0.02, 0.02), (0, 0.0)])
+    async def test_emit_chat_usage_of_a_model_that_leaves_per_character_pricing(
+        self, settings, monkeypatch, month, gateway_cost, expected
+    ):
+        """Held at a date when it priced by the character, a chat turn is
+        charged as it was then, before and after its token prices begin."""
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+        monkeypatch.setattr(
+            model_pricing, "_utcnow", lambda: datetime(2027, month, 2, tzinfo=UTC)
+        )
+        consumer = _make_consumer()
+        consumer.organization_id = "org-123"
+        with (
+            patch("ee.falcon_ai.consumers.emit") as emit,
+            patch("ee.falcon_ai.consumers.BillingConfig") as config,
+        ):
+            config.get.return_value.calculate_ai_credits.return_value = 3
+            consumer._emit_chat_usage(
+                1_000_000, 0, "gemini-2.5-pro", "conv-123", gateway_cost
+            )
+
+        properties = emit.call_args.args[0].properties
+        assert float(properties["raw_cost_usd"]) == pytest.approx(expected)
+
     @patch("ee.falcon_ai.consumers.check_usage")
     @patch("ee.falcon_ai.url_fetcher.fetch_urls_from_message")
     @patch("ee.falcon_ai.consumers.StreamBuffer")

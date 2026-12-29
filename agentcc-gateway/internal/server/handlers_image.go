@@ -154,6 +154,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		recordServedBy(rc, provider)
 		rc.ImageResponse, left = resp, notSent
 		// The model sent, which a route may have put in place of the
 		// requested one: x-agentcc-model-used, the request log and the

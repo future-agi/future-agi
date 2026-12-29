@@ -139,6 +139,7 @@ export function isTransient(error) {
  * about 15 s). Stream and idempotent mutation callers still use isTransient.
  */
 export const retryRead = (count, error) =>
+  !error?.signInExpired &&
   isTransient(error) &&
   error.status !== 401 &&
   !isRateLimited(error) &&
@@ -146,7 +147,7 @@ export const retryRead = (count, error) =>
 
 /** Mutations that carry an Idempotency-Key may be re-sent once, with the same key. */
 export const retryIdempotent = (count, error) =>
-  count < 1 && isTransient(error);
+  !error?.signInExpired && count < 1 && isTransient(error);
 
 export { newIdempotencyKey } from "./idempotency";
 

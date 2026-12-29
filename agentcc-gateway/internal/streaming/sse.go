@@ -138,6 +138,11 @@ func (s *SSEWriter) WriteError(apiErr *models.APIError) error {
 type Event struct {
 	Raw  []byte
 	Name string // the event: field, empty when the event has none
+
+	// TextDelta marks a text delta of a Messages stream in exactly its usual form (textDelta),
+	// and TextSize is the size of its text when it is decoded. Only EventReader sets them.
+	TextDelta bool
+	TextSize  int
 }
 
 // Data is the event's data: lines, joined by newlines. It is read from Raw on
@@ -186,11 +191,16 @@ func NewEventReader(r io.Reader) *EventReader {
 // the error comes is incomplete, and a client parser would drop it.
 func (er *EventReader) Next() (Event, error) {
 	var ev Event
+	var line longLine
 	hasField := false
 	lineStart := 0
 	for {
 		fragment, err := er.r.ReadSlice('\n')
-		ev.Raw = append(ev.Raw, fragment...)
+		if size := len(ev.Raw) + line.size + len(fragment); err == bufio.ErrBufferFull && size > answer.SmallText && size <= MaxEventBytes {
+			line.add(fragment)
+			continue
+		}
+		ev.Raw = line.join(ev.Raw, fragment)
 		if len(ev.Raw) > MaxEventBytes {
 			return ev, ErrEventTooLarge
 		}
@@ -203,6 +213,9 @@ func (er *EventReader) Next() (Event, error) {
 		case len(field) == 0:
 			// A blank line ends an event; blank lines before one stay in its Raw.
 			if hasField && err == nil {
+				if ev.TextSize, ev.TextDelta = textDelta(ev.Raw); ev.TextDelta {
+					return ev, nil // it has a handful of entries
+				}
 				return ev, checkEntries(ev)
 			}
 		case bytes.HasPrefix(field, []byte("event:")):
@@ -218,6 +231,37 @@ func (er *EventReader) Next() (Event, error) {
 			return ev, err
 		}
 	}
+}
+
+// longLine is what has arrived of a line that makes its event a large one. It is kept in
+// pieces, so that it is copied once more when it has ended, and not each time that it grows.
+type longLine struct {
+	pieces [][]byte
+	size   int
+}
+
+func (l *longLine) add(fragment []byte) {
+	last := len(l.pieces) - 1
+	if last < 0 || len(l.pieces[last])+len(fragment) > cap(l.pieces[last]) {
+		l.pieces = append(l.pieces, make([]byte, 0, max(len(fragment), min(l.size, answer.SmallText))))
+		last++
+	}
+	l.pieces[last] = append(l.pieces[last], fragment...)
+	l.size += len(fragment)
+}
+
+// join returns raw with the line and its end after it, and empties the line. The result has
+// memory for just that and the empty line that ends an event, unless the line is short beside
+// raw: an event of many lines grows as append grows it, by a quarter or more each time.
+func (l *longLine) join(raw, end []byte) []byte {
+	if l.size > len(raw)/4 {
+		raw = append(make([]byte, 0, len(raw)+l.size+len(end)+len("\r\n")), raw...)
+	}
+	for _, piece := range l.pieces {
+		raw = append(raw, piece...)
+	}
+	*l = longLine{}
+	return append(raw, end...)
 }
 
 // checkEntries is answer.ErrTooManyEntries for an event whose data would need

@@ -242,6 +242,20 @@ def grow(
                 break
             left = tried.get("left", 0)
             if pool.facts:
+                from ee.agenthub.topics import billing
+
+                try:
+                    capped = billing.cap_reached(
+                        project.organization, project, n_units=min(len(pool.facts), 50)
+                    )
+                except billing.CreditCheckUnavailable:
+                    logger.warning(
+                        "topics_grow_credit_check_unavailable",
+                        project_id=str(project.id),
+                    )
+                    break
+                if capped:
+                    break
                 made, moved, down = _told_step(
                     project, config, lens, pool, window, now, spend
                 )
@@ -267,6 +281,21 @@ def grow(
         # that keep copies are told, once a night, however it ends.
         if untold:
             night.note_moved(project)
+        if looked_at and spend.cost_usd > 0:
+            from ee.agenthub.topics import billing
+
+            try:
+                billing.charge_units(
+                    project.organization,
+                    project,
+                    min(looked_at, 50),
+                    spend,
+                    f"grow:{project.id}:{lens_id}:{window[0].date().isoformat()}",
+                )
+            except Exception:
+                logger.exception(
+                    "topics_grow_charge_failed", project_id=str(project.id)
+                )
     if looked_at:
         logger.info(
             "topics_grown",

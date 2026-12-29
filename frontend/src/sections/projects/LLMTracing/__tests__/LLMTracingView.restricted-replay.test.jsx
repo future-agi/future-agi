@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LLMTracingView from "../LLMTracingView";
 import { OBSERVE_WRITE_NOTICE } from "../bulkActionPermissions";
+import { ATTRIBUTE_KEY_BUDGET } from "src/api/contracts/filter-contract";
 import { EVIDENCE_ACTION_ID } from "src/sections/simulate/environments/evidence/evidence.constants";
 
 // Replaying calls creates scenarios and a Run Simulation run, which an org
@@ -21,6 +22,7 @@ const harness = vi.hoisted(() => ({
     setHeaderConfig: vi.fn(),
   },
   callLogsGridProps: [],
+  customColumnDialogProps: [],
   selectAllBannerProps: [],
   llmTracingState: {},
   params: { observeId: "project-1" },
@@ -270,7 +272,12 @@ vi.mock("../SelectAllBanner", () => ({
 }));
 vi.mock("../FilterChips", () => ({ default: () => null }));
 vi.mock("../TracingControls", () => ({ default: () => null }));
-vi.mock("../CustomColumnDialog", () => ({ default: () => null }));
+vi.mock("../CustomColumnDialog", () => ({
+  default: (props) => {
+    harness.customColumnDialogProps.push(props);
+    return null;
+  },
+}));
 vi.mock("src/components/custom-datepicker/DatePicker", () => ({
   default: () => null,
 }));
@@ -434,6 +441,23 @@ describe("LLMTracingView replay for an org restricted to Environments", () => {
       }),
     );
   });
+
+  it.each(["trace", "spans"])(
+    "gives the custom column dialog the attribute-key budget on the %s tab",
+    async (tab) => {
+      harness.user = { restrict_simulate_to_environments: false };
+      harness.projectDetail = { source: "observe" };
+      harness.selectedTab = tab;
+      harness.customColumnDialogProps = [];
+      renderView();
+      await waitFor(() =>
+        expect(harness.customColumnDialogProps.length).toBeGreaterThan(0),
+      );
+      expect(harness.customColumnDialogProps.at(-1).attributeKeyBudget).toBe(
+        ATTRIBUTE_KEY_BUDGET,
+      );
+    },
+  );
 
   it("sends a select-all of calls without the simulation calls the grid leaves out", async () => {
     harness.user = { restrict_simulate_to_environments: false };
