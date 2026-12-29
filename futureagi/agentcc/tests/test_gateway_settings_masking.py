@@ -50,7 +50,7 @@ class TestWebhookHeaderAndUrlMasking:
     ):
         monkeypatch.setattr(
             "agentcc.serializers.webhook.ensure_public_http_url",
-            lambda url, _msg: url,
+            lambda url, _msg, **_kwargs: url,
         )
         webhook = AgentccWebhook.no_workspace_objects.create(
             organization=organization,
@@ -85,7 +85,7 @@ class TestWebhookHeaderAndUrlMasking:
     ):
         monkeypatch.setattr(
             "agentcc.serializers.webhook.ensure_public_http_url",
-            lambda url, _msg: url,
+            lambda url, _msg, **_kwargs: url,
         )
         webhook = AgentccWebhook.no_workspace_objects.create(
             organization=organization,
@@ -113,7 +113,7 @@ class TestWebhookHeaderAndUrlMasking:
     ):
         monkeypatch.setattr(
             "agentcc.serializers.webhook.ensure_public_http_url",
-            lambda url, _msg: url,
+            lambda url, _msg, **_kwargs: url,
         )
         placeholder_ser = AgentccWebhookSerializer(
             data={

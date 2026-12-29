@@ -123,9 +123,10 @@ type Handlers struct {
 	// address), set at wiring.
 	// Eligibility rule 4 and the image handler
 	// refuse a model past its shutdown date with 410 model_expired.
-	deprecations  *modeldb.Deprecations
-	goneModels    goneModels // gone_models.go
-	providerHosts map[string]string
+	deprecations     *modeldb.Deprecations
+	goneModels       goneModels // gone_models.go
+	providerHosts    map[string]string
+	operatorPolicies map[string]operatorProviderPolicy
 	// thoughtSignatureModels is catalog.thought_signature_models as the
 	// operator set it, passed into every eligibility input; nil (unset)
 	// leaves the engine's own rule (eligibility.ThoughtSignatureFromGeneration).

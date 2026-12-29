@@ -25,6 +25,8 @@ from tracer.services.clickhouse.read_budget import (
 from tracer.utils.monitor import (
     MONITOR_CH_SETTINGS,
     build_monitor_ch_builder,
+    get_baseline_bucket_seconds,
+    get_evaluation_window_seconds,
     get_interval_kind,
     percentage_change_threshold,
 )
@@ -205,16 +207,7 @@ def _get_frequency_seconds(monitor: UserAlertMonitor) -> int:
     DAILY/MONTHLY metrics are evaluated over a trailing day/30 days whatever
     the alert_frequency (``_get_metric_value``), so they graph per day/month.
     """
-    if monitor.metric_type in (
-        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
-        MonitorMetricTypeChoices.DAILY_COST,
-    ):
-        frequency_seconds = 24 * 60 * 60  # 1 day
-    elif monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
-        frequency_seconds = 30 * 24 * 60 * 60  # 30 days
-    else:
-        frequency_seconds = monitor.alert_frequency * 60
-    return frequency_seconds
+    return get_evaluation_window_seconds(monitor)
 
 
 def _get_display_bucket_seconds(
@@ -666,6 +659,7 @@ def _evaluator_percentage_band(
         hist_start,
         hist_end,
         interval_kind=get_interval_kind(monitor),
+        bucket_seconds=get_baseline_bucket_seconds(monitor),
     )
     result = analytics.execute_ch_query(
         query,

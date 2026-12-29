@@ -206,6 +206,7 @@ describe("The words of a session", () => {
           d: { name: "Groundedness", score: null, status: "running" },
           e: { name: "Passes policy", score: false },
           f: { name: "Verdict", score: "Passed" },
+          g: { name: "Sentiment", score: ["positive", "neutral"] },
         },
       }),
       traceRow(1, { metrics: { total_latency_ms: 0 } }),
@@ -219,6 +220,7 @@ describe("The words of a session", () => {
       "Groundedness Running",
       "Passes policy Fail",
       "Verdict Passed",
+      "Sentiment positive, neutral",
     ].forEach((text) =>
       expect(within(turn(1)).getByText(text)).toBeInTheDocument(),
     );
