@@ -6,6 +6,7 @@ import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
 import { GatewayIcon } from "../../shell/gateway-icons";
+import { mcpEndpoint } from "../../mcp/virtual/virtualServers";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { PLACEHOLDER_BASE_URL, trimBaseUrl } from "../../utils/snippetBaseUrl";
 
@@ -28,22 +29,27 @@ const FOCUS = {
   outlineOffset: 2,
 };
 
-// The gateway's MCP endpoint: its origin (the base URL without /v1) + /mcp.
-export function gatewayMcpUrl(baseUrl) {
+// The gateway's per-app MCP endpoint: its origin (the base URL without /v1)
+// + /mcp/v/<slug> (or /mcp when no slug is supplied). Plain /mcp never serves
+// catalog connectors without a bound virtual server.
+export function gatewayMcpUrl(baseUrl, slug) {
   const base = trimBaseUrl(baseUrl) || PLACEHOLDER_BASE_URL;
-  return `${base.replace(/\/v1$/, "")}/mcp`;
+  const cleanSlug =
+    typeof slug === "string" && slug.trim() ? slug.trim() : undefined;
+  return mcpEndpoint(base, cleanSlug);
 }
 
-export function connectorSnippets(appId, baseUrl) {
+export function connectorSnippets(appId, baseUrl, slug = appId) {
   const base = trimBaseUrl(baseUrl) || PLACEHOLDER_BASE_URL;
-  const mcpUrl = gatewayMcpUrl(base);
+  const mcpUrl = gatewayMcpUrl(base, slug || appId);
   const toolsUrl = `${base}/tools`;
   const id = JSON.stringify(appId);
+  const serverKey = slug || appId || "futureagi-gateway";
   return {
     mcp: JSON.stringify(
       {
         mcpServers: {
-          "futureagi-gateway": {
+          [serverKey]: {
             url: mcpUrl,
             headers: { Authorization: `Bearer \${${API_KEY_ENV}}` },
           },
@@ -136,14 +142,16 @@ export default function ConnectorSnippetPanel({
   appId,
   appName,
   baseUrl,
+  slug,
   placeholder = true,
 }) {
   const [tab, setTab] = useState("mcp");
+  const effectiveSlug = slug || appId;
   const snippets = useMemo(
-    () => connectorSnippets(appId, baseUrl),
-    [appId, baseUrl],
+    () => connectorSnippets(appId, baseUrl, effectiveSlug),
+    [appId, baseUrl, effectiveSlug],
   );
-  const mcpUrl = gatewayMcpUrl(baseUrl);
+  const mcpUrl = gatewayMcpUrl(baseUrl, effectiveSlug);
   const name = appName || appId;
 
   return (
@@ -308,6 +316,7 @@ ConnectorSnippetPanel.propTypes = {
   appId: PropTypes.string.isRequired,
   appName: PropTypes.string,
   baseUrl: PropTypes.string,
+  slug: PropTypes.string,
   // The URL is the placeholder, not the gateway's confirmed address.
   placeholder: PropTypes.bool,
 };
