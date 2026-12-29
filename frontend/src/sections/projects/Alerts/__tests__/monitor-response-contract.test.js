@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { apiPath } from "src/api/contracts/api-surface";
 import { validateContractedResponse } from "src/api/contracts/openapi-contract";
 
-const MONITOR_URL = apiPath(
-  "/tracer/user-alerts/0d6f3c1e-7a41-4c39-9a5e-2f1b8c4d6e70/",
-);
+const MONITOR_URL = apiPath("/tracer/user-alerts/{id}/", {
+  id: "0d6f3c1e-7a41-4c39-9a5e-2f1b8c4d6e70",
+});
 
 const monitor = (lastEvaluationState) => ({
   id: "0d6f3c1e-7a41-4c39-9a5e-2f1b8c4d6e70",
