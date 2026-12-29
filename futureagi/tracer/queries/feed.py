@@ -1695,16 +1695,29 @@ def _resolve_member_traces(
     ``project_id`` (optional) is forwarded so the underlying root read prunes
     by primary-key prefix — see ``_get_root_spans_batch``.
     """
+    return _member_traces_and_roots(
+        trace_ids, project_id, include_unavailable=include_unavailable
+    )[0]
+
+
+def _member_traces_and_roots(
+    trace_ids: list[str],
+    project_id: str | None = None,
+    *,
+    include_unavailable: bool = False,
+) -> tuple[dict, dict]:
+    """``(traces, roots)``: ``_resolve_member_traces``'s trace-likes and the
+    CH root spans, by trace id, they were built from."""
     ids = [str(t) for t in trace_ids if t]
     if not ids:
-        return {}
+        return {}, {}
     roots = _get_root_spans_batch(ids, project_id)
     out: dict = {}
     for tid in ids:
         root = roots.get(tid)
         if root is not None or include_unavailable:
             out[tid] = _CHTraceShim(tid, root)
-    return out
+    return out, roots
 
 
 def _cluster_member_ids(
@@ -3894,6 +3907,7 @@ def _member_page_traces(
     units (a trace, or a session shown by its latest trace), each trace once.
     ``total`` counts every unit."""
     session_by_trace: dict[str, str] = {}
+    every_unit = units == slice(None)
     if omega:
         distinct_traces = (
             base.filter(trace_id__isnull=False)
@@ -3902,14 +3916,14 @@ def _member_page_traces(
             .annotate(latest=Max("occurrence_at"))
             .order_by("-latest", "trace_id")
         )
-        total = distinct_traces.count()
         trace_ids = [str(row["trace_id"]) for row in distinct_traces[units]]
+        total = len(trace_ids) if every_unit else distinct_traces.count()
         return trace_ids, session_by_trace, total
 
     # Legacy/eval unit: a trace, or a session shown by its latest trace.
     member_units = _member_units(base)
-    total = member_units.count()
     page_units = list(member_units[units])
+    total = len(page_units) if every_unit else member_units.count()
     page_session_ids = [str(u["unit"]) for u in page_units if u["trace_id"] is None]
     rep_map = _session_rep_trace_map(page_session_ids, project_id)
     trace_ids = []
@@ -3938,8 +3952,8 @@ def _search_member_traces(
     strict-mode text (``strict_mode_value``) of the row's input
     (``_row_input_text``), so text a withheld row leaves out never matches.
     ClickHouse narrows the candidates (``root_trace_ids_matching``, a
-    superset); each is confirmed here. A trace with no root matches only
-    where its row is built without one (Omega), and then by id only.
+    superset); each is confirmed here. Only a trace that gets a row
+    (``_member_traces_and_roots``) can match.
     """
     from tracer.services.simulation_recordings import strict_mode_value
 
@@ -3957,22 +3971,18 @@ def _search_member_traces(
                         chunk, search, project_id=project_id
                     )
                 )
-    matched = set(by_id) if omega else set()
-    # A legacy row is built only with a root, so an id match is read too.
-    to_read = [
-        tid for tid in trace_ids if tid in candidates or (tid in by_id and not omega)
-    ]
+    matched: set[str] = set()
+    to_read = [tid for tid in trace_ids if tid in candidates or tid in by_id]
     for start in range(0, len(to_read), _TRACE_SEARCH_CONFIRM_BATCH):
         batch = to_read[start : start + _TRACE_SEARCH_CONFIRM_BATCH]
-        roots = _get_root_spans_batch(batch, project_id)
-        for tid in batch:
-            root = roots.get(tid)
-            if root is None:
-                continue
+        traces, roots = _member_traces_and_roots(
+            batch, project_id, include_unavailable=omega
+        )
+        for tid, trace in traces.items():
             if tid in by_id:
                 matched.add(tid)
                 continue
-            text = _row_input_text(root, _CHTraceShim(tid, root))
+            text = _row_input_text(roots.get(tid), trace)
             served = strict_mode_value(text) if text else None
             if served and needle in str(served).lower():
                 matched.add(tid)

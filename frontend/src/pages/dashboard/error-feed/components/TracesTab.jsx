@@ -35,9 +35,12 @@ import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { copyToClipboard } from "src/utils/utils";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import { useDebounce } from "src/hooks/use-debounce";
-import { tracerFeedIssuesTracesListQuerySearchMax } from "src/generated/api-contracts/api.zod";
+import {
+  tracerFeedIssuesTracesListQueryLimitDefault,
+  tracerFeedIssuesTracesListQuerySearchMax,
+} from "src/generated/api-contracts/api.zod";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = tracerFeedIssuesTracesListQueryLimitDefault;
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
