@@ -190,6 +190,9 @@ def _derive_posture(
         .lower()
         == "managed"
     )
+    if auth_kind == "none" and not managed_flag:
+        return "no_auth"
+
     if managed_flag:
         return "platform_key"
 

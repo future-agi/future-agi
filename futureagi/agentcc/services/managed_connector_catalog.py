@@ -264,8 +264,12 @@ def is_managed_vendor_provider(record: Mapping[str, Any] | None) -> bool:
     if not isinstance(record, Mapping):
         return False
     auth = record.get("auth")
-    if isinstance(auth, Mapping) and auth.get("kind") == MANAGED_VENDOR_AUTH_KIND:
-        return True
+    if isinstance(auth, Mapping):
+        auth_kind = str(auth.get("kind") or "").strip().lower()
+        if auth_kind == "none":
+            return False
+        if auth_kind == MANAGED_VENDOR_AUTH_KIND:
+            return True
     cred = record.get("credential")
     return isinstance(cred, Mapping) and cred.get("kind") == MANAGED_VENDOR_AUTH_KIND
 

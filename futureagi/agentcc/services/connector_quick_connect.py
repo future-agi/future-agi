@@ -24,13 +24,13 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import structlog
 from django.core import signing
 from django.db import transaction
 
@@ -57,6 +57,7 @@ from agentcc.services import mcp_shared_oauth as shared_account
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services import microsoft_connect_gate as microsoft
 from agentcc.services.connector_catalog_filter import (
+    ONE_CLICK_MODE_PRIORITY,
     _provider_auth_kind,
     _provider_supports_dcr_or_cimd,
     classify_one_click_mode,
@@ -72,6 +73,8 @@ from agentcc.services.org_config_writer import (
     write_config_version_with,
 )
 
+logger = structlog.get_logger(__name__)
+
 _TEMPLATE_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,31})\}")
 _ALLOWED_ERAS = frozenset(
     {"auto", "2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
@@ -86,9 +89,6 @@ _DCR_FALLBACK_CODES = frozenset(
         "discovery_failed",
     }
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 class QuickConnectError(Exception):
@@ -253,11 +253,11 @@ def _virtual_server_mcp_url(slug: str) -> str:
         bases = mcp_oauth_config.resource_bases()
         if bases:
             return f"{bases[0].rstrip('/')}/v/{slug}"
-    except Exception as exc:  # noqa: BLE001 - fall back to relative path when gateway URL unset
+    except (ImportError, AttributeError, ValueError) as exc:
         logger.debug(
-            "Falling back to relative MCP virtual server URL for %s (%s)",
-            slug,
-            type(exc).__name__,
+            "quick_connect_mcp_url_fallback",
+            slug=slug,
+            error_type=type(exc).__name__,
         )
     return f"/mcp/v/{slug}"
 
@@ -483,16 +483,23 @@ def _select_provider(
             f"Provider '{provider_id}' not found on connector '{app_id}'.",
             status=404,
         )
+    best_provider: Mapping[str, Any] | None = None
+    best_rank = 99
     for prov in providers:
-        if (
-            classify_one_click_mode(
-                app_id,
-                prov,
-                rest_runtime_configured=rest_runtime_configured,
-            )
-            is not None
-        ):
-            return prov
+        mode = classify_one_click_mode(
+            app_id,
+            prov,
+            rest_runtime_configured=rest_runtime_configured,
+        )
+        if mode is not None:
+            rank = ONE_CLICK_MODE_PRIORITY.get(mode, 98)
+            if rank < best_rank:
+                best_provider = prov
+                best_rank = rank
+                if best_rank == 0:
+                    break
+    if best_provider is not None:
+        return best_provider
     default_id = str(card.get("default_provider") or "").strip()
     if default_id:
         for prov in providers:
@@ -527,7 +534,10 @@ def _quick_connect_instant_or_no_auth(
     url_variables: Mapping[str, str],
 ) -> QuickConnectResult:
     provider_id = str(provider.get("id") or "")
-    is_managed = managed_catalog.is_managed_vendor_provider(provider)
+    auth_kind = _provider_auth_kind(provider)
+    is_managed = auth_kind != "none" and managed_catalog.is_managed_vendor_provider(
+        provider
+    )
     mode = "instant" if is_managed else "no_auth"
 
     if is_managed:
@@ -697,6 +707,20 @@ def _register_shared_dcr_client(
         connect._registered_client(found, spec=scoped_spec)
 
 
+def _can_fallback_to_platform_oauth(
+    canonical_app_id: str,
+    provider: Mapping[str, Any],
+) -> bool:
+    """Return True when a DCR/CIMD provider also allows ``preregistered`` and
+    has an installed Future AGI platform OAuth client."""
+    modes = oauth_readiness.oauth2_registration_modes(provider)
+    if "preregistered" not in modes:
+        return False
+    return oauth_readiness.provider_platform_client_installed(
+        provider, app_id=canonical_app_id
+    )
+
+
 def _quick_connect_dcr(
     org: Organization,
     user: User,
@@ -716,6 +740,45 @@ def _quick_connect_dcr(
         oauth_readiness.provider_client_group(provider, app_id=canonical_app_id)
         or canonical_app_id
     )
+
+    def _dcr_fallback(
+        reason: str,
+        message: str,
+        *,
+        plan_provider_id: str,
+        discovered: connect.Discovery | None = None,
+    ) -> QuickConnectResult:
+        if _can_fallback_to_platform_oauth(canonical_app_id, provider):
+            logger.info(
+                "quick_connect_dcr_fallback_to_platform_oauth",
+                app_id=canonical_app_id,
+                provider_id=plan_provider_id,
+                reason=reason,
+            )
+            return _quick_connect_platform_oauth(
+                org,
+                user,
+                canonical_app_id=canonical_app_id,
+                raw_app_id=raw_app_id,
+                app_name=app_name,
+                app_description=app_description,
+                provider=provider,
+                scope=scope,
+                url_variables=url_variables,
+                return_to=return_to,
+                individual_authenticated=individual_authenticated,
+                discovered_fallback=discovered,
+            )
+        return _requires_input_result(
+            mode="own_oauth_app",
+            app_id=canonical_app_id,
+            provider_id=plan_provider_id,
+            reason=reason,
+            message=message,
+            fields=_own_oauth_app_fields(client_group),
+            redirect_uri=connect.callback_url(),
+            client_group=client_group,
+        )
 
     if not mcp_features.enabled(mcp_features.UPSTREAM_OAUTH):
         raise QuickConnectError(
@@ -764,49 +827,42 @@ def _quick_connect_dcr(
                 status=403,
             )
         if not mcp_features.app_registration_enabled():
-            return _requires_input_result(
-                mode="own_oauth_app",
-                app_id=canonical_app_id,
-                provider_id=plan.provider_id,
-                reason="app_registration_disabled",
-                message=(
+            return _dcr_fallback(
+                "app_registration_disabled",
+                (
                     "Automatic OAuth registration is disabled on this deployment. "
                     "Configure your organization's OAuth app or enable app registration."
                 ),
-                fields=_own_oauth_app_fields(client_group),
-                redirect_uri=connect.callback_url(),
-                client_group=client_group,
+                plan_provider_id=plan.provider_id,
             )
 
+        found: connect.Discovery | None = None
         try:
             found = connect.discover(rendered_url)
             host = connect.takes_us_by_itself(found)
             if host is None:
-                return _requires_input_result(
-                    mode="own_oauth_app",
-                    app_id=canonical_app_id,
-                    provider_id=plan.provider_id,
-                    reason="dcr_unavailable",
-                    message=(
+                return _dcr_fallback(
+                    "dcr_unavailable",
+                    (
                         "This vendor does not advertise dynamic client registration "
                         "or CIMD. Configure your organization's OAuth app."
                     ),
-                    fields=_own_oauth_app_fields(client_group),
-                    redirect_uri=connect.callback_url(),
-                    client_group=client_group,
+                    plan_provider_id=plan.provider_id,
+                    discovered=found,
                 )
             _register_shared_dcr_client(found, provider)
         except connect.ConnectRefused as refused:
-            if refused.code in _DCR_FALLBACK_CODES or refused.status in (409, 502):
-                return _requires_input_result(
-                    mode="own_oauth_app",
-                    app_id=canonical_app_id,
-                    provider_id=plan.provider_id,
-                    reason="dcr_unavailable",
-                    message=str(refused),
-                    fields=_own_oauth_app_fields(client_group),
-                    redirect_uri=connect.callback_url(),
-                    client_group=client_group,
+            if refused.code in _DCR_FALLBACK_CODES or refused.status in (
+                403,
+                404,
+                409,
+                502,
+            ):
+                return _dcr_fallback(
+                    "dcr_unavailable",
+                    str(refused),
+                    plan_provider_id=plan.provider_id,
+                    discovered=found,
                 )
             raise QuickConnectError(
                 refused.code, str(refused), status=refused.status
@@ -888,8 +944,12 @@ def _quick_connect_dcr(
                 if connect.takes_us_by_itself(found) is not None:
                     _register_shared_dcr_client(found, provider)
                     connect.confirm_registration_host(org, server_id, found, actor=user)
-            except connect.ConnectRefused:
-                pass
+            except connect.ConnectRefused as exc:
+                logger.debug(
+                    "quick_connect_dcr_reconfirm_skipped",
+                    server_id=server_id,
+                    code=exc.code,
+                )
 
     try:
         started = connect.start(
@@ -901,16 +961,16 @@ def _quick_connect_dcr(
             individual_authenticated=individual_authenticated,
         )
     except connect.ConnectRefused as refused:
-        if refused.code in _DCR_FALLBACK_CODES:
-            return _requires_input_result(
-                mode="own_oauth_app",
-                app_id=canonical_app_id,
-                provider_id=plan.provider_id,
-                reason=refused.code,
-                message=str(refused),
-                fields=_own_oauth_app_fields(client_group),
-                redirect_uri=connect.callback_url(),
-                client_group=client_group,
+        if refused.code in _DCR_FALLBACK_CODES or refused.status in (
+            403,
+            404,
+            409,
+            502,
+        ):
+            return _dcr_fallback(
+                refused.code,
+                str(refused),
+                plan_provider_id=plan.provider_id,
             )
         raise QuickConnectError(
             refused.code, str(refused), status=refused.status
@@ -1158,6 +1218,7 @@ def _quick_connect_platform_oauth(
     url_variables: Mapping[str, str],
     return_to: str | None,
     individual_authenticated: bool,
+    discovered_fallback: connect.Discovery | None = None,
 ) -> QuickConnectResult:
     provider_id = str(provider.get("id") or "oauth")
     client_group = (
@@ -1199,6 +1260,13 @@ def _quick_connect_platform_oauth(
     raw_token_url = (
         str(oauth2.get("tokenUrl") or "") if isinstance(oauth2, Mapping) else ""
     )
+    if declared is None and discovered_fallback is not None:
+        raw_token_url = raw_token_url or discovered_fallback.token_endpoint
+        client_auth_method = (
+            connect_clients.auth_method(None, discovered_fallback.auth_methods)
+            or connect_clients.POST
+        )
+        declared = (discovered_fallback, raw_token_url, client_auth_method)
     rev = oauth2.get("revocation") if isinstance(oauth2, Mapping) else None
     raw_rev_url = (
         str(rev.get("url") or "")

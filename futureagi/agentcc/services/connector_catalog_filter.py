@@ -439,11 +439,16 @@ def provider_has_host_selector(provider: Mapping[str, Any] | None) -> bool:
 def _provider_auth_kind(provider: Mapping[str, Any] | None) -> str:
     if not isinstance(provider, Mapping):
         return ""
-    cred = provider.get("credential")
     auth = provider.get("auth")
+    explicit_auth = (
+        str(auth.get("kind") or "").strip().lower() if isinstance(auth, Mapping) else ""
+    )
+    if explicit_auth == "none":
+        return "none"
+    cred = provider.get("credential")
     raw = (
         (cred.get("kind") if isinstance(cred, Mapping) else None)
-        or (auth.get("kind") if isinstance(auth, Mapping) else None)
+        or explicit_auth
         or provider.get("auth_kind")
         or ""
     )
@@ -854,6 +859,14 @@ def _provider_supports_dcr_or_cimd(provider: Mapping[str, Any] | None) -> bool:
     return False
 
 
+ONE_CLICK_MODE_PRIORITY: Mapping[str, int] = {
+    "instant": 0,
+    "no_auth": 1,
+    "oauth_platform": 2,
+    "oauth_dcr": 3,
+}
+
+
 def classify_one_click_mode(
     app_id: str,
     provider: Mapping[str, Any] | None,
@@ -1025,6 +1038,7 @@ def enrich_app_one_click(
     is_held = str(result.get("status") or "").strip().lower() == "coming_soon"
 
     best_mode: str | None = None
+    best_rank = 99
     has_instant = False
     if not is_held:
         for prov in providers:
@@ -1038,8 +1052,10 @@ def enrich_app_one_click(
                 k2_apps=k2_apps,
             )
             if mode is not None:
-                if best_mode is None:
+                rank = ONE_CLICK_MODE_PRIORITY.get(mode, 98)
+                if rank < best_rank:
                     best_mode = mode
+                    best_rank = rank
                 if mode in ("instant", "no_auth"):
                     has_instant = True
 

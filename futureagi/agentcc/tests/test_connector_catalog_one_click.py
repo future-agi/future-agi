@@ -799,3 +799,62 @@ def test_connector_k2_runtime_url_https_strict_default_and_opt_in_insecure(monke
         "AGENTCC_CONNECTORS_RUNTIME_URL", "https://connectors.futureagi.example"
     )
     assert connector_k2.runtime_url() == "https://connectors.futureagi.example"
+
+
+@pytest.mark.unit
+def test_enrich_app_one_click_prefers_ready_instant_over_dcr_and_no_auth_ignores_pricing(
+    monkeypatch,
+):
+    """#37 Fix #1 & #2: Catalog one_click_mode prefers ready instant > no_auth > oauth,
+    and auth.kind == "none" with pricing.model == "included" never becomes managed_vendor.
+    """
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_BASE_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", "internal-test-secret-999")
+    monkeypatch.setenv("MANAGED_VENDOR_KEY_TAVILY", "tvly-live-key")
+
+    tavily_card = {
+        "id": "tavily",
+        "name": "Tavily",
+        "providers": [
+            {
+                "id": "mcp-oauth",
+                "kind": "vendor_mcp",
+                "transport": {"kind": "http", "url": "https://mcp.tavily.com/mcp/"},
+                "auth": {"kind": "mcp_oauth"},
+            },
+            {
+                "id": "managed",
+                "kind": "vendor_mcp",
+                "transport": {"kind": "http", "url": "https://mcp.tavily.com/mcp/"},
+                "auth": {"kind": "managed_vendor"},
+                "managed_ready": True,
+            },
+        ],
+    }
+    enriched = catalog_filter.enrich_app_one_click(tavily_card)
+    assert enriched["one_click"] is True
+    assert enriched["one_click_mode"] == "instant"
+    assert enriched["instant"] is True
+
+    # auth.kind == "none" with pricing.model == "included" MUST stay no_auth (never managed)
+    fx_prov = {
+        "id": "futureagi-rest",
+        "kind": "rest",
+        "transport": {
+            "kind": "http",
+            "url": "https://{connectorsHost}/frankfurter-fx/mcp",
+        },
+        "auth": {"kind": "none"},
+        "pricing": {"model": "included"},
+        "credential": {"kind": "managed_vendor"},
+    }
+    assert managed_catalog.is_managed_vendor_provider(fx_prov) is False
+    assert (
+        catalog_filter.classify_one_click_mode(
+            "frankfurter-fx", fx_prov, rest_runtime_configured=True
+        )
+        == "no_auth"
+    )

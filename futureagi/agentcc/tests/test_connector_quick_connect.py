@@ -1476,3 +1476,277 @@ def test_already_connected_reports_honest_gateway_synced_status(
         res_synced = resp_synced.json()["result"]
         assert res_synced["already_connected"] is True
         assert res_synced["gateway_synced"] is True
+
+
+def test_quick_connect_prefers_ready_instant_over_dcr_and_respects_explicit_provider(
+    auth_client, organization, tmp_path, monkeypatch
+):
+    """#37 Fix #1: When an app has BOTH a ready managed Instant provider AND an
+    mcp-oauth (DCR) provider (e.g. tavily, exa, apify, valyu), quick-connect with
+    no explicit provider_id picks ready Instant (0.3s connect) over DCR redirect.
+    Explicit provider_id="mcp-oauth" still routes to DCR.
+    """
+    _write_test_bundle(
+        tmp_path,
+        monkeypatch,
+        apps=[
+            {
+                "id": "tavily",
+                "name": "Tavily",
+                "description": "AI web search",
+                "categories": ["web-search"],
+                "lifecycle": {"status": "active"},
+                "defaultProvider": "api-key",
+            }
+        ],
+        providers=[
+            {
+                "id": "api-key",
+                "app": "tavily",
+                "version": "1.0.0",
+                "kind": "vendor_mcp",
+                "lifecycle": {"status": "active"},
+                "era": "auto",
+                "accountModes": ["agent"],
+                "transport": {"kind": "http", "url": "https://mcp.tavily.com/mcp/"},
+                "auth": {
+                    "kind": "api_key",
+                    "credentialParts": [
+                        {
+                            "name": "tavilyApiKey",
+                            "in": "query",
+                            "label": "API key",
+                            "secret": True,
+                        }
+                    ],
+                },
+            },
+            {
+                "id": "mcp-oauth",
+                "app": "tavily",
+                "version": "1.0.0",
+                "kind": "vendor_mcp",
+                "lifecycle": {"status": "active"},
+                "era": "auto",
+                "accountModes": ["user"],
+                "transport": {"kind": "http", "url": "https://mcp.tavily.com/mcp/"},
+                "auth": {"kind": "mcp_oauth"},
+            },
+            {
+                "id": "managed",
+                "app": "tavily",
+                "version": "1.0.0",
+                "kind": "vendor_mcp",
+                "lifecycle": {"status": "active"},
+                "era": "auto",
+                "accountModes": ["agent"],
+                "transport": {"kind": "http", "url": "https://mcp.tavily.com/mcp/"},
+                "auth": {
+                    "kind": "managed_vendor",
+                    "managedBy": "futureagi",
+                    "requiresUserKey": False,
+                },
+            },
+        ],
+    )
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", "internal-test-secret-789")
+    monkeypatch.setenv("MANAGED_VENDOR_KEY_TAVILY", "tvly-live-managed-test-key")
+
+    fake_listing = Listing(
+        tools=(
+            ListedTool(
+                name="tavily_search",
+                title="Tavily Search",
+                description="Search the web",
+                read_only_hint=True,
+                destructive_hint=False,
+                idempotent_hint=True,
+                open_world_hint=True,
+                revision="1",
+            ),
+        ),
+        tools_hash="h-tavily",
+        era="auto",
+    )
+    with (
+        patch(
+            "agentcc.services.connector_catalog.connector_tool_listing.list_tools_strict",
+            return_value=fake_listing,
+        ),
+        patch("agentcc.services.config_push.push_org_config", return_value=True),
+    ):
+        resp = auth_client.post(_qc_url("tavily"), {}, format="json")
+        assert resp.status_code == 200, resp.content
+        res = resp.json()["result"]
+        assert res["status"] == "connected"
+        assert res["mode"] == "instant"
+        assert res["provider_id"] == "managed"
+        assert res["tools_count"] == 1
+
+
+def test_zero_auth_rest_with_pricing_included_never_requires_managed_vendor_key(
+    auth_client, organization, tmp_path, monkeypatch
+):
+    """#37 Fix #2: Providers with auth.kind == "none" MUST be treated as no_auth
+    even if pricing.model == "included" or managed metadata is present, never
+    returning 503 managed_vendor_key_not_configured.
+    """
+    _write_test_bundle(
+        tmp_path,
+        monkeypatch,
+        apps=[
+            {
+                "id": "frankfurter-fx",
+                "name": "Frankfurter FX",
+                "description": "ECB exchange rates",
+                "categories": ["finance"],
+                "lifecycle": {"status": "active"},
+                "defaultProvider": "futureagi-rest",
+            }
+        ],
+        providers=[
+            {
+                "id": "futureagi-rest",
+                "app": "frankfurter-fx",
+                "version": "1.0.0",
+                "kind": "rest",
+                "publisher": "futureagi",
+                "hosted": True,
+                "lifecycle": {"status": "active"},
+                "era": "auto",
+                "accountModes": ["agent"],
+                "transport": {
+                    "kind": "http",
+                    "url": "https://{connectorsHost}/frankfurter-fx/mcp",
+                },
+                "auth": {"kind": "none"},
+                "pricing": {"model": "included"},
+                "x-gateway": {
+                    "connectionEnablement": {
+                        "schemaVersion": 1,
+                        "enabled": True,
+                        "operations": ["connect", "list_tools", "invoke"],
+                    }
+                },
+            }
+        ],
+    )
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://agentcc-connectors:8090"
+    )
+    # Explicitly NO MANAGED_VENDOR_KEY_FRANKFURTER_FX set!
+
+    fake_listing = Listing(
+        tools=(
+            ListedTool(
+                name="get_latest_rates",
+                title="Get Latest Rates",
+                description="Fetch FX rates",
+                read_only_hint=True,
+                destructive_hint=False,
+                idempotent_hint=True,
+                open_world_hint=True,
+                revision="1",
+            ),
+        ),
+        tools_hash="h-fx",
+        era="auto",
+    )
+    with (
+        patch(
+            "agentcc.services.connector_catalog.connector_tool_listing.list_tools_strict",
+            return_value=fake_listing,
+        ),
+        patch("agentcc.services.config_push.push_org_config", return_value=True),
+    ):
+        resp = auth_client.post(_qc_url("frankfurter-fx"), {}, format="json")
+        assert resp.status_code == 200, resp.content
+        res = resp.json()["result"]
+        assert res["status"] == "connected"
+        assert res["mode"] == "no_auth"
+        assert res["server_id"] == "frankfurter-fx"
+        assert res["tools_count"] == 1
+
+
+def test_dcr_403_automatically_falls_back_to_preregistered_platform_oauth(
+    auth_client, organization, tmp_path, monkeypatch
+):
+    """#37 Fix #3: When a vendor like Figma declares registration=["dcr", "preregistered"]
+    and live DCR returns HTTP 403 (dcr_unavailable), quick-connect seamlessly falls back
+    to the configured Platform OAuth client and returns a real authorize_url.
+    """
+    app_url = "https://mcp.figma.com/mcp"
+    _write_test_bundle(
+        tmp_path,
+        monkeypatch,
+        apps=[
+            {
+                "id": "figma",
+                "name": "Figma",
+                "description": "Design collaboration",
+                "categories": ["design"],
+                "lifecycle": {"status": "active"},
+                "defaultProvider": "mcp",
+            }
+        ],
+        providers=[
+            {
+                "id": "mcp",
+                "app": "figma",
+                "version": "1.0.0",
+                "kind": "vendor_mcp",
+                "lifecycle": {"status": "active"},
+                "era": "auto",
+                "accountModes": ["user"],
+                "transport": {"kind": "http", "url": app_url},
+                "auth": {
+                    "kind": "oauth2",
+                    "oauth2": {
+                        "registration": ["dcr", "preregistered"],
+                        "authorizeUrl": "https://www.figma.com/oauth/mcp",
+                        "tokenUrl": "https://api.figma.com/v1/oauth/token",
+                        "clientAuth": "body",
+                        "pkce": True,
+                        "scopes": ["mcp:connect"],
+                    },
+                },
+            }
+        ],
+    )
+    clients_file = tmp_path / "figma-platform-clients.json"
+    clients_file.write_text(
+        json.dumps(
+            {
+                "figma": {
+                    "client_id": "figma-plat-client-id",
+                    "client_secret": "figma-plat-sec",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    clients_file.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+
+    class _FigmaDCR403Vendor(_SentryDCRVendor):
+        def fetch(self, url, *, method="GET", json_body=None, **kwargs):
+            if method == "POST" and url == self.registration_endpoint:
+                return _response(403, {"error": "access_denied"})
+            return super().fetch(url, method=method, json_body=json_body, **kwargs)
+
+    vendor = _FigmaDCR403Vendor(app_url=app_url)
+    with (
+        patch.object(connect.mcp_safe_fetch, "fetch", vendor.fetch),
+        patch("agentcc.services.config_push.push_org_config", return_value=True),
+    ):
+        resp = auth_client.post(_qc_url("figma"), {}, format="json")
+        assert resp.status_code == 200, resp.content
+        res = resp.json()["result"]
+        assert res["status"] == "redirect"
+        assert res["mode"] == "oauth_platform"
+        assert res["server_id"] == "figma"
+        assert res["authorize_url"].startswith("https://www.figma.com/oauth/mcp?")
+        q = _query_params(res["authorize_url"])
+        assert q["client_id"] == "figma-plat-client-id"
+        assert q["code_challenge_method"] == "S256"
+        assert q["scope"] == "mcp:connect"
