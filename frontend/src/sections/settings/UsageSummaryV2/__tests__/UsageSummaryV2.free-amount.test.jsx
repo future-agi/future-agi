@@ -3,7 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import CreditBalance from "../CreditBalance";
-import UsageSummaryV2, { readOverview } from "../UsageSummaryV2";
+import UsageSummaryV2 from "../UsageSummaryV2";
+import { readOverview } from "../usage-overview";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 

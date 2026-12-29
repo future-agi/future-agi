@@ -36,7 +36,7 @@ import {
 import { formatExactMoney } from "src/sections/common/format/money";
 import { positiveUsd, useRawBillingSettings } from "./useRawBillingSettings";
 import { hasBillingV2DetailsWriteSupport } from "./retentionConstants";
-import { AMOUNT_IN_WORDS, typedDollars } from "./SpendLimitCard";
+import { AMOUNT_IN_WORDS, typedDollars } from "./spendLimitAmount";
 
 const usd = (value) => formatExactMoney(value, { grouping: true });
 

@@ -53,6 +53,7 @@ import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
 import LoadingValue from "./LoadingValue";
+import { readOverview, sumTierUsage } from "./usage-overview";
 import UpdatedAgo from "./UpdatedAgo";
 import PrepaidUsagePanel from "./PrepaidUsagePanel";
 import StatementFamilies from "./StatementFamilies";
@@ -398,34 +399,6 @@ function getFirstPaidTierRate(tierBreakdown = []) {
 
 function getPeriodAllowance(freeAllowance, periodMonthCount) {
   return (freeAllowance || 0) * periodMonthCount;
-}
-
-// Rows have six places; the sum does not get more.
-const sumTierUsage = (tiers) =>
-  Number(
-    (tiers || []).reduce((sum, tier) => sum + (tier.usage || 0), 0).toFixed(6),
-  );
-
-// The invoice of a closed month names only what it charges, so the total of the server
-// can leave out what such a month used free of charge. The tier rows have it.
-export function readOverview(res) {
-  const overview = res.data?.result;
-  if (!Array.isArray(overview?.dimensions)) return overview;
-  return {
-    ...overview,
-    dimensions: overview.dimensions.map((dim) => {
-      const inRows = sumTierUsage(dim.tier_breakdown);
-      // Rows are rounded to six places.
-      if (inRows - (dim.current_usage || 0) < 0.0001) return dim;
-      const hasOneUnit = dim.current_usage_raw === dim.current_usage;
-      return {
-        ...dim,
-        current_usage: inRows,
-        current_usage_raw: hasOneUnit ? inRows : dim.current_usage_raw,
-        projected_usage: Math.max(inRows, dim.projected_usage || 0),
-      };
-    }),
-  };
 }
 
 // Once something is billed, all the rest was free of charge. The tier rows are split

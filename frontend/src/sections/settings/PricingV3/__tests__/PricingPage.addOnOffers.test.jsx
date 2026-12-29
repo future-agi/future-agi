@@ -356,7 +356,9 @@ describe("packs of our team on Plans & Pricing", () => {
 
   it("keeps the page when the cards of the packs cannot be loaded", async () => {
     packCardsFail = true;
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
     mockGet.mockImplementation(reply);
     const { default: PricingPage } = await import("../PricingPage");
     render(
@@ -369,7 +371,7 @@ describe("packs of our team on Plans & Pricing", () => {
       await screen.findByText(/More packs could not be loaded/),
     ).toBeVisible();
     expect(screen.getByText("Choose your tier")).toBeVisible();
-    console.error.mockRestore();
+    consoleErrorSpy.mockRestore();
   });
 
   it("asks for no pack when there is none", async () => {
