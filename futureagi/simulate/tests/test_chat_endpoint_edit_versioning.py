@@ -254,6 +254,16 @@ class TestEndpointSettingsSummaryAndSnapshot:
                 "Endpoint URL changed, 1 variable changed",
             ),
             (
+                {"connector": "http", "config": {"url": OLD_URL, "transport": "http"}},
+                {"connector": "http", "config": {"url": OLD_URL, "transport": "sse"}},
+                {
+                    "source": False,
+                    "prompt": False,
+                    "variables": {"added": [], "removed": [], "changed": []},
+                },
+                "Settings changed",
+            ),
+            (
                 {"connector": "vapi", "config": {"assistant_id": "a1"}},
                 {
                     "connector": "vapi",
@@ -264,7 +274,7 @@ class TestEndpointSettingsSummaryAndSnapshot:
                     "prompt": False,
                     "variables": {"added": [], "removed": [], "changed": []},
                 },
-                "Settings changed",
+                "No change",
             ),
             (
                 {"connector": "livekit", "config": {"url": "wss://a.example.test"}},

@@ -1431,7 +1431,10 @@ class EditAgentDefinitionView(APIView):
                     request.data,
                     workspace=workspace,
                     selection=validated.get("source_version_id", CURRENT),
-                    defer_version_write=lambda: will_create_endpoint_version(agent),
+                    defer_version_write=lambda: (
+                        _endpoint_of(agent) != endpoint
+                        and will_create_endpoint_version(agent)
+                    ),
                 ):
                     columns = {
                         "agent_name",

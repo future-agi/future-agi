@@ -1900,19 +1900,21 @@ def _changed_settings(
     *,
     diff: Mapping[str, Any] | None = None,
 ) -> tuple[str, ...]:
-    """Non-secret agent settings that changed between parent and child payloads."""
+    """Non-secret HTTP chat endpoint settings that changed between parent and child payloads."""
     from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
 
     previous = previous_payload or {}
     current = current_payload or {}
+    connector = str(current.get("connector") or previous.get("connector") or "")
+    if connector not in HTTP_CHAT_CONNECTORS:
+        return ()
     prev_cfg = previous.get("config")
     curr_cfg = current.get("config")
     prev_cfg = prev_cfg if isinstance(prev_cfg, Mapping) else {}
     curr_cfg = curr_cfg if isinstance(curr_cfg, Mapping) else {}
-    connector = str(current.get("connector") or previous.get("connector") or "")
     source_changed = bool((diff or {}).get("source"))
     labels: list[str] = []
-    if connector in HTTP_CHAT_CONNECTORS and prev_cfg.get("url") != curr_cfg.get("url"):
+    if prev_cfg.get("url") != curr_cfg.get("url"):
         labels.append("endpoint URL")
     if prev_cfg.get("model") != curr_cfg.get("model"):
         labels.append("model")
