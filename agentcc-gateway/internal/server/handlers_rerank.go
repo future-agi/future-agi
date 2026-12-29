@@ -168,6 +168,7 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 		if units := resp.SearchUnits(); units > 0 {
 			rc.Metadata[models.RerankSearchUnitsMetadataKey] = strconv.Itoa(units)
 		}
+		recordServedBy(rc, provider)
 		rc.RerankResponse = resp
 		return nil
 	}
