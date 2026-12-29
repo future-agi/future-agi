@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from accounts.models.user import OrgApiKey
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import add_user, make_organization
@@ -272,3 +272,33 @@ def test_unbound_member_key_create_rl_run_naming_other_workspace_answers_403():
 
     assert own_exc.value.status_code == 404
     assert own_exc.value.data["error"] == "environment_not_found"
+
+
+def test_bound_key_with_a_deactivated_workspace_answers_403():
+    org = make_organization()
+    owner = add_user(org, level=Level.OWNER)
+    member = add_user(org, level=Level.MEMBER)
+    bound = _workspace(org, owner, name="Bound workspace")
+    preferred = _workspace(org, owner, name="Preferred workspace", is_default=True)
+    _grant(member, bound, level=Level.WORKSPACE_MEMBER)
+    _grant(member, preferred, level=Level.WORKSPACE_MEMBER)
+    User.objects.filter(pk=member.pk).update(
+        config={"orgWorkspaceMap": {str(org.id): str(preferred.id)}}
+    )
+    key = _mcp_key(org, bound, member)
+    tool = registry.get("whoami")
+    assert tool is not None
+
+    # The context names no workspace, so the key alone decides which one is used.
+    context = MCPRequestContext(
+        user=member, organization=org, workspace=None, api_key=key
+    )
+    result = mcp_app.executor.execute_sync(tool, {}, context)
+    assert result["default_workspace_id"] == str(bound.id)
+
+    Workspace.no_workspace_objects.filter(pk=bound.pk).update(is_active=False)
+    with pytest.raises(APIExecutionError) as exc_info:
+        mcp_app.executor.execute_sync(tool, {}, context)
+
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.data.code == "tenant_selection_unavailable"
