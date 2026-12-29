@@ -220875,6 +220875,26 @@
                 "error": {
                     "title": "Error",
                     "type": "string"
+                },
+                "sampled": {
+                    "title": "Sampled",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "deferred": {
+                    "title": "Deferred",
+                    "type": "integer"
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "enum": [
+                        "complete",
+                        "partial"
+                    ]
                 }
             }
         },
