@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mcpshield
+version: 1.0.0
+name: MCPShield — MCP Tool-Poisoning Sanitizer, 7D Security.
+description: MCP tool-poisoning sanitizer, 7D A2A/MCP security auditor, and 700+ agent x402 routing oracle.
+vendor:
+  name: MCPShield — MCP Tool-Poisoning Sanitizer, 7D Security.
+  domains:
+  - mcpshield.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mcpshield.dev/about
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcpshield.dev/about
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

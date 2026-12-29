@@ -394,7 +394,11 @@ class DualWriter:
         # text is_null / is_not_null / NOT-family ops have non-degenerate rows.
         model = "" if (sp_idx == 0 and t_idx == 1) else _MODELS[s_idx]
         provider = _PROVIDERS[s_idx]
-        status = "ERROR" if (s_idx == 2 and sp_idx == 3) else "OK"
+        status = (
+            "ERROR"
+            if (s_idx == 2 and (sp_idx == 3 or (t_idx == 1 and sp_idx == 0)))
+            else "OK"
+        )
         cost = 0.001 * (s_idx + 1) * (t_idx + 1) * (sp_idx + 1)
         latency_ms = 100 * (sp_idx + 1) + 50 * t_idx
         total_tokens = 10 * (sp_idx + 1)

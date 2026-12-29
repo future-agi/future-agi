@@ -224,9 +224,9 @@ const WORKSPACE_CHANGED_LOAD_LINE =
 
 // A failed read whose error panel is the only content (often with Retry):
 // for a handled refusal it says calmly what happened instead of going blank.
-export function getInlineLoadErrorMessage(error, fallback) {
+export function getInlineLoadErrorMessage(error, fallback, options) {
   if (isWorkspaceRecoveryHandled(error)) return WORKSPACE_CHANGED_LOAD_LINE;
-  return getSafeActionErrorMessage(error, fallback);
+  return getSafeActionErrorMessage(error, fallback, options);
 }
 
 // CBSEC S2/S3/S4: fixed copy approved for the run-test execution action only.

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sinwan
+version: 1.0.0
+name: sinwan
+description: 'Build and run AI voice agents for phone calls: agents, numbers, campaigns, calls. Hebrew, English.'
+vendor:
+  name: sinwan
+  domains:
+  - sinwan.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://sinwan.ai/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sinwan.ai/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

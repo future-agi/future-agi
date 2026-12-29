@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: recibopro
+version: 1.0.0
+name: ReciboPro Invoices
+description: Create invoices from your AI assistant in 6 languages and 10 currencies, ready for WhatsApp.
+vendor:
+  name: ReciboPro Invoices
+  domains:
+  - elevaredigital.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://recibopro.elevaredigital.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://recibopro.elevaredigital.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

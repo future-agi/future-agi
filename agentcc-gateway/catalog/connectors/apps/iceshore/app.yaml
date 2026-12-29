@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: iceshore
+version: 1.0.0
+name: IceShore
+description: Make your AI better at system maintenance. Prompts your AI to organize use cases behind each system.
+vendor:
+  name: IceShore
+  domains:
+  - iceshore.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://iceshore.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://iceshore.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

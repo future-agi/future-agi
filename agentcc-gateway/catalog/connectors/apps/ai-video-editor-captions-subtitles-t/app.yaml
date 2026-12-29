@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ai-video-editor-captions-subtitles-t
+version: 1.0.0
+name: Levea — Autonomous AI Video Editor (37 Tools, 280+ Caption.
+description: 'Autonomous AI video editor over MCP: 280+ captions, 9:16 reframe, B-roll, podcast sync, VFX, MP4.'
+vendor:
+  name: Levea — Autonomous AI Video Editor (37 Tools, 280+ Caption.
+  domains:
+  - livecore.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://livecore.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://livecore.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

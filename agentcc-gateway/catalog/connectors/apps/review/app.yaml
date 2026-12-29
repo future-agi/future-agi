@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: review
+version: 1.0.0
+name: Commentary Review
+description: Human-owned review for agent plans, rendered documents, Forms, research, and live previews.
+vendor:
+  name: Commentary Review
+  domains:
+  - commentary.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://commentary.dev/integrations/commentary-review?distribution_source=mcp_registry
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://commentary.dev/integrations/commentary-review?distribution_source=mcp_registry
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

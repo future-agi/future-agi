@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hiapi
+version: 1.0.0
+name: HiAPI
+description: Generate images, videos, speech, music and text with HiAPI's AI models. Bring your own API key.
+vendor:
+  name: HiAPI
+  domains:
+  - hiapi.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.hiapi.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.hiapi.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

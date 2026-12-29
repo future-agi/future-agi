@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sinogate
+version: 1.0.0
+name: Sinogate
+description: China's frontier LLMs (DeepSeek, Qwen, GLM, Kimi), Seedream image & Seedance video via one key.
+vendor:
+  name: Sinogate
+  domains:
+  - sinogate.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://sinogate.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sinogate.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: getagents
+version: 1.0.0
+name: GetAgents
+description: 'AI marketing & sales agents: ChatGPT Ad Radar, ChatGPT ad management, company info, FAQ, demo link.'
+vendor:
+  name: GetAgents
+  domains:
+  - getagents.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://getagents.io/en/about/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getagents.io/en/about/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

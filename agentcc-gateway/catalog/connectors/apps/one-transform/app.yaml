@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: one-transform
+version: 1.0.0
+name: One Transform
+description: 'Patent and IP analysis: patents, USPTO records, and infringement, prior art and validity searches.'
+vendor:
+  name: One Transform
+  domains:
+  - onetransform.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://onetransform.ai/blog/use-one-transform-in-claude-and-chatgpt
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://onetransform.ai/blog/use-one-transform-in-claude-and-chatgpt
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

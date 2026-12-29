@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: daycal
+version: 1.0.0
+name: Daycal
+description: 'A booking page your AI assistant sets up and keeps right: trips, holidays, focus time, daily limits.'
+vendor:
+  name: Daycal
+  domains:
+  - daycal.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://daycal.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://daycal.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

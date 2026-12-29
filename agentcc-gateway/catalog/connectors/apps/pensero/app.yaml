@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pensero
+version: 1.0.0
+name: Pensero
+description: 'Engineering metrics from Pensero: delivery, quality, AI usage and cost, Signals, benchmarks.'
+vendor:
+  name: Pensero
+  domains:
+  - pensero.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://pensero.ai/platform/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pensero.ai/platform/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

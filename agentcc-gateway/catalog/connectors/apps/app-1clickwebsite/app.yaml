@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-1clickwebsite
+version: 1.0.0
+name: 1ClickWebsite
+description: Build and edit WordPress websites for local service businesses and run Lead Gen demo-site batches.
+vendor:
+  name: 1ClickWebsite
+  domains:
+  - 1clickwebsite.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.1clickwebsite.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.1clickwebsite.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -210,18 +210,51 @@ def _overlay(ch, project, entity_type, entity_id, ingested):
     return overlay_tags({entity_id: ingested}, saved)[entity_id]
 
 
-def _tag_trace(client, trace_id, tags):
+def _tag_trace(client, trace_id, tags, **body):
     url = f"/tracer/trace/{trace_id}/tags/"
-    return client.patch(url, {"tags": tags}, format="json")
+    return client.patch(url, {"tags": tags, **body}, format="json")
 
 
-def _tag_span(client, span_id, tags):
-    return client.post(SPAN_TAGS_URL, {"span_id": span_id, "tags": tags}, format="json")
+def _tag_span(client, span_id, tags, **body):
+    return client.post(
+        SPAN_TAGS_URL, {"span_id": span_id, "tags": tags, **body}, format="json"
+    )
 
 
-def _tag(client, kind, entity_id, tags):
+def _tag(client, kind, entity_id, tags, **body):
     send = _tag_span if kind == "span" else _tag_trace
-    return send(client, entity_id, tags)
+    return send(client, entity_id, tags, **body)
+
+
+def _seed_in_projects(ch, kind, *projects):
+    """One id that every project holds in ClickHouse, the last one newest."""
+    entity_id = uuid4().hex[:16] if kind == "span" else str(uuid4())
+    for n, project in enumerate(projects):
+        if kind == "span":
+            created_at = START + timedelta(hours=n)
+            _seed_span(ch, project, entity_id, created_at=created_at)
+        else:
+            _seed_trace(ch, project, entity_id, version=10 + n)
+    return entity_id
+
+
+def _tombstone(ch, kind, project, entity_id):
+    """Write a newer, deleted version of the project's copy."""
+    table = "spans" if kind == "span" else "traces"
+    ch.command(
+        f"INSERT INTO {table} SELECT * REPLACE("
+        "toUInt8(1) AS is_deleted, toUInt64(%(version)s) AS _version)"
+        f" FROM {table} WHERE project_id = %(project_id)s AND id = %(id)s",
+        parameters={
+            "version": 2**62,
+            "project_id": str(project.id),
+            "id": entity_id,
+        },
+    )
+
+
+def _saved_projects(ch, entity_id):
+    return [str(row[0]) for row in _saved_rows(ch, entity_id)]
 
 
 def _target(kind, backing, ch, project, observation_span, trace):
@@ -435,6 +468,117 @@ def test_foreign_ids_are_refused_and_nothing_is_written(
 def test_unknown_ids_are_refused(auth_client, saved_ch):
     assert _tag_span(auth_client, uuid4().hex[:16], ["x"]).status_code == 400
     assert _tag_trace(auth_client, uuid4(), ["x"]).status_code == 400
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_an_id_in_two_projects_needs_a_project(
+    auth_client, saved_ch, project, observe_project, kind
+):
+    entity_id = _seed_in_projects(saved_ch, kind, project, observe_project)
+
+    response = _tag(auth_client, kind, entity_id, ["a"])
+
+    assert response.status_code == 400, response.data
+    assert response.data["message"].startswith("project_id: ")
+    assert "more than one project" in response.data["message"]
+    assert _saved_rows(saved_ch, entity_id) == []
+
+
+@pytest.mark.parametrize("target", ["older", "newer"])
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_project_id_limits_the_edit_to_that_project(
+    auth_client, saved_ch, project, observe_project, kind, target
+):
+    entity_id = _seed_in_projects(saved_ch, kind, project, observe_project)
+    chosen = project if target == "older" else observe_project
+
+    response = _tag(auth_client, kind, entity_id, ["a"], project_id=str(chosen.id))
+
+    assert response.status_code == 200, response.data
+    assert _saved_projects(saved_ch, entity_id) == [str(chosen.id)]
+    assert _stored_tags(saved_ch, entity_id) == [["a"]]
+
+
+@pytest.mark.parametrize("scope", ["organization", "workspace"])
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_a_copy_outside_the_callers_scope_is_neither_counted_nor_chosen(
+    auth_client,
+    saved_ch,
+    project,
+    other_org_project,
+    other_workspace_project,
+    kind,
+    scope,
+):
+    foreign = other_org_project if scope == "organization" else other_workspace_project
+    entity_id = _seed_in_projects(saved_ch, kind, project, foreign)
+
+    refused = _tag(auth_client, kind, entity_id, ["leak"], project_id=str(foreign.id))
+
+    assert refused.status_code == 404, refused.data
+    assert refused.data["message"] == "Project not found"
+    assert _saved_rows(saved_ch, entity_id) == []
+
+    # The caller sees one copy, so the id alone is enough.
+    assert _tag(auth_client, kind, entity_id, ["a"]).status_code == 200
+    assert _saved_projects(saved_ch, entity_id) == [str(project.id)]
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_an_unknown_project_id_is_not_found(auth_client, saved_ch, project, kind):
+    entity_id = _seed_in_projects(saved_ch, kind, project)
+
+    response = _tag(auth_client, kind, entity_id, ["a"], project_id=str(uuid4()))
+
+    assert response.status_code == 404, response.data
+    assert response.data["message"] == "Project not found"
+    assert _saved_rows(saved_ch, entity_id) == []
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_a_deleted_copy_in_another_project_is_not_counted(
+    auth_client, saved_ch, project, observe_project, kind
+):
+    entity_id = _seed_in_projects(saved_ch, kind, project, observe_project)
+    _tombstone(saved_ch, kind, observe_project, entity_id)
+
+    response = _tag(auth_client, kind, entity_id, ["a"])
+
+    assert response.status_code == 200, response.data
+    assert _saved_projects(saved_ch, entity_id) == [str(project.id)]
+
+
+def test_a_span_id_in_two_traces_of_one_project_needs_no_project(
+    auth_client, saved_ch, project
+):
+    span_id = _seed_in_projects(saved_ch, "span", project, project)
+
+    assert _tag_span(auth_client, span_id, ["a"]).status_code == 200
+    assert _saved_projects(saved_ch, span_id) == [str(project.id)]
+
+
+@pytest.mark.parametrize("kind", ["span", "trace"])
+def test_project_id_never_edits_the_postgres_row_of_another_project(
+    auth_client, saved_ch, project, observe_project, observation_span, trace, kind
+):
+    entity_id, row = _target(kind, "pg", saved_ch, project, observation_span, trace)
+    chosen = {"project_id": str(observe_project.id)}
+
+    # The named project does not hold the id yet.
+    missing = _tag(auth_client, kind, entity_id, ["a"], **chosen)
+    assert missing.status_code == 400, missing.data
+    assert _saved_rows(saved_ch, entity_id) == []
+
+    if kind == "span":
+        _seed_span(saved_ch, observe_project, entity_id)
+    else:
+        _seed_trace(saved_ch, observe_project, entity_id, version=10)
+    response = _tag(auth_client, kind, entity_id, ["a"], **chosen)
+
+    assert response.status_code == 200, response.data
+    assert _saved_projects(saved_ch, entity_id) == [str(observe_project.id)]
+    row.refresh_from_db()
+    assert row.tags == []
 
 
 @pytest.mark.parametrize("tags", SHAPES)

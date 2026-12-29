@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: payments-ai-mcp
+version: 1.0.0
+name: Payments Ai Mcp
+description: Launch products and branded checkouts on Payments AI, the Merchant of Record for AI-built apps.
+vendor:
+  name: Payments Ai Mcp
+  domains:
+  - payments.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://payments.ai/mor
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://payments.ai/mor
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aevum
+version: 1.0.0
+name: 'Aevum: verified trading records'
+description: 'Check if a trader''s, bot''s or AI agent''s record is real: calls locked on Ethereum, graded after.'
+vendor:
+  name: 'Aevum: verified trading records'
+  domains:
+  - aevumprotocol.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://app.aevumprotocol.io/ask
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://app.aevumprotocol.io/ask
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: clark
+version: 1.0.0
+name: Clark
+description: Your to-dos and notes from calls and meetings, saved by Clark for Mac, so your AI can act on them.
+vendor:
+  name: Clark
+  domains:
+  - claritysearch.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://clark.claritysearch.ai/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://clark.claritysearch.ai/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

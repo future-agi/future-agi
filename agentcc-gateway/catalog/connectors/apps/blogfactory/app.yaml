@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: blogfactory
+version: 1.0.0
+name: BlogFactory
+description: 'Agent control plane for multi-site content ops: research, drafts, review, CMS draft delivery.'
+vendor:
+  name: BlogFactory
+  domains:
+  - blogfactory.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://blogfactory.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://blogfactory.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

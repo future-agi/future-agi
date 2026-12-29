@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: core
+version: 1.0.0
+name: btlabs Core
+description: 'btlabs Core MCP endpoint: site content and brand data for AI agents. OAuth or API key.'
+vendor:
+  name: btlabs Core
+  domains:
+  - btlabs.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://btlabs.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://btlabs.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

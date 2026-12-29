@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: genos
+version: 1.0.0
+name: Genos
+description: Tasks, notes and decisions that you and your AI agents share, read and written over MCP.
+vendor:
+  name: Genos
+  domains:
+  - genosai.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://genosai.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://genosai.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

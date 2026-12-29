@@ -62,7 +62,7 @@ from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
     _get_completed_call_executions_for_agent_version,
-    _get_eval_config_for_agent_version,
+    _get_readable_eval_configs_for_agent_version,
 )
 from simulate.utils.recording_visibility import recordings_kept_context
 from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
@@ -554,7 +554,11 @@ class AgentVersionEvalSummaryView(APIView):
                 deleted=False,
             )
 
-            eval_configs = _get_eval_config_for_agent_version(version)
+            eval_configs = _get_readable_eval_configs_for_agent_version(
+                version,
+                workspace=getattr(request, "workspace", None),
+                user=request.user,
+            )
 
             if not eval_configs:
                 return self._gm.success_response([])

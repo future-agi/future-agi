@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: creative-studio
+version: 1.0.0
+name: Blurbly AI Creative Studio
+description: AI studio for product photos, posters, listing images, 5-30s video ads, logos, and menus.
+vendor:
+  name: Blurbly AI Creative Studio
+  domains:
+  - blurbly.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://blurbly.ai/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://blurbly.ai/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

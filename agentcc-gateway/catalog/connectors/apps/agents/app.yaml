@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agents
+version: 1.0.0
+name: Flutch
+description: Build and change customer-facing AI agents on Flutch, answer people and test quality from any agent.
+vendor:
+  name: Flutch
+  domains:
+  - flutch.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mcp.flutch.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcp.flutch.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

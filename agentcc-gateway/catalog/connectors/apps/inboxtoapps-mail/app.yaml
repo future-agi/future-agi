@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: inboxtoapps-mail
+version: 1.0.0
+name: InboxToApps
+description: Connect iCloud, Fastmail, Yahoo, or any IMAP inbox to AI assistants. Your email is never stored.
+vendor:
+  name: InboxToApps
+  domains:
+  - inboxtoapps.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://inboxtoapps.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://inboxtoapps.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sec
+version: 1.0.0
+name: RoboSystems SEC
+description: 'SEC EDGAR as a knowledge graph: statements, fact grids and filing text for 8,000+ filers, read-only'
+vendor:
+  name: RoboSystems SEC
+  domains:
+  - robosystems.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://robosystems.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://robosystems.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

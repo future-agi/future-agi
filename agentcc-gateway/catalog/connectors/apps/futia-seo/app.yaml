@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: futia-seo
+version: 1.0.0
+name: FUTIA
+description: 'SEO answers for AI agents: Search Console reads free, plus competitor, keyword, backlink, SERP data.'
+vendor:
+  name: FUTIA
+  domains:
+  - futia.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://futia.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://futia.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

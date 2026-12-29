@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: certant
+version: 1.0.0
+name: Certant
+description: Ask your knowledgebases, query your data and run your agents. Business and Enterprise plans.
+vendor:
+  name: Certant
+  domains:
+  - certant.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://certant.ai/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://certant.ai/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

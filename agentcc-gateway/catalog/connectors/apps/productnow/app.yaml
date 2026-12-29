@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: productnow
+version: 1.0.0
+name: ProductNow
+description: Turn prototype feedback into product decisions that your whole team can trace.
+vendor:
+  name: ProductNow
+  domains:
+  - productnow-prod.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://app.productnow.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://app.productnow.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

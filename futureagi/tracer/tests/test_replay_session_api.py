@@ -137,7 +137,7 @@ def test_replay_session_create_reads_a_voice_customer_that_is_not_an_object(
     span = _ch_conversation_span(json.dumps(raw_log))
     reader = MagicMock()
     reader.__enter__ = lambda s: s
-    reader.list_by_trace_ids.return_value = [span]
+    reader.scalar_metrics_by_trace_ids.return_value = [span]
     reader.list_by_trace.return_value = [span]
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
 
@@ -176,7 +176,7 @@ def test_voice_config_is_read_from_a_consolidated_sessions_aliased_trace(
         {str(picked.id): [str(picked.id)]},
         {str(picked.id): str(picked.id), str(alias.id): str(picked.id)},
     )
-    reader.list_by_trace_ids.return_value = [span]
+    reader.scalar_metrics_by_trace_ids.return_value = [span]
     reader.list_by_trace.side_effect = lambda trace_id, **_k: (
         [span] if trace_id == str(aliased_trace.id) else []
     )
@@ -1099,7 +1099,7 @@ def test_voice_replay_does_not_copy_a_disabled_provider_agent(
     span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
     reader = MagicMock()
     reader.__enter__ = lambda s: s
-    reader.list_by_trace_ids.return_value = [span]
+    reader.scalar_metrics_by_trace_ids.return_value = [span]
     reader.list_by_trace.return_value = [span]
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
     _stub_generation(monkeypatch, disabled)
@@ -1149,6 +1149,85 @@ def test_generate_scenario_passes_no_of_rows_limit_to_get_transcripts(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert recorded["limit"] == 10
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("trace_ids_read", "expected"),
+    [
+        ({"return_value": {}}, status.HTTP_400_BAD_REQUEST),
+        (
+            {"side_effect": ConnectionError("unreachable")},
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+        ),
+    ],
+    ids=["no-transcript", "failed-read"],
+)
+def test_generate_scenario_needs_a_transcript_of_the_picked_sessions(
+    auth_client,
+    observe_project,
+    trace_session,
+    workspace,
+    monkeypatch,
+    trace_ids_read,
+    expected,
+):
+    from tracer.utils.replay_session import get_transcripts
+
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    calls = _stub_generation(monkeypatch, agent)
+    # Real transcript read over a ClickHouse that holds no span of the pick.
+    monkeypatch.setattr("tracer.views.replay_session.get_transcripts", get_transcripts)
+    picked = str(trace_session.id)
+    reader = MagicMock()
+    reader.__enter__ = lambda s: s
+    reader.__exit__ = MagicMock(return_value=False)
+    reader.resolve_ids.return_value = ({picked: [picked]}, {picked: picked})
+    reader.session_trace_ids_map.configure_mock(**trace_ids_read)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == expected, response.content
+    refused = "No transcripts were found" in response.content.decode()
+    assert refused is (expected == status.HTTP_400_BAD_REQUEST)
+    assert calls == []
+    replay_session.refresh_from_db()
+    assert replay_session.current_step == ReplaySessionStep.INIT
+    assert replay_session.scenario_id is None
+
+
+@pytest.mark.django_db
+def test_generate_scenario_takes_a_trace_select_all_without_transcripts(
+    auth_client, observe_project, workspace, monkeypatch
+):
+    # The ids of a select-all are the rows left out, so none of them is missing.
+    from tracer.utils.replay_session import get_transcripts
+
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    replay_session = ReplaySession.no_workspace_objects.create(
+        project=observe_project,
+        replay_type="trace",
+        ids=[str(uuid.uuid4())],
+        select_all=True,
+        current_step=ReplaySessionStep.INIT,
+    )
+    calls = _stub_generation(monkeypatch, agent)
+    monkeypatch.setattr("tracer.views.replay_session.get_transcripts", get_transcripts)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert calls == ["scenario", "workflow"]
 
 
 @pytest.mark.django_db

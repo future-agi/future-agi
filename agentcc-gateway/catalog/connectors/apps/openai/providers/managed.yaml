@@ -1,0 +1,59 @@
+schema: connector-manifest/v1#provider
+app: openai
+id: managed
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: ga
+  source: https://platform.openai.com/docs/api-reference/introduction
+transport:
+  kind: http
+  url: https://{connectorsHost}/openai/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: managed_vendor
+  managedBy: futureagi
+  billingModel: managed_mcp_credits
+  requiresUserKey: false
+  help: Instant 1-click OpenAI connection managed by Future AGI. No API key required.
+  verify:
+    tool: list_models
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: futureagi_managed
+  billingModel: managed_mcp_credits
+upstream:
+  spec:
+    url: https://raw.githubusercontent.com/openai/openai-openapi/498c71ddf6f1c45b983f972ccabca795da211a3e/openapi.yaml
+    format: openapi-3
+    sha256: 6a6c681b182002de4ad335fa80214158f2d8f383a418f865c87876c3ed67cad9
+    licence: MIT (openai/openai-openapi)
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://raw.githubusercontent.com/openai/openai-openapi/498c71ddf6f1c45b983f972ccabca795da211a3e/openapi.yaml
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

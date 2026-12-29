@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: levelfour-mcp
+version: 1.0.0
+name: Levelfour Mcp
+description: Cloud cost visibility and savings recommendations grounded in your actual AWS, GCP and Azure bill.
+vendor:
+  name: Levelfour Mcp
+  domains:
+  - levelfour.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.levelfour.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.levelfour.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dopamyn
+version: 1.0.0
+name: Dopamyn
+description: 'Crypto audience intelligence and DM outreach on X: find accounts, build lists, run DM campaigns.'
+vendor:
+  name: Dopamyn
+  domains:
+  - dopamyn.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://dopamyn.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dopamyn.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

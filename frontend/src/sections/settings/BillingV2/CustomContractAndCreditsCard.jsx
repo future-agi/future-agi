@@ -781,6 +781,7 @@ export default function CustomContractAndCreditsCard({
                   <TableCell>Invoice</TableCell>
                   <TableCell>PO #</TableCell>
                   <TableCell>Period</TableCell>
+                  <TableCell>Due</TableCell>
                   <TableCell align="right">Amount</TableCell>
                   <TableCell align="right">Status</TableCell>
                 </TableRow>
@@ -812,6 +813,11 @@ export default function CustomContractAndCreditsCard({
                       <TableCell>
                         <Typography typography="s1" color="text.secondary">
                           {period}
+                        </Typography>
+                      </TableCell>
+                      <TableCell>
+                        <Typography typography="s1" color="text.secondary">
+                          {formatUtcDate(inv.due_date) || "—"}
                         </Typography>
                       </TableCell>
                       <TableCell align="right">

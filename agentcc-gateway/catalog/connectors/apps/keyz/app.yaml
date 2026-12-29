@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: keyz
+version: 1.0.0
+name: Keyz
+description: Search cars for sale in Israel, estimate a car's value and ask a seller to call back.
+vendor:
+  name: Keyz
+  domains:
+  - keyz.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://keyz.ai/ai/en
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://keyz.ai/ai/en
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

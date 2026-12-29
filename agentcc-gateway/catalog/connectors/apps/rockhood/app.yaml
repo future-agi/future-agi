@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rockhood
+version: 1.0.0
+name: Rockhood
+description: Washington home search, CMAs, affordability and investment analysis, showings and offer packages.
+vendor:
+  name: Rockhood
+  domains:
+  - rockhood.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://mcp.rockhood.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcp.rockhood.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

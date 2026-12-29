@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eyes
+version: 1.0.0
+name: Eyes Analytics
+description: 'Query privacy-friendly web and product analytics: traffic, funnels, retention, events, Web Vitals.'
+vendor:
+  name: Eyes Analytics
+  domains:
+  - eyes.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://eyes.dev/integrations/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://eyes.dev/integrations/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -17,8 +17,9 @@ vi.mock("../../hooks/useEvalVersions", () => ({
   useEvalVersions: () => ({}),
   useSetDefaultVersion: () => ({}),
 }));
+const executeComposite = vi.hoisted(() => vi.fn());
 vi.mock("../../hooks/useCompositeEval", () => ({
-  useExecuteCompositeEval: () => ({}),
+  useExecuteCompositeEval: () => ({ mutateAsync: executeComposite }),
   useExecuteCompositeEvalAdhoc: () => ({}),
 }));
 vi.mock("../../hooks/useErrorLocalizerPoll", () => ({
@@ -170,6 +171,53 @@ describe("TestPlayground working copy flag", () => {
       );
     },
   );
+});
+
+describe("TestPlayground composite result", () => {
+  const refused = {
+    status: "failed",
+    error: "BUDGET_PAUSED",
+    reason: "Code Evals: usage is paused",
+  };
+
+  it.each([
+    ["every child was refused", [refused, refused], [false, refused.reason]],
+    [
+      "every child failed without a reason",
+      [{ status: "failed", error: "Boom" }],
+      [false, "No evaluation of this composite completed."],
+    ],
+    [
+      "one child completed",
+      [refused, { status: "completed" }],
+      [true, expect.objectContaining({ compositeResult: expect.anything() })],
+    ],
+  ])("reports it when %s", async (_, children, reported) => {
+    executeComposite.mockResolvedValue({
+      children,
+      total_children: children.length,
+      completed_children: children.filter((c) => c.status === "completed")
+        .length,
+    });
+    const onTestResult = vi.fn();
+    const ref = React.createRef();
+    render(
+      <TestPlayground
+        ref={ref}
+        templateId="eval-1"
+        evalType="llm"
+        isComposite
+        onTestResult={onTestResult}
+      />,
+    );
+
+    await act(async () => {
+      ref.current.runTest();
+    });
+
+    await waitFor(() => expect(onTestResult).toHaveBeenCalledTimes(1));
+    expect(onTestResult).toHaveBeenCalledWith(...reported);
+  });
 });
 
 describe("EvalResultDisplay working copy badge", () => {

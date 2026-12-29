@@ -5,7 +5,7 @@
     {
       "sku": "futureagi.container_hour",
       "unit": "container_hour",
-      "usd_per_unit": 0.156,
+      "usd_per_unit": 0.092,
       "free_on_failure": false,
       "max_units_per_call": 1000,
       "max_usd_per_call": 5.0
@@ -13,7 +13,7 @@
     {
       "sku": "futureagi.vcpu_second",
       "unit": "second",
-      "usd_per_unit": 0.00001333,
+      "usd_per_unit": 0.00000833,
       "free_on_failure": false,
       "max_units_per_call": 86400,
       "max_usd_per_call": 5.0
@@ -21,7 +21,7 @@
     {
       "sku": "futureagi.ram_gib_second",
       "unit": "second",
-      "usd_per_unit": 0.00000417,
+      "usd_per_unit": 0.00000222,
       "free_on_failure": false,
       "max_units_per_call": 86400,
       "max_usd_per_call": 5.0

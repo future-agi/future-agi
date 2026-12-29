@@ -1,6 +1,6 @@
-"""Mistakes in a guardrail check that the gateway passes over: a rule or a pattern it
-cannot read. The check is on all the same, and may let through or block other calls
-than its author means.
+"""Mistakes in a guardrail check: a rule or a pattern that the gateway cannot read. The
+check is on all the same, and may let through or block other calls than its author
+means. The check of tool calls fails every call that it validates.
 
 A save refuses such a text when it is new and its check can never match a request
 (``new_check_error``), and a new value that is neither true nor false for a setting that
@@ -44,8 +44,9 @@ from agentcc.services.config_push import (
 from agentcc.services.guardrail_env_refs import GATEWAY_BUILTIN_CHECKS
 
 _PATTERNS = ("deny_patterns", "require_patterns")
-# The other checks with patterns. The gateway passes over a broken one in both. In a
-# policy on a key it stops a blocklist, and not the check of tool calls.
+# The other checks with patterns. The gateway passes over a broken one in a blocklist,
+# and in a policy on a key it stops the blocklist. The check of tool calls runs with a
+# broken one everywhere, and fails every tool call that it validates.
 _BLOCKLIST, _TOOL_GUARD = "keyword-blocklist", "mcp_security"
 _PATTERN_LISTS = (*_PATTERNS, "patterns", "custom_patterns")
 _LISTS = ("checks", "rules")
@@ -68,6 +69,7 @@ class _Judged(NamedTuple):
     rest_works: bool = False  # whether a part without a mistake is known to act
     cannot_run: bool = False  # the gateway does not run the check at all
     wrong_setting: bool = False  # it runs as if the setting were not there
+    fails_tool_calls: bool = False  # it fails every tool call that it validates
 
 
 def _written(value: Any) -> str:
@@ -190,12 +192,12 @@ def _judged(name: str, config: Any, place: int = _EVERYWHERE) -> _Judged | None:
     elif config.get("expression") is None and _is_tool_guard(name, config):
         patterns = _pattern_texts(config.get("custom_patterns"))
         mistakes = _judged_patterns("custom_patterns", patterns)[0]
-        works = True  # it has patterns and limits of its own
         # A push adds the provider of this name everywhere but in a policy that the
         # settings hold. There the gateway cannot make the check without one.
         if place == _INLINE_ON_A_KEY and "provider" not in config:
             says = f'its config needs "provider": "{_TOOL_GUARD}"'
             return _Judged([_Mistake(says, says), *mistakes], acts, cannot_run=True)
+        return _Judged(mistakes, acts, fails_tool_calls=True) if mistakes else None
     return _Judged(mistakes, acts, works) if mistakes else None
 
 
@@ -367,6 +369,8 @@ def guardrail_notes(
             note = f"Check '{name}' never matches a request: {says}."
         elif judged.acts == ALWAYS:
             note = f"Check '{name}' acts on every call: {says}."
+        elif judged.fails_tool_calls:
+            note = f"Check '{name}' fails every tool call that it validates: {says}."
         elif judged.rest_works:
             note = f"One part of check '{name}' is passed over, the rest works: {says}."
         else:

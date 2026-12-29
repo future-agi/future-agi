@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: konrado
+version: 1.0.0
+name: Konrado.AI
+description: Set up and improve your Konrado AI support agent from Claude or ChatGPT. Sign in with Konrado.
+vendor:
+  name: Konrado.AI
+  domains:
+  - konrado.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://docs.konrado.ai/mcp-connection
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.konrado.ai/mcp-connection
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

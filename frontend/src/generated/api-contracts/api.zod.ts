@@ -7609,6 +7609,68 @@ export const AgentccConnectorsAppsConnectionPartialUpdateResponse = zod.object({
   }),
 });
 
+/**
+ * GET ``/agentcc/connectors/apps/<app_id>/managed/`` — secret-free
+dedicated Managed MCP page state, posture, endpoint, and saved tool policy.
+ */
+export const AgentccConnectorsAppsManagedListParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const AgentccConnectorsAppsManagedListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    app: zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      vendor: zod.string(),
+      icon_url: zod.string(),
+      description: zod.string(),
+      icon: zod
+        .object({
+          light: zod.string().optional(),
+          dark: zod.string().optional(),
+          color: zod.string().optional(),
+        })
+        .optional(),
+    }),
+    posture: zod.enum([
+      "platform_key",
+      "platform_oauth",
+      "dcr",
+      "no_auth",
+      "org_oauth",
+      "api_key",
+    ]),
+    server_id: zod.string().min(1),
+    provider_id: zod.string(),
+    endpoint: zod.object({
+      url: zod.string().min(1),
+      slug: zod.string().min(1),
+      virtual_server_id: zod.string(),
+      client_oauth_enabled: zod.boolean(),
+    }),
+    connection: zod.object({
+      state: zod.enum(["connected", "needs_sign_in", "not_synced", "disabled"]),
+      scope: zod.enum(["personal", "workspace"]),
+      account_label: zod.string().min(1).optional(),
+      connected_at: zod.string().min(1).optional(),
+      can_reconnect: zod.boolean(),
+      can_disconnect: zod.boolean(),
+    }),
+    requested_scopes: zod.array(zod.string().min(1)),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        title: zod.string(),
+        description: zod.string(),
+        access: zod.enum(["allow", "ask", "deny"]),
+      }),
+    ),
+    gateway_synced: zod.boolean(),
+  }),
+});
+
 export const AgentccConnectorsAppsOauthListParams = zod.object({
   app_id: zod.string(),
 });
@@ -7776,6 +7838,112 @@ export const AgentccConnectorsAppsPartValuesUpdateResponse = zod.object({
   }),
 });
 
+/**
+ * POST ``/agentcc/connectors/apps/<app_id>/quick-connect/`` — true 1-click
+connector provisioning and OAuth start in a single HTTP round-trip.
+ */
+export const AgentccConnectorsAppsQuickConnectCreateParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const agentccConnectorsAppsQuickConnectCreateBodyProviderIdMax = 64;
+
+export const agentccConnectorsAppsQuickConnectCreateBodyUrlVariablesMaxOne = 253;
+
+export const agentccConnectorsAppsQuickConnectCreateBodyUrlVariablesDefault =
+  {};
+export const agentccConnectorsAppsQuickConnectCreateBodyReturnToMax = 512;
+
+export const AgentccConnectorsAppsQuickConnectCreateBody = zod.object({
+  provider_id: zod
+    .string()
+    .max(agentccConnectorsAppsQuickConnectCreateBodyProviderIdMax)
+    .optional(),
+  scope: zod.enum(["personal", "workspace"]).optional(),
+  url_variables: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsAppsQuickConnectCreateBodyUrlVariablesMaxOne),
+    )
+    .default(agentccConnectorsAppsQuickConnectCreateBodyUrlVariablesDefault),
+  return_to: zod
+    .string()
+    .max(agentccConnectorsAppsQuickConnectCreateBodyReturnToMax)
+    .optional(),
+});
+
+export const agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemHelpDefault = ``;
+export const agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemHelpUrlDefault = ``;
+export const agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemDefaultDefault = ``;
+export const agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemPatternDefault = ``;
+
+export const AgentccConnectorsAppsQuickConnectCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.enum(["connected", "redirect", "requires_input"]),
+    mode: zod.enum([
+      "instant",
+      "no_auth",
+      "oauth_dcr",
+      "oauth_platform",
+      "api_key",
+      "own_oauth_app",
+      "url_variables",
+    ]),
+    app_id: zod.string().min(1),
+    provider_id: zod.string().optional(),
+    server_id: zod.string().min(1).optional(),
+    scope: zod.enum(["personal", "workspace"]).optional(),
+    tools_count: zod.number().optional(),
+    mcp_url: zod.string().optional(),
+    virtual_server_id: zod.string().optional(),
+    already_connected: zod.boolean().optional(),
+    authorize_url: zod.string().min(1).optional(),
+    expires_in: zod.number().optional(),
+    mcp_enabled: zod.boolean().optional(),
+    mcp_turned_on: zod.boolean().optional(),
+    gateway_synced: zod.boolean().optional(),
+    gateway_warning: zod.string().optional(),
+    reason: zod.string().optional(),
+    message: zod.string().optional(),
+    fields: zod
+      .array(
+        zod.object({
+          name: zod.string().min(1),
+          label: zod.string().min(1),
+          type: zod.enum(["secret", "text"]),
+          required: zod.boolean(),
+          help: zod
+            .string()
+            .default(
+              agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemHelpDefault,
+            ),
+          help_url: zod
+            .string()
+            .default(
+              agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemHelpUrlDefault,
+            ),
+          default: zod
+            .string()
+            .default(
+              agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemDefaultDefault,
+            ),
+          pattern: zod
+            .string()
+            .default(
+              agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemPatternDefault,
+            ),
+        }),
+      )
+      .optional(),
+    redirect_uri: zod.string().optional(),
+    client_group: zod.string().optional(),
+  }),
+});
+
 export const agentccConnectorsCatalogListQueryCategoryRegExp = new RegExp(
   "^[a-z][a-z0-9-]{0,31}$",
 );
@@ -7785,6 +7953,10 @@ export const agentccConnectorsCatalogListQueryKindMax = 64;
 
 export const agentccConnectorsCatalogListQueryTierMax = 32;
 
+export const agentccConnectorsCatalogListQueryIntentRegExp = new RegExp(
+  "^[a-z][a-z0-9_-]{0,47}$",
+);
+export const agentccConnectorsCatalogListQuerySortDefault = `popular`;
 export const agentccConnectorsCatalogListQueryPageDefault = 1;
 
 export const agentccConnectorsCatalogListQueryLimitDefault = 50;
@@ -7808,6 +7980,20 @@ export const AgentccConnectorsCatalogListQueryParams = zod.object({
     .max(agentccConnectorsCatalogListQueryTierMax)
     .optional(),
   auth_mode: zod.enum(["oauth", "api_key", "managed", "no_auth"]).optional(),
+  auth: zod
+    .enum(["oauth", "instant", "no_auth", "api_key", "managed"])
+    .optional(),
+  one_click: zod.enum(["true", "false"]).optional(),
+  instant: zod.enum(["true", "false"]).optional(),
+  intent: zod
+    .string()
+    .min(1)
+    .regex(agentccConnectorsCatalogListQueryIntentRegExp)
+    .optional(),
+  has_triggers: zod.enum(["true", "false"]).optional(),
+  sort: zod
+    .enum(["popular", "recommended", "most_tools", "alpha", "a_z"])
+    .default(agentccConnectorsCatalogListQuerySortDefault),
   connected: zod.enum(["true", "false"]).optional(),
   page: zod
     .number()
@@ -31978,6 +32164,7 @@ export const DatasetImportsCreateBody = zod.object({
           .optional(),
       })
       .optional(),
+    window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
   }),
   target: zod.object({
     dataset_id: zod.guid().optional(),
@@ -32109,6 +32296,8 @@ export const DatasetImportsCreateResponse = zod.object({
               .optional(),
             session_id: zod.string().min(1).optional(),
             trace_id: zod.string().min(1).optional(),
+            source_session_ids: zod.array(zod.string().min(1)).optional(),
+            source_trace_ids: zod.array(zod.string().min(1)).optional(),
           }),
         )
         .optional(),
@@ -36696,6 +36885,7 @@ export const DatasetImportSourcesListResponse = zod.object({
                   .optional(),
               })
               .optional(),
+            window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
           }),
           target: zod.object({
             dataset_id: zod.guid().optional(),
@@ -36957,6 +37147,7 @@ export const DatasetImportSourcesCreateBody = zod.object({
             .optional(),
         })
         .optional(),
+      window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
     }),
     target: zod.object({
       dataset_id: zod.guid().optional(),
@@ -37209,6 +37400,7 @@ export const DatasetImportSourceUpdateResponse = zod.object({
               .optional(),
           })
           .optional(),
+        window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
       }),
       target: zod.object({
         dataset_id: zod.guid().optional(),
@@ -160823,6 +161015,39 @@ export const TracerBulkExportsListQueryParams = zod.object({
   filters: zod.string().default(tracerBulkExportsListQueryFiltersDefault),
 });
 
+export const TracerBulkExportsListResponse = zod.object({
+  jobs: zod
+    .array(
+      zod.object({
+        id: zod.guid().optional(),
+        project_id: zod.string().optional(),
+        row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+        format: zod.enum(["csv", "parquet"]).optional(),
+        fields: zod.looseObject({}).optional(),
+        compression: zod.enum(["none", "gzip"]).optional(),
+        status: zod
+          .enum(["queued", "running", "completed", "failed"])
+          .optional(),
+        row_count: zod.number().optional(),
+        error: zod.string().min(1).optional(),
+        created_at: zod.iso.datetime({ offset: true }).optional(),
+        updated_at: zod.iso.datetime({ offset: true }).optional(),
+        started_at: zod.iso.datetime({ offset: true }).optional(),
+        finished_at: zod.iso.datetime({ offset: true }).optional(),
+        download_url: zod.string().min(1).optional(),
+      }),
+    )
+    .optional(),
+  fields: zod
+    .array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
+});
+
 export const tracerBulkExportsCreateBodyFieldsItemMax = 512;
 
 export const tracerBulkExportsCreateBodyFieldsDefault = [];
@@ -165101,6 +165326,7 @@ export const TracerDatasetPreviewSourcesBody = zod.object({
     )
     .max(tracerDatasetPreviewSourcesBodySessionIdsMax)
     .optional(),
+  window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
 });
 
 export const tracerDatasetPreviewSourcesResponseResultMatchingMin = 0;
@@ -216869,7 +217095,7 @@ export const UsageLedgerV1EventsCreateResponse = zod.object({
 });
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. Unknown query parameters are rejected. Invoices are read at the payment provider. When it does not answer, or the billing page's list shows something that is not here, not_included names the address of that list. Card payments for credits are such a case: they have no invoice. Purchases for the credit balance are also read at /usage/ledger/v1/entries/?kind=topup. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesListQueryLimitDefault = 25;
 export const usageLedgerV1InvoicesListQueryLimitMax = 100;
@@ -216890,7 +217116,9 @@ export const UsageLedgerV1InvoicesListQueryParams = zod.object({
   kind: zod
     .array(zod.enum(["usage", "plan", "topup", "one_off", "legacy"]))
     .optional()
-    .describe("Invoice kinds, comma-separated."),
+    .describe(
+      "Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the fee for the next period is on the same invoice, or one with nothing to bill. plan: a purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy are not given at present.",
+    ),
   format: zod.enum(["json"]).optional().describe("Omit or use json for JSON."),
 });
 

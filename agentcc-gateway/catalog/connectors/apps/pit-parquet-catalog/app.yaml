@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pit-parquet-catalog
+version: 1.0.0
+name: 'bitemporal.dev: Point-in-Time Parquet Catalog MCP'
+description: '138 bitemporal Parquet feeds (129 commercial + 9 free): R2+D1 MCP, metered9/1,500 queries or Base.'
+vendor:
+  name: 'bitemporal.dev: Point-in-Time Parquet Catalog MCP'
+  domains:
+  - bitemporal.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://bitemporal.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bitemporal.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

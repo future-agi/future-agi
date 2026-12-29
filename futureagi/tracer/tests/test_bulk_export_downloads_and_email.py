@@ -18,6 +18,11 @@ from tfc.constants.roles import OrganizationRoles
 from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.project import Project
+from tracer.serializers.bulk_export import (
+    BulkExportColumnSerializer,
+    BulkExportListResponseSerializer,
+    BulkExportStatusSerializer,
+)
 from tracer.services.bulk_export import (
     EXPORT_TIMED_OUT_MESSAGE,
     QUEUED_JOB_TIMEOUT_SECONDS,
@@ -26,6 +31,7 @@ from tracer.services.bulk_export import (
     run_export,
 )
 from tracer.services.export_destination import ExportConfigurationError
+from tracer.views.bulk_export import BulkExportCreateView
 
 pytestmark = pytest.mark.django_db
 
@@ -241,6 +247,44 @@ def test_bulk_export_list_endpoint_returns_project_one_off_jobs(
         )
     assert cols_resp.status_code == 200, cols_resp.content
     assert cols_resp.json() == {"fields": [{"id": "trace_id"}]}
+
+
+def test_bulk_export_list_responses_match_the_declared_contract(
+    auth_client, user, organization, workspace
+):
+    schema = BulkExportCreateView.get._swagger_auto_schema
+    assert schema["responses"][200] is BulkExportListResponseSerializer
+    declared = BulkExportListResponseSerializer().fields
+    assert set(declared) == {"jobs", "fields"}
+    assert not any(field.required for field in declared.values())
+
+    project = _make_project(organization, workspace)
+    BulkExportJob.objects.create(
+        project=project,
+        created_by=user,
+        row_type="traces",
+        format="csv",
+        status="completed",
+    )
+    query = {"project_id": str(project.id)}
+    headers = {
+        "HTTP_X_ORGANIZATION_ID": str(organization.id),
+        "HTTP_X_WORKSPACE_ID": str(workspace.id),
+    }
+
+    for key, params, item_serializer in (
+        ("jobs", query, BulkExportStatusSerializer),
+        ("fields", {**query, "row_type": "traces"}, BulkExportColumnSerializer),
+    ):
+        response = auth_client.get("/tracer/bulk-exports/", params, **headers)
+        assert response.status_code == 200, response.content
+        payload = response.json()
+        assert set(payload) == {key}
+        assert payload[key]
+        for item in payload[key]:
+            assert set(item) == set(item_serializer().fields)
+        serializer = BulkExportListResponseSerializer(data=payload)
+        assert serializer.is_valid(), serializer.errors
 
 
 def test_bulk_export_list_excludes_deleted_schedule_customer_destination_job(

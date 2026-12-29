@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aerosend
+version: 1.0.0
+name: Aerosend
+description: Manage Aerosend cold email domains, mailboxes, tags, warmup, inbox placement and domain burn.
+vendor:
+  name: Aerosend
+  domains:
+  - aerosend.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://www.aerosend.io/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.aerosend.io/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

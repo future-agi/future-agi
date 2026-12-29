@@ -1,0 +1,68 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.frankfurter.dev/v1/openapi.json",
+    "sha256": "5adc98b98802814722ef90c5aa904524daffe77ac1aaea8e458746e05f86508a"
+  },
+  "tools": [
+    {
+      "name": "get_latest_rates",
+      "title": "Get latest FX rates",
+      "description": "Retrieve latest ECB exchange rates from a base currency.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/latest"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.frankfurter.dev",
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "ISO currency code such as USD or EUR."
+          },
+          "symbols": {
+            "type": "string",
+            "description": "Comma-separated target currency codes."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_currencies",
+      "title": "List supported currencies",
+      "description": "List all supported ISO currency codes and full names.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/currencies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.frankfurter.dev",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

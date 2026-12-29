@@ -4762,14 +4762,15 @@ function ValuePicker({
   const isIdOnlyField =
     !hasStaticChoices &&
     isNativeIdField(propertyId, property?.apiColType || propertyCategory);
-  // A field whose values are read from the server once its list opens (not
-  // an ID, which takes typed values only, nor free text).
+  // Session values come from the curated trace_sessions catalog, so list them
+  // on open like Sessions' Session ID while keeping trace_id/span_id search-only.
+  const isSearchOnlyIdField = isIdOnlyField && propertyId !== "session";
   const listsValuesOnOpen =
     readsRemoteFilterValues(source) &&
     !hasStaticChoices &&
     !isSkillField &&
     !isSessionFreeTextField &&
-    !isIdOnlyField;
+    !isSearchOnlyIdField;
 
   // Backend search: every non-static cursor-backed vocabulary. A real
   // annotation, annotator, or dynamic eval value outside page one cannot be
@@ -4830,7 +4831,7 @@ function ValuePicker({
       !isSessionFreeTextField &&
       Boolean(anchorEl) &&
       !customSearchValueTooLong &&
-      (!isIdOnlyField || Boolean(debouncedSearch)),
+      (!isSearchOnlyIdField || Boolean(debouncedSearch)),
   });
   // `exhausted` is the authoritative terminal state. `limit_reached` remains
   // resumable when the hook validated an advancing signed cursor.
@@ -4944,7 +4945,7 @@ function ValuePicker({
     if (
       !search ||
       isSessionFreeTextField ||
-      isIdOnlyField ||
+      isSearchOnlyIdField ||
       searchesOwnValues
     )
       return options;
@@ -4956,7 +4957,7 @@ function ValuePicker({
     options,
     search,
     isSessionFreeTextField,
-    isIdOnlyField,
+    isSearchOnlyIdField,
     searchesOwnValues,
     customSearchValueTooLong,
   ]);
@@ -5039,11 +5040,20 @@ function ValuePicker({
         : matchValue.toLowerCase() === customSearchValue.toLowerCase(),
     ),
   );
+  // Native session filters bind against ClickHouse UUID columns; never offer
+  // `+ Specify` for display labels or while suggestions are still loading.
+  const isSessionUuidField =
+    metricType === "system_metric" &&
+    (filterValueMetricName === "session" ||
+      propertyId === "session_id" ||
+      propertyId === "trace_session_id");
   const showCustomValueRow = Boolean(
     property?.allowCustomValue !== false &&
+      !isLoading &&
       customSearchValue &&
       !customSearchValueTooLong &&
-      !searchMatchesExistingOption,
+      !searchMatchesExistingOption &&
+      (!isSessionUuidField || isUuid(customSearchValue)),
   );
 
   // What the closed trigger says while nothing is chosen. A closed Skills

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: talent
+version: 1.0.0
+name: Fonzi for Candidates
+description: Apply to Fonzi, manage your profile and resume, browse Companies, and answer Interview Requests.
+vendor:
+  name: Fonzi for Candidates
+  domains:
+  - fonzi.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://talent.fonzi.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://talent.fonzi.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

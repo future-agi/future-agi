@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: design-details
+version: 1.0.0
+name: Design Details
+description: 'Real website designs for AI tools: search sections, see crops, read measured CSS. Free key needed.'
+vendor:
+  name: Design Details
+  domains:
+  - designdetails.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://designdetails.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://designdetails.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

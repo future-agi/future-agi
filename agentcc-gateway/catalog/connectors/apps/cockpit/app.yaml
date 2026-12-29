@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cockpit
+version: 1.0.0
+name: InProcess
+description: 'Describe your business to Claude and it builds your cockpit: a custom work tool with its assistant.'
+vendor:
+  name: InProcess
+  domains:
+  - inprocess.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://github.com/inprocess-ai/claude-cockpit
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/inprocess-ai/claude-cockpit
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

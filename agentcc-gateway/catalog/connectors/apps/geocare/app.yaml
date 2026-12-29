@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: geocare
+version: 1.0.0
+name: GEOcare
+description: Measure brand mentions in ChatGPT, Gemini, Claude and Perplexity answers and diagnose GEO.
+vendor:
+  name: GEOcare
+  domains:
+  - gmp.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://geocare.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://geocare.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

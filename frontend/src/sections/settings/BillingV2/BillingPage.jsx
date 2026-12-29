@@ -12,7 +12,7 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -49,6 +49,8 @@ import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
 import SpendLimitCard from "./SpendLimitCard";
 import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
+import BankPaymentNotice from "../PricingV3/BankPaymentNotice";
+import { forgetBankPayment, useBankPayment } from "../PricingV3/bankPayment";
 import LatePaymentNotice from "../PricingV3/LatePaymentNotice";
 import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
@@ -926,6 +928,7 @@ export default function BillingPageV2() {
   } = useCentralBilling();
   const {
     data: billingData,
+    dataUpdatedAt: overviewReadAt,
     isLoading,
     refetch: refetchOverview,
     isRefetching: isRefetchingOverview,
@@ -955,6 +958,17 @@ export default function BillingPageV2() {
   );
 
   const [dismissedBanners, setDismissedBanners] = useState(new Set());
+  // While the amounts cannot be read, the plan beside them can be a guess.
+  const { payment: bankPayment } = useBankPayment(
+    billingData?.amounts_unavailable === true ? undefined : billingData,
+    overviewReadAt,
+  );
+  const isBankAwaited = Boolean(bankPayment);
+  useEffect(() => {
+    if (!isBankAwaited) return undefined;
+    const timer = setInterval(refetchOverview, 30_000);
+    return () => clearInterval(timer);
+  }, [isBankAwaited, refetchOverview]);
 
   if (isLoading) {
     return (
@@ -974,6 +988,12 @@ export default function BillingPageV2() {
     (customContract && customContract.plan_display_name) ||
       (Array.isArray(scopedCredits?.grants) && scopedCredits.grants.length > 0),
   );
+
+  // The last known plan may be named while its amounts cannot be read.
+  const knownPlan =
+    billingData?.billing_data_unread === true &&
+    billingData.plan_unavailable !== true &&
+    billingData.plan_display_name;
 
   const visibleBanners = filterContradictingCreditBanners(notifications, {
     gatewayWarning: billingData?.gateway_warning ?? null,
@@ -1020,6 +1040,9 @@ export default function BillingPageV2() {
         </Stack>
       )}
 
+      {bankPayment && (
+        <BankPaymentNotice payment={bankPayment} onClose={forgetBankPayment} />
+      )}
       <PendingCancelNotice overview={billingData} sx={{ mb: 3 }} />
       <LatePaymentNotice payment={billingData?.late_payment} />
 
@@ -1042,7 +1065,7 @@ export default function BillingPageV2() {
       ) : null}
 
       {/* Current period cost breakdown. Without its amounts neither a plan
-          nor a total is named. */}
+          nor a total is named, unless the server knows the plan. */}
       {billingData && billingData.amounts_unavailable !== true ? (
         <>
           <KeptDataNotMeasured months={billingData.kept_data_not_measured} />
@@ -1050,7 +1073,16 @@ export default function BillingPageV2() {
         </>
       ) : (
         <LoadFailedState
-          title="Current period couldn't be loaded"
+          title={
+            knownPlan
+              ? "Billing data cannot be read at the moment"
+              : "Current period couldn't be loaded"
+          }
+          detail={
+            knownPlan
+              ? `Your plan is ${knownPlan}. Its amounts appear here when they can be read again.`
+              : undefined
+          }
           onRetry={refetchOverview}
           retrying={isRefetchingOverview}
         />
