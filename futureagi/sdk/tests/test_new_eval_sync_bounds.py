@@ -11,7 +11,7 @@ Covers:
   3. A single (non-batched) sync call has no deadline: a slow, charged run
      returns its result.
   4. Timing logs carry ids, sizes and timings only, never inputs.
-  5. An async batch needs at least one item.
+  5. A batch needs at least one item, sync or async.
 """
 
 from __future__ import annotations
@@ -275,8 +275,8 @@ def test_new_eval_rejects_mismatched_batched_input_list_lengths(
     run_batched.assert_not_called()
 
 
-def _post_async(client, template, inputs, required_keys):
-    """Submit with the real async handler; workflow starts and events are stubbed."""
+def _post_inputs(client, template, inputs, required_keys, *, is_async):
+    """Submit with the real handlers; workflow starts and events are stubbed."""
     template.config = {**template.config, "required_keys": required_keys}
     template.save(update_fields=["config"])
     with (
@@ -288,13 +288,14 @@ def _post_async(client, template, inputs, required_keys):
     ):
         response = client.post(
             "/sdk/api/v1/new-eval/",
-            {"eval_name": template.name, "inputs": inputs, "is_async": True},
+            {"eval_name": template.name, "inputs": inputs, "is_async": is_async},
             format="json",
         )
     return response, track_event
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize(
     ("required_keys", "inputs"),
     [
@@ -305,11 +306,11 @@ def _post_async(client, template, inputs, required_keys):
         ),
     ],
 )
-def test_new_eval_async_batch_requires_at_least_one_item(
-    sdk_client, eval_template, required_keys, inputs
+def test_new_eval_batch_requires_at_least_one_item(
+    sdk_client, eval_template, required_keys, inputs, is_async
 ):
-    response, track_event = _post_async(
-        sdk_client, eval_template, inputs, required_keys
+    response, track_event = _post_inputs(
+        sdk_client, eval_template, inputs, required_keys, is_async=is_async
     )
 
     assert response.status_code == 400, response.data
@@ -328,12 +329,27 @@ def test_new_eval_async_batch_requires_at_least_one_item(
 def test_new_eval_async_batch_of_one_item_creates_one_evaluation(
     sdk_client, eval_template
 ):
-    response, _ = _post_async(sdk_client, eval_template, {"input": ["a"]}, ["input"])
+    response, _ = _post_inputs(
+        sdk_client, eval_template, {"input": ["a"]}, ["input"], is_async=True
+    )
 
     assert response.status_code == 200, response.data
     [entry] = response.data["result"][0]["evaluations"]
     created = Evaluation.no_workspace_objects.get(eval_template=eval_template)
     assert entry["eval_id"] == str(created.id)
+
+
+@pytest.mark.django_db
+def test_new_eval_sync_batch_of_one_item_returns_one_graded_entry(
+    sdk_client, eval_template, billing, engine
+):
+    response = _post(sdk_client, eval_template, ["one"])
+
+    assert response.status_code == 200, response.data
+    [entry] = response.data["result"][0]["evaluations"]
+    assert entry["reason"] == "graded one"
+    assert engine.graded == ["one"]
+    assert billing.charged == ["one"]
 
 
 @pytest.mark.django_db
