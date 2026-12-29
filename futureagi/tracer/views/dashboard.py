@@ -7062,7 +7062,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         )
         if cache_identity_override is None and not zoned_ready:
             day_start, day_end = calendar_preset_day(
-                request_time_range.get("preset"),
+                request_time_range["preset"],
                 request_time_range["timezone"],
                 datetime.now(UTC),
             )

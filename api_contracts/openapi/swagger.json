@@ -200326,6 +200326,41 @@
                 }
             }
         },
+        "EffectiveOrgBudget": {
+            "required": [
+                "level",
+                "limit",
+                "period",
+                "action"
+            ],
+            "type": "object",
+            "properties": {
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "number"
+                },
+                "period": {
+                    "title": "Period",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "throttle_rpm": {
+                    "title": "Throttle rpm",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "OrgConfigActivation": {
             "description": "The last time the version was put back into use, null when it never was.",
             "required": [
@@ -200418,6 +200453,9 @@
                 "budgets": {
                     "title": "Budgets",
                     "type": "object"
+                },
+                "effective_org_budget": {
+                    "$ref": "#/definitions/EffectiveOrgBudget"
                 },
                 "cost_tracking": {
                     "title": "Cost tracking",
@@ -200578,6 +200616,9 @@
                 "budgets": {
                     "title": "Budgets",
                     "type": "object"
+                },
+                "effective_org_budget": {
+                    "$ref": "#/definitions/EffectiveOrgBudget"
                 },
                 "cost_tracking": {
                     "title": "Cost tracking",

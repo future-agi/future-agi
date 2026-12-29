@@ -8992,6 +8992,17 @@ export interface VendorConnectResponseApi {
   connect_url: string;
 }
 
+export interface EffectiveOrgBudgetApi {
+  /** @minLength 1 */
+  level: string;
+  limit: number;
+  /** @minLength 1 */
+  period: string;
+  /** @minLength 1 */
+  action: string;
+  throttle_rpm?: number;
+}
+
 /**
  * The last time the version was put back into use, null when it never was.
  */
@@ -9054,6 +9065,7 @@ export interface OrgConfigVersionApi {
   cache?: OrgConfigVersionApiCache;
   rate_limiting?: OrgConfigVersionApiRateLimiting;
   budgets?: OrgConfigVersionApiBudgets;
+  effective_org_budget?: EffectiveOrgBudgetApi;
   cost_tracking?: OrgConfigVersionApiCostTracking;
   ip_acl?: OrgConfigVersionApiIpAcl;
   alerting?: OrgConfigVersionApiAlerting;
@@ -9129,6 +9141,7 @@ export interface AgentccOrgConfigApi {
   cache?: AgentccOrgConfigApiCache;
   rate_limiting?: AgentccOrgConfigApiRateLimiting;
   budgets?: AgentccOrgConfigApiBudgets;
+  effective_org_budget?: EffectiveOrgBudgetApi;
   cost_tracking?: AgentccOrgConfigApiCostTracking;
   ip_acl?: AgentccOrgConfigApiIpAcl;
   alerting?: AgentccOrgConfigApiAlerting;
