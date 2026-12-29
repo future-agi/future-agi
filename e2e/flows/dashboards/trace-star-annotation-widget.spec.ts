@@ -302,7 +302,7 @@ test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
       const since = Date.now(); await selectCategory(category);
       const search = page.getByPlaceholder(mode === 'metric' ? 'Search metrics...' : mode === 'filter' ? 'Search filter attributes...' : 'Search breakdown attributes...');
       await search.fill(''); await search.fill(property.display_name);
-      const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric' } : {}),
+      const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric', dashboard_query: true } : {}),
         ...(category === 'All' ? {} : category === 'Annotations' ? { category: 'annotation_metric' } : { category: 'system_metric', source: 'traces' }) };
       const receipt = await readNative<CatalogBody>(METRICS, wire => Number.isInteger(wire.page_size) && Number(wire.page_size) > 0 &&
         isDeepStrictEqual(wire, { ...input, page_size: wire.page_size }), since);

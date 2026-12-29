@@ -38,7 +38,7 @@ function EventsLineChart({ eventsData }) {
   useEffect(() => {
     if (!eventsData?.length || !chartRef.current) return;
 
-    // "YYYY-MM-DD" buckets are calendar days: parse them as local midnight.
+    // Buckets are calendar days: parse them as local midnight, not UTC.
     const areaData = eventsData.map((d) => ({
       x: parseISO(d.date).getTime(),
       y: d.errors,

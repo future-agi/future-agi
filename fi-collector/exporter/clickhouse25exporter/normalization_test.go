@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
@@ -204,6 +205,36 @@ func TestEventsAndLinksReachStoredRow(t *testing.T) {
 	}
 	if _, ok := rows[0]["attributes_extra"].(map[string]any)["fi.otel.links"]; !ok {
 		t.Fatal("links not stored")
+	}
+}
+
+// The stored row is what every attribute read, filter, picker and query is built
+// from: it holds the span's generic attributes and no attachment reference.
+func TestStoredRowHoldsNoAttachmentAttribute(t *testing.T) {
+	const attachment = "12345678-1234-1234-1234-123456789abc"
+	const occurrence = "87654321-4321-4321-4321-cba987654321"
+	td := ptrace.NewTraces()
+	sp := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	sp.Attributes().PutStr("ordinary", "retained")
+	sp.Attributes().PutInt(normalization.AttachmentSchema, 1)
+	sp.Attributes().PutStr(normalization.AttachmentRefs, `[{"attachment_id":"`+attachment+`","occurrence_id":"`+occurrence+`","direction":"output","modality":"audio","mime_type":"audio/wav","purpose":"turn_recording","message_index":2}]`)
+	sp.Attributes().PutStr(normalization.AttachmentSession, attachment)
+	sp.Attributes().PutStr(normalization.AttachmentNonce, occurrence)
+	rows, err := Convert(td)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stored), `"ordinary":"retained"`) {
+		t.Fatalf("generic attribute not stored: %s", stored)
+	}
+	for _, text := range []string{normalization.AttachmentPrefix, attachment, occurrence, "audio/wav", "turn_recording"} {
+		if strings.Contains(string(stored), text) {
+			t.Errorf("stored row holds %q: %s", text, stored)
+		}
 	}
 }
 

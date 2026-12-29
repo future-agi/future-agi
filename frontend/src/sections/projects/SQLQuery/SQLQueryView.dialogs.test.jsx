@@ -10,7 +10,6 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 vi.mock("@monaco-editor/react", () => ({ default: ({ value, onChange }) => <textarea aria-label="SQL query editor" value={value} onChange={(e) => onChange(e.target.value)} /> }));
-vi.mock("src/auth/hooks", () => ({ useAuthContext: () => ({ user: { id: "owner" } }) }));
 vi.mock("src/hooks/useDashboards", () => ({ useDashboardList: () => ({ data: [{ id: "board", name: "Fixture dashboard" }] }) }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn(), closeSnackbar: vi.fn() }));
 vi.mock("./api", () => ({
@@ -18,7 +17,7 @@ vi.mock("./api", () => ({
   sqlApi: Object.fromEntries(["catalog", "saved", "save", "update", "estimate", "getSaved", "history", "remove", "addWidget"].map((name) => [name, vi.fn()])),
 }));
 vi.mock("./useSQLExecution", () => ({ default: () => ({ job: null, busy: false, error: "", run: vi.fn(), cancel: vi.fn() }) }));
-const saved = { id: "saved", name: "Fixture saved query", sql: "SELECT count() FROM spans", window_hours: 24, visibility: "project", created_by_id: "owner", chart: { type: "table" } };
+const saved = { id: "saved", name: "Fixture saved query", sql: "SELECT count() FROM spans", window_hours: 24, visibility: "project", created_by_id: "owner", is_owner: true, can_manage: true, chart: { type: "table" } };
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 function mount(mode = "light") {
   return render(

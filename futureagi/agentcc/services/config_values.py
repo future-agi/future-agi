@@ -12,7 +12,7 @@ from typing import Any
 from agentcc.services.config_push import OrgConfigRejected
 from agentcc.services.org_config_secrets import alerting_as_pushed
 
-_CHANNELS_WITH_AN_ADDRESS = ("webhook", "slack")
+_CHANNELS_WITH_AN_ADDRESS = ("webhook", "slack", "teams")
 # The gateway prices no call by the two batch prices beside these.
 _PRICES_PER_TOKEN = (
     "input_per_token",

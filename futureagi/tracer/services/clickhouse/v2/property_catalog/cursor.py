@@ -87,6 +87,10 @@ def normalize_property_catalog_query(query: dict[str, Any]) -> dict[str, Any]:
     role = str(query.get("role") or "")
     if role:
         normalized["role"] = role
+    # Same rule for a source allowlist: bound only when a caller scopes by it.
+    sources = sorted({str(source) for source in query.get("sources") or ()})
+    if sources:
+        normalized["sources"] = tuple(sources)
     return normalized
 
 

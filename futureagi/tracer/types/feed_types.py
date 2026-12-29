@@ -95,6 +95,8 @@ class FeedListRow:
     escalation: FeedEscalation | None = None
     escalation_error: str | None = None
     root_cause_preview: str | None = None
+    # Sum of the list's 7 daily `trends` points; only the list sets it.
+    events_7d: int | None = None
 
 
 @dataclass
@@ -436,7 +438,7 @@ class EvaluationResult:
 
     label: str  # CustomEvalConfig.name
     type: str  # "llm_judge" | "deterministic"
-    result: str  # "passed" | "failed"
+    result: str  # "passed" | "failed" | "unscored" (label-only eval)
     score: float | None = None
     value: str | None = None
 

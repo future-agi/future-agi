@@ -217,7 +217,7 @@ def native_graph_db():
                 project_id UUID, end_user_id UUID, organization_id UUID,
                 version UInt64, is_deleted UInt8,
                 user_id String DEFAULT 'synthetic', user_id_type String DEFAULT 'string',
-                user_id_hash UInt64 DEFAULT 1, first_seen DateTime64(6, 'UTC') DEFAULT now64(6)
+                user_id_hash String DEFAULT '1', first_seen DateTime64(6, 'UTC') DEFAULT now64(6)
             ) ENGINE=ReplacingMergeTree(version) ORDER BY (project_id, end_user_id)""")
             client.execute(
                 "INSERT INTO end_users (project_id, end_user_id, organization_id, version, is_deleted) VALUES",

@@ -479,6 +479,78 @@ describe("LLMTracingView graphs over a topic's list", () => {
     expect(props.topic).toBeUndefined();
     expect(harness.agentGraphCalls.at(-1)[2].topic).toBeUndefined();
   });
+
+  // The Agent graph and path filter at the grain of the grid beside them.
+  it("asks the Spans tab's Agent graph and path for the span grain", async () => {
+    harness.projectDetail = { source: "observe" };
+    harness.selectedTab = "spans";
+    renderView();
+
+    await lastPrimaryGraphProps();
+    expect(
+      harness.agentGraphCalls
+        .slice(-2)
+        .map(([, , options]) => options.observeType),
+    ).toEqual(["span", "span"]);
+  });
+
+  it("keeps the Traces tab's Agent graph and path on the trace grain", async () => {
+    harness.projectDetail = { source: "observe" };
+    renderView();
+
+    await lastPrimaryGraphProps();
+    expect(
+      harness.agentGraphCalls
+        .slice(-2)
+        .map(([, , options]) => options.observeType),
+    ).toEqual([undefined, undefined]);
+  });
+});
+
+// In a comparison the Agent graph's second pane filters at the same grain.
+describe("LLMTracingView compare Agent graph grain", () => {
+  beforeEach(() => {
+    harness.agentGraphCalls = [];
+    harness.projectDetail = { source: "observe" };
+    harness.llmTracingState = { viewMode: "agentGraph" };
+    harness.showCompare = true;
+    harness.selectedTab = "trace";
+  });
+
+  afterEach(() => {
+    harness.llmTracingState = {};
+    harness.showCompare = undefined;
+    harness.selectedTab = "trace";
+  });
+
+  // The view's compare Agent Path request (disabled outside Agent Path) and
+  // the compare pane's own request share the compare filters; the pane's is
+  // the enabled one.
+  const comparePaneCalls = () => {
+    const comparePath = harness.agentGraphCalls.findLast(
+      ([, , options]) => options.enabled === false,
+    );
+    if (!comparePath) return [];
+    return harness.agentGraphCalls.filter(
+      ([, filters, options]) =>
+        filters === comparePath[1] && options.enabled === true,
+    );
+  };
+
+  it("asks the Spans tab's compare pane for the span grain", async () => {
+    harness.selectedTab = "spans";
+    renderView();
+
+    await waitFor(() => expect(comparePaneCalls().length).toBeGreaterThan(0));
+    expect(comparePaneCalls().at(-1)[2].observeType).toBe("span");
+  });
+
+  it("keeps the Traces tab's compare pane on the trace grain", async () => {
+    renderView();
+
+    await waitFor(() => expect(comparePaneCalls().length).toBeGreaterThan(0));
+    expect(comparePaneCalls().at(-1)[2].observeType).toBeUndefined();
+  });
 });
 
 // A voice call's trace id can exist in several projects (a provider account

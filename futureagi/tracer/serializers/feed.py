@@ -196,8 +196,14 @@ class FeedListRowSerializer(serializers.Serializer):
     external_issue_id = serializers.CharField(allow_null=True)
 
 
+class FeedListItemSerializer(FeedListRowSerializer):
+    """List row: `trends` holds 7 UTC days and `events_7d` is their sum."""
+
+    events_7d = serializers.IntegerField(min_value=0)
+
+
 class FeedListResponseSerializer(serializers.Serializer):
-    data = FeedListRowSerializer(many=True)
+    data = FeedListItemSerializer(many=True)
     total = serializers.IntegerField()
     limit = serializers.IntegerField()
     offset = serializers.IntegerField()
