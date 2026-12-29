@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.utils import timezone
 
+from simulate.models import HostedHarnessJob
 from simulate.services.agent_versions import set_environment_policy
 from simulate.services.harness_agent_versions import (
     HAND_MOVE_KEY,
@@ -18,7 +19,26 @@ from simulate.services.harness_agent_versions import (
     POLICY_KEY,
     POLICY_PINNED,
 )
-from simulate.services.harness_versioning.validation import agent_move, complete_move
+from simulate.services.harness_versioning.validation import (
+    agent_move,
+    complete_move,
+    finish_validation,
+)
+from simulate.services.harness_versioning.versions import move_agent_default
+from simulate.tests.harness_validation import settle_validations
+from simulate.tests.test_harness_pair_validation import (
+    _activations,
+    _job_metadata,
+    _move_job,
+    _ready,
+    _with_a2,
+)
+from simulate.tests.test_harness_pair_validation import (  # noqa: F401 - fixtures
+    certify_on as certify_on,
+)
+from simulate.tests.test_harness_pair_validation import (  # noqa: F401 - fixtures
+    tools_read as tools_read,
+)
 
 
 def _mock_locked_env(
@@ -216,7 +236,6 @@ class TestCompleteMoveRespectsPinHandMoveUnit:
         )
         move = agent_move("hand", locked, v3)
 
-        # User pins environment to v1 while v3's pairing validation is in flight.
         later = (timezone.now() + timedelta(seconds=5)).isoformat()
         locked.payload["metadata"][POLICY_KEY] = POLICY_PINNED
         locked.payload["metadata"][HAND_MOVE_KEY] = {
@@ -238,10 +257,9 @@ class TestCompleteMoveRespectsPinHandMoveUnit:
         move = agent_move("hand", locked, v2)
         assert move["from_hand_move_at"] is None
 
-        # Pin records HAND_MOVE_KEY even within the same timestamp tick.
         locked.payload["metadata"][POLICY_KEY] = POLICY_PINNED
         locked.payload["metadata"][HAND_MOVE_KEY] = {
-            "at": move["requested_at"],
+            "at": timezone.now().isoformat(),
             "by": str(uuid.uuid4()),
             "to": str(v1_id),
         }
@@ -268,18 +286,21 @@ class TestCompleteMoveRespectsPinHandMoveUnit:
         replayed.assert_called_once()
 
 
+def _follow_production(environment, current, user):
+    set_environment_policy(environment, policy=POLICY_FOLLOW, user=user)
+
+
+def _pick_the_current_version(environment, current, user):
+    move_agent_default(
+        environment, current.id, expected_default_id=current.id, user=user
+    )
+
+
 @pytest.mark.django_db
 class TestPinCancelsInFlightValidationIntegration:
     def test_pinning_cancels_in_flight_hand_move_and_blocks_late_completion(
         self, user, workspace, storage
     ):
-        from simulate.services.harness_versioning.versions import move_agent_default
-        from simulate.tests.test_harness_pair_validation import (
-            _move_job,
-            _ready,
-            _with_a2,
-        )
-
         environment, a1, a2 = _with_a2(user, workspace, storage, "pin-cancel-move")
         moved, validation = move_agent_default(
             environment, a2.id, expected_default_id=a1.id, user=user
@@ -296,8 +317,6 @@ class TestPinCancelsInFlightValidationIntegration:
         assert job.payload["metadata"].get("validation_move") is None
         _ready(job.assembled_bundle)
 
-        # Even if a racing worker still runs complete_move with the stale move,
-        # the pin's HAND_MOVE_KEY supersedes it and leaves a1 pinned.
         outcome = complete_move(
             environment,
             stale_move,
@@ -307,3 +326,40 @@ class TestPinCancelsInFlightValidationIntegration:
         assert outcome == "superseded"
         assert environment.agent_version_id == a1.id
         assert environment.payload["metadata"][POLICY_KEY] == POLICY_PINNED
+
+    def test_following_the_current_production_cancels_a_waiting_hand_move(
+        self, user, workspace, storage
+    ):
+        environment, a1, a2 = _with_a2(user, workspace, storage, "follow-cancel-move")
+        assert a1.status == "active"
+        move_agent_default(environment, a2.id, expected_default_id=a1.id, user=user)
+        job = _move_job(environment, a2)
+
+        set_environment_policy(environment, policy=POLICY_FOLLOW, user=user)
+        settle_validations(environment)
+
+        environment.refresh_from_db()
+        assert _job_metadata(job)["validation_move"] is None
+        assert environment.agent_version_id == a1.id
+        assert environment.payload["metadata"][POLICY_KEY] == POLICY_FOLLOW
+        assert _activations(a2)[str(environment.id)] == "superseded"
+
+    @pytest.mark.parametrize("keep", [_follow_production, _pick_the_current_version])
+    def test_a_check_that_ended_before_the_choice_and_settles_after_it_moves_nothing(
+        self, user, workspace, storage, keep
+    ):
+        environment, a1, a2 = _with_a2(user, workspace, storage, "ended-cancel-move")
+        move_agent_default(environment, a2.id, expected_default_id=a1.id, user=user)
+        job = _move_job(environment, a2)
+        _ready(job.assembled_bundle)
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.COMPLETED
+        )
+
+        keep(environment, a1, user)
+        outcome = finish_validation(job.id)
+
+        environment.refresh_from_db()
+        assert outcome == "ready"
+        assert environment.agent_version_id == a1.id
+        assert _activations(a2)[str(environment.id)] == "superseded"

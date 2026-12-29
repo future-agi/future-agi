@@ -272,9 +272,6 @@ class AgentMove(TypedDict):
     production: NotRequired[bool]
     # A production move that changes only the environment's values.
     quiet: NotRequired[bool]
-    # When this move was asked for and the hand-move timestamp already on the
-    # environment then, so a later pin or hand choice supersedes a late completion.
-    requested_at: NotRequired[str]
     from_hand_move_at: NotRequired[str | None]
 
 
@@ -510,7 +507,6 @@ def agent_move(
         ),
         "production": production,
         "quiet": quiet,
-        "requested_at": timezone.now().isoformat(),
         "from_hand_move_at": hand.get("at") if isinstance(hand, dict) else None,
     }
 
@@ -805,7 +801,7 @@ def drop_waiting_moves(
     waiting = HostedHarnessJob.no_workspace_objects.select_for_update().filter(
         validation_jobs(),
         environment_id=locked.id,
-        state__in=_LIVE_STATES,
+        payload__metadata__validation_outcome__isnull=True,
         payload__metadata__validation_move__isnull=False,
     )
     held = by_hand and values_move_waiting(locked)
@@ -1502,7 +1498,6 @@ def complete_move(
         HAND_MOVE_KEY,
         POLICY_FOLLOW,
         _busy,
-        _moved_by_hand_since,
         _side_row,
         _turned_down,
         environment_policy,
@@ -1575,9 +1570,7 @@ def complete_move(
                 return reason
         hand_meta = ((locked.payload or {}).get("metadata") or {}).get(HAND_MOVE_KEY)
         current_hand_at = hand_meta.get("at") if isinstance(hand_meta, dict) else None
-        if (
-            "from_hand_move_at" in move and current_hand_at != move["from_hand_move_at"]
-        ) or _moved_by_hand_since(locked, move.get("requested_at")):
+        if "from_hand_move_at" in move and current_hand_at != move["from_hand_move_at"]:
             return "superseded"
         if (locked.environment_version_id, locked.suite_version_id) != tuple(pair):
             result = _revalidate(locked, version, move)
