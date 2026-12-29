@@ -532,13 +532,15 @@ describe("a new secret for an access key", () => {
   };
 
   it("was made, but did not arrive", async () => {
-    const { error } = await words("lost");
+    const { page, error } = await words("lost");
     expect(error).toHaveTextContent(
       /^"older" has a new secret, but it did not reach this page and is not shown again\. If nobody else made it, rotate the key again to get one\. Programs can go on with the one they had until \S.+; it stops at once when you rotate\.$/,
     );
-    // The row and the message give the same time in the same way.
+    // The row and the message give the server's time in the same way.
+    const until = absoluteTime(page.server.rows[0].previousSecretExpiresAt);
+    expect(error).toHaveTextContent(`had until ${until}; it stops`);
     expect(screen.getByTestId("access-key-row-row-0")).toHaveTextContent(
-      `Previous key valid until ${absoluteTime(ago(-24 * 60)).slice(0, -6)}`,
+      `Previous key valid until ${until}`,
     );
   });
 

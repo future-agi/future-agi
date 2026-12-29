@@ -28,8 +28,8 @@ def _install_fake_v2_billing(
     monkeypatch,
     *,
     org_plans: dict[str, str],
-    sandbox_vcpu_usd: float = 0.048,
-    sandbox_ram_usd: float = 0.015,
+    sandbox_vcpu_usd: float = 0.030,
+    sandbox_ram_usd: float = 0.008,
     text_usd: float = 0.000002,
     model_credit_usd: float = 1.0,
 ):
@@ -107,7 +107,7 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
     """Under Pricing V2, separate per-minute voice simulation pricing is retired:
     voice_sim_minutes resolves to $0 across Developer/Team/Business (never falling
     back to legacy tariffs), and hosted voice runs price uniformly via active
-    sandbox compute ($0.048/vCPU-hr + $0.015/GiB-hr)."""
+    sandbox compute ($0.030/vCPU-hr + $0.008/GiB-hr)."""
     from accounts.models import Organization, Workspace
 
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
@@ -129,8 +129,8 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
             str(organization.id): "developer",
             str(business_org.id): "business",
         },
-        sandbox_vcpu_usd=0.048,
-        sandbox_ram_usd=0.015,
+        sandbox_vcpu_usd=0.030,
+        sandbox_ram_usd=0.008,
         text_usd=0.000002,
     )
 
@@ -141,7 +141,7 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
         "voice_sim_minutes", org_id=str(business_org.id)
     ) == Decimal("0")
 
-    # 1 hour of 2 vCPU + 4 GiB RAM = 2 * $0.048 + 4 * $0.015 = $0.1560
+    # 1 hour of 2 vCPU + 4 GiB RAM = 2 * $0.030 + 4 * $0.008 = $0.0920
     sandbox_runtime = {
         "billable_seconds": 3600,
         "billed_vcpus": 2,
@@ -201,24 +201,24 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
         sandbox_runtime=sandbox_runtime,
     )
 
-    # dev_job: 10,000 text tokens ($0.0200) + 1 hr sandbox ($0.1560) = $0.1760;
+    # dev_job: 10,000 text tokens ($0.0200) + 1 hr sandbox ($0.0920) = $0.1120;
     # voice_call per-minute rate is $0 under V2.
     dev_usd, _ = harness_usage.provisional_sim_usd(dev_job)
     biz_usd, _ = harness_usage.provisional_sim_usd(biz_job)
-    assert dev_usd == Decimal("0.1760")
-    assert biz_usd == Decimal("0.1560")
+    assert dev_usd == Decimal("0.1120")
+    assert biz_usd == Decimal("0.0920")
 
     batch = harness_usage.provisional_sim_usd_batch([dev_job, biz_job])
-    assert batch[dev_job.id][0] == Decimal("0.1760")
-    assert batch[biz_job.id][0] == Decimal("0.1560")
+    assert batch[dev_job.id][0] == Decimal("0.1120")
+    assert batch[biz_job.id][0] == Decimal("0.0920")
 
     dev_rated = harness_usage.rated_run_cost(dev_job, provisional=True)
     biz_rated = harness_usage.rated_run_cost(biz_job, provisional=True)
     assert dev_rated["sim_only_usd"] == Decimal("0.0200")
-    assert dev_rated["sandbox_usd"] == Decimal("0.1560")
-    assert dev_rated["sim_usd"] == Decimal("0.1760")
+    assert dev_rated["sandbox_usd"] == Decimal("0.0920")
+    assert dev_rated["sim_usd"] == Decimal("0.1120")
     assert biz_rated["sim_only_usd"] == Decimal("0.0000")
-    assert biz_rated["sim_usd"] == Decimal("0.1560")
+    assert biz_rated["sim_usd"] == Decimal("0.0920")
 
     # Native voice execution tracks voice_sim_minutes telemetry AND prices its
     # simulator component provider cost (STT + LLM + TTS) as model credits under V2.
@@ -355,7 +355,7 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
     monkeypatch, organization, workspace, user
 ):
     """Voice simulation run limits and in-flight RUN_CREDIT_LIMIT checks stay
-    priced under uniform sandbox compute pricing ($0.048/vCPU-hr + $0.015/GiB-hr)
+    priced under uniform sandbox compute pricing ($0.030/vCPU-hr + $0.008/GiB-hr)
     and enforce identically across Developer and Business plans."""
     from accounts.models import Organization, Workspace
 
@@ -386,8 +386,8 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
             str(organization.id): "developer",
             str(business_org.id): "business",
         },
-        sandbox_vcpu_usd=0.048,
-        sandbox_ram_usd=0.015,
+        sandbox_vcpu_usd=0.030,
+        sandbox_ram_usd=0.008,
         text_usd=0.000002,
     )
 
@@ -401,7 +401,7 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
     )
     assert resolved_limit == Decimal("10")
 
-    # 1 hour of 2 vCPU + 4 GiB RAM = $0.156 -> 0.16 credits ($1/credit).
+    # 1 hour of 2 vCPU + 4 GiB RAM = $0.092 -> 0.09 credits ($1/credit).
     sandbox_runtime = {
         "billable_seconds": 3600,
         "billed_vcpus": 2,
@@ -421,7 +421,7 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
         organization=organization,
         workspace=workspace,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=Decimal("0.15"),
+        max_credits=Decimal("0.08"),
         payload={},
     )
     dev_attempt = HostedHarnessAttempt.no_workspace_objects.create(
@@ -447,7 +447,7 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
         organization=business_org,
         workspace=business_ws,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=Decimal("0.15"),
+        max_credits=Decimal("0.08"),
         payload={},
     )
     biz_attempt = HostedHarnessAttempt.no_workspace_objects.create(
@@ -463,12 +463,12 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
     dev_decision = harness_usage.check_harness_usage(dev_attempt, "voice_call")
     assert dev_decision["allowed"] is False
     assert dev_decision["error_code"] == "RUN_CREDIT_LIMIT"
-    assert dev_decision["current_usage"] == 0.16
+    assert dev_decision["current_usage"] == 0.09
 
     biz_decision = harness_usage.check_harness_usage(biz_attempt, "voice_call")
     assert biz_decision["allowed"] is False
     assert biz_decision["error_code"] == "RUN_CREDIT_LIMIT"
-    assert biz_decision["current_usage"] == 0.16
+    assert biz_decision["current_usage"] == 0.09
 
     # FA reports the catalog's text-token rate as listed.
     assert harness_usage.dimension_unit_usd(

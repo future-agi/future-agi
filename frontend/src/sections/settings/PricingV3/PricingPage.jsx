@@ -1022,7 +1022,7 @@ export function buildPlatformSummaryRateRows(
   const ramRate = firstPaid("sandbox_ram_gib_hours");
   const computeCombo =
     vcpuRate || ramRate
-      ? `${vcpuRate || "$0.048"}/vCPU-hr + ${ramRate || "$0.015"}/GiB-hr`
+      ? `${vcpuRate || "$0.03"}/vCPU-hr + ${ramRate || "$0.008"}/GiB-hr`
       : null;
 
   return PLATFORM_RATE_CARD_ROWS.map((row) => {

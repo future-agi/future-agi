@@ -10,6 +10,7 @@ from django.urls import path
 from django.utils import timezone
 
 from .admin_managed_credits import (  # noqa: F401 - registers ManagedCreditAccountAdmin
+    CreditGrantForm,
     CustomContractInvoiceActionForm,
     ManagedCreditAccountAdmin,
     ManagedCreditEntryAdmin,
@@ -130,9 +131,11 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
         "organization_id",
     )
     search_fields = ("organization__name", "organization__display_name")
-    readonly_fields = ("created_at", "updated_at")
-    actions = ("action_grant_startup_plan",)
-    finance_actions = ("action_grant_startup_plan",)
+    # Nobody can tell later why an amount typed in here is there, and no invoice reads
+    # it. ``action_issue_credit_grant`` is the way to give a credit.
+    readonly_fields = ("wallet_balance", "created_at", "updated_at")
+    actions = ("action_issue_credit_grant", "action_grant_startup_plan")
+    finance_actions = ("action_issue_credit_grant", "action_grant_startup_plan")
 
     def get_actions(self, request):
         actions = super().get_actions(request)
@@ -141,6 +144,72 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
         if not scoped_credit_netting_available():
             actions.pop("action_grant_startup_plan", None)
         return actions
+
+    @admin.action(
+        description="Issue a credit grant (reason and end date)",
+        permissions=("change",),
+    )
+    def action_issue_credit_grant(self, request, queryset):
+        """Asks for amount, reason and end on a page of its own, then gives the credit."""
+        self._assert_finance_action_permission(request, "action_issue_credit_grant")
+        from .services.staff_credits import CreditNotIssued, issue_credit
+
+        form = CreditGrantForm(request.POST if "issue" in request.POST else None)
+        if not form.is_valid():
+            return TemplateResponse(
+                request,
+                "admin/usage/issue_credit_grant.html",
+                {
+                    **self.admin_site.each_context(request),
+                    "title": "Issue a credit grant",
+                    "opts": self.model._meta,
+                    "form": form,
+                    "subscriptions": queryset.select_related("organization"),
+                    "action_checkbox_name": admin.helpers.ACTION_CHECKBOX_NAME,
+                },
+            )
+        said = form.cleaned_data
+        issued = 0
+        for sub in queryset.select_related("organization"):
+            try:
+                credit = issue_credit(
+                    sub,
+                    amount_usd=said["amount_usd"],
+                    reason=said["reason"],
+                    expires_at=said["expires_at"],
+                    request_id=str(said["request_id"]),
+                    actor=request.user,
+                )
+            except CreditNotIssued as exc:
+                self.message_user(
+                    request, f"{sub.organization.name}: {exc}", level=messages.ERROR
+                )
+                continue
+            if credit.is_new:
+                self.log_change(request, sub, credit.record)
+                issued += 1
+            if credit.is_other:
+                self.message_user(
+                    request,
+                    f"{sub.organization.name}: nothing new was given. This request has "
+                    f"given before: {credit.record}. Open this page anew for another "
+                    f"credit.",
+                    messages.WARNING,
+                )
+                continue
+            self.message_user(
+                request, f"{sub.organization.name}: {credit.record}", messages.SUCCESS
+            )
+        logger.info(
+            "admin_billing_action",
+            action="action_issue_credit_grant",
+            actor_id=str(request.user.pk),
+            amount_usd=str(said["amount_usd"]),
+            expires_at=said["expires_at"].isoformat(),
+            request_id=str(said["request_id"]),
+            count=issued,
+        )
+        return None
 
     @admin.action(
         description="Grant Startup Plan (monthly credits)",
@@ -543,6 +612,11 @@ def retention_enforcement_available() -> bool:
     return has_ee(RETENTION_ENFORCEMENT_MODULE)
 
 
+# Rows that are notes of the billing service and no right of anybody: the steps of a plan
+# move, with a customer's "no" and what was charged, and what was asked of Stripe.
+BILLING_NOTE_PREFIXES = ("plan_move:", "new_products_item:")
+
+
 class PlanEntitlementAdminForm(forms.ModelForm):
     class Meta:
         model = PlanEntitlement
@@ -551,6 +625,8 @@ class PlanEntitlementAdminForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean() or self.cleaned_data
         feature = (cleaned.get("feature") or "").strip()
+        if feature.startswith(BILLING_NOTE_PREFIXES):
+            raise forms.ValidationError("This is a note of the billing service.")
         if (
             feature.startswith(RETENTION_FEATURE_PREFIX)
             and not retention_enforcement_available()
@@ -634,9 +710,12 @@ class PlanEntitlementAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         # This one is no override: it says whether the organization was there before
         # Pricing V2. Without it a new one would be taken for one of those.
-        return (
+        rows = (
             super().get_queryset(request).exclude(feature="existed_before_pricing_v2")
         )
+        for prefix in BILLING_NOTE_PREFIXES:
+            rows = rows.exclude(feature__startswith=prefix)
+        return rows
 
     @admin.display(description="Type", ordering="organization")
     def entitlement_type(self, obj):

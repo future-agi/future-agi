@@ -369,7 +369,7 @@ describe("PricingPage", () => {
     );
     const rlRow = screen.getByText("RL Environments & Simulate").closest("tr");
     expect(rlRow).toHaveTextContent(
-      "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
+      "Active sandbox time ($0.03/vCPU-hr + $0.008/GiB-hr) + model credits + Evals",
     );
     expect(rlRow).toHaveTextContent(
       "Text simulation is also priced per token, voice has no extra fee",

@@ -36,8 +36,8 @@ const TEAM = {
   dimensions: [
     catalogMeter("sandbox_vcpu_hours", {
       display_name: "Sandbox Compute",
-      current_usage: 760,
-      current_usage_raw: 760,
+      current_usage: 1210,
+      current_usage_raw: 1210,
       free_allowance: 10,
       estimated_cost: 36,
       tier_breakdown: [
@@ -47,7 +47,7 @@ const TEAM = {
           usage: 10,
           cost: 0,
         },
-        { range: "Above 10 vcpu_hour", rate: "$0.048", usage: 750, cost: 36 },
+        { range: "Above 10 vcpu_hour", rate: "$0.03", usage: 1200, cost: 36 },
       ],
     }),
     catalogMeter("sandbox_minutes", { current_usage: 77 }),
@@ -125,7 +125,7 @@ describe("usage in statement families", () => {
     ]);
     const compute = screen.getByTestId("statement-family-compute");
     expect(compute).toHaveTextContent("$36.00");
-    expect(compute).not.toHaveTextContent(/vCPU-hr|837/);
+    expect(compute).not.toHaveTextContent(/vCPU-hr|1,?287/);
     expect(screen.queryByTestId(/^statement-meter-/)).toBeNull();
     expect(screen.queryByText(/View pricing tiers/)).toBeNull();
   });
@@ -135,12 +135,12 @@ describe("usage in statement families", () => {
     await screen.findByTestId("statement-families");
     openFamily("Compute");
     const vcpu = screen.getByTestId("statement-meter-sandbox_vcpu_hours");
-    expect(vcpu).toHaveTextContent("760 vCPU-hr");
+    expect(vcpu).toHaveTextContent("1,210 vCPU-hr");
     expect(vcpu).toHaveTextContent(
       "10 vCPU-hr free, shared by sandbox and deployment compute",
     );
     expect(vcpu).toHaveTextContent(
-      "Above 10 vCPU-hr: 750 vCPU-hr at $0.048/vCPU-hr, $36.00",
+      "Above 10 vCPU-hr: 1,200 vCPU-hr at $0.03/vCPU-hr, $36.00",
     );
     expect(vcpu).toHaveTextContent("$36.00");
     openFamily("Network & Operations");

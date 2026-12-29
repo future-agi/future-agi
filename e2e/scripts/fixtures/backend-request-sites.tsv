@@ -11,6 +11,7 @@ demo/explore.demo.ts	factory context=browser	1	browser; not an API context
 demo/insights/live-topics.spec.ts	factory req=request	1	collector
 demo/insights/observe-why.spec.ts	factory req=request	1	collector
 demo/insights/support-traces.ts	factory req=request	1	collector
+demo/recorder/recorder.ts	factory context=browser	1	browser; not an API context
 demo/walkthrough.demo.ts	binding browser,request	1	collector + backend via backendRequestContext
 demo/walkthrough.demo.ts	factory context=browser	1	browser; not an API context
 demo/walkthrough.demo.ts	send request.fetch `${E2E.apiUrl}${S}${path}`	1	backendRequestContext
