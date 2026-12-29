@@ -364,8 +364,7 @@ def hydrate_session_detail_rows(
     bindings: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
     for row in rows:
         output_pointers = {
-            column: row.pop(column, None)
-            for column in SESSION_OUTPUT_POINTER_COLUMNS
+            column: row.pop(column, None) for column in SESSION_OUTPUT_POINTER_COLUMNS
         }
         output_span_id = output_pointers["output_span_id"]
         if output_span_id is None or output_span_id == row.get("id"):
