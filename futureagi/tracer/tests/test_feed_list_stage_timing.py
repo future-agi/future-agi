@@ -160,11 +160,11 @@ def test_populated_response_and_read_parity(
     monkeypatch.setattr(feed, "monotonic_ns", lambda: ticks * 1_000_000)
     for name, cost in [
         ("_base_qs", 1),
-        ("_cluster_member_keys", 4),
+        ("_page_members", 4),
         ("_fetch_users_affected_batch", 8),
         ("_fetch_sessions_batch", 16),
-        ("_fetch_latest_trace_id_batch", 32),
-        ("voice_project_ids", 64),
+        ("_latest_page_traces", 32),
+        ("_voice_projects", 64),
     ]:
         original = getattr(queries, name)
 

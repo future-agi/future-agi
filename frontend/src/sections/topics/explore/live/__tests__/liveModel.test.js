@@ -770,7 +770,8 @@ describe("calm topics table", () => {
     ])
       expect(CHIP_LABELS[id]).toEqual(expect.any(String));
     expect(CHIP_LABELS.no_tool).toBe("No tool");
-    expect(CHIP_LABELS.silent_failure).toBe("No errors");
+    expect(CHIP_LABELS.silent_failure).toBe("Few errors");
+    expect(CHIP_LABELS.no_errors).toBe("Few errors");
     expect(shownChips(["new", "no_tool", "grew"])).toEqual(["new", "no_tool"]);
     expect(shownChips(["mystery", "new"])).toEqual(["new"]);
     expect(shownChips(["got_worse", "no_tool"], ["got_worse"])).toEqual([
@@ -1020,6 +1021,7 @@ describe("the toolbar's menus", () => {
         { id: "want", name: "What users want", count: 12 },
         { id: "short", name: "Where AI falls short", count: 1 },
         { id: "plan", name: "Plan tier", count: null },
+        { id: "feel", name: "How users feel", count: 3 },
       ],
       config,
     );
@@ -1030,6 +1032,8 @@ describe("the toolbar's menus", () => {
         "1 topic",
       ],
       ["Your grouping: by plan tier", "Sorting"],
+      // Its page lists the requests by feeling: "3 topics" named none of them.
+      ["Groups every run by how the user felt at the end", null],
     ]);
   });
 

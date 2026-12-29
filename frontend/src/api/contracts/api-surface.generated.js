@@ -1998,6 +1998,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/rl-ui/ready/{suite_release_id}/scenarios/": ["get"],
       "/simulate/api/rl-ui/ready/{suite_release_id}/support/": ["get"],
       "/simulate/api/rl-ui/workspace/runs/": ["get"],
+      "/simulate/api/rl-ui/workspace/runs/delete/": ["post"],
       "/simulate/api/rl-ui/{environment_id}/attempts/": ["get"],
       "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/": ["get"],
       "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/log/": [
@@ -4641,6 +4642,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/rl-ui/ready/{suite_release_id}/scenarios/": ["get"],
   "/simulate/api/rl-ui/ready/{suite_release_id}/support/": ["get"],
   "/simulate/api/rl-ui/workspace/runs/": ["get"],
+  "/simulate/api/rl-ui/workspace/runs/delete/": ["post"],
   "/simulate/api/rl-ui/{environment_id}/attempts/": ["get"],
   "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/": ["get"],
   "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/log/": ["get"],

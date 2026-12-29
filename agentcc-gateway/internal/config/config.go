@@ -1139,9 +1139,9 @@ type ServerConfig struct {
 	// use a quarter more. One body larger than the cap counts as the whole
 	// cap, so it runs when nothing else does. Long lists of short entries count for
 	// the memory they take (middleware.RoomForEntries), and a batch counts until it ends
-	// (middleware.BatchRoom). A request waits up to 30 s for room first. Defaults
-	// to DefaultMaxInFlightBodyBytes(); 0 or less turns the total body-byte gate
-	// off, and the per-org one with it unless that is set.
+	// (middleware.BatchRoom). A request waits for room first, for up to half of its
+	// time. Defaults to DefaultMaxInFlightBodyBytes(); 0 or less turns the total
+	// body-byte gate off, and the per-org one with it unless that is set.
 	// AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
 	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
 	// maxInFlightBodyBytesSet: the file or the environment gave it, also when it
@@ -1159,7 +1159,7 @@ type ServerConfig struct {
 	// maxOrgInFlightBodyBytesSet: the file or the environment gave it.
 	maxOrgInFlightBodyBytesSet bool
 	// MaxWaitingBodies is how many large request bodies of model calls wait for
-	// their turn to be decoded, for up to 10 s, and at most half of
+	// their turn to be decoded, for up to half of their time, and at most half of
 	// MaxInFlightCeiling. As many as the CPUs less one, at least one, are decoded at
 	// once, so that the checks of the other calls stay fast. The next one gets 503
 	// with Retry-After: 1, or takes the place of an organization that has more
@@ -1293,6 +1293,13 @@ type ProviderConfig struct {
 	// what the request cost (OpenRouter, Perplexity and xAI at their official
 	// hosts). An org instance built from this entry inherits it.
 	IgnoreProviderCost bool `yaml:"ignore_provider_cost" json:"ignore_provider_cost"`
+
+	// ZDRAttested and DataRegion describe the operator's own contract with
+	// this provider. They judge calls served on the operator's credentials;
+	// an organization's own provider attestations apply only to calls that
+	// use the organization's credentials.
+	ZDRAttested bool   `yaml:"zdr_attested" json:"zdr_attested,omitempty"`
+	DataRegion  string `yaml:"data_region" json:"data_region,omitempty"`
 
 	// AWS Bedrock credentials (per-provider, overrides env vars).
 	AWSAccessKeyID     string `yaml:"aws_access_key_id" json:"-"`
@@ -1922,7 +1929,7 @@ type AlertRuleConfig struct {
 // AlertChannelConfig defines an alert delivery channel.
 type AlertChannelConfig struct {
 	Name    string            `yaml:"name" json:"name"`
-	Type    string            `yaml:"type" json:"type"` // webhook, slack, log
+	Type    string            `yaml:"type" json:"type"` // webhook, slack, teams, log
 	URL     string            `yaml:"url" json:"url,omitempty"`
 	Headers map[string]string `yaml:"headers" json:"headers,omitempty"`
 }

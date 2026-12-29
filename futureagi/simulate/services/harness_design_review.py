@@ -397,7 +397,11 @@ def refreshed_agent(
 
 
 def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
-    from simulate.services.harness_agent_versions import ADMITTED_VERSION_KEY
+    from simulate.services.harness_agent_versions import (
+        ADMITTED_VERSION_KEY,
+        Status,
+        mirror_default_status,
+    )
 
     metadata = dict((job.payload or {}).get("metadata") or {})
     metadata[BUILD_PIN_KEY] = str(runtime.agent_version_id)
@@ -408,6 +412,8 @@ def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) ->
     job.agent_version = runtime.agent_version
     job.payload = {**(job.payload or {}), "metadata": metadata}
     job.save(update_fields=["agent_version", "payload", "updated_at"])
+    if runtime.preflight_status in (Status.PASSED, Status.LEGACY):
+        mirror_default_status(runtime.agent_version)
 
 
 def carry_design_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> bool:
@@ -1716,8 +1722,12 @@ def approve(
     _require_open_at(first, revision)
     _require_revision(first, revision)
     _sources_refusal(has_review_sources(job), sources)
-    # The reading may have found a browser agent; refused before the build starts.
-    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
+    # The reading may have found a browser agent; refused before the build starts
+    # unless this job configures a browser or desktop sandbox runtime.
+    browser_gate(
+        _side_row(job.agent_version_id) if job.agent_version_id else None,
+        payload=job.payload,
+    )
     edits = first.get("edits") or []
     seed_key = (
         _store_approved_contract(job, first) if _reviewed_key(first) or edits else ""

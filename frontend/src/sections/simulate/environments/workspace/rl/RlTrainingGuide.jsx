@@ -64,13 +64,14 @@ Bar.propTypes = {
   height: PropTypes.number,
 };
 
-export function TextLink({ children, onClick, expanded }) {
+export function TextLink({ children, onClick, expanded, label, sx }) {
   return (
     <Box
       component="button"
       type="button"
       onClick={onClick}
       aria-expanded={expanded}
+      aria-label={label}
       sx={{
         border: 0,
         p: 0,
@@ -82,6 +83,7 @@ export function TextLink({ children, onClick, expanded }) {
         color: "text.primary",
         textDecoration: "underline",
         flexShrink: 0,
+        ...sx,
       }}
     >
       {children}
@@ -92,6 +94,8 @@ TextLink.propTypes = {
   children: PropTypes.node,
   onClick: PropTypes.func,
   expanded: PropTypes.bool,
+  label: PropTypes.string,
+  sx: PropTypes.object,
 };
 
 const labelOf = (versions, id) =>
@@ -160,7 +164,7 @@ export default function RlTrainingGuide({
     );
   const heldOut = support.data?.heldOut;
   const heldOutOff = ready
-    ? (lock?.testTasks ?? 0) === 0 && RL_COPY.steps.heldOut.off
+    ? !loading && (lock?.testTasks ?? 0) === 0 && RL_COPY.steps.heldOut.off
     : support.isError || (heldOut && heldOut.available == null)
       ? RL_COPY.steps.heldOut.unknown
       : heldOut?.available === false &&
@@ -256,7 +260,7 @@ export default function RlTrainingGuide({
           }
         : {
             cmd: SNIPPETS.heldOut(values),
-            loading: !ready && support.isPending,
+            loading: ready ? loading : support.isPending,
           }),
     },
   ];

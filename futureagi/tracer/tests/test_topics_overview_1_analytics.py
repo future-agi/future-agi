@@ -18,7 +18,7 @@ from django.utils import timezone
 from tracer.models.project import Project
 from tracer.models.topics import TopicConfig, TopicStatus
 from tracer.models.why import SOURCE_UI, ChangeMarker
-from tracer.services.topics import analytics, store
+from tracer.services.topics import analytics, measures, store
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -571,6 +571,79 @@ def test_a_silent_failure_chip(observe_project):
     assert rows[str(loud.id)]["silent"] is None
 
 
+def _group(n, errored=0, **signals):
+    return {"n": n, "errored": errored, **{f"s_{k}": v for k, v in signals.items()}}
+
+
+# An 11% re-asked baseline; nothing else is ever lifted.
+BASE_11 = {"reasked": 0.11, "corrected": 0.0, "left_mid": 0.0, "asked_human": 0.0}
+
+
+def test_the_silent_rule_at_its_edges():
+    # Errors on at most 2% of the units: 2 of 100 pass, 3 do not.
+    assert measures.silent_on(100, 2, 0.35, 0.11)
+    assert not measures.silent_on(100, 3, 0.35, 0.11)
+    # 30 units or more.
+    assert not measures.silent_on(29, 0, 15 / 29, 0.11)
+    assert measures.silent_on(30, 0, 15 / 30, 0.11)
+    # Twice the baseline: 22% on 11%.
+    assert measures.silent_on(100, 0, 0.23, 0.11)
+    assert not measures.silent_on(100, 0, 0.21, 0.11)
+    # And 10 points above it: 14% on 4%.
+    assert measures.silent_on(100, 0, 0.15, 0.04)
+    assert not measures.silent_on(100, 0, 0.13, 0.04)
+    # Exactly on an edge counts, float noise aside (0.05 + 0.10 > 0.15).
+    assert measures.silent_on(100, 0, 0.15, 0.05)
+    assert measures.silent_on(100, 0, 0.22, 0.11)
+    # The list's rows read the same rule off their counts.
+    assert analytics.silent_signal(_group(100, 2, reasked=35), BASE_11) == "reasked"
+    assert analytics.silent_signal(_group(100, 3, reasked=35), BASE_11) is None
+    assert analytics.silent_signal(_group(29, reasked=15), BASE_11) is None
+    assert analytics.silent_signal(_group(30, reasked=15), BASE_11) == "reasked"
+    assert analytics.silent_signal(_group(100, reasked=23), BASE_11) == "reasked"
+    assert analytics.silent_signal(_group(100, reasked=21), BASE_11) is None
+    low = {**BASE_11, "reasked": 0.04}
+    assert analytics.silent_signal(_group(100, reasked=15), low) == "reasked"
+    assert analytics.silent_signal(_group(100, reasked=13), low) is None
+
+
+def test_asking_for_a_person_on_a_hand_off_topic_is_no_silent_failure(
+    observe_project,
+):
+    group = _group(100, asked_human=40)
+    base = {**BASE_11, "asked_human": 0.06}
+    assert analytics.silent_signal(group, base) == "asked_human"
+    assert analytics.silent_signal(group, base, expected_handoff=True) is None
+    assert analytics.silent_detail(group, base, expected_handoff=True) is None
+
+    live(observe_project)
+    human = topic(observe_project, "Talk to a human", expected_handoff=True)
+    many(
+        observe_project,
+        human,
+        40,
+        40,
+        signals={"asked_human": 1},
+        metrics={"error_count": 0},
+    )
+    many(observe_project, None, 200, 200, signals={"asked_human": 0})
+    row = rows_by_id(observe_project, compare="none")[str(human.id)]
+    assert "silent_failure" not in row["chips"]
+    assert row["silent"] is None
+
+
+def test_the_silent_baseline_falls_back_to_the_lens_own_rates():
+    groups = {"a": {"n": 100, "s_reasked": 10}, None: {"n": 300, "s_reasked": 30}}
+    # A kept totals copy from before they carried the signals.
+    kept = analytics.window_signal_rates({"matched": 400, "signals": None}, "short")
+    assert kept is None
+    base = analytics.silent_base(kept, groups)
+    assert base == analytics.project_rates(groups)
+    assert base["reasked"] == pytest.approx(0.10)
+    given = {"reasked": 0.3, "corrected": 0.0, "left_mid": 0.0, "asked_human": 0.0}
+    assert analytics.silent_base(given, groups) is given
+
+
 def test_a_day_is_not_fewer_against_a_whole_week(observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refunds")
@@ -583,6 +656,75 @@ def test_a_day_is_not_fewer_against_a_whole_week(observe_project):
     assert row["sessions"] == 40
     assert "fewer" not in row["chips"]
     assert row["measure"]["previous"] == pytest.approx(0.75)
+
+
+def test_daily_reads_as_many_days_as_asked(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    old = NOW - timedelta(days=25)
+    many(observe_project, refunds, 10, 4, started_at=old)
+    many(observe_project, refunds, 10, 9)
+    old_day = old.date().isoformat()
+
+    def read(**kwargs):
+        return analytics.daily(
+            observe_project,
+            "want",
+            [str(refunds.id)],
+            window=(NOW - timedelta(days=30), NOW),
+            measure_id="resolution_rate",
+            unit_ids=None,
+            **kwargs,
+        )[str(refunds.id)]
+
+    month = read(days=30)
+    assert len(month) == 30
+    [point] = [p for p in month if p["date"] == old_day]
+    assert point["sessions"] == 10
+    assert point["measure"] == pytest.approx(0.4)
+    fortnight = read()
+    assert len(fortnight) == analytics.DAILY_DAYS
+    assert old_day not in {p["date"] for p in fortnight}
+
+
+def test_a_topic_move_three_weeks_back_on_past_30_days_has_a_see_why(
+    observe_project, monkeypatch
+):
+    """A topic's rate stepped up 20 days ago, just after a release: on Past
+    30 days its See why opens with the release fitting it. A week's window
+    does not reach back to it, as before."""
+    from tracer.services.why import events, lookup
+
+    monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    low, high = [4, 5, 3, 5, 4, 5, 4], [9, 8, 9, 9, 8, 9, 8, 9, 9]
+    for days_back, resolved in zip(range(27, 11, -1), low + high, strict=True):
+        started_at = NOW - timedelta(days=days_back)
+        many(observe_project, refunds, 10, resolved, started_at=started_at)
+    step = (NOW - timedelta(days=20)).replace(hour=0, minute=0, second=0)
+    marker(observe_project, at=step - timedelta(hours=1))
+
+    def query(key, days):
+        return {
+            "key": key,
+            "metric": {"type": "topic_measure", "id": "resolution_rate"},
+            "topic_id": str(refunds.id),
+            "lens": "want",
+            "start": NOW - timedelta(days=days),
+            "end": NOW,
+            "moved": "up",
+        }
+
+    found = lookup.lookup(observe_project, [query("month", 30), query("week", 7)])
+    month = found["month"]
+    assert month["clickable"] is True
+    assert month["direction"] == "up"
+    assert month["fits"] >= 1
+    assert month["create"]["metric"]["topic_id"] == str(refunds.id)
+    assert month["create"]["bucket"] == "day"
+    week = found["week"]
+    assert (week["clickable"], week["fits"], week["create"]) == (False, 0, None)
 
 
 def test_with_why_and_no_lookup_module_gives_no_why(observe_project, monkeypatch):
@@ -1009,3 +1151,19 @@ def test_bridge_overview_groups_the_report_units(observe_project, monkeypatch):
     )
     assert narrowed["totals"]["matched_sessions"] == 1
     assert narrowed["topics"][0]["measure"]["value"] == pytest.approx(1.0)
+    # A numeric attribute takes the project catalog's unit, not a rate's.
+    monkeypatch.setattr(
+        analytics.measures,
+        "describe",
+        lambda project, measure_id, lens="want": {
+            "id": measure_id,
+            "label": "Tokens",
+            "unit": "score",
+            "higher_is_better": True,
+        },
+    )
+    tokens = analytics.bridge_overview(
+        observe_project, run, "want", WINDOW, "attr:tokens", None, None
+    )
+    assert tokens["measure"]["unit"] == "score"
+    assert tokens["measure"]["label"] == "Tokens"

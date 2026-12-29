@@ -456,6 +456,30 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
     ]
 
 
+@pytest.mark.django_db
+def test_shared_dashboard_resolves_topics_widget_chart_type(
+    api_client,
+    auth_client,
+    workspace,
+    user,
+):
+    from tracer.services.topics.dashboard_widget import add_view
+
+    added = add_view(workspace=workspace, user=user, view="moved")
+    dashboard = Dashboard.objects.get(id=added["dashboard_id"])
+
+    response = _share_dashboard(auth_client, dashboard)
+    assert response.status_code == status.HTTP_201_CREATED
+    resolved = api_client.get(f"/tracer/shared/{response.json()['result']['token']}/")
+
+    assert resolved.status_code == status.HTTP_200_OK
+    data = resolved.json()["data"]
+    _assert_shared_dashboard_keys(data)
+    assert [(w["name"], w["chart_config"]) for w in data["widgets"]] == [
+        ("What moved this week", {"chart_type": "topics"})
+    ]
+
+
 def _shared_metric(metric):
     from tracer.views.shared_link import _serialize_shared_dashboard_metric
 
@@ -520,6 +544,21 @@ def test_project_shared_link_resolves_observe_project_payload(
     auth_client,
     observe_project,
 ):
+    eval_config_id = str(uuid.uuid4())
+    observe_project.config = [
+        {
+            "id": eval_config_id,
+            "name": "Avg. x",
+            "eval_template_id": str(uuid.uuid4()),
+        }
+    ]
+    observe_project.metadata = {"internal": "secret-metadata"}
+    observe_project.session_config = [
+        {"id": "session_input", "name": "Session Input", "is_visible": True},
+    ]
+    observe_project.tags = ["internal-tag"]
+    observe_project.save()
+
     response = auth_client.post(
         "/tracer/shared-links/",
         data={
@@ -545,6 +584,19 @@ def test_project_shared_link_resolves_observe_project_payload(
         payload["data"]["url_path"]
         == f"/dashboard/observe/{observe_project.id}/llm-tracing"
     )
+    assert set(payload["data"]) == {
+        "id",
+        "name",
+        "trace_type",
+        "model_type",
+        "workspace",
+        "created_at",
+        "updated_at",
+        "url_path",
+    }
+    serialized = json.dumps(payload["data"])
+    assert eval_config_id not in serialized
+    assert str(observe_project.organization_id) not in serialized
 
 
 @pytest.mark.django_db
@@ -1542,6 +1594,16 @@ def _make_error_issue(project, cluster_id="E-SHARE01", **extra):
     return group
 
 
+def _seed_member_roots(group):
+    """A ClickHouse root span per member trace, so each gets a Traces tab row."""
+    from tracer.models.trace_error_analysis import ErrorClusterTraces
+
+    for trace_id in ErrorClusterTraces.objects.filter(cluster=group).values_list(
+        "trace_id", flat=True
+    ):
+        _seed_collector_span(group.project, str(trace_id))
+
+
 @pytest.fixture
 def error_issue(error_issue_project):
     return _make_error_issue(error_issue_project)
@@ -1562,6 +1624,7 @@ def _share_error_issue(client, cluster_id, access_type="public", emails=None):
 def test_error_issue_shared_link_resolves_issue_payload(
     api_client, auth_client, error_issue, error_feed_licensed
 ):
+    _seed_member_roots(error_issue)
     response = _share_error_issue(auth_client, error_issue.cluster_id)
     assert response.status_code == status.HTTP_201_CREATED, response.json()
     link = response.json()["result"]
@@ -1755,6 +1818,7 @@ def test_error_issue_link_still_resolves_when_a_tab_fails(
 ):
     from unittest.mock import patch
 
+    _seed_member_roots(error_issue)
     token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
     with patch(
         "tracer.utils.feed.get_overview_tab", side_effect=RuntimeError("ch down")

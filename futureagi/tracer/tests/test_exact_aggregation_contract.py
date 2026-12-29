@@ -3208,7 +3208,7 @@ def test_snapshot_key_changes_when_exact_query_contract_version_changes(monkeypa
     monkeypatch.setattr(cache_module, "_CACHE_VERSION", 1)
     legacy_key = cache_module.snapshot_cache_key("observe-system-graph", identity)
 
-    assert current_key.startswith("exact-aggregation:v6:")
+    assert current_key.startswith("exact-aggregation:v7:")
     assert legacy_key.startswith("exact-aggregation:v1:")
     assert current_key != legacy_key
 
@@ -7948,6 +7948,64 @@ def test_exact_eval_graph_supports_combined_structured_filters(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("output_type", "selection", "all_series", "verdict_sql"),
+    [
+        ("bool", {"value": False}, False, "output_bool = 0"),
+        ("Pass/Fail", {"value": "Failed"}, False, "output_bool = 0"),
+        ("bool", {"value": True}, False, "output_bool = 1"),
+        ("bool", {}, False, "output_bool = 1"),
+        ("bool", {"value": False}, True, "output_bool = 1"),
+        ("SCORE", {"value": False}, False, None),
+    ],
+)
+def test_exact_eval_graph_plots_the_selected_pass_fail_verdict(
+    monkeypatch, output_type, selection, all_series, verdict_sql
+):
+    from tracer.services.clickhouse import exact_graph_reads as exact_module
+
+    analytics = _SessionContextAnalytics()
+    start = datetime(2026, 1, 1)
+    end = datetime(2026, 1, 10)
+    config = SimpleNamespace(
+        name="quality",
+        eval_template=SimpleNamespace(config={"output": "SCORE"}, choices=[]),
+    )
+    monkeypatch.setattr(
+        exact_module.CustomEvalConfig.objects,
+        "select_related",
+        lambda *_args: SimpleNamespace(get=lambda **_kwargs: config),
+    )
+    monkeypatch.setattr(
+        exact_module,
+        "eval_logger_source",
+        lambda *_args, **_kwargs: ("tracer_eval_logger_v2", "is_deleted = 0"),
+    )
+
+    result = read_exact_eval_graph(
+        analytics=analytics,
+        project_id="22222222-2222-4222-8222-222222222222",
+        filters=_exact_structured_filters(start, end),
+        interval="day",
+        req_data_config={
+            "id": "33333333-3333-4333-8333-333333333333",
+            "output_type": output_type,
+            **selection,
+        },
+        observe_type="trace",
+        all_series=all_series,
+    )
+
+    query, params, _settings = analytics.main_calls[0]
+    if verdict_sql is None:
+        assert "output_bool =" not in query
+    else:
+        assert verdict_sql in query
+    assert "pass_fail_value" not in params
+    assert isinstance(result, list) is all_series
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("observe_type", ["trace", "span"])
 def test_exact_eval_reader_uses_one_current_state_statement(
     monkeypatch,
@@ -8292,6 +8350,104 @@ def test_annotation_membership_batches_use_current_state_without_ceilings(
         {"timestamp": "2026-01-01T00:00:00+00:00", "value": 0, "primary_traffic": 0},
         {"timestamp": "2026-01-02T00:00:00+00:00", "value": 4.5, "primary_traffic": 2},
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("label_type", "payloads", "request_extra", "expected"),
+    [
+        # The graph picker sends the raw label type as output_type, no value.
+        ("numeric", [{"rating": 2}, {"rating": 4}, {"rating": 9}], {}, 5.0),
+        ("star", [{"rating": 1}, {"rating": 2}, {"rating": 3}], {}, 2.0),
+        (
+            "thumbs_up_down",
+            [{"value": "up"}, {"value": "up"}, {"value": "down"}],
+            {},
+            pytest.approx(66.666666667),
+        ),
+        (
+            "thumbs_up_down",
+            [{"value": "up"}, {"value": "up"}, {"value": "down"}],
+            {"value": "down"},
+            pytest.approx(33.333333333),
+        ),
+        # No option chosen: the count of labelled rows.
+        (
+            "categorical",
+            [{"selected": ["A"]}, {"selected": ["B"]}, {"selected": ["A"]}],
+            {},
+            3.0,
+        ),
+        (
+            "categorical",
+            [{"selected": ["A"]}, {"selected": ["B"]}, {"selected": ["A"]}],
+            {"value": "A"},
+            pytest.approx(66.666666667),
+        ),
+    ],
+)
+@pytest.mark.parametrize("requested_output_type", ["label_type", "float", None])
+def test_annotation_graph_output_type_follows_label_type(
+    monkeypatch,
+    label_type,
+    payloads,
+    request_extra,
+    expected,
+    requested_output_type,
+):
+    from tracer.services.clickhouse import exact_graph_reads as exact_module
+
+    _stub_annotation_label_ids(monkeypatch, exact_module)
+    scores = [
+        {
+            "trace_id": f"44444444-4444-4444-8444-44444444444{index}",
+            "observation_span_id": None,
+            "created_at": datetime(2026, 1, 2, index),
+            "value": payload,
+        }
+        for index, payload in enumerate(payloads, start=1)
+    ]
+    label = SimpleNamespace(name="quality", type=label_type)
+    monkeypatch.setattr(
+        exact_module,
+        "Score",
+        SimpleNamespace(no_workspace_objects=_ScoreListManager(scores)),
+    )
+    monkeypatch.setattr(
+        exact_module,
+        "get_annotation_labels_for_project",
+        lambda _project_id: SimpleNamespace(get=lambda **_kwargs: label),
+    )
+    monkeypatch.setattr(exact_module.transaction, "atomic", nullcontext)
+    monkeypatch.setattr(exact_module, "connection", SimpleNamespace(vendor="sqlite"))
+    monkeypatch.setattr(
+        exact_module,
+        "eval_logger_source",
+        lambda *_args, **_kwargs: ("tracer_eval_logger", "deleted = 0"),
+    )
+    req_data_config = {
+        "id": "55555555-5555-4555-8555-555555555555",
+        "type": "ANNOTATION",
+        **request_extra,
+    }
+    if requested_output_type == "label_type":
+        req_data_config["output_type"] = label_type
+    elif requested_output_type:
+        req_data_config["output_type"] = requested_output_type
+
+    result = read_exact_annotation_graph(
+        analytics=_RelationSnapshotAnalytics(),
+        project_id="11111111-1111-4111-8111-111111111111",
+        filters=_combined_relation_filters(datetime(2026, 1, 1), datetime(2026, 1, 3)),
+        interval="day",
+        req_data_config=req_data_config,
+        observe_type="trace",
+    )
+
+    bucket = result["data"][1]
+    assert bucket["timestamp"] == "2026-01-02T00:00:00+00:00"
+    assert bucket["primary_traffic"] == 3
+    assert bucket["value"] == expected
 
 
 @pytest.mark.unit

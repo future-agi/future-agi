@@ -37,6 +37,7 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_live_state_columns,
     eval_logger_source,
     eval_logger_version_column,
+    latest_completed_eval_rows,
 )
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 
@@ -1011,6 +1012,33 @@ class AnalyticsQueryService:
         eval_version = eval_logger_version_column(eval_table)
         live_projection = _eval_live_projection(eval_table)
         lifecycle_projection = eval_logger_lifecycle_projection(eval_table)
+        collapsed = f"""(
+                SELECT
+                    eval_scan.id,
+                    eval_scan.trace_id,
+                    eval_scan.observation_span_id,
+                    eval_scan.custom_eval_config_id,
+                    eval_scan.output_float,
+                    eval_scan.output_bool,
+                    eval_scan.output_str,
+                    eval_scan.output_str_list,
+                    eval_scan.error,
+                    eval_scan.created_at,
+                    {lifecycle_projection},
+                    {live_projection}
+                FROM {eval_table} AS eval_scan
+                WHERE eval_scan.trace_id IN %(trace_ids)s
+                  AND eval_scan.custom_eval_config_id IN %(config_ids)s
+                ORDER BY eval_scan.{eval_version} DESC
+                LIMIT 1 BY eval_scan.id
+            ) AS latest_eval"""
+        # Each span counts once, by its newest completed result, as in the
+        # call detail drawer (a re-run may write a new row for the same span).
+        eval_source = latest_completed_eval_rows(
+            collapsed,
+            eval_nd,
+            "trace_id, custom_eval_config_id, observation_span_id",
+        )
         query = f"""
             SELECT
                 toString(trace_id) AS trace_id,
@@ -1032,29 +1060,14 @@ class AnalyticsQueryService:
                     AND status NOT IN ('pending', 'running', 'skipped', 'errored')) AS float_count,
                 countIf(output_bool IS NOT NULL AND error = 0 AND ifNull(output_str, '') != 'ERROR'
                     AND status NOT IN ('pending', 'running', 'skipped', 'errored')) AS bool_count,
+                groupArrayIf(output_str_list, error = 0 AND ifNull(output_str, '') != 'ERROR'
+                    AND status NOT IN ('pending', 'running', 'skipped', 'errored')) AS str_lists,
                 countIf(error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored') AS error_count,
                 countIf(status = 'skipped') AS skipped_count,
                 countIf(status = 'running') AS running_count,
                 countIf(status = 'pending') AS pending_count,
                 anyIf(skipped_reason, status = 'skipped') AS skipped_reason
-            FROM (
-                SELECT
-                    eval_scan.id,
-                    eval_scan.trace_id,
-                    eval_scan.custom_eval_config_id,
-                    eval_scan.output_float,
-                    eval_scan.output_bool,
-                    eval_scan.output_str,
-                    eval_scan.error,
-                    {lifecycle_projection},
-                    {live_projection}
-                FROM {eval_table} AS eval_scan
-                WHERE eval_scan.trace_id IN %(trace_ids)s
-                  AND eval_scan.custom_eval_config_id IN %(config_ids)s
-                ORDER BY eval_scan.{eval_version} DESC
-                LIMIT 1 BY eval_scan.id
-            ) AS latest_eval
-            WHERE {eval_nd}
+            FROM {eval_source}
             GROUP BY trace_id, custom_eval_config_id
         """
         result = self.execute_ch_query(

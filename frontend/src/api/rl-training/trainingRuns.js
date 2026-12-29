@@ -1,4 +1,10 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { startOfDay, subDays } from "date-fns";
 import axios, { endpoints } from "src/utils/axios";
 import { rlTrainingKeys } from "./keys";
 import { useRlAccess } from "./rlAccess";
@@ -82,7 +88,11 @@ export const runFromApi = (row) =>
           scored: row.scored ?? null,
         },
         heldOut: heldOutSummaryFromApi(row.held_out),
+        rewardVersions: row.reward_versions ?? [],
         trend: row.trend ?? [],
+        compareWith: row.compare_with
+          ? { id: row.compare_with.run_ref, name: row.compare_with.name }
+          : null,
       }
     : null;
 
@@ -159,6 +169,16 @@ export const compareFromApi = (data = {}) => {
   };
 };
 
+const targetOf = (row) => {
+  const isReady = Boolean(row.suite_release_id) && !row.environment_id;
+  return {
+    isReady,
+    environmentId: isReady
+      ? `${READY_RL_PREFIX}${row.suite_release_id}`
+      : row.environment_id,
+  };
+};
+
 // workspace/runs/ (rl_ui_runs.list_workspace_runs) sends one row per run, newest first
 // across environments and ready releases, plus a row with run null for an environment with
 // none. The page's rows are grouped by target here, in the order each first shows.
@@ -176,10 +196,7 @@ export const workspaceRunsFromApi = (data = {}) => {
    */
   const groups = new Map();
   (data.results ?? []).forEach((row) => {
-    const isReady = Boolean(row.suite_release_id) && !row.environment_id;
-    const environmentId = isReady
-      ? `${READY_RL_PREFIX}${row.suite_release_id}`
-      : row.environment_id;
+    const { isReady, environmentId } = targetOf(row);
     if (!groups.has(environmentId)) {
       groups.set(environmentId, {
         environmentId,
@@ -188,13 +205,79 @@ export const workspaceRunsFromApi = (data = {}) => {
         environmentName: row.environment_name,
         // The environment's active lock, or null when it isn't locked.
         lock: lockRefFromApi(row.active_lock),
+        runCount: row.environment_run_count ?? null,
         runs: [],
       });
     }
     if (row.run) groups.get(environmentId).runs.push(runFromApi(row.run));
   });
-  return { count: data.count ?? 0, groups: [...groups.values()] };
+  return {
+    count: data.count ?? 0,
+    groups: [...groups.values()],
+    environments:
+      data.environments?.map((row) => ({
+        id: targetOf(row).environmentId,
+        name: row.name,
+        runCount: row.run_count,
+      })) ?? null,
+    statusCounts: data.status_counts ?? null,
+    namedCount: data.named_count ?? 0,
+    deletableCount: data.deletable_count ?? 0,
+  };
 };
+
+const STARTED_RANGES = {
+  today: (today) => ({ started_after: today }),
+  last7: (today) => ({ started_after: subDays(today, 6) }),
+  last30: (today) => ({ started_after: subDays(today, 29) }),
+  older: (today) => ({ started_before: subDays(today, 29) }),
+};
+
+const environmentParam = (id) =>
+  isReadyEnvId(id)
+    ? { suite_release_id: readyReleaseId(id) }
+    : { environment_id: id };
+
+const runFilterParams = ({
+  search,
+  environment,
+  status,
+  trains,
+  started,
+} = {}) => {
+  const range = STARTED_RANGES[started]?.(startOfDay(new Date())) ?? {};
+  return {
+    ...(search && { search }),
+    ...(environment && environmentParam(environment)),
+    ...(status && { status }),
+    ...(trains && { trains }),
+    ...Object.fromEntries(
+      Object.entries(range).map(([name, date]) => [name, date.toISOString()]),
+    ),
+  };
+};
+
+export const workspaceRunsParams = ({ page, pageSize, sort, filters }) => ({
+  page,
+  page_size: pageSize,
+  ...(sort && { ordering: sort }),
+  ...runFilterParams(filters),
+});
+
+export const deleteRunsBody = ({
+  runIds,
+  exceptRunIds,
+  expectedCount,
+  filters,
+}) =>
+  exceptRunIds
+    ? {
+        select_all: true,
+        run_refs: exceptRunIds,
+        expected_count: expectedCount,
+        ...runFilterParams(filters),
+      }
+    : { run_refs: runIds };
 
 const NO_RUNS = { count: 0, named_count: 0, results: [] };
 
@@ -287,6 +370,8 @@ export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
  * @param {{
  *   page?: number,
  *   pageSize?: number,
+ *   sort?: string,
+ *   filters?: Parameters<typeof runFilterParams>[0],
  *   enabled?: boolean,
  *   refetchInterval?: import("@tanstack/react-query").UseQueryOptions<import("src/generated/api-contracts/api.schemas").RlUiWorkspaceRunListApi>["refetchInterval"],
  * }} [options]
@@ -294,18 +379,17 @@ export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
 export const useWorkspaceRuns = ({
   page = 1,
   pageSize,
+  sort,
+  filters,
   enabled = true,
   refetchInterval,
-} = {}) =>
-  useQuery({
-    queryKey: rlTrainingKeys.workspaceRuns(page, pageSize),
+} = {}) => {
+  const params = workspaceRunsParams({ page, pageSize, sort, filters });
+  return useQuery({
+    queryKey: rlTrainingKeys.workspaceRuns(params),
     queryFn: async ({ signal }) =>
-      (
-        await axios.get(endpoints.rlTraining.workspaceRuns, {
-          signal,
-          params: { page, page_size: pageSize },
-        })
-      ).data,
+      (await axios.get(endpoints.rlTraining.workspaceRuns, { signal, params }))
+        .data,
     select: workspaceRunsFromApi,
     enabled,
     refetchInterval,
@@ -313,21 +397,22 @@ export const useWorkspaceRuns = ({
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },
   });
+};
 
 // refs in order: the first is the baseline, the last the run it is measured against.
 /**
  * @param {string | null | undefined} envId
  * @param {string[]} [refs]
- * @param {{ enabled?: boolean }} [options]
+ * @param {{ enabled?: boolean, lockId?: string | null }} [options]
  */
-export const useCompare = (envId, refs = [], { enabled = true } = {}) =>
+export const useCompare = (envId, refs = [], { enabled = true, lockId } = {}) =>
   useQuery({
-    queryKey: rlTrainingKeys.compare(envId, refs),
+    queryKey: rlTrainingKeys.compare(envId, refs, lockId),
     queryFn: async ({ signal }) =>
       (
         await axios.get(rlTrainingUrl("compare", envId), {
           signal,
-          params: { runs: refs.join(",") },
+          params: { runs: refs.join(","), ...(lockId && { lock: lockId }) },
         })
       ).data,
     select: compareFromApi,
@@ -336,3 +421,44 @@ export const useCompare = (envId, refs = [], { enabled = true } = {}) =>
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },
   });
+
+export const useDeleteTrainingRun = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ envId, runRef }) =>
+      axios.delete(rlTrainingUrl("run", envId, runRef)),
+    onSuccess: (_, { envId, runRef }) =>
+      queryClient.removeQueries({
+        queryKey: rlTrainingKeys.run(envId, runRef),
+      }),
+    onSettled: (_, error, { envId }) => {
+      queryClient.invalidateQueries({ queryKey: rlTrainingKeys.access(envId) });
+      const listsAreFresh = queryClient.invalidateQueries({
+        queryKey: rlTrainingKeys.all,
+      });
+      return error ? undefined : listsAreFresh;
+    },
+  });
+};
+
+export const useDeleteTrainingRuns = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (chosen) =>
+      (
+        await axios.post(
+          endpoints.rlTraining.deleteWorkspaceRuns,
+          deleteRunsBody(chosen),
+        )
+      ).data,
+    onSettled: (_, error) => {
+      queryClient.invalidateQueries({ queryKey: rlTrainingKeys.anyAccess });
+      const listsAreFresh = queryClient.invalidateQueries({
+        queryKey: rlTrainingKeys.all,
+      });
+      return error ? undefined : listsAreFresh;
+    },
+  });
+};

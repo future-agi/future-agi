@@ -272,6 +272,8 @@ class AgentMove(TypedDict):
     production: NotRequired[bool]
     # A production move that changes only the environment's values.
     quiet: NotRequired[bool]
+    from_hand_move_at: NotRequired[str | None]
+    pins: NotRequired[bool]
 
 
 class ValidationView(TypedDict):
@@ -485,8 +487,15 @@ def agent_move(
     from_environment_version_id: Any = None,
     production: bool = False,
     quiet: bool = False,
+    may_pin: bool = True,
 ) -> AgentMove:
     """The move to make once the pairing of ``version`` with the defaults validates."""
+    from simulate.services.harness_agent_versions import (
+        HAND_MOVE_KEY,
+        _outside_production,
+    )
+
+    hand = ((locked.payload or {}).get("metadata") or {}).get(HAND_MOVE_KEY)
     return {
         "caller": caller,
         "agent_version_id": str(version.id),
@@ -503,6 +512,8 @@ def agent_move(
         ),
         "production": production,
         "quiet": quiet,
+        "from_hand_move_at": hand.get("at") if isinstance(hand, dict) else None,
+        "pins": may_pin and _outside_production(version.id),
     }
 
 
@@ -796,7 +807,7 @@ def drop_waiting_moves(
     waiting = HostedHarnessJob.no_workspace_objects.select_for_update().filter(
         validation_jobs(),
         environment_id=locked.id,
-        state__in=_LIVE_STATES,
+        payload__metadata__validation_outcome__isnull=True,
         payload__metadata__validation_move__isnull=False,
     )
     held = by_hand and values_move_waiting(locked)
@@ -1490,6 +1501,7 @@ def complete_move(
     outcome.
     """
     from simulate.services.harness_agent_versions import (
+        HAND_MOVE_KEY,
         POLICY_FOLLOW,
         _busy,
         _side_row,
@@ -1562,6 +1574,10 @@ def complete_move(
             )
             if reason is not None:
                 return reason
+        hand_meta = ((locked.payload or {}).get("metadata") or {}).get(HAND_MOVE_KEY)
+        current_hand_at = hand_meta.get("at") if isinstance(hand_meta, dict) else None
+        if "from_hand_move_at" in move and current_hand_at != move["from_hand_move_at"]:
+            return "superseded"
         if (locked.environment_version_id, locked.suite_version_id) != tuple(pair):
             result = _revalidate(locked, version, move)
             if result == "superseded" and move.get("quiet"):
@@ -1573,7 +1589,7 @@ def complete_move(
                 return "not_requested"
             return result
         outgoing = locked.agent_version_id
-        hand = move["caller"] == "no_change" or _hand_pick(move)
+        hand = landing or _hand_pick(move)
         try:
             with transaction.atomic():
                 move_agent(
@@ -1582,6 +1598,7 @@ def complete_move(
                     moved=(
                         hand_move(_user(move["user_id"]), version.id) if hand else None
                     ),
+                    may_pin=move.get("pins", not landing),
                 )
         except HostedHarnessError as exc:
             return exc.code
@@ -1630,17 +1647,6 @@ def _replay_after_move(
         nudge_after_move(
             locked, version, outgoing=outgoing, quiet=bool(move.get("quiet"))
         )
-    if caller == "land":
-        from simulate.services.harness_versioning.rebuild import _record_agent_move
-
-        nudge = (
-            HarnessNudge.no_workspace_objects.filter(id=move["nudge_id"]).first()
-            if move["nudge_id"]
-            else None
-        )
-        if nudge is not None:
-            _record_agent_move(locked, nudge)
-            return
     if caller == "no_change" and locked.environment_version_id:
         HarnessEnvironmentVersion.no_workspace_objects.filter(
             id=locked.environment_version_id

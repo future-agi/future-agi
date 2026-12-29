@@ -28,6 +28,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.services import harness_sources as sources
+from simulate.services.harness_design_contract import column_type, declared_columns
 from simulate.services.harness_provider import request_organization, request_workspace
 from simulate.services.harness_source_preview import (
     diagnostic_message,
@@ -199,20 +200,9 @@ def _environment_schema(
     columns: list[tuple[str, str, str]] = []
     if isinstance(schema, dict):
         for table, table_schema in schema.items():
-            if not isinstance(table_schema, dict):
-                continue
-            fields = table_schema.get("properties", table_schema)
-            if not isinstance(fields, dict):
-                continue
             columns.extend(
-                (
-                    str(table),
-                    str(name),
-                    str(field.get("type", "string"))
-                    if isinstance(field, dict)
-                    else str(field),
-                )
-                for name, field in fields.items()
+                (str(table), name, column_type(declaration))
+                for name, declaration in declared_columns(table_schema).items()
             )
     if not columns:
         columns = _sql_columns(version.archive_object_key)

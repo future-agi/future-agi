@@ -813,6 +813,9 @@ INTERACTIVE_READ_SETTING_SPECS = {
             # The longest custom range, 366 days and 1 hour, can touch 368 UTC days.
             ("EVAL_TASK_USAGE_MAX_CHART_POINTS", 368, 1, 3_660),
             ("EVAL_TASK_USAGE_AGGREGATION_ROW_LIMIT", 5_000, 1, 100_000),
+            # TODO: set the default from measured EXPLAIN (ANALYZE, BUFFERS)
+            # timings on a large continuous task
+            ("EVAL_TASK_LOGS_COUNT_ROW_LIMIT", 10_000, 1, 1_000_000),
             ("EVAL_TASK_ERROR_GROUPS_LIMIT", 50, 1, 1_000),
             ("EVAL_TASK_WARNING_GROUPS_LIMIT", 20, 1, 1_000),
             ("EVAL_TASK_WARNING_LOG_SCAN_LIMIT", 1_000, 1, 100_000),

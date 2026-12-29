@@ -50,6 +50,7 @@ function stubDom({
   clientWidth,
   fixed = [],
   launchers = [],
+  marked = [],
   hitTest = true,
 } = {}) {
   const main = {
@@ -64,7 +65,10 @@ function stubDom({
     documentElement: { clientWidth: 1280 },
     getElementById: (id) => (id === "main-content" ? main : null),
     querySelector: () => null,
-    querySelectorAll: (sel) => (sel.includes("MuiFab-root") ? launcherEls : []),
+    querySelectorAll: (sel) => {
+      if (sel === "[data-toast-clear]") return marked.map(asEl);
+      return sel.includes("MuiFab-root") ? launcherEls : [];
+    },
   };
   if (hitTest)
     doc.elementsFromPoint = (x, y) =>
@@ -181,6 +185,28 @@ describe("toast placement, bottom-right", () => {
     const { doc, view } = stubDom({ launchers: [chip], hitTest: false });
     // 720 − 668 + 8
     expect(measureToastPlacement(doc, view).lift).toBe(60);
+  });
+  it("goes above a marked card that a toast over the bubble would lie on", () => {
+    // Close the loop on a topic's page starts 214 px above the window's edge.
+    const card = (top) => ({
+      left: 228,
+      right: 1252,
+      top,
+      bottom: top + 96,
+      width: 1024,
+      height: 96,
+    });
+    const lift = (marked) => {
+      const { doc, view } = stubDom({ launchers: [FALCON_BUBBLE], marked });
+      return measureToastPlacement(doc, view).lift;
+    };
+    expect(lift([card(720 - 214)])).toBe(214 + 8);
+    // One that ends above the toast is no reason to move it.
+    expect(lift([card(720 - 380)])).toBe(120);
+    // A box that starts in the upper half is no reason to leave the bottom.
+    expect(lift([{ ...card(300), bottom: 700, height: 400 }])).toBe(120);
+    // The next one above is cleared too, once the first one is.
+    expect(lift([card(720 - 214), card(720 - 330)])).toBe(330 + 8);
   });
   it("does not lift for a bubble right of a column that ends before it", () => {
     const { doc, view } = stubDom({

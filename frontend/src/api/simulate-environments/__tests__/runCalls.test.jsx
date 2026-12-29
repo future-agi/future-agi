@@ -397,7 +397,7 @@ describe("mapCallRow", () => {
     expect(live.evalResults.every((e) => e.removed === false)).toBe(true);
   });
 
-  it("preserves origin/dev source_scenario_key preference and Trial N formatting when liveViewEnabled is false", () => {
+  it("shows the scenario name and Trial N, without the attempt, when liveViewEnabled is false", () => {
     const legacyRow = mapCallRow(
       {
         id: "c-legacy",
@@ -411,8 +411,8 @@ describe("mapCallRow", () => {
       evalCols,
     );
 
-    expect(legacyRow.scenario).toBe("refund-double-charge · Trial 2");
-    expect(legacyRow.sourceScenario).toBe("refund-double-charge");
+    expect(legacyRow.scenario).toBe("Refund duplicate charge · Trial 2");
+    expect(legacyRow.sourceScenario).toBe("Refund duplicate charge");
     expect(legacyRow.sourceScenarioKey).toBe("refund-double-charge");
     expect(legacyRow.trialIndex).toBe(2);
     expect(legacyRow.attemptNumber).toBe(2);
@@ -430,11 +430,11 @@ describe("mapCallRow", () => {
       evalCols,
       { liveViewEnabled: false },
     );
-    expect(explicitOff.scenario).toBe("case-002 · Trial 1");
-    expect(explicitOff.sourceScenario).toBe("case-002");
+    expect(explicitOff.scenario).toBe("Update workspace seat count · Trial 1");
+    expect(explicitOff.sourceScenario).toBe("Update workspace seat count");
   });
 
-  it("prefers human scenario title over source_scenario_key and appends attempt > 1 when liveViewEnabled is true", () => {
+  it("appends attempt > 1 to the scenario name when liveViewEnabled is true", () => {
     const mapped = mapCallRow(
       {
         id: "c-trial",
@@ -1706,8 +1706,10 @@ describe("toScenarioRows", () => {
     expect(callTask.attemptNumber).toBe(2);
 
     const legacyCallTask = mapCallRow(scenarioData.results[0], []);
-    expect(legacyCallTask.scenario).toBe("case-004 · Trial 1");
-    expect(legacyCallTask.sourceScenario).toBe("case-004");
+    expect(legacyCallTask.scenario).toBe(
+      "Refuse expired refund request · Trial 1",
+    );
+    expect(legacyCallTask.sourceScenario).toBe("Refuse expired refund request");
   });
 });
 

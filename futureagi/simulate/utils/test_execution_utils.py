@@ -160,6 +160,16 @@ def _numeric_group_key(key: object, *, integer: bool) -> int | float | None:
         return None
 
 
+def scenario_name_q(lookup: str, value: Any) -> models.Q:
+    return (
+        models.Q(**{f"scenario__name__{lookup}": value})
+        | models.Q(
+            **{f"hosted_harness_execution__source_scenario__name__{lookup}": value}
+        )
+        | models.Q(**{f"hosted_registration__name__{lookup}": value})
+    )
+
+
 def _unique_matching_calls(call_executions):
     """Return each matching call once, read from the same database and order.
 
@@ -686,19 +696,19 @@ class TestExecutionUtils:
                     if filter_type in ["text", "string", "categorical"]:
                         if filter_op == "equals":
                             call_executions = call_executions.filter(
-                                scenario__name=filter_value
+                                scenario_name_q("exact", filter_value)
                             )
                         elif filter_op == "not_equals":
                             call_executions = call_executions.filter(
-                                ~models.Q(scenario__name=filter_value)
+                                ~scenario_name_q("exact", filter_value)
                             )
                         elif filter_op == "contains":
                             call_executions = call_executions.filter(
-                                scenario__name__icontains=filter_value
+                                scenario_name_q("icontains", filter_value)
                             )
                         elif filter_op == "not_contains":
                             call_executions = call_executions.filter(
-                                ~models.Q(scenario__name__icontains=filter_value)
+                                ~scenario_name_q("icontains", filter_value)
                             )
 
                 elif column_id in scenario_dataset_columns or (
@@ -1366,7 +1376,7 @@ class TestExecutionUtils:
         # Build search query for multiple fields
         search_conditions = models.Q(
             models.Q(phone_number__regex=pattern)
-            | models.Q(scenario__name__regex=pattern)
+            | scenario_name_q("regex", pattern)
             | models.Q(customer_number__regex=pattern)
             | models.Q(call_summary__regex=pattern)
         )

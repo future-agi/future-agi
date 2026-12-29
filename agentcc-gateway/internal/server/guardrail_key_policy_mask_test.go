@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -136,6 +137,68 @@ func TestKeyPolicyRemediation_MasksWhateverTheRequestHolds(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestKeyPolicyRemediation_ChatMaskBelowThresholdAcrossPolicies(t *testing.T) {
+	chat := slices.IndexFunc(maskRoutes, func(r maskRoute) bool { return r.name == "chat" })
+	if chat < 0 {
+		t.Fatal("missing chat route")
+	}
+	const address = "alice@example.com"
+	const email = "write to " + address
+	for _, tc := range []struct {
+		name, mode, text, want string
+		blocked                bool
+	}{
+		{name: "masked", mode: "enforce", text: email, want: "write to ***"},
+		{name: "unchanged", mode: "enforce", text: "write to Alice", want: "write to Alice"},
+		{name: "monitor", mode: "monitor", text: email, want: email},
+		{name: "blocked", mode: "enforce", text: email + " zzforbidden", blocked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mask := map[string]any{"remediation": "mask", "max_entities": 5.0}
+			block := map[string]any{"words": []any{"zzforbidden"}}
+			keys := []string{"cfg_1", "cfg_4"}
+			g := newRF17Gateway(t, postBlockSetup{
+				keyPolicies: []*tenant.KeyGuardrailPolicy{
+					{ID: "mask", Name: "Mask", Priority: 1, Mode: tc.mode, KeyIDs: keys, Checks: map[string]*tenant.GuardrailCheck{
+						"pii-detection": {Enabled: true, Action: "log", ConfidenceThreshold: 0.99, Config: mask},
+					}},
+					{ID: "block", Name: "Block", Priority: 2, Mode: "enforce", KeyIDs: keys, Checks: map[string]*tenant.GuardrailCheck{
+						"keyword-blocklist": {Enabled: true, Action: "block", ConfidenceThreshold: 0.1, Config: block},
+					}},
+				},
+				checks: map[string]guardrails.Guardrail{
+					"pii-detection":     pii.New(mask),
+					"keyword-blocklist": blocklist.New(block),
+				},
+			})
+			sf, _ := maskRoutes[chat].request("text only", tc.text, false)
+			code, body := g.send(t, postBlockKey, sf, "", nil)
+			if tc.blocked {
+				assertBlockAnswered(t, code, body, "request refused by guardrail policy")
+				if n := g.providerCalls(); n != 0 {
+					t.Errorf("provider calls %d, want 0", n)
+				}
+				return
+			}
+			if code != http.StatusOK || g.providerCalls() != 1 {
+				t.Fatalf("status %d, provider calls %d, want 200 and 1: %s", code, g.providerCalls(), body)
+			}
+			var sent struct {
+				Messages []struct{ Content string }
+			}
+			if err := json.Unmarshal([]byte(g.calls.bodies[0]), &sent); err != nil {
+				t.Fatal(err)
+			}
+			if len(sent.Messages) != 1 || sent.Messages[0].Content != tc.want {
+				t.Errorf("provider messages %+v, want one message with %q", sent.Messages, tc.want)
+			}
+			if tc.mode == "enforce" && strings.Contains(decodedJSON(t, g.calls.bodies[0]), address) {
+				t.Error("provider body still contains the email address")
+			}
+		})
 	}
 }
 

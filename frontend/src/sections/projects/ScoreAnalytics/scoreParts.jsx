@@ -240,10 +240,9 @@ OpensItems.propTypes = {
  * (`marksComment`, where the words themselves are not beside it). */
 export function AnswerChip({ answer, type, scale, marksComment = false }) {
   const isMarked = marksComment && Boolean(answer.comment);
-  return (
+  const chip = (
     <Box
       component="span"
-      title={isMarked ? `“${answer.comment}”` : undefined}
       sx={{
         fontSize: 12,
         lineHeight: "18px",
@@ -274,6 +273,12 @@ export function AnswerChip({ answer, type, scale, marksComment = false }) {
         </Box>
       )}
     </Box>
+  );
+  if (!isMarked) return chip;
+  return (
+    <CustomTooltip show describeChild title={`“${answer.comment}”`}>
+      {chip}
+    </CustomTooltip>
   );
 }
 AnswerChip.propTypes = {

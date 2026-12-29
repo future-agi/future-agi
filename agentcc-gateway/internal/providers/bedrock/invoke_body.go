@@ -2,7 +2,6 @@ package bedrock
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -63,7 +62,7 @@ func (b *invokeBody) encode(ctx context.Context, req *models.ChatCompletionReque
 	}
 	models.LeaveOut(ctx, req, br.leftOut...)
 
-	if b.data, err = json.Marshal(br); err != nil {
+	if b.data, err = br.MarshalJSON(); err != nil {
 		return models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
 	}
 	b.size = len(b.data)

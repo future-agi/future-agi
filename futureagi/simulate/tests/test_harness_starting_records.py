@@ -11,6 +11,7 @@ from urllib3.exceptions import HTTPError
 
 from accounts.models import Organization, Workspace
 from simulate.models import HostedHarnessJob
+from simulate.services.harness_starting_records import _records, _with_tables
 from simulate.services.harness_versioning import drafts
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.tests.test_harness_amend_archive import NAMES, _key
@@ -139,6 +140,29 @@ def test_the_rows_the_fixture_names_are_served_with_their_fields(
     )
     # The phone names the rider's row, not the one-time code that shares its key.
     assert by_label["phone"]["table"] == "users"
+
+
+def test_a_table_declared_with_a_fields_descriptor_is_looked_up_by_its_key_fields():
+    contract = {
+        "data_schema": {
+            "users": {
+                "fields": CONTRACT["data_schema"]["users"],
+                "primary_key": ["rider_id"],
+            }
+        }
+    }
+    files = {
+        "contract.json": json.dumps(contract).encode(),
+        "store.json": json.dumps({"rows": {"users": USERS}}).encode(),
+    }
+
+    records, unavailable = _with_tables(files, lambda tables: _records(FIXTURE, tables))
+
+    assert unavailable is None
+    assert [(one["label"], one["key_field"], one["fields"]) for one in records] == [
+        ("identity.rider_id", "rider_id", USERS[0]),
+        ("phone", "phone", USERS[0]),
+    ]
 
 
 def test_a_record_the_seed_does_not_hold_reads_as_missing(

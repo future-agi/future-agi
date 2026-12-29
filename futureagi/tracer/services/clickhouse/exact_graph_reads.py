@@ -54,6 +54,11 @@ from tracer.services.clickhouse.query_builders.base import (
     exact_datetime_bounds_in_sql,
     long_window_interval,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import (
+    PASS_FAIL,
+    normalize_eval_output_type,
+    selected_pass_fail_value,
+)
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
 )
@@ -2132,6 +2137,7 @@ def read_exact_agent_graph(
     analytics: Any,
     project_id: str,
     filters: list[dict[str, Any]],
+    observe_type: str = "trace",
 ) -> dict[str, Any]:
     """Compute exact node, parent-topology and sibling-sequence projections.
 
@@ -2155,6 +2161,7 @@ def read_exact_agent_graph(
         filters=filters,
         annotation_label_ids=_annotation_label_ids_for_filters(project_id, filters),
         topic_units=topic_units,
+        observe_type=observe_type,
     )
     if builder.empty_window:
         return _finalize_exact_graph_payload(
@@ -2443,6 +2450,9 @@ def read_exact_eval_graph(
     if not all_series and str(output_type).upper() in {"CHOICE", "CHOICES"}:
         selected = req_data_config.get("value")
         choices = [str(selected)] if selected not in (None, "") else choices[:1]
+    pass_fail_value = True
+    if not all_series and normalize_eval_output_type(output_type) == PASS_FAIL:
+        pass_fail_value = selected_pass_fail_value(req_data_config.get("value"))
     session_membership_sql = None
     session_membership_params = None
     user_membership_sql = None
@@ -2485,6 +2495,7 @@ def read_exact_eval_graph(
         eval_output_type=output_type,
         eval_name=config.name,
         choices=choices,
+        pass_fail_value=pass_fail_value,
         # Session filters are compiled exactly once by the shared per-session
         # selector. Passing them to the generic trace builder as well would
         # reinterpret aggregate/message fields as raw span attributes.
@@ -2774,18 +2785,19 @@ def read_exact_annotation_graph(
     # A slow successful metadata read must not start Score partition work after
     # the refresh wall has already expired.
     remaining_statement_timeout_ms()
-    output_type = req_data_config.get("output_type")
-    if not output_type:
-        annotation_type = str(label.type)
-        output_type = {
-            AnnotationTypeChoices.THUMBS_UP_DOWN.value: "bool",
-            AnnotationTypeChoices.NUMERIC.value: "float",
-            AnnotationTypeChoices.STAR.value: "float",
-            AnnotationTypeChoices.CATEGORICAL.value: "str_list",
-            AnnotationTypeChoices.TEXT.value: "text",
-        }.get(annotation_type, "float")
-    output_type = str(output_type).lower()
+    # The label type owns the output type; the client's output_type is ignored.
+    output_type = {
+        AnnotationTypeChoices.THUMBS_UP_DOWN.value: "bool",
+        AnnotationTypeChoices.NUMERIC.value: "float",
+        AnnotationTypeChoices.STAR.value: "float",
+        AnnotationTypeChoices.CATEGORICAL.value: "str_list",
+        AnnotationTypeChoices.TEXT.value: "text",
+    }.get(str(label.type), "float")
     selected = req_data_config.get("value")
+    if output_type == "str_list" and selected in (None, ""):
+        # No option chosen: plot how many rows were labelled, as for text.
+        # TODO: an option picker for categorical labels in the graph picker.
+        output_type = "text"
     start_date, end_date, empty = _snapshot_window(filters)
     interval = _effective_graph_interval(interval, start_date, end_date)
     if empty:
@@ -3153,6 +3165,9 @@ _SESSION_MEMBER_USAGE_METRICS = frozenset(
     }
 )
 _SESSION_COST_METRICS = frozenset({"cost", "total_cost"})
+_SESSION_AVERAGE_METRICS = frozenset(
+    {"latency", "cost", "error_rate", "avg_duration", "avg_traces_per_session"}
+)
 # Post-aggregate filters whose HAVING column is a member usage sum in the
 # background Sessions system chart (root-span sums everywhere else).
 _SESSION_MEMBER_USAGE_FILTER_COLUMNS = frozenset({"total_cost", "total_tokens"})
@@ -5202,7 +5217,7 @@ def _user_aggregate_source_sql(
             usm.last_active AS last_active,
             ud.project_id AS project_id,
             ud.user_id_type AS user_id_type,
-            ud.user_id_hash AS user_id_hash,
+            nullIf(ud.user_id_hash, '') AS user_id_hash,
             usm.end_user_id AS end_user_id,
             {eval_columns}
             {final_trace_ids_select}
@@ -5743,6 +5758,7 @@ def read_exact_session_system_graph(
         "error_rate": "avg(session_has_error) * 100.0",
         "avg_duration": "avg(session_duration)",
         "avg_traces_per_session": "avg(session_traces)",
+        "total_traces_count": "sum(session_traces)",
     }.get(metric_id)
     if session_value is None:
         raise ValueError("Unsupported session system metric")
@@ -5912,15 +5928,18 @@ def read_exact_session_system_graph(
             None if raw_value is None and unknown_allowed else float(raw_value or 0),
             int(_row_value(row, columns, "primary_traffic", 0) or 0),
         )
+    # The average of no session is no value; a count or sum of none is 0.
+    of_nothing = None if metric_id in _SESSION_AVERAGE_METRICS else 0.0
     points = []
     for timestamp in BaseQueryBuilder._generate_timestamp_range(
         start_date, end_date, interval
     ):
-        value, traffic = values.get(_bucket_key(timestamp), (0.0, 0))
+        value, traffic = values.get(_bucket_key(timestamp), (of_nothing, 0))
         points.append(
             {
                 "timestamp": _utc_isoformat(timestamp),
-                # ``None``: an unknown cost in the bucket (see ``session_value``).
+                # ``None``: no session in the bucket of an average, or an
+                # unknown cost in it (see ``session_value``).
                 "value": None if value is None else round(value, 9),
                 "primary_traffic": traffic,
             }

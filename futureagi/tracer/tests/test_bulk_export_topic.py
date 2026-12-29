@@ -10,13 +10,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rest_framework import serializers
 
+from tracer.models.bulk_export import BulkExportJob
 from tracer.serializers.bulk_export import validate_export_query
 from tracer.services.bulk_export import read_observe_page
 from tracer.services.bulk_export_topic import (
     EXPORT_TOPIC_MAX_IDS,
     TopicFilterUnavailable,
+    TopicOverCap,
     effective_window,
     resolve_topic_filter,
+    resolve_topic_filter_within_cap,
     topic_too_large_message,
 )
 from tracer.services.export_destination import ExportConfigurationError
@@ -180,3 +183,78 @@ def test_read_observe_page_pins_topic_entries_and_fails_on_truncation():
         with pytest.raises(ExportConfigurationError) as exc_info:
             read_observe_page(truncated_job, None)
     assert str(exc_info.value) == topic_too_large_message(cap)
+
+
+@pytest.mark.unit
+def test_resolve_topic_filter_within_cap_raises_over_cap():
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    entry = {"column_id": "trace_id", "filter_config": {"filter_value": ["t1"]}}
+    args = (SimpleNamespace(), str(uuid.uuid4()), f"intent:{uuid.uuid4()}", (now, now))
+
+    with patch(
+        "tracer.services.bulk_export_topic.resolve_topic_filter",
+        return_value=([entry], {"topic_filter": {"truncated": True}}),
+    ):
+        with pytest.raises(TopicOverCap) as exc_info:
+            resolve_topic_filter_within_cap(*args, 7)
+    assert exc_info.value.cap == 7
+    assert isinstance(exc_info.value, TopicFilterUnavailable)
+
+    with patch(
+        "tracer.services.bulk_export_topic.resolve_topic_filter",
+        return_value=([entry], {"topic_filter": {"truncated": False}}),
+    ) as mock_resolve:
+        assert resolve_topic_filter_within_cap(*args, 7) == [entry]
+    assert mock_resolve.call_args.args == (*args, 7)
+
+
+@pytest.mark.unit
+def test_topic_too_large_message_export_text_unchanged():
+    cap = 1500
+    assert topic_too_large_message(cap) == (
+        "This topic has more than 1,500 units in the export window. "
+        "Narrow the date range and export again."
+    )
+    text = topic_too_large_message(cap, where="list's window", retry="try again")
+    assert text == (
+        "This topic has more than 1,500 units in the list's window. "
+        "Narrow the date range and try again."
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("truncated", [True, False], ids=["over_cap", "unavailable"])
+def test_export_create_view_refuses_a_topic_it_cannot_export(
+    auth_client, observe_project, truncated
+):
+    topic = f"intent:{uuid.uuid4()}"
+    resolved = (
+        {"return_value": ([], {"topic_filter": {"truncated": True}})}
+        if truncated
+        else {"side_effect": TopicFilterUnavailable("Topic is unknown or malformed.")}
+    )
+
+    with (
+        patch("tracer.services.bulk_export_topic.resolve_topic_filter", **resolved),
+        patch("tracer.views.bulk_export.process_bulk_export.delay") as mock_delay,
+    ):
+        response = auth_client.post(
+            "/tracer/bulk-exports/",
+            {
+                "project_id": str(observe_project.id),
+                "row_type": "traces",
+                "filters": {"filters": [], "attribute_keys": [], "topic": topic},
+                "format": "csv",
+            },
+            format="json",
+        )
+
+    assert response.status_code == 400, response.content
+    expected = (
+        topic_too_large_message(EXPORT_TOPIC_MAX_IDS["traces"])
+        if truncated
+        else "This topic is not available for export."
+    )
+    assert expected in response.content.decode()
+    assert not BulkExportJob.objects.filter(project=observe_project).exists()
+    mock_delay.assert_not_called()

@@ -13,24 +13,33 @@ statement carries its own byte and result caps.
 """
 
 from tracer.services.clickhouse.v2.query_builders.why_events import (
+    SHARED_MODELS,
     STATEMENT_BOUNDS,
     bounded_params,
+    shared_models_params,
 )
 
 # The column a unit of each kind is: a trace, or the session its spans are in.
 UNIT_COLUMNS = {"traces": "trace_id", "sessions": "trace_session_id"}
 
 
-def ran_query(project_id, unit, unit_ids, start, end) -> tuple[str, dict]:
+def ran_query(
+    project_id, unit, unit_ids, start, end, *, shared=False
+) -> tuple[str, dict]:
     """Per unit of ``unit_ids`` with an LLM span in the window: its id
     (``unit_id``), the prompt versions (``prompts``) and the models
     (``models``) its LLM spans ran. A unit with no span there has no row.
-    ``unit`` is "traces" or "sessions"."""
+    ``unit`` is "traces" or "sessions". ``shared`` adds the project's models
+    that two providers serve to every row (``shared_models``)."""
     column = UNIT_COLUMNS[unit]
     params = bounded_params(project_id, start, end)
     params["ids"] = tuple(str(unit_id) for unit_id in unit_ids)
+    more = ""
+    if shared:
+        more = f"{SHARED_MODELS} AS shared_models,"
+        params.update(shared_models_params(start, end))
     sql = f"""
-    SELECT unit_id,
+    SELECT unit_id, {more}
         groupUniqArrayIf(toString(assumeNotNull(prompt_version_id)),
             prompt_version_id IS NOT NULL) AS prompts,
         groupUniqArrayIf(

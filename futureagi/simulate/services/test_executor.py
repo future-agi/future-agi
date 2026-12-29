@@ -7510,9 +7510,16 @@ class TestExecutor:
             agent = ToolEvalAgent()
 
             # Get API key and customer info from agent definition for customer call evaluation
-            agent_definition = test_execution.run_test.agent_definition
-            agent_type = agent_definition.agent_type
-            is_text_agent = agent_type == AgentDefinition.AgentTypeChoices.TEXT
+            agent_definition = (
+                getattr(test_execution, "agent_definition", None)
+                or test_execution.run_test.agent_definition
+            )
+            agent_type = agent_definition.agent_type if agent_definition else None
+            is_text_agent = (
+                agent_type == AgentDefinition.AgentTypeChoices.TEXT
+                or call_execution.simulation_call_type
+                == CallExecution.SimulationCallType.TEXT
+            )
 
             # Handle TEXT (chat) agents differently
             if livekit:

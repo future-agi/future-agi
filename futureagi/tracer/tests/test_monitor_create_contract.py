@@ -13,6 +13,7 @@ from tracer.serializers.monitor import (
     UserAlertMonitorEntitlementResponseSerializer,
 )
 from tracer.views.monitor import UserAlertMonitorView
+from tracer.views.topics.alerts import TopicAlertsView
 
 
 def monitor_responses():
@@ -71,6 +72,14 @@ def test_monitor_success_and_entitlement_use_the_actual_declared_envelopes():
         {"result": "missing status"},
     ):
         assert not UserAlertMonitorCreateResponseSerializer(data=malformed).is_valid()
+
+
+def test_duplicate_and_topic_alert_declare_the_entitlement_envelope():
+    for declared in (
+        UserAlertMonitorView.duplicate._swagger_auto_schema["post"]["responses"],
+        TopicAlertsView.post._swagger_auto_schema["responses"],
+    ):
+        assert declared[402] is UserAlertMonitorEntitlementResponseSerializer
 
 
 def test_frontend_monitor_fixtures_equal_real_producers():

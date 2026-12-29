@@ -31,7 +31,16 @@ export const useTopicLookupStore = create(() => ({
   pending: {},
   // projectId → true once Topics refused to answer for it.
   unavailable: {},
+  // projectId → how many times somebody moved units between topics, or undid
+  // it, here: a list narrowed to a topic holds others then.
+  moves: {},
 }));
+
+/** Whether a list knows by now that Topics read this unit. */
+export const useIsKnownRead = (projectId, unitId) =>
+  useTopicLookupStore(
+    ({ entries }) => entries[keyOf(projectId, unitId)]?.length > 0,
+  );
 
 let queued = new Map();
 let flushScheduled = false;
@@ -121,6 +130,11 @@ export function loadTopicsForUnits(projectId, unitIds) {
  */
 export function rereadTopics(projectId, unitIds) {
   const { entries, unavailable } = useTopicLookupStore.getState();
+  if (projectId && unitIds?.length) {
+    useTopicLookupStore.setState(({ moves }) => ({
+      moves: { ...moves, [projectId]: (moves[projectId] ?? 0) + 1 },
+    }));
+  }
   if (!projectId || unavailable[projectId]) return Promise.resolve();
   const known = [...new Set((unitIds || []).map(String))].filter(
     (id) => entries[keyOf(projectId, id)] !== undefined,
@@ -160,7 +174,12 @@ export function requestTopic(projectId, unitId) {
 export function resetTopicLookups() {
   queued = new Map();
   flushScheduled = false;
-  useTopicLookupStore.setState({ entries: {}, pending: {}, unavailable: {} });
+  useTopicLookupStore.setState({
+    entries: {},
+    pending: {},
+    unavailable: {},
+    moves: {},
+  });
 }
 
 /**
@@ -184,12 +203,9 @@ export function pickTopicEntry(entries, lens) {
 /** The unit id a list's row is looked up by, as Topics counts units. */
 export function topicUnitIdOf(row, { list, unit }) {
   if (!row) return null;
-  if (list === "sessions") return row.session_id || null;
   // A Trace row on a project whose Topics counts sessions shows its
-  // session's topic. Topics knows the session by its id; the row's
-  // `session.id` (and any `session_id`) is an attribute with the customer's
-  // own name for it.
-  if (unit === "sessions") return row.trace_session_id || null;
+  // session's topic, by the session id the row carries.
+  if (list === "sessions" || unit === "sessions") return row.session_id || null;
   return row.trace_id || null;
 }
 

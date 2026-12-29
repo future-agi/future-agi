@@ -34,6 +34,35 @@ describe("topicSessionsLink", () => {
     );
   });
 
+  it("opens the list on the page's period, not on the list's own week", () => {
+    const range = {
+      start: "2026-11-27T18:00:00.000Z",
+      end: "2026-12-27T18:00:00.000Z",
+    };
+    const datesOf = (unit, name) => {
+      const link = topicSessionsLink({
+        projectId: "p1",
+        unit,
+        lens: "want",
+        topicId: TID,
+        range,
+      });
+      const url = new URL(link, "https://x.invalid");
+      return JSON.parse(url.searchParams.get(name));
+    };
+    for (const dates of [
+      datesOf("sessions", "sessionDateFilter"),
+      datesOf("traces", "primaryTraceDateFilter"),
+    ]) {
+      expect(dates.dateOption).toBe("Custom");
+      // The list reads them in the browser's own time.
+      expect(dates.dateFilter.map((d) => new Date(d).toISOString())).toEqual([
+        range.start,
+        range.end,
+      ]);
+    }
+  });
+
   it("opens the Trace list for a project read by traces or calls", () => {
     const link = topicSessionsLink({
       projectId: "p1",

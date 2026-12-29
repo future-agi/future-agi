@@ -2,6 +2,7 @@
 
 export const rlTrainingKeys = {
   all: ["rl-training"],
+  anyAccess: ["simulate", "rl-access"],
   access: (/** @type {Id} */ envId) => ["simulate", "rl-access", envId],
   readyAccess: (/** @type {Id} */ suiteReleaseId) => [
     "simulate",
@@ -54,21 +55,23 @@ export const rlTrainingKeys = {
     ref,
     "log",
   ],
-  compare: (/** @type {Id} */ envId, /** @type {string[]} */ refs) => [
+  /**
+   * @param {Id} envId
+   * @param {string[]} refs
+   * @param {Id} [lock]
+   */
+  compare: (envId, refs, lock) => [
     "rl-training",
     "compare",
     envId,
     refs.join(","),
+    lock ?? null,
   ],
   locks: (/** @type {Id} */ envId) => ["rl-training", "locks", envId],
-  /**
-   * @param {number} page
-   * @param {number} [pageSize]
-   */
-  workspaceRuns: (page, pageSize) => [
+  workspaceRuns: (/** @type {object} */ params) => [
     "rl-training",
     "workspace-runs",
-    { page, pageSize },
+    params,
   ],
   // The environment's Training tab, which has its own endpoints.
   // read: runs | run-detail | held-out | compare | attempts.

@@ -25,6 +25,7 @@ from temporalio.exceptions import ApplicationError
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.temporal.eval_tasks.client import WF_CLOSED, WF_PROGRESSING
@@ -43,8 +44,24 @@ from tracer.models.why import (
     WhyExplanation,
 )
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
-from tracer.services.why import events, explain, explanations, gate, lanes, series
+from tracer.services.why import (
+    events,
+    explain,
+    explanations,
+    gate,
+    lanes,
+    pairs,
+    series,
+)
 from tracer.tests.test_instant_eval_insights_roles import _signed_in
+from tracer.tests.test_why_behaviour import (
+    BEHAVIOUR,
+    MATCHED,
+    PAIRED,
+    PATHS,
+    TRANSCRIPTS,
+    reads,
+)
 from tracer.views import why as why_views
 
 EXPLANATIONS = "/tracer/why/explanations/"
@@ -228,6 +245,7 @@ def services(monkeypatch):
         "compare": [],
         "decompose": [],
         "behaviour": [],
+        "outcome": [],
     }
 
     def build(project, metric, start, end, bucket, run=None, now=None):
@@ -253,8 +271,9 @@ def services(monkeypatch):
         rows = [{"kind": "value", "key": name} for name in ("checkout", "search")]
         return {"unit": "%", "delta": 20.0, "even": True, "segments": rows}
 
-    def summarise(project, start, end, candidate, run=None):
+    def summarise(project, start, end, candidate, run=None, *, outcome=None):
         calls["behaviour"].append((start, end, candidate))
+        calls["outcome"].append(outcome)
         return {
             "a": {"label": "Other versions"},
             "b": {"label": candidate["label"]},
@@ -390,6 +409,120 @@ def test_a_run_goes_through_every_stage_and_saves_its_snapshot(
     assert result["behaviour"]["event_id"] == PROMPT_EVENT["id"]
     assert result["behaviour"]["summary"]["b"]["label"] == "Support v2"
     assert services["behaviour"][0][:2] == (T0, END)
+    # A system metric's pairs flip on the span error flag.
+    assert services["outcome"] == [None]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("reverse_output", "pass_fail"), [(False, True), (True, False)]
+)
+def test_an_eval_explanation_flips_its_pairs_on_the_evals_pass(
+    observe_project, eval_template, services, reverse_output, pass_fail
+):
+    """The behaviour part of an eval explanation flips its matched pairs on
+    the eval's pass, as the behaviour page does; a reversed eval has no
+    failing side."""
+    explanation = _explanation(observe_project)
+    behaviour_at = RUNS.index(explanations.summarise_behaviour)
+    for run in RUNS[:behaviour_at]:
+        run(str(explanation.id))
+    # The stages before it lead with the prompt change; the behaviour stage
+    # then reads the eval the explanation is about.
+    config = _eval_config(observe_project, eval_template)
+    metric = {"type": "eval_metric", "id": str(config.id), "output": PASS_FAIL}
+    if reverse_output:
+        metric["reverse_output"] = True
+    explanation.refresh_from_db()
+    explanation.request = {**explanation.request, "metric": metric}
+    explanation.save(update_fields=["request"])
+    explanations.summarise_behaviour(str(explanation.id))
+    explanation.refresh_from_db()
+    assert explanation.result["behaviour"]["event_id"] == PROMPT_EVENT["id"]
+    assert services["outcome"] == [pairs.eval_outcome(config.id, pass_fail)]
+
+
+# Kept before any test swaps it, so a test can read through the real module.
+_real_behaviour = explanations._behaviour
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("reverse_output", [False, True])
+def test_an_eval_explanation_saves_the_flips_the_behaviour_api_shows(
+    auth_client,
+    observe_project,
+    user,
+    eval_template,
+    services,
+    licensed,
+    monkeypatch,
+    reverse_output,
+):
+    """Read through the real behaviour module, the saved explanation's flips
+    and example pair are the ones the behaviour API answers for the same
+    change and eval: its runs flip on the eval's pass, and a reversed eval
+    gives neither on both."""
+    monkeypatch.setattr(
+        "tfc.ee_gates.trace_retention_cutoff", lambda organization_id, **kwargs: None
+    )
+    template = PromptTemplate.objects.create(
+        name="Support",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        created_by=user,
+    )
+    PromptVersion.objects.create(
+        id=VERSION, original_template=template, template_version="2"
+    )
+    eval_template.config = {
+        **eval_template.config,
+        "output": "Pass/Fail",
+        "reverse_output": reverse_output,
+    }
+    eval_template.save()
+    config = _eval_config(observe_project, eval_template)
+    explanation = _explanation(observe_project)
+    behaviour_at = RUNS.index(explanations.summarise_behaviour)
+    for stage in RUNS[:behaviour_at]:
+        stage(str(explanation.id))
+    metric = {"type": "eval_metric", "id": str(config.id), "output": PASS_FAIL}
+    if reverse_output:
+        metric["reverse_output"] = True
+    explanation.refresh_from_db()
+    explanation.request = {**explanation.request, "metric": metric}
+    explanation.save(update_fields=["request"])
+    read, _ = reads(PAIRED, PATHS, MATCHED, TRANSCRIPTS)
+    monkeypatch.setattr(events, "connected_rows", read)
+    monkeypatch.setattr(explanations, "_behaviour", _real_behaviour)
+    explanations.summarise_behaviour(str(explanation.id))
+    explanation.refresh_from_db()
+    part = explanation.result["behaviour"]
+    assert part["event_id"] == PROMPT_EVENT["id"] and part["reason"] is None
+    saved = pairs.shown(part["summary"])
+
+    body = {
+        "project_id": str(observe_project.id),
+        "start": "2026-11-30T00:00:00Z",
+        "end": "2026-12-02T00:00:00Z",
+        "candidate": {"kind": "prompt", "value": VERSION},
+        "metric": {"type": "eval_metric", "id": str(config.id)},
+    }
+    response = auth_client.post(BEHAVIOUR, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    shown = response.json()["result"]
+    assert saved["flips"] == shown["flips"]
+    assert saved["pairs_reason"] == shown["pairs_reason"]
+    if reverse_output:
+        assert saved["flips"] is None and saved["example_pair"] is None
+        assert shown["example_pair"] is None
+        assert saved["pairs_reason"] == pairs.NOT_PASS_FAIL
+        return
+    assert saved["flips"]["worse"] == 6 and saved["pairs_reason"] is None
+    for side in ("before", "after"):
+        mine, theirs = saved["example_pair"][side], shown["example_pair"][side]
+        assert mine["label"] == theirs["label"]
+        assert mine["trace_id"] == theirs["trace_id"]
+    assert saved["example_pair"]["after"]["label"] == "Support 2 · fail"
 
 
 def _one_a_bucket(observe_project, monkeypatch, values, bucket):
@@ -1093,6 +1226,49 @@ def test_a_recheck_reads_from_the_onset_and_keeps_the_snapshot(
 
 
 @pytest.mark.django_db
+def test_a_change_still_holds_only_by_what_was_read_since_it_was_saved(
+    observe_project, monkeypatch
+):
+    """The card says "Still true" with the day of the last check. A project
+    that went quiet as its explanation was saved has shown nothing since: the
+    readings the explanation was made from are no such check."""
+    explanation = _explanation(
+        observe_project,
+        status=COMPLETED,
+        result={"change": _snapshot_change(before=30.0, after=10.0)},
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+        truth_checked_at=END,
+    )
+    until = {"end": END}
+
+    def build(project, metric, start, end, bucket, run=None, now=None):
+        hours = int((until["end"] - start) / timedelta(hours=1))
+        points = [
+            {"t": start + timedelta(hours=hour), "value": 10.0, "n": 10}
+            for hour in range(hours)
+        ]
+        return {"points": points, "unit": "%"}
+
+    def checked(now):
+        assert explanations.recheck(explanation, now=now) == STILL_TRUE
+        explanation.refresh_from_db()
+        return explanation.truth_checked_at
+
+    monkeypatch.setattr(series, "build", build)
+    week = END + timedelta(days=7)
+    assert checked(week) == END
+    # Two hours of new readings are too few, three show it.
+    until["end"] = END + timedelta(hours=2)
+    assert checked(week) == END
+    held = END + timedelta(hours=3)
+    until["end"] = held
+    assert checked(held) == held
+    # With none after those, that stays the last time it was seen.
+    assert checked(week) == held
+
+
+@pytest.mark.django_db
 def test_a_read_too_short_to_judge_leaves_the_truth_as_it_was(
     observe_project, monkeypatch
 ):
@@ -1663,6 +1839,41 @@ def test_the_list_and_detail_show_the_snapshot_only_once_saved(
     detail = auth_client.get(f"{EXPLANATIONS}{saved.id}/").json()["result"]
     assert detail["result"]["verdict"]["headline"] == HEADLINE
     assert detail["request"]["label"] == "error rate"
+
+
+@pytest.mark.django_db
+def test_the_detail_marks_which_changes_the_run_splits_traces_by(
+    auth_client, observe_project, licensed
+):
+    """Only a change that ramped up on spans is split by: a label removed
+    from a version and a speech model are marked so the page offers no
+    same-days check for them. The stored snapshot is not written to."""
+    version = str(uuid4())
+    ramp = [{"t": T0.isoformat(), "share": 0.5}]
+    found = [
+        {"id": f"prompt:{version}", "kind": "prompt", "ref": version, "ramp": ramp},
+        {"id": "prompt:label-7", "kind": "prompt", "ref": version, "ramp": None},
+        {
+            "id": "model:nova-3",
+            "kind": "model",
+            "ref": "deepgram/nova-3",
+            "ramp": ramp,
+            "diff": {"part": "stt"},
+        },
+    ]
+    saved = _explanation(
+        observe_project,
+        status=COMPLETED,
+        result={"verdict": {"headline": HEADLINE}, "events": found},
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+    )
+    response = auth_client.get(f"{EXPLANATIONS}{saved.id}/")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    served = response.json()["result"]["result"]["events"]
+    assert [event["splits_traces"] for event in served] == [True, False, False]
+    saved.refresh_from_db()
+    assert all("splits_traces" not in event for event in saved.result["events"])
 
 
 @pytest.mark.django_db

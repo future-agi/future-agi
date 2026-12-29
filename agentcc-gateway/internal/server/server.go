@@ -609,6 +609,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		handlers.deprecations = cal
 	}
 	handlers.providerHosts = providerHostsFor(cfg, registry)
+	handlers.operatorPolicies = operatorPoliciesFor(cfg)
 	// catalog.thought_signature_models as the operator set it: nil
 	// keeps the eligibility engine's own rule.
 	handlers.thoughtSignatureModels = cfg.Catalog.ThoughtSignatureModels
@@ -1348,6 +1349,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
 	handler = s.bodyBudget.Limit(cfg.Server.ReadTimeout, sessionStreams.match)(handler)
+	handler = middleware.WaitForHalfOfTheTime(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
@@ -1429,6 +1431,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		IdleTimeout:       cfg.Server.IdleTimeout,
 		// 0 leaves net/http's default (1MB).
 		MaxHeaderBytes: cfg.Server.MaxHeaderBytes,
+		ConnContext:    answer.ToClient,
 	}
 	if cfg.Server.TLS.Enabled {
 		s.certs = newCertReloader(cfg.Server.TLS.CertFile, cfg.Server.TLS.KeyFile, cfg.Server.TLS.ReloadInterval)
@@ -1441,6 +1444,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			WriteTimeout:      cfg.Server.WriteTimeout,
 			IdleTimeout:       cfg.Server.IdleTimeout,
 			MaxHeaderBytes:    cfg.Server.MaxHeaderBytes,
+			ConnContext:       answer.ToClient,
 			TLSConfig:         serverTLSConfig(minVersion, s.certs.GetCertificate),
 		}
 	}
@@ -2206,6 +2210,10 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if writeBatchOutcomeUnknown(w, err) {
+			return
+		}
+		if errors.Is(err, batch.ErrCallerRefused) {
+			rejectDelegated(w)
 			return
 		}
 		if err != nil {

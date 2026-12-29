@@ -36,6 +36,12 @@ import {
   toBackendFilters,
 } from "src/sections/projects/LLMTracing/common";
 import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  getTraceAttributeRequestKey,
+  getTraceAttributeRequestParamsFromKey,
+  isAttributeKeyBudgetError,
+} from "src/sections/projects/LLMTracing/traceAttributeRequest";
+import {
   useSessionsGridStore,
   useSessionsGridStoreShallow,
 } from "./ReplaySessions/store";
@@ -83,6 +89,7 @@ import {
   loadPageTopics,
   topicColumnDef,
 } from "src/sections/topics/explore/observe/topicColumnDef";
+import { useTopicLookupStore } from "src/sections/topics/explore/observe/observeTopicColumn";
 
 const getSessionGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -452,6 +459,18 @@ const SessionGrid = React.forwardRef(
       () => (topicFilterLens ? { lens: topicFilterLens } : undefined),
       [topicFilterLens],
     );
+    // A session removed from that topic, or put back, stands in the list, and
+    // in its total, as it was read. The open session is walked through that
+    // list, so it is read again once it is closed, and on the first page: from
+    // another one it would leave the reader's place.
+    const moves = useTopicLookupStore((state) => state.moves[projectId] ?? 0);
+    const movesRead = useRef(moves);
+    useEffect(() => {
+      if (movesRead.current === moves) return;
+      if (openedFromTopic && (open || page > 1)) return;
+      movesRead.current = moves;
+      if (openedFromTopic) refreshGrid();
+    }, [moves, open, page, openedFromTopic, refreshGrid]);
 
     const [dateInterval] = useUrlState("dateInterval", "day");
 
@@ -475,11 +494,13 @@ const SessionGrid = React.forwardRef(
       // Case 1: If no columns fetched yet → Return initial default columnDefs
       if (!columns || columns.length === 0) {
         return {
-          columnDefs: Object.keys(updateObj).map((title) => ({
+          // The rows come with the columns and are drawn in these first: the
+          // known ones as in their own columns, the others not at all.
+          columnDefs: Object.keys(updateObj).map((id) => ({
+            ...(id in initialVisibility
+              ? getSessionListColumnDef({ id, name: id, isVisible: true })
+              : { field: id, minWidth: 200, cellRenderer: () => null }),
             headerComponent: LoadingHeader,
-            field: title,
-            minWidth: 200,
-            flex: 1,
           })),
           bottomRow: [],
         };
@@ -569,6 +590,11 @@ const SessionGrid = React.forwardRef(
     const topicParam = userIdForUserMode
       ? null
       : topicParamOf(globalThis.location?.search);
+    // The server fills visible custom columns; a change is a new list.
+    const requestedAttributeKeysKey = useMemo(
+      () => getTraceAttributeRequestKey(columns),
+      [columns],
+    );
     const paginationRequestKey = useMemo(
       () =>
         JSON.stringify({
@@ -580,6 +606,7 @@ const SessionGrid = React.forwardRef(
           pageSize,
           sortSignature,
           topic: topicParam,
+          attributeKeys: requestedAttributeKeysKey,
         }),
       [
         dateInterval,
@@ -590,6 +617,7 @@ const SessionGrid = React.forwardRef(
         userIdForUserMode,
         sortSignature,
         topicParam,
+        requestedAttributeKeysKey,
       ],
     );
     const previousPaginationRequestKeyRef = useRef(paginationRequestKey);
@@ -653,6 +681,7 @@ const SessionGrid = React.forwardRef(
                 sort: sortParams,
                 pageSize: requestPageSize,
                 topic: topicParam,
+                attributeKeys: requestedAttributeKeysKey,
               });
               if (cursorQueryKeyRef.current !== queryKey) {
                 inFlightPageLoads.current.clear();
@@ -672,6 +701,9 @@ const SessionGrid = React.forwardRef(
                   filters: JSON.stringify(backendFilters),
                   ...(dateInterval && { interval: dateInterval }),
                   ...(topicParam && { topic: topicParam }),
+                  ...getTraceAttributeRequestParamsFromKey(
+                    requestedAttributeKeysKey,
+                  ),
                 });
 
               const generation = requestGeneration;
@@ -773,15 +805,24 @@ const SessionGrid = React.forwardRef(
                 const idSetChanged =
                   newIds.size !== currentIdSet.size ||
                   [...newIds].some((id) => !currentIdSet.has(id));
+                // Restored columns (saved view / localStorage) may predate the
+                // backend's `sortable` flag; refresh them when it differs.
+                const currentById = new Map(
+                  currentNonCustom.map((c) => [c.id, c]),
+                );
+                const sortableChanged = newCols.some(
+                  (c) => currentById.get(c.id)?.sortable !== c.sortable,
+                );
+                const refreshNonCustom = idSetChanged || sortableChanged;
                 // hasPending ensures same-tab saved-view clicks still drain
                 // queued customs even when backend cols match.
                 const hasPending = dedupedPending.length > 0;
-                if (idSetChanged || hasPending) {
+                if (refreshNonCustom || hasPending) {
                   const allCustom = [...existingCustom, ...dedupedPending];
                   if (pending.length > 0 && pendingCustomColumnsRef) {
                     pendingCustomColumnsRef.current = [];
                   }
-                  const finalNonCustom = idSetChanged
+                  const finalNonCustom = refreshNonCustom
                     ? mergeNonCustomColumns(
                         currentNonCustom,
                         newCols,
@@ -960,7 +1001,9 @@ const SessionGrid = React.forwardRef(
               }
               setContinuationNotice(null);
               enqueueSnackbar(
-                "Session data could not be loaded. Please retry.",
+                isAttributeKeyBudgetError(error)
+                  ? ATTRIBUTE_KEY_BUDGET_MESSAGE
+                  : "Session data could not be loaded. Please retry.",
                 {
                   variant: "error",
                 },

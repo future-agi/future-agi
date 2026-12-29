@@ -39,7 +39,7 @@ class TestEntitlementsUnit:
     def test_get_limit_returns_int(self):
         """get_limit returns an integer via billing.yaml fallback."""
         with (
-            patch("ee.usage.services.entitlements.get_redis") as mock_redis,
+            patch("ee.usage.services.entitlements.get_request_redis") as mock_redis,
             patch(
                 "ee.usage.services.entitlements.get_cached_plan", return_value="free"
             ),
@@ -61,7 +61,7 @@ class TestEntitlementsUnit:
     def test_has_feature_returns_bool(self):
         """has_feature returns a boolean via billing.yaml fallback."""
         with (
-            patch("ee.usage.services.entitlements.get_redis") as mock_redis,
+            patch("ee.usage.services.entitlements.get_request_redis") as mock_redis,
             patch(
                 "ee.usage.services.entitlements.get_cached_plan", return_value="boost"
             ),
@@ -186,7 +186,7 @@ class TestEntitlementsUnit:
     def test_org_override_takes_precedence(self):
         """Per-org override should be returned over plan default."""
         with (
-            patch("ee.usage.services.entitlements.get_redis") as mock_redis,
+            patch("ee.usage.services.entitlements.get_request_redis") as mock_redis,
             patch(
                 "ee.usage.services.entitlements.get_cached_plan", return_value="free"
             ),
@@ -208,7 +208,7 @@ class TestEntitlementsUnit:
     def test_get_entitlement_falls_back_when_redis_is_unavailable(self):
         """Redis is a cache for entitlements, not the source of truth."""
         with (
-            patch("ee.usage.services.entitlements.get_redis") as mock_redis,
+            patch("ee.usage.services.entitlements.get_request_redis") as mock_redis,
             patch(
                 "ee.usage.services.entitlements.get_cached_plan", return_value="free"
             ),
@@ -229,7 +229,7 @@ class TestEntitlementsUnit:
     def test_cached_plan_falls_back_to_db_when_redis_is_unavailable(self):
         from ee.usage.services.metering import get_cached_plan
 
-        with patch("ee.usage.services.metering.get_redis") as mock_redis:
+        with patch("ee.usage.services.metering.get_request_redis") as mock_redis:
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
             mock_r.get.side_effect = RedisConnectionError("redis down")
@@ -267,7 +267,7 @@ class TestEntitlementsUnit:
 
     def test_cache_invalidation(self):
         """invalidate_cache should delete Redis keys."""
-        with patch("ee.usage.services.entitlements.get_redis") as mock_redis:
+        with patch("ee.usage.services.entitlements.get_request_redis") as mock_redis:
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
 
@@ -277,7 +277,7 @@ class TestEntitlementsUnit:
 
     def test_cache_invalidation_all_features(self):
         """invalidate_cache without feature should delete all keys for the org."""
-        with patch("ee.usage.services.entitlements.get_redis") as mock_redis:
+        with patch("ee.usage.services.entitlements.get_request_redis") as mock_redis:
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
             mock_r.scan_iter.return_value = [b"ent:org-1:monitors", b"ent:org-1:queues"]
@@ -291,7 +291,7 @@ class TestEntitlementsUnit:
         ``ent:<org>:*`` key — otherwise paid features keep returning 402
         for up to 5 min after the customer pays.
         """
-        with patch("ee.usage.services.entitlements.get_redis") as mock_redis:
+        with patch("ee.usage.services.entitlements.get_request_redis") as mock_redis:
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
             mock_r.scan_iter.return_value = [b"ent:org-1:has_synthetic_data"]

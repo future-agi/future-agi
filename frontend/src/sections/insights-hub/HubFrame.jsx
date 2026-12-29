@@ -676,12 +676,22 @@ function ProjectPicker({ projectId, activeTab, onChange }) {
         <TextField
           {...params}
           placeholder="Select project"
-          inputProps={{ ...params.inputProps, "aria-label": "Project" }}
+          inputProps={{
+            ...params.inputProps,
+            "aria-label": "Project",
+            title: value?.label,
+          }}
         />
       )}
       sx={{
-        width: { xs: "min(45vw, 200px)", sm: 200 },
+        // As wide as the name asks for, within bounds; its tooltip says a
+        // longer one in full.
+        width: {
+          xs: "min(45vw, 200px)",
+          sm: `clamp(200px, calc(${value?.label.length ?? 0}ch + 56px), 320px)`,
+        },
         "& .MuiInputBase-root": { minHeight: 30 },
+        "& .MuiInputBase-input": { textOverflow: "ellipsis" },
       }}
       slotProps={{
         paper: {
@@ -1049,7 +1059,10 @@ export default function HubFrame({
           sx={{
             display: "flex",
             flexDirection: "column",
-            height: "100vh",
+            // As tall as the page's area, which on a phone is the window less
+            // the bar above it; a notice above the hub scrolls away.
+            height: "100%",
+            flexShrink: 0,
             backgroundColor: "background.paper",
           }}
         >
