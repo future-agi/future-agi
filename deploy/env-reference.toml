@@ -890,10 +890,16 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Extra domains a sandbox may reach, comma-separated."
 
     [[part.section.row]]
+    keys = ["ALK_HOSTED_FI_BASE_URL"]
+    default = "empty: `HARNESS_PUBLIC_BASE_URL`, then `FI_BASE_URL`"
+    setups = ["S", "D", "H"]
+    text = "Address hosted sandboxes send an agent's simulation traces to. Sandboxes must be able to reach it: with a private or local address, or one that carries a user name or password, runs export no traces. A TraceAI agent whose traces are collected also gets it as its `FI_BASE_URL`, so it must serve the platform's API as well as collect traces: with an address that only collects, the agent's other Future AGI calls fail."
+
+    [[part.section.row]]
     keys = ["ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit 0.3.3 or later, which both applies the export and sends the agent's key with it: an older exporter never sends the agent's key."
+    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit 0.3.3 or later, which both applies the export and sends the agent's key with it: an older exporter never sends the agent's key. Agents that save their own `FI_API_KEY` and `FI_SECRET_KEY` need a newer kit: 0.3.9 is still too old, because it can send a Node agent's simulation traces to the project of the agent's own keys. For them, use the first later release whose changelog says that a Node agent's simulation traces reach the simulation project."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS"]

@@ -73,6 +73,7 @@ def test_first_build_code_agent_exports_on_measuring_snapshot_without_stored_set
     plan = gateway_module._plan_observability_export(
         _job_stub(),
         {"source": {"kind": source_kind}, "metadata": {"observability_enabled": True}},
+        secret_values={},
         selected_snapshot=snapshot,
         allowed_domains=["api.openai.com"],
         max_egress_domains=10,
@@ -99,6 +100,7 @@ def test_first_build_code_agent_warns_setup_pending_when_snapshot_cannot_measure
         plan = gateway_module._plan_observability_export(
             _job_stub(),
             {"source": {"kind": "github"}, "metadata": {"observability_enabled": True}},
+            secret_values={},
             selected_snapshot=snapshot,
             allowed_domains=[],
             max_egress_domains=None,
@@ -130,6 +132,7 @@ def test_first_build_code_agent_warns_setup_pending_when_provider_enabled_on_age
         plan = gateway_module._plan_observability_export(
             _job_stub(),
             {"source": {"kind": "github"}, "metadata": {}},
+            secret_values={},
             selected_snapshot=snapshot,
             allowed_domains=[],
             max_egress_domains=None,
@@ -155,6 +158,7 @@ def test_first_build_code_agent_quietly_skips_when_observability_not_requested(
         plan = gateway_module._plan_observability_export(
             _job_stub(),
             {"source": {"kind": "github"}, "metadata": {}},
+            secret_values={},
             selected_snapshot=snapshot,
             allowed_domains=[],
             max_egress_domains=None,
@@ -187,6 +191,7 @@ def test_non_source_agents_still_refuse_quietly_as_not_source(
         plan = gateway_module._plan_observability_export(
             _job_stub(),
             payload,
+            secret_values={},
             selected_snapshot=snapshot,
             allowed_domains=[],
             max_egress_domains=None,
