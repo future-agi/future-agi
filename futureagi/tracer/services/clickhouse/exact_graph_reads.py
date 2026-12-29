@@ -5106,25 +5106,45 @@ def _user_aggregate_source_sql(
     {session_map_ctes},
     resolved_spans AS (
         SELECT
-            {resolved_eu} AS end_user_id,
-            {resolved_session} AS trace_session_id,
-            toString(rs.trace_id) AS trace_id,
-            rs.start_time AS start_time,
-            rs.end_time AS end_time,
-            if(rs.attrs_string['fi.usage.contribution'] = 'none', 0, rs.cost) AS cost,
-            {graph_cost_flags_sql(prefix="rs.")} AS graph_cost_flags,
-            rs.total_tokens AS total_tokens,
-            rs.prompt_tokens AS prompt_tokens,
-            rs.completion_tokens AS completion_tokens,
-            rs.latency_ms AS latency_ms,
-            rs.observation_type AS observation_type,
-            rs.status AS status
-            {user_membership_select}
-        FROM candidate_user_spans AS rs
-        LEFT JOIN eu_survivor_map AS span_eu_remap
-          ON rs.end_user_id = span_eu_remap.any_id
-        LEFT JOIN ts_survivor_map AS span_ts_remap
-          ON rs.trace_session_id = span_ts_remap.any_id
+            *,
+            toUInt8(
+                is_root_with_latency = 1
+                AND row_number() OVER (
+                    PARTITION BY
+                        end_user_id,
+                        trace_id,
+                        is_root_with_latency
+                    ORDER BY start_time ASC, id ASC, observation_type ASC, service_name ASC
+                ) = 1
+            ) AS is_canonical_root_latency
+        FROM (
+            SELECT
+                {resolved_eu} AS end_user_id,
+                {resolved_session} AS trace_session_id,
+                toString(rs.trace_id) AS trace_id,
+                rs.id AS id,
+                rs.service_name AS service_name,
+                rs.parent_span_id AS parent_span_id,
+                toUInt8(
+                    ifNull(rs.parent_span_id, '') = '' AND isNotNull(rs.latency_ms)
+                ) AS is_root_with_latency,
+                rs.start_time AS start_time,
+                rs.end_time AS end_time,
+                if(rs.attrs_string['fi.usage.contribution'] = 'none', 0, rs.cost) AS cost,
+                {graph_cost_flags_sql(prefix="rs.")} AS graph_cost_flags,
+                rs.total_tokens AS total_tokens,
+                rs.prompt_tokens AS prompt_tokens,
+                rs.completion_tokens AS completion_tokens,
+                rs.latency_ms AS latency_ms,
+                rs.observation_type AS observation_type,
+                rs.status AS status
+                {user_membership_select}
+            FROM candidate_user_spans AS rs
+            LEFT JOIN eu_survivor_map AS span_eu_remap
+              ON rs.end_user_id = span_eu_remap.any_id
+            LEFT JOIN ts_survivor_map AS span_ts_remap
+              ON rs.trace_session_id = span_ts_remap.any_id
+        )
     ),
     user_dimensions_raw AS (
         SELECT
@@ -5182,8 +5202,16 @@ def _user_aggregate_source_sql(
                 AND trace_session_id !=
                     toUUID('00000000-0000-0000-0000-000000000000')
             ) AS num_sessions,
-            coalesce(round(avgIf(latency_ms, isNotNull(latency_ms)), 2), 0)
-                AS avg_trace_latency,
+            coalesce(
+                round(
+                    avgIf(
+                        toNullable(toFloat64(latency_ms)),
+                        is_canonical_root_latency = 1
+                    ),
+                    2
+                ),
+                0
+            ) AS avg_trace_latency,
             countIf(observation_type = 'llm') AS num_llm_calls,
             uniqExactIf(trace_id, observation_type = 'guardrail')
                 AS num_guardrails_triggered,

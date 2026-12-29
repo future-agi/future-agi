@@ -390,6 +390,24 @@ def _user_trace_metrics_projection() -> str:
     )
 
 
+def _trace_root_latency_sql(
+    *,
+    parent_col: str,
+    latency_col: str,
+    start_time_col: str,
+    id_col: str,
+) -> str:
+    """Per-trace canonical root latency as Nullable(Float64) for one trace group."""
+    root_with_latency = f"ifNull({parent_col}, '') = '' AND isNotNull({latency_col})"
+    return (
+        f"if(countIf({root_with_latency}) > 0, "
+        f"toNullable(toFloat64(argMinIf({latency_col}, "
+        f"tuple({start_time_col}, {id_col}, observation_type, service_name), "
+        f"{root_with_latency}))), "
+        "CAST(NULL, 'Nullable(Float64)')) AS trace_latency"
+    )
+
+
 class UserListQueryBuilder(BaseQueryBuilder):
     """Build the Observe Users table query from ClickHouse.
 
@@ -2342,15 +2360,22 @@ class UserListQueryBuilder(BaseQueryBuilder):
             end_user_ids,
             [
                 "argMax(tuple(trace_session_id), _version).1 AS latest_trace_session_id",
-                "argMax(status, _version) AS latest_status",
+                "argMax(tuple(status), _version).1 AS latest_status",
                 "argMax(tuple(end_time), _version).1 AS latest_end_time",
-                "argMax(latency_ms, _version) AS latest_latency_ms",
+                "argMax(tuple(latency_ms), _version).1 AS latest_latency_ms",
+                "argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id",
             ],
             include_sessions=True,
         )
         resolved_latest_eu = resolved_id_expr("latest_end_user_id", "span_eu_remap")
         resolved_latest_session = resolved_id_expr(
             "latest_trace_session_id", "span_ts_remap"
+        )
+        trace_root_latency = _trace_root_latency_sql(
+            parent_col="parent_span_id",
+            latency_col="latency_ms",
+            start_time_col="start_time",
+            id_col="id",
         )
 
         query = f"""
@@ -2360,9 +2385,12 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 {resolved_latest_eu} AS end_user_id,
                 {resolved_latest_session} AS trace_session_id,
                 trace_id,
+                id,
+                service_name,
                 latest_start_time AS start_time,
                 latest_end_time AS end_time,
                 latest_latency_ms AS latency_ms,
+                latest_parent_span_id AS parent_span_id,
                 observation_type,
                 latest_status AS status
             FROM latest_candidate_spans
@@ -2378,12 +2406,23 @@ class UserListQueryBuilder(BaseQueryBuilder):
         extra_metrics AS (
             SELECT
                 end_user_id,
-                countIf(observation_type = 'llm') AS num_llm_calls,
-                uniqExactIf(trace_id, observation_type = 'guardrail') AS num_guardrails_triggered,
-                round(avgIf(latency_ms, isNotNull(latency_ms)), 2) AS avg_trace_latency,
-                uniqExact(toDate(start_time)) AS num_active_days,
-                uniqExactIf(trace_id, status = 'ERROR') AS num_traces_with_errors
-            FROM resolved_candidate_spans
+                sum(trace_llm_calls) AS num_llm_calls,
+                countIf(trace_has_guardrail = 1) AS num_guardrails_triggered,
+                round(avgIf(trace_latency, isNotNull(trace_latency)), 2) AS avg_trace_latency,
+                uniqExactMerge(trace_active_days) AS num_active_days,
+                countIf(trace_has_error = 1) AS num_traces_with_errors
+            FROM (
+                SELECT
+                    end_user_id,
+                    trace_id,
+                    countIf(observation_type = 'llm') AS trace_llm_calls,
+                    max(toUInt8(observation_type = 'guardrail')) AS trace_has_guardrail,
+                    {trace_root_latency},
+                    uniqExactState(toDate(start_time)) AS trace_active_days,
+                    max(toUInt8(ifNull(status, '') = 'ERROR')) AS trace_has_error
+                FROM resolved_candidate_spans
+                GROUP BY end_user_id, trace_id
+            )
             GROUP BY end_user_id
         ),
         session_durations AS (
@@ -2847,59 +2886,123 @@ class UserListQueryBuilder(BaseQueryBuilder):
         )
         if span_fields:
             state_selects: list[str] = []
-            projections: list[str] = []
             if "avg_trace_latency" in span_fields:
                 state_selects.append(
                     "argMax(tuple(latency_ms), _version).1 AS latest_latency_ms"
                 )
-                projections.append(
-                    "avgIf(latest_latency_ms, "
-                    "isNotNull(latest_latency_ms)) AS avg_trace_latency"
+                state_selects.append(
+                    "argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id"
                 )
             if {"num_llm_calls", "num_guardrails_triggered"} & set(span_fields):
                 state_selects.append(
                     "argMax(observation_type, _version) AS latest_observation_type"
                 )
-            if "num_llm_calls" in span_fields:
-                projections.append(
-                    "countIf(latest_observation_type = 'llm') AS num_llm_calls"
-                )
-            if "num_guardrails_triggered" in span_fields:
-                projections.append(
-                    "uniqExactIf(trace_id, latest_observation_type = 'guardrail') "
-                    "AS num_guardrails_triggered"
-                )
-            if "num_active_days" in span_fields:
-                projections.append(
-                    "uniqExact(toDate(latest_start_time)) AS num_active_days"
-                )
             if "num_traces_with_errors" in span_fields:
                 state_selects.append(
                     "argMax(tuple(status), _version).1 AS latest_status"
-                )
-                projections.append(
-                    "uniqExactIf(trace_id, latest_status = 'ERROR') "
-                    "AS num_traces_with_errors"
                 )
             prefix, base_params = self._finite_user_activity_ctes(
                 end_user_ids,
                 state_selects,
                 include_sessions=False,
             )
-            query = f"""
-            {prefix}
-            SELECT
-                toString({resolved_eu}) AS end_user_id,
-                {", ".join(projections)}
-            FROM latest_candidate_spans
-            LEFT JOIN eu_survivor_map AS span_eu_remap
-                ON latest_end_user_id = span_eu_remap.any_id
-            WHERE latest_is_deleted = 0
-              AND latest_start_time >= fromUnixTimestamp64Micro(%(user_window_start_us)s, 'UTC')
-              AND latest_start_time < fromUnixTimestamp64Micro(%(user_window_end_us)s, 'UTC')
-              AND {resolved_eu} IN %(candidate_end_user_ids)s
-            GROUP BY end_user_id
-            """
+            if "avg_trace_latency" in span_fields:
+                trace_projections: list[str] = [
+                    _trace_root_latency_sql(
+                        parent_col="latest_parent_span_id",
+                        latency_col="latest_latency_ms",
+                        start_time_col="latest_start_time",
+                        id_col="id",
+                    )
+                ]
+                outer_projections: list[str] = [
+                    "avgIf(trace_latency, isNotNull(trace_latency)) "
+                    "AS avg_trace_latency"
+                ]
+                if "num_llm_calls" in span_fields:
+                    trace_projections.append(
+                        "countIf(latest_observation_type = 'llm') AS trace_llm_calls"
+                    )
+                    outer_projections.append("sum(trace_llm_calls) AS num_llm_calls")
+                if "num_guardrails_triggered" in span_fields:
+                    trace_projections.append(
+                        "max(toUInt8(latest_observation_type = 'guardrail')) "
+                        "AS trace_has_guardrail"
+                    )
+                    outer_projections.append(
+                        "countIf(trace_has_guardrail = 1) AS num_guardrails_triggered"
+                    )
+                if "num_active_days" in span_fields:
+                    trace_projections.append(
+                        "uniqExactState(toDate(latest_start_time)) "
+                        "AS trace_active_days"
+                    )
+                    outer_projections.append(
+                        "uniqExactMerge(trace_active_days) AS num_active_days"
+                    )
+                if "num_traces_with_errors" in span_fields:
+                    trace_projections.append(
+                        "max(toUInt8(ifNull(latest_status, '') = 'ERROR')) "
+                        "AS trace_has_error"
+                    )
+                    outer_projections.append(
+                        "countIf(trace_has_error = 1) AS num_traces_with_errors"
+                    )
+                query = f"""
+                {prefix}
+                SELECT
+                    end_user_id,
+                    {", ".join(outer_projections)}
+                FROM (
+                    SELECT
+                        toString({resolved_eu}) AS end_user_id,
+                        trace_id,
+                        {", ".join(trace_projections)}
+                    FROM latest_candidate_spans
+                    LEFT JOIN eu_survivor_map AS span_eu_remap
+                        ON latest_end_user_id = span_eu_remap.any_id
+                    WHERE latest_is_deleted = 0
+                      AND latest_start_time >= fromUnixTimestamp64Micro(%(user_window_start_us)s, 'UTC')
+                      AND latest_start_time < fromUnixTimestamp64Micro(%(user_window_end_us)s, 'UTC')
+                      AND {resolved_eu} IN %(candidate_end_user_ids)s
+                    GROUP BY end_user_id, trace_id
+                )
+                GROUP BY end_user_id
+                """
+            else:
+                projections: list[str] = []
+                if "num_llm_calls" in span_fields:
+                    projections.append(
+                        "countIf(latest_observation_type = 'llm') AS num_llm_calls"
+                    )
+                if "num_guardrails_triggered" in span_fields:
+                    projections.append(
+                        "uniqExactIf(trace_id, latest_observation_type = 'guardrail') "
+                        "AS num_guardrails_triggered"
+                    )
+                if "num_active_days" in span_fields:
+                    projections.append(
+                        "uniqExact(toDate(latest_start_time)) AS num_active_days"
+                    )
+                if "num_traces_with_errors" in span_fields:
+                    projections.append(
+                        "uniqExactIf(trace_id, latest_status = 'ERROR') "
+                        "AS num_traces_with_errors"
+                    )
+                query = f"""
+                {prefix}
+                SELECT
+                    toString({resolved_eu}) AS end_user_id,
+                    {", ".join(projections)}
+                FROM latest_candidate_spans
+                LEFT JOIN eu_survivor_map AS span_eu_remap
+                    ON latest_end_user_id = span_eu_remap.any_id
+                WHERE latest_is_deleted = 0
+                  AND latest_start_time >= fromUnixTimestamp64Micro(%(user_window_start_us)s, 'UTC')
+                  AND latest_start_time < fromUnixTimestamp64Micro(%(user_window_end_us)s, 'UTC')
+                  AND {resolved_eu} IN %(candidate_end_user_ids)s
+                GROUP BY end_user_id
+                """
             queries.append((query, dict(base_params), span_fields))
 
         return queries
@@ -3021,6 +3124,12 @@ class UserListQueryBuilder(BaseQueryBuilder):
         resolved_latest_eu = resolved_id_expr("latest_end_user_id", "span_eu_remap")
         resolved_latest_session = resolved_id_expr(
             "latest_trace_session_id", "span_ts_remap"
+        )
+        trace_root_latency = _trace_root_latency_sql(
+            parent_col="parent_span_id",
+            latency_col="latency_ms",
+            start_time_col="start_time",
+            id_col="id",
         )
 
         query = f"""
@@ -3194,9 +3303,10 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 argMax(start_time, _version) AS latest_start_time,
                 argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
                 argMax(tuple(trace_session_id), _version).1 AS latest_trace_session_id,
-                argMax(status, _version) AS latest_status,
+                argMax(tuple(status), _version).1 AS latest_status,
                 argMax(tuple(end_time), _version).1 AS latest_end_time,
-                argMax(latency_ms, _version) AS latest_latency_ms,
+                argMax(tuple(latency_ms), _version).1 AS latest_latency_ms,
+                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
                 argMax(is_deleted, _version) AS latest_is_deleted
             FROM spans
             PREWHERE {self._project_predicate("spans")}
@@ -3220,9 +3330,12 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 {resolved_latest_eu} AS end_user_id,
                 {resolved_latest_session} AS trace_session_id,
                 trace_id,
+                id,
+                service_name,
                 latest_start_time AS start_time,
                 latest_end_time AS end_time,
                 latest_latency_ms AS latency_ms,
+                latest_parent_span_id AS parent_span_id,
                 observation_type,
                 latest_status AS status
             FROM latest_candidate_spans
@@ -3240,12 +3353,23 @@ class UserListQueryBuilder(BaseQueryBuilder):
         extra_metrics AS (
             SELECT
                 end_user_id,
-                countIf(observation_type = 'llm') AS num_llm_calls,
-                uniqExactIf(trace_id, observation_type = 'guardrail') AS num_guardrails_triggered,
-                round(avgIf(latency_ms, isNotNull(latency_ms)), 2) AS avg_trace_latency,
-                uniqExact(toDate(start_time)) AS num_active_days,
-                uniqExactIf(trace_id, status = 'ERROR') AS num_traces_with_errors
-            FROM resolved_candidate_spans
+                sum(trace_llm_calls) AS num_llm_calls,
+                countIf(trace_has_guardrail = 1) AS num_guardrails_triggered,
+                round(avgIf(trace_latency, isNotNull(trace_latency)), 2) AS avg_trace_latency,
+                uniqExactMerge(trace_active_days) AS num_active_days,
+                countIf(trace_has_error = 1) AS num_traces_with_errors
+            FROM (
+                SELECT
+                    end_user_id,
+                    trace_id,
+                    countIf(observation_type = 'llm') AS trace_llm_calls,
+                    max(toUInt8(observation_type = 'guardrail')) AS trace_has_guardrail,
+                    {trace_root_latency},
+                    uniqExactState(toDate(start_time)) AS trace_active_days,
+                    max(toUInt8(ifNull(status, '') = 'ERROR')) AS trace_has_error
+                FROM resolved_candidate_spans
+                GROUP BY end_user_id, trace_id
+            )
             GROUP BY end_user_id
         ),
         session_durations AS (
