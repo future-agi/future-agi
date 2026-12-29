@@ -3244,6 +3244,7 @@ import type {
   UsageNotificationsResponseApi,
   UsageOverviewResponseApi,
   UsagePlansAndAddonsResponseApi,
+  UsageRetentionV2ResponseApi,
   UsageSummaryResponseApi,
   UsageTimeSeriesResponseApi,
   UsageUsageSummaryListParams,
@@ -23746,8 +23747,9 @@ export const getAgentccManagedCreditsGrantCreateUrl = () => {
 /**
  * Returns 201 when written, or 200 when the idempotency key repeats an
 earlier grant of the same amount. Debt is repaid first, then any
-remainder becomes promotional credit; debt_repaid_usd reports the
-repayment recorded on this entry (also on an idempotent replay).
+remainder fills the requested bucket (promo, commit, or topup);
+debt_repaid_usd reports the repayment recorded on this entry (also on
+an idempotent replay).
  * @summary Grant credit using an authorized staff session or gateway administrator credential.
  */
 export const agentccManagedCreditsGrantCreate = async (
@@ -185180,7 +185182,7 @@ export const usagePricingCardDetailsCreate = async (
 };
 
 export type usageRetentionPolicyListResponse200 = {
-  data: void;
+  data: UsageRetentionV2ResponseApi;
   status: 200;
 };
 
@@ -188945,7 +188947,7 @@ export const usageV2RemoveAddonDelete = async (
 };
 
 export type usageV2RetentionListResponse200 = {
-  data: void;
+  data: UsageRetentionV2ResponseApi;
   status: 200;
 };
 

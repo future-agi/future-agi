@@ -15,6 +15,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import {
   EMPTY_ENV_FILTERS,
+  MAX_ENV_SEARCH_LENGTH,
   hasActiveFilters,
 } from "src/api/simulate-environments/environmentListParams";
 import { NOT_PROVIDED } from "../myEnvironments.constants";
@@ -192,16 +193,22 @@ export default function EnvironmentFilters({
   }
 
   // The box shows what's typed at once; the list hears it once typing stops.
-  const [search, setSearch] = useState(value.search);
+  const [search, setSearch] = useState(
+    (value.search || "").slice(0, MAX_ENV_SEARCH_LENGTH),
+  );
   const debounced = useDebounce(search, SEARCH_DEBOUNCE_MS);
   const latest = useRef({ value, onChange });
   latest.current = { value, onChange };
   useEffect(() => {
     const { value: current, onChange: emit } = latest.current;
-    if (debounced !== current.search) emit({ ...current, search: debounced });
+    const next = debounced.slice(0, MAX_ENV_SEARCH_LENGTH);
+    if (next !== current.search) emit({ ...current, search: next });
   }, [debounced]);
   // A filter cleared from outside (Clear, or the URL) empties the box too.
-  useEffect(() => setSearch(value.search), [value.search]);
+  useEffect(
+    () => setSearch((value.search || "").slice(0, MAX_ENV_SEARCH_LENGTH)),
+    [value.search],
+  );
 
   const set = (key) => (next) => onChange({ ...value, [key]: next });
 
@@ -230,8 +237,11 @@ export default function EnvironmentFilters({
       <TextField
         size="small"
         value={search}
-        onChange={(e) => setSearch(e.target.value)}
+        onChange={(e) =>
+          setSearch(e.target.value.slice(0, MAX_ENV_SEARCH_LENGTH))
+        }
         placeholder="Search by environment or agent name, repository or exact ID"
+        inputProps={{ maxLength: MAX_ENV_SEARCH_LENGTH }}
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">

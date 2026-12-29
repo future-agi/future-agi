@@ -448,3 +448,4 @@ def complete_scheduled_export(job, *, location, row_count):
             schedule.last_run_at = job.window_end
             schedule.save(update_fields=["last_run_at", "updated_at"])
     forget_warehouse_credentials(job.pk)
+    return bool(completed)

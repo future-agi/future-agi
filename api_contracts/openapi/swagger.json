@@ -17647,7 +17647,7 @@
             "post": {
                 "operationId": "agentcc_managed-credits_grant_create",
                 "summary": "Grant credit using an authorized staff session or gateway administrator credential.",
-                "description": "Returns 201 when written, or 200 when the idempotency key repeats an\nearlier grant of the same amount. Debt is repaid first, then any\nremainder becomes promotional credit; debt_repaid_usd reports the\nrepayment recorded on this entry (also on an idempotent replay).",
+                "description": "Returns 201 when written, or 200 when the idempotency key repeats an\nearlier grant of the same amount. Debt is repaid first, then any\nremainder fills the requested bucket (promo, commit, or topup);\ndebt_repaid_usd reports the repayment recorded on this entry (also on\nan idempotent replay).",
                 "parameters": [
                     {
                         "name": "data",
@@ -131289,7 +131289,7 @@
                     {
                         "name": "row_type",
                         "in": "query",
-                        "required": true,
+                        "required": false,
                         "type": "string",
                         "enum": [
                             "traces",
@@ -171816,7 +171816,10 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UsageRetentionV2Response"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -174855,7 +174858,10 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UsageRetentionV2Response"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -195757,6 +195763,24 @@
                     "type": "string",
                     "maxLength": 128,
                     "minLength": 1
+                },
+                "bucket": {
+                    "title": "Bucket",
+                    "description": "Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit).",
+                    "type": "string",
+                    "enum": [
+                        "promo",
+                        "commit",
+                        "topup"
+                    ],
+                    "default": "promo"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "Optional UTC expiry timestamp for promo or commit credit grants.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 }
             }
         },
@@ -316500,6 +316524,7 @@
                 "runnable",
                 "editable",
                 "required",
+                "optional",
                 "pass_threshold"
             ],
             "type": "object",
@@ -316581,6 +316606,11 @@
                 },
                 "required": {
                     "title": "Required",
+                    "type": "boolean"
+                },
+                "optional": {
+                    "title": "Optional",
+                    "description": "A failing score never fails the call: another evaluation is required and this one is not.",
                     "type": "boolean"
                 },
                 "pass_threshold": {
@@ -324628,7 +324658,9 @@
                 "passed",
                 "reason",
                 "status",
-                "required"
+                "required",
+                "optional",
+                "pass_threshold"
             ],
             "type": "object",
             "properties": {
@@ -324682,6 +324714,17 @@
                     "title": "Required",
                     "description": "Marked required on the environment: a failing score fails the call.",
                     "type": "boolean"
+                },
+                "optional": {
+                    "title": "Optional",
+                    "description": "A failing score never fails the call: another evaluation is required and this one is not.",
+                    "type": "boolean"
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "description": "The score, 0-1, it had to reach; null when it is not judged by one.",
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "subject": {
                     "title": "Subject",
@@ -324923,7 +324966,7 @@
                     ]
                 },
                 "required_evals_failed": {
-                    "description": "Names of the required evaluations this call failed; any one fails the call.",
+                    "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -358880,7 +358923,7 @@
                     ]
                 },
                 "required_evals_failed": {
-                    "description": "Names of the required evaluations this call failed; any one fails the call.",
+                    "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -363339,7 +363382,7 @@
                     ]
                 },
                 "required_evals_failed": {
-                    "description": "Names of the required evaluations this call failed; any one fails the call.",
+                    "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -368314,135 +368357,27 @@
                 }
             }
         },
-        "Organization": {
-            "required": [
-                "name"
-            ],
+        "SavedViewCreator": {
             "type": "object",
             "properties": {
                 "id": {
                     "title": "Id",
                     "type": "string",
                     "format": "uuid",
-                    "readOnly": true
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time",
                     "readOnly": true
                 },
                 "name": {
                     "title": "Name",
                     "type": "string",
-                    "maxLength": 255,
+                    "readOnly": true,
                     "minLength": 1
-                },
-                "display_name": {
-                    "title": "Display name",
-                    "type": "string",
-                    "maxLength": 255
-                },
-                "is_new": {
-                    "title": "Is new",
-                    "type": "boolean"
-                },
-                "ws_enabled": {
-                    "title": "Ws enabled",
-                    "type": "boolean"
-                },
-                "region": {
-                    "title": "Region",
-                    "type": "string",
-                    "maxLength": 16,
-                    "minLength": 1
-                },
-                "require_2fa": {
-                    "title": "Require 2fa",
-                    "type": "boolean"
-                },
-                "require_2fa_grace_period_days": {
-                    "title": "Require 2fa grace period days",
-                    "type": "integer",
-                    "maximum": 32767,
-                    "minimum": 0
-                },
-                "require_2fa_enforced_at": {
-                    "title": "Require 2fa enforced at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                }
-            }
-        },
-        "User": {
-            "required": [
-                "email",
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
                 },
                 "email": {
                     "title": "Email",
                     "type": "string",
                     "format": "email",
-                    "maxLength": 254,
+                    "readOnly": true,
                     "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                },
-                "organization_role": {
-                    "title": "Organization role",
-                    "type": "string",
-                    "enum": [
-                        "Owner",
-                        "Admin",
-                        "Member",
-                        "Operator",
-                        "Viewer",
-                        "workspace_admin",
-                        "workspace_member",
-                        "workspace_operator",
-                        "workspace_viewer"
-                    ],
-                    "x-nullable": true
-                },
-                "organization": {
-                    "$ref": "#/definitions/Organization"
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time",
-                    "readOnly": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "readOnly": true
-                },
-                "role": {
-                    "title": "Role",
-                    "description": "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-                    "type": "string",
-                    "maxLength": 255,
-                    "x-nullable": true
-                },
-                "goals": {
-                    "title": "Goals",
-                    "description": "List of user's goals for using the platform",
-                    "type": "object",
-                    "x-nullable": true
                 }
             }
         },
@@ -368475,10 +368410,10 @@
                     "readOnly": true
                 },
                 "created_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "updated_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -368939,10 +368874,10 @@
                     "readOnly": true
                 },
                 "created_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "updated_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -395998,30 +395933,6 @@
                 }
             }
         },
-        "SavedViewCreator": {
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "readOnly": true,
-                    "minLength": 1
-                },
-                "email": {
-                    "title": "Email",
-                    "type": "string",
-                    "format": "email",
-                    "readOnly": true,
-                    "minLength": 1
-                }
-            }
-        },
         "SavedViewList": {
             "type": "object",
             "properties": {
@@ -416080,6 +415991,138 @@
                 }
             }
         },
+        "Organization": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "is_new": {
+                    "title": "Is new",
+                    "type": "boolean"
+                },
+                "ws_enabled": {
+                    "title": "Ws enabled",
+                    "type": "boolean"
+                },
+                "region": {
+                    "title": "Region",
+                    "type": "string",
+                    "maxLength": 16,
+                    "minLength": 1
+                },
+                "require_2fa": {
+                    "title": "Require 2fa",
+                    "type": "boolean"
+                },
+                "require_2fa_grace_period_days": {
+                    "title": "Require 2fa grace period days",
+                    "type": "integer",
+                    "maximum": 32767,
+                    "minimum": 0
+                },
+                "require_2fa_enforced_at": {
+                    "title": "Require 2fa enforced at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "User": {
+            "required": [
+                "email",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "email": {
+                    "title": "Email",
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "organization_role": {
+                    "title": "Organization role",
+                    "type": "string",
+                    "enum": [
+                        "Owner",
+                        "Admin",
+                        "Member",
+                        "Operator",
+                        "Viewer",
+                        "workspace_admin",
+                        "workspace_member",
+                        "workspace_operator",
+                        "workspace_viewer"
+                    ],
+                    "x-nullable": true
+                },
+                "organization": {
+                    "$ref": "#/definitions/Organization"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "role": {
+                    "title": "Role",
+                    "description": "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "goals": {
+                    "title": "Goals",
+                    "description": "List of user's goals for using the platform",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
         "UserAlertMonitorLog": {
             "required": [
                 "type",
@@ -426278,6 +426321,246 @@
                 }
             }
         },
+        "UsageRetentionDataType": {
+            "required": [
+                "data_type",
+                "days"
+            ],
+            "type": "object",
+            "properties": {
+                "data_type": {
+                    "title": "Data type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "days": {
+                    "title": "Days",
+                    "type": "integer"
+                },
+                "included_days": {
+                    "title": "Included days",
+                    "type": "integer"
+                },
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "read_only": {
+                    "title": "Read only",
+                    "type": "boolean"
+                },
+                "read_only_reason": {
+                    "title": "Read only reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "contract": {
+                    "title": "Contract",
+                    "type": "boolean"
+                },
+                "extension_usd_per_gb_month": {
+                    "title": "Extension usd per gb month",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "measured": {
+                    "title": "Measured",
+                    "type": "boolean"
+                },
+                "stored_gb": {
+                    "title": "Stored gb",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "extra_gb_month": {
+                    "title": "Extra gb month",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "monthly_cost_usd": {
+                    "title": "Monthly cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "pending_change": {
+                    "title": "Pending change",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "GatewayLogStorageModeOption": {
+            "required": [
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "usd_per_gb": {
+                    "title": "Usd per gb",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "GatewayLogStorageStatus": {
+            "required": [
+                "mode"
+            ],
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "usd_per_gb": {
+                    "title": "Usd per gb",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "measured": {
+                    "title": "Measured",
+                    "type": "boolean"
+                },
+                "gb_month": {
+                    "title": "Gb month",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "monthly_cost_usd": {
+                    "title": "Monthly cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "mode_of_gateway_config": {
+                    "title": "Mode of gateway config",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "mode_from_before": {
+                    "title": "Mode from before",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "can_store_as_before": {
+                    "title": "Can store as before",
+                    "type": "boolean"
+                }
+            }
+        },
+        "UsageRetentionV2Result": {
+            "type": "object",
+            "properties": {
+                "plan": {
+                    "title": "Plan",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "included_days": {
+                    "title": "Included days",
+                    "type": "integer"
+                },
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "read_only": {
+                    "title": "Read only",
+                    "type": "boolean"
+                },
+                "read_only_code": {
+                    "title": "Read only code",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "read_only_reason": {
+                    "title": "Read only reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "contract_retention_days": {
+                    "title": "Contract retention days",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "data_types": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/UsageRetentionDataType"
+                    }
+                },
+                "gateway_log_storage_mode": {
+                    "title": "Gateway log storage mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "gateway_log_storage_modes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayLogStorageModeOption"
+                    }
+                },
+                "gateway_log_storage": {
+                    "$ref": "#/definitions/GatewayLogStorageStatus"
+                },
+                "paid_gateway_log_storage_available": {
+                    "title": "Paid gateway log storage available",
+                    "type": "boolean"
+                },
+                "monthly_cost_usd": {
+                    "title": "Monthly cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cost_complete": {
+                    "title": "Cost complete",
+                    "type": "boolean"
+                },
+                "counts_toward_minimum": {
+                    "title": "Counts toward minimum",
+                    "type": "boolean"
+                },
+                "shorten_grace_days": {
+                    "title": "Shorten grace days",
+                    "type": "integer"
+                }
+            }
+        },
+        "UsageRetentionV2Response": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/UsageRetentionV2Result"
+                }
+            }
+        },
         "RetentionPolicyUpdateRequest": {
             "type": "object",
             "properties": {
@@ -427444,6 +427727,23 @@
                     "items": {
                         "$ref": "#/definitions/UsageInvoiceSummary"
                     }
+                },
+                "incomplete": {
+                    "title": "Incomplete",
+                    "type": "boolean"
+                },
+                "missing": {
+                    "title": "Missing",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "older_payments_left_out": {
+                    "title": "Older payments left out",
+                    "type": "boolean"
+                },
+                "older_invoices_left_out": {
+                    "title": "Older invoices left out",
+                    "type": "boolean"
                 }
             }
         },

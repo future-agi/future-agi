@@ -14,6 +14,7 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useVoiceCallDetail } from "src/sections/agents/helper";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
+import { safePlay } from "src/utils/safePlay";
 
 // Marker pin tokens (status roles index theme.palette.status).
 const FAIL_COLOR = "status.danger.solid";
@@ -222,7 +223,7 @@ function useAudioPlayer({
       setPlaying(false);
     } else {
       onActiveChange?.();
-      audio.play();
+      safePlay(audio);
       setPlaying(true);
     }
   };

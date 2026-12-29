@@ -577,11 +577,11 @@ def test_an_external_eval_on_our_key_sends_no_amount_of_its_own():
     assert "eval_charge" not in event.properties
 
 
-def _prompt_eval_events(organization, workspace, evaluator):
+def _prompt_eval_events(organization, workspace, evaluator, **template_config):
     """The events one prompt template eval sends."""
     from model_hub.views import prompt_template as module
 
-    template = _template(organization, workspace)
+    template = _template(organization, workspace, **template_config)
     evaluation = SimpleNamespace(
         eval_template=template,
         prompt_template=SimpleNamespace(
@@ -638,18 +638,58 @@ def test_an_own_key_prompt_template_eval_charges_the_fee(organization, workspace
     [event] = _prompt_eval_events(organization, workspace, _own_key_evaluator())
 
     _assert_own_key_event(event)
+    assert event.event_type == "turing_large_evaluator"
+    # The amount is a part of a credit: read as a count, it is a part of a run.
+    assert "count_is_runs" not in event.properties
+    assert "unit" not in event.properties
 
 
 @pytest.mark.django_db
-def test_a_prompt_template_eval_on_our_key_sends_no_amount_of_its_own(
-    organization, workspace
+@pytest.mark.parametrize(
+    ("config", "event_type", "unit"),
+    [
+        ({}, "turing_large_evaluator", "run"),
+        ({"model": "turing_flash"}, "turing_flash_evaluator", "run"),
+        ({"model": "protect"}, "protect_evaluator", "run"),
+        (
+            {"eval_type_id": "Contains", "function_eval": True},
+            "code_evaluator",
+            "check",
+        ),
+    ],
+)
+def test_a_prompt_template_eval_on_our_key_is_one_run_of_its_evaluator(
+    organization, workspace, config, event_type, unit
 ):
     [event] = _prompt_eval_events(
-        organization, workspace, SimpleNamespace(ran_only_on_own_key=lambda: False)
+        organization,
+        workspace,
+        SimpleNamespace(ran_only_on_own_key=lambda: False),
+        **config,
     )
 
+    assert event.event_type == event_type
     assert event.amount == 1
+    assert event.properties["unit"] == unit
+    assert event.properties["count_is_runs"] is True
     assert "eval_charge" not in event.properties
+    # Plans that count credits count none for a run with this flag.
+    assert "pricing_source" not in event.properties
+
+
+@pytest.mark.django_db
+def test_a_jev_prompt_template_eval_is_charged_as_everywhere_else(
+    organization, workspace
+):
+    from ee.jev.tests.test_metering import instance
+
+    events = _prompt_eval_events(
+        organization, workspace, instance(), model="jev-latest"
+    )
+
+    assert {event.event_type for event in events} == {"jev_evaluator"}
+    # The attempt that failed is recorded, and costs nothing.
+    assert [event.amount for event in events] == [0, pytest.approx(FEE_ONLY)]
 
 
 def _config_read_fails():

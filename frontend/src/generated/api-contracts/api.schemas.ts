@@ -6720,6 +6720,18 @@ export interface ManagedCreditEntriesResponseApi {
   result: ManagedCreditEntriesPageApi;
 }
 
+/**
+ * Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit).
+ */
+export type ManagedCreditGrantRequestApiBucket =
+  (typeof ManagedCreditGrantRequestApiBucket)[keyof typeof ManagedCreditGrantRequestApiBucket];
+
+export const ManagedCreditGrantRequestApiBucket = {
+  promo: "promo",
+  commit: "commit",
+  topup: "topup",
+} as const;
+
 export interface ManagedCreditGrantRequestApi {
   /** The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in. */
   org_id?: string;
@@ -6738,6 +6750,10 @@ export interface ManagedCreditGrantRequestApi {
    * @maxLength 128
    */
   idempotency_key: string;
+  /** Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit). */
+  bucket?: ManagedCreditGrantRequestApiBucket;
+  /** Optional UTC expiry timestamp for promo or commit credit grants. */
+  expires_at?: string;
 }
 
 export interface ManagedCreditRefundRequestApi {
@@ -51442,6 +51458,8 @@ export interface HarnessEnvironmentSelectedEvalApi {
   runnable: boolean;
   editable: boolean;
   required: boolean;
+  /** A failing score never fails the call: another evaluation is required and this one is not. */
+  optional: boolean;
   /**
    * @minimum 0
    * @maximum 1
@@ -54815,6 +54833,10 @@ export interface SimulateRunV3EvaluationResultApi {
   status: SimulateRunV3EvaluationResultApiStatus;
   /** Marked required on the environment: a failing score fails the call. */
   required: boolean;
+  /** A failing score never fails the call: another evaluation is required and this one is not. */
+  optional: boolean;
+  /** The score, 0-1, it had to reach; null when it is not judged by one. */
+  pass_threshold: number;
   /** @minLength 1 */
   subject?: string;
   subject_kind?: SimulateRunV3EvaluationResultApiSubjectKind;
@@ -54892,7 +54914,7 @@ export interface HarnessCompareCallApi {
   trial_index: number | null;
   attempt_number?: number;
   outcome: HarnessCompareCallApiOutcome;
-  /** Names of the required evaluations this call failed; any one fails the call. */
+  /** Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive. */
   required_evals_failed: string[];
   outcome_reason?: string | null;
   /** @minLength 1 */
@@ -69184,7 +69206,7 @@ export interface CallExecutionV3DetailResponseApi {
   sub_goals: string[];
   sub_goal_results: SubGoalResultApi[];
   outcome: CallExecutionV3DetailResponseApiOutcome;
-  /** Names of the required evaluations this call failed; any one fails the call. */
+  /** Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive. */
   required_evals_failed: string[];
   /** @minLength 1 */
   outcome_reason?: string;
@@ -70842,7 +70864,7 @@ export interface RunCallApi {
   trial_index: number;
   attempt_number?: number;
   outcome: RunCallApiOutcome;
-  /** Names of the required evaluations this call failed; any one fails the call. */
+  /** Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive. */
   required_evals_failed: string[];
   /** @minLength 1 */
   outcome_reason?: string;
@@ -73012,75 +73034,12 @@ export interface CustomEvalConfigListResponseApi {
   result: CustomEvalConfigApi[];
 }
 
-export type UserApiOrganizationRole =
-  (typeof UserApiOrganizationRole)[keyof typeof UserApiOrganizationRole];
-
-export const UserApiOrganizationRole = {
-  Owner: "Owner",
-  Admin: "Admin",
-  Member: "Member",
-  Operator: "Operator",
-  Viewer: "Viewer",
-  workspace_admin: "workspace_admin",
-  workspace_member: "workspace_member",
-  workspace_operator: "workspace_operator",
-  workspace_viewer: "workspace_viewer",
-} as const;
-
-export interface OrganizationApi {
+export interface SavedViewCreatorApi {
   readonly id?: string;
-  readonly created_at?: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  /** @maxLength 255 */
-  display_name?: string;
-  is_new?: boolean;
-  ws_enabled?: boolean;
-  /**
-   * @minLength 1
-   * @maxLength 16
-   */
-  region?: string;
-  require_2fa?: boolean;
-  /**
-   * @minimum 0
-   * @maximum 32767
-   */
-  require_2fa_grace_period_days?: number;
-  require_2fa_enforced_at?: string;
-}
-
-/**
- * List of user's goals for using the platform
- */
-export type UserApiGoals = { [key: string]: unknown };
-
-export interface UserApi {
-  readonly id?: string;
-  /**
-   * @minLength 1
-   * @maxLength 254
-   */
-  email: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  organization_role?: UserApiOrganizationRole;
-  organization?: OrganizationApi;
-  readonly created_at?: string;
-  readonly status?: string;
-  /**
-   * User's job role (e.g., Data Scientist, ML Engineer, or custom role)
-   * @maxLength 255
-   */
-  role?: string;
-  /** List of user's goals for using the platform */
-  goals?: UserApiGoals;
+  /** @minLength 1 */
+  readonly name?: string;
+  /** @minLength 1 */
+  readonly email?: string;
 }
 
 export interface DashboardApi {
@@ -73092,8 +73051,8 @@ export interface DashboardApi {
   name: string;
   description?: string;
   readonly workspace?: string;
-  created_by?: UserApi;
-  updated_by?: UserApi;
+  created_by?: SavedViewCreatorApi;
+  updated_by?: SavedViewCreatorApi;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly widget_count?: string;
@@ -73367,8 +73326,8 @@ export interface DashboardDetailApi {
   name: string;
   description?: string;
   readonly workspace?: string;
-  created_by?: UserApi;
-  updated_by?: UserApi;
+  created_by?: SavedViewCreatorApi;
+  updated_by?: SavedViewCreatorApi;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly widgets?: string;
@@ -85462,14 +85421,6 @@ export const SavedViewListApiVisibility = {
   project: "project",
 } as const;
 
-export interface SavedViewCreatorApi {
-  readonly id?: string;
-  /** @minLength 1 */
-  readonly name?: string;
-  /** @minLength 1 */
-  readonly email?: string;
-}
-
 export type SavedViewListApiConfig = { [key: string]: unknown };
 
 export interface SavedViewListApi {
@@ -93029,6 +92980,77 @@ export const UserAlertMonitorLogApiType = {
   warning: "warning",
 } as const;
 
+export type UserApiOrganizationRole =
+  (typeof UserApiOrganizationRole)[keyof typeof UserApiOrganizationRole];
+
+export const UserApiOrganizationRole = {
+  Owner: "Owner",
+  Admin: "Admin",
+  Member: "Member",
+  Operator: "Operator",
+  Viewer: "Viewer",
+  workspace_admin: "workspace_admin",
+  workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
+  workspace_viewer: "workspace_viewer",
+} as const;
+
+export interface OrganizationApi {
+  readonly id?: string;
+  readonly created_at?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 255 */
+  display_name?: string;
+  is_new?: boolean;
+  ws_enabled?: boolean;
+  /**
+   * @minLength 1
+   * @maxLength 16
+   */
+  region?: string;
+  require_2fa?: boolean;
+  /**
+   * @minimum 0
+   * @maximum 32767
+   */
+  require_2fa_grace_period_days?: number;
+  require_2fa_enforced_at?: string;
+}
+
+/**
+ * List of user's goals for using the platform
+ */
+export type UserApiGoals = { [key: string]: unknown };
+
+export interface UserApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 254
+   */
+  email: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  organization_role?: UserApiOrganizationRole;
+  organization?: OrganizationApi;
+  readonly created_at?: string;
+  readonly status?: string;
+  /**
+   * User's job role (e.g., Data Scientist, ML Engineer, or custom role)
+   * @maxLength 255
+   */
+  role?: string;
+  /** List of user's goals for using the platform */
+  goals?: UserApiGoals;
+}
+
 export interface UserAlertMonitorLogApi {
   readonly id?: string;
   resolved_by?: UserApi;
@@ -97191,6 +97213,76 @@ export interface PricingCardDetailsResponseApi {
   result: PricingCardDetailsResultApi;
 }
 
+export type UsageRetentionDataTypeApiPendingChange = { [key: string]: unknown };
+
+export interface UsageRetentionDataTypeApi {
+  /** @minLength 1 */
+  data_type: string;
+  days: number;
+  included_days?: number;
+  options?: number[];
+  read_only?: boolean;
+  /** @minLength 1 */
+  read_only_reason?: string;
+  contract?: boolean;
+  extension_usd_per_gb_month?: number;
+  measured?: boolean;
+  stored_gb?: number;
+  extra_gb_month?: number;
+  monthly_cost_usd?: number;
+  pending_change?: UsageRetentionDataTypeApiPendingChange;
+}
+
+export interface GatewayLogStorageModeOptionApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  display_name?: string;
+  usd_per_gb?: number;
+}
+
+export interface GatewayLogStorageStatusApi {
+  /** @minLength 1 */
+  mode: string;
+  usd_per_gb?: number;
+  measured?: boolean;
+  gb_month?: number;
+  monthly_cost_usd?: number;
+  /** @minLength 1 */
+  mode_of_gateway_config?: string;
+  /** @minLength 1 */
+  mode_from_before?: string;
+  can_store_as_before?: boolean;
+}
+
+export interface UsageRetentionV2ResultApi {
+  /** @minLength 1 */
+  plan?: string;
+  included_days?: number;
+  options?: number[];
+  read_only?: boolean;
+  /** @minLength 1 */
+  read_only_code?: string;
+  /** @minLength 1 */
+  read_only_reason?: string;
+  contract_retention_days?: number;
+  data_types?: UsageRetentionDataTypeApi[];
+  /** @minLength 1 */
+  gateway_log_storage_mode?: string;
+  gateway_log_storage_modes?: GatewayLogStorageModeOptionApi[];
+  gateway_log_storage?: GatewayLogStorageStatusApi;
+  paid_gateway_log_storage_available?: boolean;
+  monthly_cost_usd?: number;
+  cost_complete?: boolean;
+  counts_toward_minimum?: boolean;
+  shorten_grace_days?: number;
+}
+
+export interface UsageRetentionV2ResponseApi {
+  status: boolean;
+  result: UsageRetentionV2ResultApi;
+}
+
 export type RetentionPolicyUpdateRequestApiRetentionDays = {
   [key: string]: unknown;
 };
@@ -97648,6 +97740,11 @@ export interface UsageInvoiceSummaryApi {
 
 export interface UsageInvoiceListResultApi {
   invoices: UsageInvoiceSummaryApi[];
+  incomplete?: boolean;
+  /** @minLength 1 */
+  missing?: string;
+  older_payments_left_out?: boolean;
+  older_invoices_left_out?: boolean;
 }
 
 export interface UsageInvoiceListResponseApi {
@@ -108525,7 +108622,7 @@ export const TracerAlertsOptionsListKind = {
 
 export type TracerBulkExportsListParams = {
   project_id: string;
-  row_type: TracerBulkExportsListRowType;
+  row_type?: TracerBulkExportsListRowType;
   filters?: string;
 };
 

@@ -1055,6 +1055,41 @@ describe("RunCompare", () => {
     renderWithRouter(<RunBadge ordinal={null} colorIndex={0} />);
     expect(screen.getByText("C")).toBeInTheDocument();
   });
+
+  it("lets figure cells expand past fixed metric widths on long latency deltas without overlapping turns", async () => {
+    const response = compareRunsResponse();
+    response.rows[0].calls[RUN.b][0] = {
+      ...response.rows[0].calls[RUN.b][0],
+      turn_count: 14,
+      latency_ms: 21783,
+      diff: {
+        ...response.rows[0].calls[RUN.b][0].diff,
+        measures: {
+          ...response.rows[0].calls[RUN.b][0].diff.measures,
+          latency: { up: true, better: false, change: 13318 },
+        },
+      },
+    };
+    renderCompare({ response });
+    await loaded();
+
+    const latencyCell = screen.getByText("21,783ms").closest("td");
+    const turnsCell = latencyCell.previousElementSibling;
+
+    expect(latencyCell).toHaveTextContent("21,783ms");
+    expect(latencyCell).toHaveTextContent("▲13,318ms");
+    expect(turnsCell).toHaveTextContent("14");
+
+    const latencyStyle = window.getComputedStyle(latencyCell);
+    const turnsStyle = window.getComputedStyle(turnsCell);
+    expect(latencyStyle.width).toBe("auto");
+    expect(latencyStyle.maxWidth).toBe("none");
+    expect(latencyStyle.minWidth).toBe("96px");
+    expect(latencyStyle.whiteSpace).toBe("nowrap");
+    expect(turnsStyle.width).toBe("auto");
+    expect(turnsStyle.maxWidth).toBe("none");
+    expect(turnsStyle.minWidth).toBe("92px");
+  });
 });
 
 describe("histogramRows", () => {

@@ -27,6 +27,7 @@ interface RunHeaderActionsProps {
   identity: RunIdentity | null;
   stats: RunStats;
   live: boolean;
+  loadError?: boolean;
   liveViewAllowed: boolean;
   liveCounts: LiveRunCountsApi | null;
   runStarting: boolean;
@@ -45,6 +46,7 @@ export default function RunHeaderActions({
   identity,
   stats,
   live,
+  loadError = false,
   liveViewAllowed,
   liveCounts,
   runStarting,
@@ -79,6 +81,7 @@ export default function RunHeaderActions({
           // A re-grade reads as running, but its evals stay reachable so the
           // drawer can say why they are locked until grading finishes.
           disabled={
+            loadError ||
             (!backed && !access.canEdit) ||
             (live && executionStatus !== "evaluating")
           }

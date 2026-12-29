@@ -20,7 +20,7 @@ from sdk.utils.helpers import (
     _template_required_keys,
     _without_unconfigured_jev_label,
 )
-from tfc.constants.api_calls import APICallStatusChoices
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.temporal import temporal_activity
 from tfc.utils.ssrf_httpx import pinned_client
 from tracer.models.external_eval_config import (
@@ -76,6 +76,20 @@ def _run_external_platform_evaluation(
     return response
 
 
+def _is_code_check(eval_template) -> bool:
+    """Whether the evaluator of ``eval_template`` runs code and asks no model.
+
+    Read from what the template runs, never from its name: a judge can carry the
+    name of a code check. A composite runs nothing itself, and is typed "code"
+    also when only some of its children are.
+    """
+    if getattr(eval_template, "template_type", None) == "composite":
+        return False
+    from sdk.utils.helpers import template_runs_code
+
+    return template_runs_code(eval_template)
+
+
 def _log_and_deduct_cost_for_external_eval(
     config: ExternalEvalConfig,
     is_futureagi_eval: bool,
@@ -99,12 +113,16 @@ def _log_and_deduct_cost_for_external_eval(
     template_for_billing = (
         eval_template if eval_template is not None else config.eval_template
     )
-    api_call_type = _get_api_call_type(
-        config.model,
-        template=template_for_billing,
-        runtime_config=config.config,
-        mappings=config.mapping,
-    )
+    # The limit is checked, and the row logged, under the type the run is billed as.
+    if _is_code_check(template_for_billing):
+        api_call_type = APICallTypeChoices.CODE_EVALUATOR.value
+    else:
+        api_call_type = _get_api_call_type(
+            config.model,
+            template=template_for_billing,
+            runtime_config=config.config,
+            mappings=config.mapping,
+        )
 
     # Pre-check: enforce free tier limits
     try:
@@ -180,6 +198,9 @@ def _emit_external_eval_usage(
         config.eval_template,
         config.config,
     )
+    # A code check asks no model, so the model named beside it does not count.
+    if _is_code_check(template_for_keys):
+        resolved_api_call_type = APICallTypeChoices.CODE_EVALUATOR.value
 
     # Dual-write: emit usage event for new billing system
     try:

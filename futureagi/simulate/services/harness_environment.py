@@ -54,6 +54,7 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
+    STAGE_CANCELLING,
     STATUS_APPLYING_SOURCES,
     STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
@@ -133,6 +134,7 @@ logger = structlog.get_logger(__name__)
 _TERMINAL_FAILED = frozenset(
     {HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED}
 )
+_TERMINAL_STATES = _TERMINAL_FAILED | {HostedHarnessJob.State.COMPLETED}
 
 # A run that is winding down, or being cancelled, is still a run from the
 # outside; reporting it as "building" would say the environment is not ready.
@@ -864,6 +866,8 @@ def row_stage_for(
     from simulate.services.harness_design_review import READING, stored_review
     from simulate.services.harness_source_preview import source_review_stage
 
+    if job.cancel_requested_at is not None and job.state not in _TERMINAL_STATES:
+        return STAGE_CANCELLING
     if (stored_review(job) or {}).get("status") == READING:
         return job.current_stage
     review = _resolved_source_review(job, source_review)
@@ -3002,7 +3006,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     row is still listed, never dropped, so it can be seen and removed.
     """
     from simulate.services.eval_config_edit import is_harness_managed
-    from simulate.services.harness_eval_suggestions import eval_requirement
+    from simulate.services.harness_eval_suggestions import eval_requirement, is_required
     from simulate.services.harness_evals import (
         _required_keys,
         eval_entry,
@@ -3010,6 +3014,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
         recordings_kept,
         selected_eval_configs,
     )
+    from simulate.services.run_results_v3_scoring import judged_by_required_evals
 
     run_test = job.run_test if job.run_test_id else None
     if run_test is None:
@@ -3019,6 +3024,9 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     configs = selected_eval_configs(run_test, mapping_only=True)
     labels = _scenario_column_labels(run_test, configs)
+    by_required = judged_by_required_evals(
+        [str(config.id) for config in configs if is_required(config)]
+    )
     for config in configs:
         # `eval_template` is a non-nullable FK joined by `select_related`, so
         # this is never `None` regardless of the template's own soft-delete
@@ -3061,6 +3069,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
                 "runnable": keeps_recordings or not reads_recording(config.mapping),
                 "editable": not is_harness_managed(config),
                 **eval_requirement(config),
+                "optional": by_required and not is_required(config),
             }
         )
     return rows

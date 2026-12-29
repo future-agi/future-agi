@@ -78,6 +78,7 @@ from simulate.services.run_results_v3_scoring import (
     SKIPPED_HARNESS_STATUSES,
     EvalScoringSpec,
     LiveEvals,
+    applied_pass_threshold,
     judge_stored_eval,
     judged_by_required_evals,
     resolve_eval_scoring_spec,
@@ -784,6 +785,22 @@ def _authored_branches(
     }
 
 
+def _eval_requirement(
+    config: SimulateEvalConfig | None,
+    specs: dict[str, EvalScoringSpec] | None,
+    *,
+    by_required: bool,
+) -> dict[str, Any]:
+    if config is None:
+        return {"required": False, "optional": False, "pass_threshold": None}
+    required = is_required(config)
+    return {
+        "required": required,
+        "optional": by_required and not required,
+        "pass_threshold": applied_pass_threshold(_scoring_spec(config, specs)),
+    }
+
+
 def eval_rows(
     call: CallExecution,
     live_eval_configs: dict[str, SimulateEvalConfig],
@@ -793,6 +810,9 @@ def eval_rows(
     names: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     rows = []
+    by_required = judged_by_required_evals(
+        [eval_id for eval_id, one in live_eval_configs.items() if is_required(one)]
+    )
     for eval_id, data in iter_live_eval_outputs(
         call.eval_outputs, set(live_eval_configs)
     ):
@@ -840,7 +860,11 @@ def eval_rows(
             "passed": verdict,
             "reason": reason,
             "status": status,
-            "required": config is not None and is_required(config),
+            **_eval_requirement(
+                config,
+                specs,
+                by_required=by_required and data.get("source") != "harness",
+            ),
             "subject_kind": "worker" if worker is not None else "task",
         }
         if worker is not None:
@@ -862,9 +886,8 @@ def eval_rows(
                     "passed": None,
                     "reason": derived.reason or "",
                     "status": derived.status,
-                    "required": (
-                        eval_id in live_eval_configs
-                        and is_required(live_eval_configs[eval_id])
+                    **_eval_requirement(
+                        live_eval_configs.get(eval_id), specs, by_required=by_required
                     ),
                     "subject_kind": "task",
                 }
@@ -1419,6 +1442,7 @@ def build_call_rows(
             if goal["subject_kind"] == "worker"
         }
         outcome = call_outcome(call, live_eval_configs, specs)
+        stored_evals = call.eval_outputs if isinstance(call.eval_outputs, dict) else {}
         for evaluation in evaluations:
             is_worker_eval = evaluation["subject_kind"] == "worker"
             is_sub_goal = evaluation["name"] in receipt_sub_goals
@@ -1466,7 +1490,13 @@ def build_call_rows(
                 "required_evals_failed": [
                     evaluation["name"]
                     for evaluation in evaluations
-                    if evaluation["required"] and evaluation["passed"] is False
+                    if evaluation["required"]
+                    and _eval_outcome(
+                        stored_evals.get(evaluation["id"]),
+                        live_eval_configs[evaluation["id"]],
+                        specs,
+                    )
+                    in ("failed", "error")
                 ],
                 "execution_status": call.status,
                 "harness_outcome_status": (

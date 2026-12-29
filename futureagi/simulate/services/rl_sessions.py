@@ -200,6 +200,9 @@ _BOOT_TIMED_OUT = {
     "code": "sandbox_start_timed_out",
     "message": "the session's sandbox did not start in time",
 }
+# Set in a session's failure when its boot failed before the sandbox was asked to serve the
+# customer's environment. Read by billing only; a trainer is shown the code and message.
+_FAILED_BEFORE_SERVE = "before_serve"
 
 
 def _session_ttl_seconds() -> int:
@@ -2629,7 +2632,9 @@ def _finalize_deleted_sandbox(session: RlSession, *, emit_usage: bool = True) ->
     ):
         emit_interrupted_usage(session)
     deleted_at = timezone.now()
-    if getattr(session, "test_evaluation_id", None) is None:
+    # A boot that is tried again has served nobody, and the session has one runtime charge:
+    # it belongs to the sandbox that ends the session.
+    if emit_usage and getattr(session, "test_evaluation_id", None) is None:
         _emit_rl_sandbox_runtime_events(session, deleted_at=deleted_at)
     _revoke_rl_ephemeral_gateway_key(session.id)
     _revoke_metering_key(session.id)
@@ -2947,6 +2952,7 @@ def boot(session_id) -> None:
     from simulate.models import SandboxSlot
     from simulate.services.sandbox_admission import release_acquiring_slot
 
+    session = None
     try:
         try:
             provider = hosted_sandbox.get_sandbox_provider()
@@ -3017,11 +3023,15 @@ def boot(session_id) -> None:
             )
             if not isinstance(exc, HostedHarnessError):
                 logger.exception("rl_session_boot_failed", session_id=str(session_id))
+            failure: dict[str, Any] = {"code": public.code, "message": public.message}
+            # Of the last try: each has its own sandbox, and its own `session` object.
+            if not getattr(session, "asked_to_serve", False):
+                failure[_FAILED_BEFORE_SERVE] = True
             RlSession.no_workspace_objects.filter(
                 id=session_id, state=RlSession.State.STARTING
             ).update(
                 state=RlSession.State.FAILED,
-                failure={"code": public.code, "message": public.message},
+                failure=failure,
                 ended_at=timezone.now(),
             )
             _delete_sandbox(session_id)
@@ -3431,6 +3441,8 @@ def _boot(
                 "width": int(vp.get("width", 1280)),
                 "height": int(vp.get("height", 800)),
             }
+    # For `boot`, on this object only: a failure from here on can be the environment's own.
+    session.asked_to_serve = True  # type: ignore[attr-defined]
     served = requests.post(
         target_url(preview.url, "rl/serve", ""),
         json={
@@ -5633,18 +5645,49 @@ def _rl_sandbox_allocated_shape(session: RlSession) -> tuple[float, float]:
     return vcpu_f, ram_f
 
 
+def _platform_failed_to_boot(session: RlSession) -> bool:
+    """Whether the boot failed before the customer's environment was asked to serve, so
+    the environment cannot be the cause. A start that hangs or is refused is billed."""
+    failure = getattr(session, "failure", None)
+    return isinstance(failure, Mapping) and bool(failure.get(_FAILED_BEFORE_SERVE))
+
+
+def _sandbox_started_at(session: RlSession) -> datetime | None:
+    """When the session's present sandbox was made: its slot took the sandbox's id then.
+    Without a slot, when the boot was claimed, which includes any wait for capacity."""
+    from simulate.models import SandboxSlot
+
+    created_at = None
+    if isinstance(session, RlSession) and session.provider_ref:
+        created_at = (
+            SandboxSlot.no_workspace_objects.filter(
+                kind=SandboxSlot.Kind.RL_SESSION,
+                owner_id=str(session.id),
+                provider_ref=session.provider_ref,
+                acquired_at__isnull=False,
+            )
+            .order_by("acquired_at")
+            .values_list("acquired_at", flat=True)
+            .first()
+        )
+    return (
+        created_at
+        or getattr(session, "boot_started_at", None)
+        or getattr(session, "created_at", None)
+    )
+
+
 def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> int:
     """OME-1601: Emit one sandbox_vcpu_seconds and one sandbox_ram_gib_seconds
-    UsageEvent per RL training session for its allocated shape from boot to delete.
+    UsageEvent per RL training session for its allocated shape, from the creation of its
+    sandbox to the delete. None when the platform failed to boot it.
     """
     if is_oss():
         return 0
     org_id = getattr(session, "organization_id", None)
-    if not org_id:
+    if not org_id or _platform_failed_to_boot(session):
         return 0
-    start_ts = getattr(session, "boot_started_at", None) or getattr(
-        session, "created_at", None
-    )
+    start_ts = _sandbox_started_at(session)
     end_ts = (
         deleted_at or getattr(session, "sandbox_deleted_at", None) or timezone.now()
     )

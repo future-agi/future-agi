@@ -6,8 +6,9 @@ import pytest
 from rest_framework.views import APIView
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from conftest import WorkspaceAwareAPIClient
 from model_hub.models.choices import (
     AnnotationTypeChoices,
@@ -310,3 +311,142 @@ def test_dataset_metrics_with_workspace_still_return_own_labels(
     label_ids = {m["name"] for m in result["annotation_metrics"]}
     assert str(own_label.id) in label_ids
     assert str(other_label.id) not in label_ids
+
+
+def _member_of(workspace, user, org_role, workspace_role):
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=workspace.organization,
+        role=org_role,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=workspace,
+        role=workspace_role,
+        is_active=True,
+        organization_membership=org_membership,
+    )
+    return user
+
+
+@pytest.fixture
+def home_organization(db):
+    return Organization.objects.create(name="Creator Home Organization")
+
+
+@pytest.fixture
+def multi_org_creator(workspace, home_organization):
+    """Owns another organization (its primary) and is a Member of the caller's."""
+    clear_workspace_context()
+    creator = User.objects.create_user(
+        email=f"creator-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Multi Org Creator",
+        organization=home_organization,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    return _member_of(
+        workspace,
+        creator,
+        OrganizationRoles.MEMBER,
+        OrganizationRoles.WORKSPACE_MEMBER,
+    )
+
+
+@pytest.fixture
+def viewer(workspace):
+    clear_workspace_context()
+    user = User.objects.create_user(
+        email=f"viewer-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Viewer",
+        organization=workspace.organization,
+        organization_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+    )
+    return _member_of(
+        workspace,
+        user,
+        OrganizationRoles.MEMBER_VIEW_ONLY,
+        OrganizationRoles.WORKSPACE_VIEWER,
+    )
+
+
+@pytest.fixture
+def client_as(workspace):
+    clients = []
+
+    def make(user):
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        clients.append(client)
+        return client
+
+    yield make
+    for client in clients:
+        client.stop_workspace_injection()
+
+
+def _assert_creator_is_slim(row, creator, home_organization, response):
+    for field in ("created_by", "updated_by"):
+        assert row[field] == {
+            "id": str(creator.id),
+            "name": creator.name,
+            "email": creator.email,
+        }
+    body = response.content.decode()
+    assert str(home_organization.id) not in body
+    assert home_organization.name not in body
+
+
+@pytest.mark.django_db
+def test_dashboard_creator_does_not_expose_other_organization(
+    client_as, workspace, viewer, multi_org_creator, home_organization
+):
+    dashboard = Dashboard.no_workspace_objects.create(
+        workspace=workspace,
+        name="Shared Dashboard",
+        created_by=multi_org_creator,
+        updated_by=multi_org_creator,
+    )
+    viewer_client = client_as(viewer)
+
+    listed = viewer_client.get(DASHBOARD_URL)
+    assert listed.status_code == 200
+    rows = [r for r in listed.json()["result"] if r["id"] == str(dashboard.id)]
+    assert len(rows) == 1
+    _assert_creator_is_slim(rows[0], multi_org_creator, home_organization, listed)
+
+    detail = viewer_client.get(f"{DASHBOARD_URL}{dashboard.id}/")
+    assert detail.status_code == 200
+    _assert_creator_is_slim(
+        detail.json()["result"], multi_org_creator, home_organization, detail
+    )
+
+
+@pytest.mark.django_db
+def test_dashboard_create_response_does_not_expose_creator_other_organization(
+    client_as, multi_org_creator, home_organization
+):
+    response = client_as(multi_org_creator).post(
+        DASHBOARD_URL, {"name": "Created By Multi Org"}, format="json"
+    )
+
+    assert response.status_code in (200, 201)
+    _assert_creator_is_slim(
+        response.json()["result"], multi_org_creator, home_organization, response
+    )
+
+
+@pytest.mark.django_db
+def test_dashboard_creator_null_is_returned_as_null(auth_client, workspace):
+    dashboard = Dashboard.no_workspace_objects.create(
+        workspace=workspace, name="No Creator"
+    )
+
+    response = auth_client.get(f"{DASHBOARD_URL}{dashboard.id}/")
+
+    assert response.status_code == 200
+    assert response.json()["result"]["created_by"] is None
+    assert response.json()["result"]["updated_by"] is None

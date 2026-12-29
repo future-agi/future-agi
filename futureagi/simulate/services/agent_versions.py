@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import re
 import tarfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
@@ -26,6 +27,11 @@ from simulate.models import (
     ProviderCredentials,
 )
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, source_entry
+from simulate.services.agent_definition import (
+    config_endpoint,
+    pinned_endpoint,
+    same_endpoint,
+)
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
 from simulate.services.connected_agent_config import (
     chat_transport_of,
@@ -36,6 +42,7 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    _last_in_production,
     becomes_production,
     bound_environments,
     create_agent_version,
@@ -54,6 +61,7 @@ from simulate.services.harness_agent_versions import (
     rejected_value_names,
     retry_preflight,
     stamp_requested_at,
+    store_endpoint_key,
     stored_choices,
     stored_version_values,
     trigger_label,
@@ -66,8 +74,12 @@ from simulate.services.harness_agent_versions import (
 from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV
-from simulate.services.voice_binding import MARKER, logical
+from simulate.services.voice_binding import CURRENT, MARKER, logical
+from simulate.services.voice_binding_writer import edit_binding
 from tracer.models.observability_provider import ObservabilityProvider
+
+if TYPE_CHECKING:
+    from simulate.services.harness_agent_changes import AgentEdit
 
 logger = structlog.get_logger(__name__)
 
@@ -1059,9 +1071,9 @@ def credentials_version(
     return version
 
 
-def endpoint_version(
-    definition: AgentDefinition, *, user: Any = None
-) -> AgentVersion | None:
+def _endpoint_parent(
+    definition: AgentDefinition,
+) -> tuple[AgentVersion, HarnessAgentVersionRuntime] | None:
     if not any(
         is_chat_endpoint(
             definition.provider, definition.agent_type, definition.websocket_url, kind
@@ -1069,10 +1081,12 @@ def endpoint_version(
         for kind in ("http", "websocket")
     ):
         return None
-    parent = _parent(definition)
+    parent = production_version(definition) or latest_version(definition)
+    if parent is None:
+        return None
     runtime = _change_parent_runtime(parent)
-    payload = dict(runtime.agent_payload or {}) if runtime else {}
-    if payload.get("connector") not in HTTP_CHAT_CONNECTORS:
+    payload = (runtime.agent_payload or {}) if runtime else {}
+    if runtime is None or payload.get("connector") not in HTTP_CHAT_CONNECTORS:
         return None
     # The URL is checked against the transport the agent was connected with.
     if not is_chat_endpoint(
@@ -1082,13 +1096,98 @@ def endpoint_version(
         chat_transport_of(payload.get("config") or {}),
     ):
         return None
+    return parent, runtime
+
+
+def _endpoint_of(definition: AgentDefinition) -> tuple[str, str, str]:
+    return (
+        str(definition.websocket_url or "").strip(),
+        str(definition.model or "").strip(),
+        str(definition.api_key or "").strip(),
+    )
+
+
+@contextmanager
+def edit_endpoint(
+    definition: AgentDefinition,
+    values: dict[str, Any],
+    submitted: Mapping[str, Any],
+    *,
+    workspace: Any,
+    selection: Any = CURRENT,
+    user: Any = None,
+) -> Iterator[None]:
+    before = _endpoint_of(definition)
+
+    def deferred() -> bool:
+        resolved = _endpoint_parent(definition)
+        if resolved is None:
+            return False
+        after = _endpoint_of(definition)
+        return after != before or pinned_endpoint(resolved[0]) not in ("", after[0])
+
+    with edit_binding(
+        definition,
+        values,
+        submitted,
+        workspace=workspace,
+        selection=selection,
+        defer_version_write=deferred,
+    ):
+        yield
+    if _endpoint_of(definition) != before:
+        endpoint_version(definition, user=user, key_sent="api_key" in values)
+
+
+def _endpoint_awaits_a_version(
+    definition: AgentDefinition, runtime: HarnessAgentVersionRuntime
+) -> bool:
+    """Whether the agent's endpoint URL was changed and production (``runtime``) still
+    has the one before: a passed version waits as a draft until a person makes it
+    production. False when production was moved back by hand: the newest version with
+    the URL started from a production version with it, later than today's."""
+    url = str(definition.websocket_url or "").strip()
+    if _endpoint_parent(definition) is None or url == config_endpoint(
+        runtime.agent_payload
+    ):
+        return False
+    with_url = _versions_of(definition).filter(
+        harness_runtime__agent_payload__config__url=url
+    )
+    newest = with_url.first()
+    return (
+        newest is None
+        or not with_url.filter(
+            id=_last_in_production(newest),
+            version_number__gt=runtime.agent_version.version_number,
+        ).exists()
+    )
+
+
+def endpoint_version(
+    definition: AgentDefinition,
+    *,
+    user: Any = None,
+    key_sent: bool = False,
+    edit: AgentEdit | None = None,
+) -> AgentVersion | None:
+    resolved = _endpoint_parent(definition)
+    if resolved is None:
+        return None
+    parent, runtime = resolved
+    payload = dict(runtime.agent_payload or {})
     config = {
-        **(payload.get("config") or {}),
+        **((edit.config if edit else None) or payload.get("config") or {}),
         "url": str(definition.websocket_url or "").strip(),
         "model": str(definition.model or "").strip(),
     }
     key = str(definition.api_key or "").strip()
-    return create_agent_version(
+    key_dropped = not key and (
+        key_sent
+        or TARGET_API_KEY_ENV in (runtime.credential_names or [])
+        or not same_endpoint(config["url"], config_endpoint(payload))
+    )
+    version = create_agent_version(
         definition,
         parent=parent,
         env=None,
@@ -1099,10 +1198,18 @@ def endpoint_version(
             },
         },
         secret_values={TARGET_API_KEY_ENV: key} if key else None,
-        remove_names=() if key else (TARGET_API_KEY_ENV,),
-        trigger=Trigger.AGENT_PAYLOAD,
+        remove_names=(TARGET_API_KEY_ENV,) if key_dropped else (),
+        prompt=edit.prompt if edit else None,
+        trigger=edit.trigger if edit else Trigger.AGENT_PAYLOAD,
         user=user,
     )
+    if key or key_dropped:
+        store_endpoint_key(version, TARGET_API_KEY_ENV, key)
+    snapshot = version.configuration_snapshot or {}
+    if snapshot.get("websocket_url") != config["url"]:
+        version.configuration_snapshot = {**snapshot, "websocket_url": config["url"]}
+        version.save(update_fields=["configuration_snapshot", "updated_at"])
+    return version
 
 
 def _configured_payload(
@@ -1220,6 +1327,8 @@ def manual_version(
     )
     if not edit.changed and (runtime is not None or _has_runtime_version(definition)):
         return parent
+    if runtime is not None and _endpoint_awaits_a_version(definition, runtime):
+        return endpoint_version(definition, user=user, edit=edit) or parent
     changes: dict[str, Any] = {}
     if runtime is None:
         changes["source"] = {}

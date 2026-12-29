@@ -30,7 +30,7 @@ from django.db.models import (
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
-from simulate.constants.hosted_harness import EGRESS_BLOCKED
+from simulate.constants.hosted_harness import DELETE_CANCEL_REASON, EGRESS_BLOCKED
 from simulate.held_back_metadata import FULL_SCOPE_READ_AT
 from simulate.models import (
     AgentFixRun,
@@ -5350,7 +5350,6 @@ _TERMINAL_STATES = frozenset(
 TERMINAL_JOB_STATES = _TERMINAL_STATES
 
 
-DELETE_CANCEL_REASON = "environment_deleted"
 FIX_SIBLING_CANCEL_REASON = "fix_sibling_canceled"
 # How a pair check (harness_versioning.validation) stops its own job: a newer default
 # move replaced the one it was checking for, or it ran past its deadline.
@@ -5500,9 +5499,11 @@ def delete_environment(
                         "hosted_harness_delete_direct_cancel_failed", job_id=job_id
                     )
                     if job_id == parent_cancel_id:
-                        _soft_delete(
-                            HostedHarnessJob.no_workspace_objects.get(id=job_id)
-                        )
+                        still_visible = HostedHarnessJob.no_workspace_objects.filter(
+                            id=job_id
+                        ).first()
+                        if still_visible is not None:
+                            _soft_delete(still_visible)
 
 
 def _close_build_source_review(job: HostedHarnessJob) -> None:
@@ -5992,6 +5993,12 @@ def request_cancellation(
             locked.state == HostedHarnessJob.State.CLEANING_UP
             and locked.cancel_requested_at is not None
         ):
+            if (
+                reason == DELETE_CANCEL_REASON
+                and locked.cancel_reason != DELETE_CANCEL_REASON
+            ):
+                locked.cancel_reason = DELETE_CANCEL_REASON
+                locked.save(update_fields=["cancel_reason", "updated_at"])
             ensure_live_stop_record(locked)
             return locked
         from simulate.services.harness_design_review import close_open_review

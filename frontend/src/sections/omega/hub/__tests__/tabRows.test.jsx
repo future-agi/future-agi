@@ -42,6 +42,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("a Hub tab row that does not fit says so", () => {
+  it("a filter row adds no line of its own to the theme's, so the line stays 1px", () => {
+    const { container } = renderAt(
+      <SortTabsLite value="" onChange={() => {}} options={[["", "All"]]} />,
+    );
+    const row = container.querySelector(".MuiTabs-root");
+    expect(getComputedStyle(row).borderBottomStyle).not.toBe("solid");
+  });
+
   it("the shared row settings show the chevrons only while the row overflows, on phones too", () => {
     expect(TAB_ROW_PROPS).toEqual({
       variant: "scrollable",

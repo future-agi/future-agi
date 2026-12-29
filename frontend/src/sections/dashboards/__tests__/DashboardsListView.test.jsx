@@ -321,4 +321,32 @@ describe("DashboardsListView — keyboard access", () => {
     expect(within(alphaRow).queryByText("BL")).not.toBeInTheDocument();
     expect(within(alphaRow).queryByText("Bob Lee")).not.toBeInTheDocument();
   });
+
+  it("renders widget counts for 0, 1, and 2 widgets without a stray space before s", () => {
+    const zeroWidgets = {
+      ...ALPHA,
+      id: "d-0",
+      name: "Empty",
+      widget_count: 0,
+    };
+    h.list = listResult({ data: [zeroWidgets, BETA, ALPHA] });
+    render(<DashboardsListView />);
+
+    const emptyRow = screen.getByRole("button", {
+      name: "Open dashboard Empty",
+    });
+    const betaRow = screen.getByRole("button", { name: "Open dashboard Beta" });
+    const alphaRow = screen.getByRole("button", {
+      name: "Open dashboard Alpha",
+    });
+
+    expect(within(emptyRow).getByText("0 widgets").textContent).toBe(
+      "0 widgets",
+    );
+    expect(within(betaRow).getByText("1 widget").textContent).toBe("1 widget");
+    expect(within(alphaRow).getByText("2 widgets").textContent).toBe(
+      "2 widgets",
+    );
+    expect(screen.queryByText(/widget\s+s/i)).not.toBeInTheDocument();
+  });
 });

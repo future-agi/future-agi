@@ -16,6 +16,9 @@ logger = structlog.get_logger(__name__)
 _SWEEP_LOOKBACK = timedelta(days=7)
 _SWEEP_GRACE = timedelta(minutes=10)
 _SWEEP_BATCH_LIMIT = 200
+# How long a seal waits for unsent sandbox usage. Well inside the sweep's lookback, so
+# usage that can never be sent does not leave the run's cost open for ever.
+_UNSENT_USAGE_WAIT = timedelta(days=1)
 
 
 @temporal_activity(time_limit=300, max_retries=10, retry_delay=30, queue="default")
@@ -24,6 +27,8 @@ def seal_hosted_harness_usage(attempt_id: str) -> dict:
     from simulate.models import HostedHarnessAttempt, HostedHarnessCleanupReceipt
     from simulate.services.harness_usage import (
         finalize_run_cost,
+        flush_pending_sandbox_runtime_events,
+        has_unsent_sandbox_runtime,
         replay_harness_usage,
     )
 
@@ -37,11 +42,29 @@ def seal_hosted_harness_usage(attempt_id: str) -> dict:
                 attempt_id=attempt.id
             )
         )
-        replay_harness_usage(attempt)
-        details = dict(receipt.details)
-        details["usage_sealed_at"] = timezone.now().isoformat()
-        receipt.details = details
-        receipt.save(update_fields=["details", "updated_at"])
+        # Before the report: while Redis is away every replay adds the report's events to
+        # this worker's bounded queue of unsent usage again, and a full queue drops usage.
+        flush_pending_sandbox_runtime_events(attempt.id)
+        now = timezone.now()
+        wait = (
+            has_unsent_sandbox_runtime(attempt.id)
+            and now - receipt.created_at < _UNSENT_USAGE_WAIT
+        )
+        if not wait:
+            replay_harness_usage(attempt)
+            details = dict(receipt.details)
+            details["usage_sealed_at"] = now.isoformat()
+            receipt.details = details
+            receipt.save(update_fields=["details", "updated_at"])
+    if wait:
+        # Outside the transaction, so what was sent stays recorded. The retries and then
+        # the sweep seal again; each interval keeps its event ids.
+        raise RuntimeError(f"sandbox usage of attempt {attempt.id} is not sent yet")
+    if has_unsent_sandbox_runtime(attempt.id):
+        logger.error(
+            "hosted_harness_usage_sealed_with_unsent_sandbox_runtime",
+            attempt_id=str(attempt.id),
+        )
     finalize_run_cost(attempt.job_id)
     return {"attempt_id": str(attempt.id), "sealed": True}
 

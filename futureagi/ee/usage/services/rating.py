@@ -482,23 +482,45 @@ PRODUCT_TO_CREDIT_CATEGORY: dict[str, str] = {
     # Living Memory
     "memory": "memory",
     "living_memory": "memory",
-    # Sandboxes & GPUs
+    # Sandboxes, GPUs & Kept Files
     "sandboxes": "sandboxes",
     "sandbox": "sandboxes",
     "gpu": "sandboxes",
     "gpus": "sandboxes",
-    # AI Gateway & Managed MCP
+    "kept_files": "sandboxes",
+    "kept_files_gb_month": "sandboxes",
+    # AI Gateway, Managed MCP, Triggers & Pass-Through
     "gateway_mcp": "gateway_mcp",
     "gateway": "gateway_mcp",
     "mcp": "gateway_mcp",
     "tools": "gateway_mcp",
     "tool": "gateway_mcp",
     "managed_spend": "gateway_mcp",
-    # Hosted Deployments
+    "trigger": "gateway_mcp",
+    "triggers": "gateway_mcp",
+    "trigger_events": "gateway_mcp",
+    "model_passthrough": "gateway_mcp",
+    "model_passthrough_usd": "gateway_mcp",
+    "paid_tool": "gateway_mcp",
+    "paid_tool_upstream_usd": "gateway_mcp",
+    # Hosted Deployments & Managed State (Postgres, KV, Object Storage)
     "deployments": "deployments",
     "deployment": "deployments",
     "agents": "deployments",
     "agent": "deployments",
+    "managed_state": "deployments",
+    "postgres": "deployments",
+    "postgres_cu_hours": "deployments",
+    "postgres_storage_gb_month": "deployments",
+    "kv": "deployments",
+    "kv_commands": "deployments",
+    "kv_storage_gb_month": "deployments",
+    "object_storage": "deployments",
+    "object_storage_gb_month": "deployments",
+    # Platform-wide AI features (covered by "all" grants only, never narrow scopes)
+    "platform": "all",
+    "ai_feature": "all",
+    "ai_feature_usd": "all",
 }
 
 
@@ -520,9 +542,17 @@ def product_to_credit_category(product_or_dimension: str) -> str | None:
         ("memory", "memory"),
         ("sandbox", "sandboxes"),
         ("gpu", "sandboxes"),
+        ("kept_files", "sandboxes"),
         ("mcp", "gateway_mcp"),
         ("gateway", "gateway_mcp"),
+        ("trigger", "gateway_mcp"),
+        ("model_passthrough", "gateway_mcp"),
+        ("paid_tool", "gateway_mcp"),
         ("deploy", "deployments"),
+        ("postgres", "deployments"),
+        ("kv_", "deployments"),
+        ("object_storage", "deployments"),
+        ("ai_feature", "all"),
     ):
         if key.startswith(prefix):
             return category

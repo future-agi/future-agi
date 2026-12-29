@@ -9,6 +9,7 @@ export const HARNESS_STAGE = {
   RUNNING: "running",
   FINALIZING: "finalizing",
   CLEANING_UP: "cleaning_up",
+  CANCELLING: "cancelling",
   COMPLETED: "completed",
   FAILED: "failed",
   CANCELED: "canceled",

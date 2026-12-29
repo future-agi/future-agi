@@ -16,9 +16,11 @@ from ee.usage.models.billing_ledger import (  # noqa: E402  (after managed_credi
     UsageEventRefusal,
 )
 from ee.usage.models.custom_billing import (
+    BANK_TRANSFER_PAYMENT_RAILS,
     CADENCE_TO_MONTHS,
     CREDIT_SCOPE_CHOICES,
     CREDIT_SCOPE_LABELS,
+    GRANT_CADENCE_TO_MONTHS,
     VALID_CREDIT_SCOPES,
     ContractBillingCadenceChoices,
     ContractInvoicePaymentRailChoices,
@@ -30,7 +32,9 @@ from ee.usage.models.custom_billing import (
     OrganizationBillingContract,
     ScopedCreditEntryTypeChoices,
     ScopedCreditGrant,
+    ScopedCreditGrantCadenceChoices,
     ScopedCreditLedgerEntry,
+    is_bank_transfer_rail,
     validate_eligible_categories,
 )
 from ee.usage.models.managed_credits import (

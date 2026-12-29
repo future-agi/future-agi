@@ -84,6 +84,35 @@ class TestRequirement:
         row = _selected(env_client, environment, workspace)[NAME]
         assert (row["required"], row["pass_threshold"]) == (True, 0.8)
 
+    @pytest.mark.parametrize(
+        ("required_rule", "required", "optional"),
+        [(True, True, True), (True, False, False), (False, True, False)],
+    )
+    def test_an_eval_is_optional_only_when_the_rule_is_on_and_another_is_required(
+        self,
+        settings,
+        env_client,  # noqa: F811
+        environment,  # noqa: F811
+        workspace,
+        added,
+        required_rule,
+        required,
+        optional,
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+        other = "conversation_coherence"
+        _assert_catalog_key(other, listed=True)
+        _template(other, ["conversation"], tags=("Conversation",))
+        assert _add(env_client, environment, workspace, other).status_code == 201
+        _requirement(
+            env_client, environment, workspace, added.id, {"required": required}
+        )
+
+        rows = _selected(env_client, environment, workspace)
+
+        assert rows[other]["optional"] is optional
+        assert rows[NAME]["optional"] is False
+
     def test_either_may_be_changed_alone(
         self,
         env_client,  # noqa: F811

@@ -22,6 +22,7 @@ import { useClassicDensity } from "src/theme/classic-density";
  *  disabled  — freeze every control (a page is in flight).
  *  loading   — show a "Loading page…" status next to the controls.
  *  leading   — node pinned to the left edge (e.g. a Stop button).
+ *  sx        — extra styles for the footer.
  *
  * @param {{
  *   page?: number,
@@ -35,6 +36,7 @@ import { useClassicDensity } from "src/theme/classic-density";
  *   disabled?: boolean,
  *   loading?: boolean,
  *   leading?: import("react").ReactNode,
+ *   sx?: import("@mui/system").SystemStyleObject<import("@mui/material/styles").Theme>,
  * }} props
  */
 export default function DataTablePagination({
@@ -49,6 +51,7 @@ export default function DataTablePagination({
   disabled = false,
   loading = false,
   leading,
+  sx,
 }) {
   const classic = useClassicDensity();
   const from = total > 0 ? page * pageSize + 1 : 0;
@@ -81,6 +84,7 @@ export default function DataTablePagination({
         flexShrink: 0,
         borderTop: "1px solid",
         borderColor: "divider",
+        ...sx,
       }}
     >
       {leading}

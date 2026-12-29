@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { agentKeys } from "src/api/agents/agentKeys";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import axios from "src/utils/axios";
+import { refreshEnvironmentViews } from "./environmentViews";
 import { LIVE_POLL_INTERVAL_MS, LIVE_RUN_STATUS } from "./liveRun.constants";
 
 export { LIVE_RUN_STATUS, isTerminalLiveRunStatus } from "./liveRun.constants";
@@ -337,6 +339,8 @@ export function useCreateRunGroup() {
           queryKey: runGroupKey(createdGroup.group_id),
         });
       }
+      refreshEnvironmentViews(queryClient);
+      queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
     },
   });
 }

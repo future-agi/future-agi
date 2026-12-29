@@ -588,6 +588,13 @@ class EvaluationResultSerializer(serializers.Serializer):
     required = serializers.BooleanField(  # type: ignore[assignment]  # the API field is named required, as Field's own
         help_text="Marked required on the environment: a failing score fails the call."
     )
+    optional = serializers.BooleanField(
+        help_text="A failing score never fails the call: another evaluation is required and this one is not."
+    )
+    pass_threshold = serializers.FloatField(
+        allow_null=True,
+        help_text="The score, 0-1, it had to reach; null when it is not judged by one.",
+    )
     subject = serializers.CharField(required=False)
     subject_kind = serializers.ChoiceField(
         choices=get_args(SubjectKind), required=False
@@ -662,7 +669,8 @@ class RunCallSerializer(serializers.Serializer):
     outcome = serializers.ChoiceField(choices=list(OUTCOME_LABELS))
     required_evals_failed = serializers.ListField(
         child=serializers.CharField(),
-        help_text="Names of the required evaluations this call failed; any one fails the call.",
+        help_text="Names of the required evaluations that failed or could not score. One that failed fails the "
+        "call; one that could not score leaves a passing call inconclusive.",
     )
     outcome_reason = serializers.CharField(required=False, allow_null=True)
     execution_status = serializers.CharField()
@@ -1112,7 +1120,8 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
     outcome = serializers.ChoiceField(choices=list(OUTCOME_LABELS))
     required_evals_failed = serializers.ListField(
         child=serializers.CharField(),
-        help_text="Names of the required evaluations this call failed; any one fails the call.",
+        help_text="Names of the required evaluations that failed or could not score. One that failed fails the "
+        "call; one that could not score leaves a passing call inconclusive.",
     )
     outcome_reason = serializers.CharField(required=False, allow_null=True)
     cost_breakdown_cents = CostBreakdownSerializer()

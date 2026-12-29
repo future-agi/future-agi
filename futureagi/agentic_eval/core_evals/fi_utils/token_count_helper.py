@@ -1,5 +1,5 @@
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -348,6 +348,32 @@ def usage_cost(
         known_total_cost(cost, **log_fields),
         {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
     )
+
+
+def combined_usage_cost(
+    costs: Iterable[tuple[str, Mapping[str, Any] | None]], **log_fields: Any
+) -> tuple[float, dict[str, str]]:
+    """``usage_cost`` for one event that bills several model objects, each given
+    with the name of the part of the work it did.
+
+    ``pricing_source: "unknown"`` makes older plans count 0 for the whole event,
+    so it is set only when no part has a known cost. Next to a known cost, the
+    parts without a price are logged and named in ``unpriced_parts``.
+    """
+    known = 0.0
+    unknown: dict[str, Mapping[str, Any]] = {}
+    for part, cost in costs:
+        if cost is not None and cost_is_unknown(cost):
+            unknown.setdefault(part, cost)
+        else:
+            known += known_total_cost(cost, part=part, **log_fields)
+    if not unknown:
+        return known, {}
+    if known <= 0:
+        return usage_cost(next(iter(unknown.values())), **log_fields)
+    parts = ",".join(sorted(unknown))
+    logger.warning("usage_cost_part_unknown", unpriced_parts=parts, **log_fields)
+    return known, {"unpriced_parts": parts}
 
 
 def calculate_total_cost(
