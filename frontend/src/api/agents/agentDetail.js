@@ -561,6 +561,18 @@ const hasActiveEnvLastRun = (data) =>
     ACTIVE_EXECUTION_STATUSES.has(row?.last_run?.status?.toLowerCase()),
   );
 
+const isRunEvent = (event) =>
+  event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
+  (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+    event.environment_id !== event.job_id);
+
+const isRunOfListedEnvironment = (event, data) =>
+  (data?.results ?? []).some((row) =>
+    event.environment_id
+      ? row.id === event.environment_id
+      : !row.last_run || row.last_run.run_test_id === event.run_test_id,
+  );
+
 const agentEnvironmentsStatusSignature = (data) =>
   (data?.results ?? [])
     .map(
@@ -580,11 +592,15 @@ export function useAgentEnvironments(agentId, { enabled = true } = {}) {
     enabled: isEnabled,
     dedupeKey: agentKeys.environments(agentId),
     matches: (event) =>
-      event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
-      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
-      event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
-      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW ||
-      event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT,
+      isRunEvent(event)
+        ? isRunOfListedEnvironment(
+            event,
+            queryClient.getQueryData(agentKeys.environments(agentId)),
+          )
+        : event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+          event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+          event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW ||
+          event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT,
     onInvalidate: () => {
       queryClient.invalidateQueries({
         queryKey: agentKeys.environments(agentId),

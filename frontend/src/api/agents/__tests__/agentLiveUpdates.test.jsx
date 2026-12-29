@@ -40,10 +40,9 @@ const axios = (await import("src/utils/axios")).default;
 const { listHarnessEnvironments } = await import(
   "src/api/simulate-environments/harnessEnvironments"
 );
-const {
-  ENVIRONMENT_UPDATE_RESOURCE,
-  MIN_FALLBACK_POLL_MS,
-} = await import("src/hooks/useEnvironmentStatusSocket");
+const { ENVIRONMENT_UPDATE_RESOURCE, MIN_FALLBACK_POLL_MS } = await import(
+  "src/hooks/useEnvironmentStatusSocket"
+);
 const { PARKED_REFETCH_MS } = await import(
   "src/api/simulate-environments/environmentStatus"
 );
@@ -127,11 +126,134 @@ describe("useAgentEnvironments live updates", () => {
       );
     }
 
-    // Connected socket suppresses fallback polling.
     const query = client
       .getQueryCache()
       .find({ queryKey: agentKeys.environments("a1") });
     expect(query.options.refetchInterval(query)).toBe(false);
+  });
+
+  const { HARNESS_JOB, SIMULATION_RUN } = ENVIRONMENT_UPDATE_RESOURCE;
+  const COMPLETED_RUN = {
+    kind: "environment",
+    test_execution_id: "ex-1",
+    run_test_id: "rt-1",
+    run_number: 1,
+    status: "completed",
+  };
+
+  const reloadsAfter = async (data, { lastRun }) => {
+    socketState.connected = true;
+    listHarnessEnvironments.mockResolvedValue({
+      count: 1,
+      total_pages: 1,
+      results: [
+        {
+          id: "env-1",
+          name: "Checkout",
+          status: "completed",
+          stage: "completed",
+          agent_version: null,
+          agent_policy: "follow",
+          last_run: lastRun,
+        },
+      ],
+    });
+    const { client, Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useAgentEnvironments("a1"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await act(async () => {
+      latestEnabledSub().onEvent({ type: "environment_update", data });
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    return invalidate.mock.calls.length;
+  };
+
+  it.each([
+    [
+      "a finished call",
+      {
+        resource: SIMULATION_RUN,
+        environment_id: "env-9",
+        run_test_id: "rt-9",
+        test_execution_id: "ex-9",
+      },
+    ],
+    [
+      "a graded call",
+      {
+        resource: SIMULATION_RUN,
+        run_test_id: "rt-9",
+        test_execution_id: "ex-9",
+        call_execution_id: "call-9",
+      },
+    ],
+    [
+      "run progress",
+      {
+        resource: HARNESS_JOB,
+        environment_id: "env-9",
+        job_id: "run-9",
+        run_test_id: "rt-9",
+        test_execution_id: "ex-9",
+      },
+    ],
+  ])(
+    "keeps the list when another agent's environment sends %s",
+    async (_, event) => {
+      expect(await reloadsAfter(event, { lastRun: COMPLETED_RUN })).toBe(0);
+    },
+  );
+
+  it("keeps the list for another environment's run while its own has never run", async () => {
+    const event = {
+      resource: SIMULATION_RUN,
+      environment_id: "env-9",
+      run_test_id: "rt-9",
+      test_execution_id: "ex-9",
+    };
+    expect(await reloadsAfter(event, { lastRun: null })).toBe(0);
+  });
+
+  it.each([
+    [
+      "a new run of an environment that ran before",
+      {
+        resource: SIMULATION_RUN,
+        run_test_id: "rt-1",
+        test_execution_id: "ex-2",
+      },
+      COMPLETED_RUN,
+    ],
+    [
+      "the first run of an environment",
+      {
+        resource: HARNESS_JOB,
+        environment_id: "env-1",
+        job_id: "run-1",
+        run_test_id: "rt-1",
+        test_execution_id: "ex-1",
+      },
+      null,
+    ],
+    [
+      "a first run that names only its run test",
+      {
+        resource: SIMULATION_RUN,
+        run_test_id: "rt-1",
+        test_execution_id: "ex-1",
+      },
+      null,
+    ],
+    [
+      "a new build",
+      { resource: HARNESS_JOB, environment_id: "env-2", job_id: "env-2" },
+      COMPLETED_RUN,
+    ],
+  ])("reloads the list for %s", async (_, event, lastRun) => {
+    expect(await reloadsAfter(event, { lastRun })).toBe(1);
   });
 
   it("polls while disconnected for active builds, parked builds, and active last_run, and stops once all finish", async () => {
@@ -162,7 +284,6 @@ describe("useAgentEnvironments live updates", () => {
       .find({ queryKey: agentKeys.environments("a1") });
     expect(query.options.refetchInterval(query)).toBe(10_000);
 
-    // Parked awaiting_approval build polls at slower parked cadence.
     act(() => {
       client.setQueryData(agentKeys.environments("a1"), {
         results: [
@@ -178,7 +299,6 @@ describe("useAgentEnvironments live updates", () => {
     });
     expect(query.options.refetchInterval(query)).toBe(PARKED_REFETCH_MS);
 
-    // Completed env whose last_run is Evaluating polls at MIN_FALLBACK_POLL_MS.
     act(() => {
       client.setQueryData(agentKeys.environments("a1"), {
         results: [
@@ -193,7 +313,6 @@ describe("useAgentEnvironments live updates", () => {
     });
     expect(query.options.refetchInterval(query)).toBe(MIN_FALLBACK_POLL_MS);
 
-    // Once env and last_run are terminal, polling stops.
     act(() => {
       client.setQueryData(agentKeys.environments("a1"), {
         results: [
