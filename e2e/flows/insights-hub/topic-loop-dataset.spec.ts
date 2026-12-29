@@ -189,7 +189,7 @@ test('INSIGHTSHUB-E2E-026: close a topic\'s loop with an eval, a dataset and an 
   await test.step('UI + PG: undo the dataset', async () => {
     await tile(page, 'Build tests').click();
     await undoIn(page, drawer(page, 'Build tests'),
-      /^This removes it from Datasets, with anything added to it since\./,
+      new RegExp(`^This removes it from Datasets with the ${expected.length} rows it has, also any that somebody added\\. If it changes before that, it stays\\.`),
       `Undone. “${dataset.name}” was removed from Datasets.`);
     await ui(tile(page, 'Build tests')).toHaveText(NOTHING_DONE['Build tests']);
     expect(await datasetsOf(probe, loop.topicId)).toEqual([{ ...dataset, deleted: true }]);

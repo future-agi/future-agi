@@ -886,6 +886,13 @@ var knownModelProviders = map[string]struct{}{
 	"xai":              {},
 }
 
+// IsKnownModelProvider reports whether prefix is a built-in provider prefix
+// already stripped by CanonicalModel.
+func IsKnownModelProvider(prefix string) bool {
+	_, ok := knownModelProviders[strings.ToLower(prefix)]
+	return ok
+}
+
 // CanonicalModel strips leading known provider prefixes ("openai/gpt-4o" ->
 // "gpt-4o", "openrouter/meta-llama/llama-3" -> "meta-llama/llama-3") so
 // provider-prefixed and canonical model names share one per-model limit.
@@ -909,16 +916,16 @@ func CanonicalModelWithProviders(model string, isProvider func(string) bool) str
 		return model
 	}
 	for {
-		idx := strings.Index(model, "/")
+		idx := strings.IndexByte(model, '/')
 		if idx <= 0 {
 			return model
 		}
 		prefix := model[:idx]
-		if isProvider != nil && isProvider(prefix) {
+		if _, ok := knownModelProviders[strings.ToLower(prefix)]; ok {
 			model = model[idx+1:]
 			continue
 		}
-		if _, ok := knownModelProviders[strings.ToLower(prefix)]; ok {
+		if isProvider != nil && isProvider(prefix) {
 			model = model[idx+1:]
 			continue
 		}
@@ -967,9 +974,6 @@ func CanonicalPerModel(in map[string]float64) map[string]float64 {
 // CanonicalModelWithProviders, keeping the lower positive limit when multiple
 // keys collapse to one id.
 func CanonicalPerModelWithProviders(in map[string]float64, isProvider func(string) bool) map[string]float64 {
-	if isProvider == nil {
-		return CanonicalPerModel(in)
-	}
 	return perModelBy(func(m string) string {
 		return CanonicalModelWithProviders(m, isProvider)
 	}, in)

@@ -30,7 +30,7 @@ describe("probeOmegaSession", () => {
     ).resolves.toEqual({ state: OMEGA_STATE.READY, code: null, message: null });
     expect(gatewayUp).toHaveBeenCalledWith(
       "/omega/api/readyz",
-      expect.objectContaining({ credentials: "omit" }),
+      expect.objectContaining({ credentials: "same-origin" }),
     );
     const gatewayDown = vi.fn(async () => {
       throw new TypeError("Failed to fetch");

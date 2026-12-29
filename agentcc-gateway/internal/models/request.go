@@ -610,7 +610,8 @@ func logitBiasError(raw json.RawMessage, err error) error {
 	return err
 }
 
-// MarshalJSON implements custom marshaling to include extra fields.
+// MarshalJSON implements custom marshaling to include extra fields. The provider
+// adapters call it directly: json.Marshal would check and copy the result once more.
 func (r ChatCompletionRequest) MarshalJSON() ([]byte, error) {
 	type Alias ChatCompletionRequest
 	data, err := json.Marshal((*Alias)(&r))

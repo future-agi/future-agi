@@ -22,10 +22,11 @@ export const getRequestedTraceAttributeKeys = (columns = []) =>
 export const getTraceAttributeRequestKey = (columns = []) =>
   JSON.stringify(getRequestedTraceAttributeKeys(columns));
 
-export const getTraceAttributeRequestParams = (columns = []) => {
-  const key = getTraceAttributeRequestKey(columns);
-  return key === "[]" ? {} : { attribute_keys: key };
-};
+export const getTraceAttributeRequestParamsFromKey = (key) =>
+  key === "[]" ? {} : { attribute_keys: key };
+
+export const getTraceAttributeRequestParams = (columns = []) =>
+  getTraceAttributeRequestParamsFromKey(getTraceAttributeRequestKey(columns));
 
 export const ATTRIBUTE_KEY_BUDGET_MESSAGE =
   "Too many custom attribute columns are selected for this view. Remove some custom columns and try again.";

@@ -113,3 +113,51 @@ func TestCallerMetadataCannotChooseThePriceTable(t *testing.T) {
 		t.Fatalf("ServedPriceTableName = %q, want the serving provider's %q", got, "gemini")
 	}
 }
+
+// Each non-chat route records the provider instance that answered, including
+// native GenAI operations that do not have a canonical chat response.
+func TestNonChatRoutesRecordServedBy(t *testing.T) {
+	observer := &servedByObserver{}
+	g := newOKGatewayWith(t, []pipeline.Plugin{observer})
+	cases := []struct {
+		name    string
+		caseDef okCase
+	}{
+		{"embeddings", okCaseNamed(t, "openai embeddings")},
+		{"images", okCaseNamed(t, "openai images")},
+		{"speech", okCaseNamed(t, "openai speech")},
+		{"speech stream", okCaseNamed(t, "openai speech stream")},
+		{"transcription", okCaseNamed(t, "openai transcription")},
+		{"translation", okCaseNamed(t, "openai translation")},
+		{"ocr", okCaseNamed(t, "mistral ocr")},
+		{"rerank", okCaseNamed(t, "cohere rerank")},
+		{"genai countTokens", okCaseNamed(t, "gemini native, slash id, countTokens")},
+		{"genai embedContent", okCaseNamed(t, "gemini native, slash id, embedContent")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			observer.mu.Lock()
+			priorCount := len(observer.servedBy)
+			observer.mu.Unlock()
+
+			contentType, body := tc.caseDef.body(t, tc.caseDef.model)
+			w := g.send(t, tc.caseDef.route, contentType, body)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", w.Code, w.Body.String())
+			}
+			observer.mu.Lock()
+			defer observer.mu.Unlock()
+			if len(observer.servedBy) <= priorCount {
+				t.Fatal("post plugins did not run")
+			}
+			served, ok := observer.servedBy[len(observer.servedBy)-1].(providers.Provider)
+			if !ok || served == nil {
+				t.Fatalf("ServedBy = %v, want the provider instance that answered", observer.servedBy[len(observer.servedBy)-1])
+			}
+			provider := observer.meta[len(observer.meta)-1]["provider"]
+			if got, want := served.ID(), provider+"_org_"+okOrg; got != want {
+				t.Fatalf("ServedBy ID = %q, want the org's own instance %q", got, want)
+			}
+		})
+	}
+}

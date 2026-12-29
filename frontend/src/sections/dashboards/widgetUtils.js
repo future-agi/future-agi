@@ -184,6 +184,10 @@ export const getDashboardMetricSeriesState = (
         metricName: metric.name,
         aggregation: metric.aggregation,
         aggregateValue: metricSeries.aggregate_value,
+        // The API caps breakdowns and reports the pre-cap count per metric.
+        seriesTotal: metric.series_total ?? null,
+        seriesTruncated: metric.series_truncated === true,
+        seriesShown: metric.series_shown,
         unit: UNIT_LESS_AGGREGATIONS.has(metric.aggregation)
           ? ""
           : metric.unit ?? "",
@@ -599,6 +603,11 @@ export const groupPieSeries = (series = []) => {
         unit: s.unit ?? "",
         hasValues: false,
         slices: [],
+        ...(s.seriesTruncated && {
+          seriesTruncated: true,
+          seriesTotal: s.seriesTotal,
+          seriesShown: s.seriesShown,
+        }),
       });
     }
     const group = byMetric.get(s.metricIndex);

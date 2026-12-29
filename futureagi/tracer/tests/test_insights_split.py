@@ -243,6 +243,166 @@ def test_a_split_report_draws_half_its_sample_from_each_group(
     }
 
 
+def _saved_split(auth_client, project):
+    """A saved split report whose first run is done, so the next one starts
+    anew."""
+    response = auth_client.post(RUNS, _split_body(project), format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    InsightRun.objects.filter(id=result["run_id"]).update(status="completed")
+    return result
+
+
+def _run_again(auth_client, project, first, scope, **body):
+    # Run again sends the scope without its groups.
+    return auth_client.post(
+        RUNS,
+        {
+            "project_id": str(project.id),
+            "config_id": first["config_id"],
+            "scope": scope,
+            **body,
+        },
+        format="json",
+    )
+
+
+@pytest.mark.django_db
+def test_run_again_of_a_split_report_keeps_its_split_and_draws_half_from_each_group(
+    auth_client, observe_project, scope_view, split
+):
+    first = _saved_split(auth_client, observe_project)
+    response = _run_again(
+        auth_client,
+        observe_project,
+        first,
+        {"filters": [], "window": WINDOW, "preset": "Custom"},
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    run = InsightRun.objects.get(id=response.json()["result"]["run_id"])
+    assert str(run.id) != str(first["run_id"])
+    # The run again put its picked units in their groups too.
+    assert len(split) == 2
+    assert split[-1]["found"] == FOUND
+    assert run.scope["compare"] == COMPARE
+    assert InsightConfig.objects.get(id=first["config_id"]).scope["compare"] == COMPARE
+    groups = list(
+        InsightUnit.objects.filter(run=run).values_list("metrics__group", flat=True)
+    )
+    assert sorted(groups) == ["a"] * 5 + ["b"] * 5
+
+
+@pytest.mark.django_db
+def test_a_carried_split_on_rows_with_no_days_is_refused(
+    auth_client, observe_project, scope_view, split
+):
+    # The saved split has no days of its own, and the rows handed over none.
+    first = _saved_split(auth_client, observe_project)
+    saved = InsightConfig.objects.get(id=first["config_id"]).scope
+    response = _run_again(
+        auth_client,
+        observe_project,
+        first,
+        {"label": "12 sessions", "preset": "fixed"},
+        population=population(12),
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "needs the days its rows ran in" in response.json()["message"]
+    assert InsightConfig.objects.get(id=first["config_id"]).scope == saved
+    assert InsightRun.objects.filter(config_id=first["config_id"]).count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("handed", [None, 12])
+def test_run_again_of_a_split_report_on_days_with_no_units_in_one_group_runs_unsplit(
+    auth_client, observe_project, scope_view, split, monkeypatch, handed
+):
+    first = _saved_split(auth_client, observe_project)
+    # On these days every unit ran Prompt v2.4.
+    monkeypatch.setattr(
+        insights_split,
+        "classify",
+        lambda project_id, unit, ids, found, start, end, run=None: dict.fromkeys(
+            ids, "a"
+        ),
+    )
+    response = _run_again(
+        auth_client,
+        observe_project,
+        first,
+        {"filters": [], "window": WINDOW, "preset": "Custom"},
+        **({"population": population(handed)} if handed else {}),
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    run = InsightRun.objects.get(id=response.json()["result"]["run_id"])
+    assert str(run.id) != str(first["run_id"])
+    # This run goes without the groups; the report keeps its split.
+    assert "compare" not in run.scope
+    assert InsightConfig.objects.get(id=first["config_id"]).scope["compare"] == COMPARE
+    assert not InsightUnit.objects.filter(run=run, metrics__has_key="group").exists()
+    if handed is None:
+        assert InsightUnit.objects.filter(run=run).count() == 10
+
+
+@pytest.mark.django_db
+def test_run_again_after_the_splits_version_is_gone_runs_without_the_split(
+    auth_client, observe_project, scope_view, split, monkeypatch
+):
+    first = _saved_split(auth_client, observe_project)
+    # The prompt version was deleted after the report was saved.
+    monkeypatch.setattr(insights_split, "candidate", lambda project, s: None)
+    response = _run_again(
+        auth_client,
+        observe_project,
+        first,
+        {"filters": [], "window": WINDOW, "preset": "Custom"},
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    run = InsightRun.objects.get(id=response.json()["result"]["run_id"])
+    assert str(run.id) != str(first["run_id"])
+    assert "compare" not in run.scope
+    assert "compare" not in InsightConfig.objects.get(id=first["config_id"]).scope
+    # No unit was put in a group.
+    assert len(split) == 1
+    assert not InsightUnit.objects.filter(run=run, metrics__has_key="group").exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("gone", [False, True])
+def test_editing_a_split_report_keeps_its_split_while_its_version_is_there(
+    auth_client, observe_project, scope_view, split, monkeypatch, gone
+):
+    # An edit decides as Run again does.
+    first = _saved_split(auth_client, observe_project)
+    if gone:
+        monkeypatch.setattr(insights_split, "candidate", lambda project, s: None)
+    response = auth_client.patch(
+        f"/tracer/insights/configs/{first['config_id']}/",
+        {"scope": {"filters": [], "window": WINDOW, "preset": "Custom"}},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    scope = InsightConfig.objects.get(id=first["config_id"]).scope
+    assert scope.get("compare") == (None if gone else COMPARE)
+
+
+@pytest.mark.django_db
+def test_a_sent_split_whose_version_is_gone_is_still_refused(
+    auth_client, observe_project, scope_view, split, monkeypatch
+):
+    first = _saved_split(auth_client, observe_project)
+    monkeypatch.setattr(insights_split, "candidate", lambda project, s: None)
+    response = _run_again(
+        auth_client,
+        observe_project,
+        first,
+        {"filters": [], "window": WINDOW, "preset": "Custom", "compare": COMPARE},
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "can see" in response.json()["message"]
+    assert InsightRun.objects.filter(config_id=first["config_id"]).count() == 1
+
+
 @pytest.mark.django_db
 def test_a_topics_rows_handed_over_are_split_over_the_splits_days(
     auth_client, observe_project, scope_view, split

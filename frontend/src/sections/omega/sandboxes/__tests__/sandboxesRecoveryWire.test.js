@@ -531,7 +531,12 @@ it("L147 a failed replacement send supplies no answer or diagnostics", async () 
   );
   const previous = await rejection(api.list());
   const replacement = await rejection(api.list());
-  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(
+    fetchImpl.mock.calls.filter(([url]) => url !== "/omega/api/healthz"),
+  ).toHaveLength(2);
+  for (const [url, init] of fetchImpl.mock.calls) {
+    if (url === "/omega/api/healthz") expect(init?.redirect).toBe("manual");
+  }
   expect(replacement.sandboxesFacts).toStrictEqual(
     facts("list", null, {
       origin: "transport",
@@ -571,7 +576,12 @@ it.each([
       mintAssertion: vi.fn().mockRejectedValue(mintFailure),
     });
     const error = await rejection(api.settings());
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(
+      fetchImpl.mock.calls.filter(([url]) => url !== "/omega/api/healthz"),
+    ).toEqual([]);
+    for (const [, init] of fetchImpl.mock.calls) {
+      expect(init?.redirect).toBe("manual");
+    }
     expect(error).toMatchObject({
       status: mintFailure.status,
       code: mintFailure.code,

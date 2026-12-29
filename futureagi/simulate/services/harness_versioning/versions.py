@@ -1011,29 +1011,82 @@ def other_agents(
     return {OTHER_AGENTS: kept} if kept else {}
 
 
+class ResolvedSources(NamedTuple):
+    """One case's file sources, resolved: those it cited, and each file's result."""
+
+    cited: list[Any]
+    results: list[Any]
+
+
+def _incoming_proofs(
+    members: list[tuple[str, Any, Any]], proofs: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """The proofs of these cases, under the cases' own keys."""
+    from simulate.services.harness_starting_records import scenario_token
+
+    by_token = {scenario_token(key): key for key, _, _ in members}
+    return {
+        by_token[scenario_token(key)]: value
+        for key, value in proofs.items()
+        if isinstance(value, dict) and scenario_token(key) in by_token
+    }
+
+
+def _sources_citing_files(content: object) -> list[Any] | None:
+    """A case's sources when at least one is a file, else ``None``."""
+    sources = content.get("sources") if isinstance(content, Mapping) else None
+    if isinstance(sources, list) and any(
+        isinstance(one, Mapping) and one.get("kind") == "file" for one in sources
+    ):
+        return sources
+    return None
+
+
+def resolve_file_sources(
+    suite_version: HarnessSuiteVersion,
+    environment_version: HarnessEnvironmentVersion,
+    proofs: Mapping[str, Any],
+) -> dict[str, ResolvedSources]:
+    """Resolve each member's file sources ahead of `record_proofs`, for a caller that
+    records under a lock: a file its proof has no digest for is read from the
+    environment's stored archive, and no lock may wait for that. Writes nothing."""
+    from simulate.services.harness_scenario_sources import stored_file_results
+
+    members = suite_cases(suite_version)
+    incoming = _incoming_proofs(members, proofs)
+    resolved: dict[str, ResolvedSources] = {}
+    for key, scenario_id, content in members:
+        sources = _sources_citing_files(content)
+        if scenario_id is None or sources is None:
+            continue
+        results = stored_file_results(
+            sources,
+            archive_key=environment_version.archive_object_key,
+            proof_sources=incoming.get(key, {}).get("sources") or [],
+        )
+        resolved[key] = ResolvedSources(cited=sources, results=results)
+    return resolved
+
+
 def record_proofs(
     suite_version: HarnessSuiteVersion,
     environment_version: HarnessEnvironmentVersion,
     proofs: object,
     job: HostedHarnessJob | None,
+    *,
+    resolved_sources: Mapping[str, ResolvedSources] | None = None,
 ) -> HarnessSuiteValidation | None:
     """Record a validation's proofs of this pair, replacing earlier entries key by key.
 
     A certification proves every member, so there is no origin or session-time filter. Locked,
     because a prove-only and a with-certify job can finish on one pair. An incoming
     ``validation_incomplete`` entry never replaces an existing one: the case was not reached.
+    Given ``resolved_sources`` (`resolve_file_sources`), no stored file is read here.
     """
-    from simulate.services.harness_starting_records import scenario_token
-
     if not isinstance(proofs, dict):
         return None
     members = suite_cases(suite_version)
-    by_token = {scenario_token(key): key for key, _, _ in members}
-    incoming = {
-        by_token[scenario_token(key)]: value
-        for key, value in proofs.items()
-        if isinstance(value, dict) and scenario_token(key) in by_token
-    }
+    incoming = _incoming_proofs(members, proofs)
     with transaction.atomic():
         validation, _ = HarnessSuiteValidation.no_workspace_objects.get_or_create(
             suite_version=suite_version,
@@ -1102,7 +1155,13 @@ def record_proofs(
         validation.save(
             update_fields=["proofs", "status", "job", "proved_at", "updated_at"]
         )
-    _store_file_sources(suite_version, environment_version, members, incoming)
+    _store_file_sources(
+        suite_version,
+        environment_version,
+        members,
+        incoming,
+        resolved=resolved_sources,
+    )
     from simulate.services.harness_readiness.release import record_proof_release_checks
 
     record_proof_release_checks(environment_version)
@@ -1114,29 +1173,29 @@ def _store_file_sources(
     environment_version: HarnessEnvironmentVersion,
     members: list[tuple[str, Any, Any]],
     incoming: Mapping[str, Any],
+    *,
+    resolved: Mapping[str, ResolvedSources] | None = None,
 ) -> None:
-    """Resolve each member's file sources once and keep the result on its scenario row."""
+    """Resolve each member's file sources once and keep the result on its scenario row.
+    ``resolved`` holds the ones the caller resolved already."""
     from simulate.services.harness_scenario_sources import stored_file_results
 
+    # Where the caller resolved them, a case that cites other sources since then reads
+    # as not checked yet: its files are not read under the caller's locks.
+    archive_key = environment_version.archive_object_key if resolved is None else None
     for key, scenario_id, content in members:
-        sources = (
-            (content or {}).get("sources") if isinstance(content, Mapping) else None
-        )
-        if (
-            scenario_id is None
-            or not isinstance(sources, list)
-            or not any(
-                isinstance(one, Mapping) and one.get("kind") == "file"
-                for one in sources
-            )
-        ):
+        sources = _sources_citing_files(content)
+        if scenario_id is None or sources is None:
             continue
-        proof = incoming.get(key) or {}
-        results = stored_file_results(
-            sources,
-            archive_key=environment_version.archive_object_key,
-            proof_sources=proof.get("sources") or [],
-        )
+        known = resolved.get(key) if resolved is not None else None
+        if known is not None and known.cited == sources:
+            results = known.results
+        else:
+            results = stored_file_results(
+                sources,
+                archive_key=archive_key,
+                proof_sources=incoming.get(key, {}).get("sources") or [],
+            )
         HostedHarnessScenario.no_workspace_objects.filter(id=scenario_id).update(
             sources=[
                 dict(one)
