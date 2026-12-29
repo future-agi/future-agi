@@ -1,7 +1,9 @@
 """OAuth 2.0 Authorization Server Provider for MCP SDK integration.
 
-Implements the OAuthAuthorizationServerProvider protocol using Django cache
-(Redis-backed) for storage of clients, codes, and tokens.
+Implements the OAuthAuthorizationServerProvider protocol. Clients and codes live
+in the Django cache (Redis-backed). Refresh grants are recorded in PostgreSQL
+(``provider_refresh_grants``), which decides whether a refresh token is still
+valid; the cache holds copies of them and the access tokens.
 """
 
 import base64
@@ -10,15 +12,25 @@ import json
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from contextvars import ContextVar
-from typing import Any, Literal, cast
+from datetime import datetime
+from functools import partial
+from typing import Annotated, Any, Literal, cast
+from uuid import uuid4
 
 import structlog
 from asgiref.sync import sync_to_async
 from django.core.cache import cache, caches
 from django.core.cache.backends.locmem import LocMemCache
 from django.core.exceptions import ImproperlyConfigured
-from django.db import DatabaseError, InterfaceError, close_old_connections
+from django.db import (
+    DEFAULT_DB_ALIAS,
+    DatabaseError,
+    InterfaceError,
+    close_old_connections,
+    connections,
+)
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
@@ -29,13 +41,24 @@ from mcp.server.auth.provider import (
     TokenError,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
+from mcp_server import provider_refresh_grants
 from mcp_server.oauth_utils import is_allowed_redirect_uri
+from mcp_server.provider_refresh_grants import (
+    GrantUnavailableError,
+    StoredRefresh,
+    tool_groups,
+)
+from mcp_server.refresh_tokens import REUSE
 
 logger = structlog.get_logger(__name__)
 _DEFAULT_CACHE = cache
 _COMMIT_EXCHANGE_LOCK = threading.Lock()
+
+# The scopes of a code or a token. However it was made or loaded, it never holds the
+# entry in which the rows keep a grant id, so no token, record or response does.
+ToolGroups = Annotated[list[str], AfterValidator(tool_groups)]
 
 # Cache key prefixes
 CLIENT_PREFIX = "mcp_oauth_client:"
@@ -62,6 +85,10 @@ REVOKED_GRANT_PREFIX = "mcp_oauth_revoked_grant:"
 # Records a refresh token consumed by rotation, keyed by its hash, so /revoke
 # can still find an older token of a grant and end the whole family.
 SPENT_REFRESH_PREFIX = "mcp_oauth_spent_refresh:"
+# Describes a refresh token while it is renewed: from before its cached entry is
+# consumed until after its spent record is written. Until the rows of a first renewal
+# are committed, /revoke finds the token only here.
+RENEWING_REFRESH_PREFIX = "mcp_oauth_renewing_refresh:"
 # Per-principal grant indexes written at mint so deactivation/revocation deletes
 # active refresh and access cache entries without scanning keys.
 USER_GRANTS_INDEX_PREFIX = "mcp_oauth_user_grants:"
@@ -73,6 +100,7 @@ CLIENT_TTL = 30 * 24 * 3600  # 30 days
 CODE_TTL = 10 * 60  # 10 minutes
 ACCESS_TTL = 3600  # 1 hour
 REFRESH_TTL = 30 * 24 * 3600  # 30 days
+RENEWING_TTL = 60  # 1 minute, for the last steps of a renewal
 APPROVE_TTL = 10 * 60  # 10 minutes
 
 # Set by the registration limit around a /register request: a short hash of the
@@ -106,11 +134,18 @@ def _principal_is_active(
 
 
 class AccountCheckUnavailable(Exception):
-    """The account behind a refresh token could not be checked.
+    """The account or the grant behind a token could not be checked.
 
     Raised as a plain exception, not TokenError, so the token endpoint answers
     with a 5xx that clients retry, instead of a 4xx that some clients read as a
     lost grant and drop the refresh token."""
+
+
+class RefreshEntryMissingError(TokenError):
+    """The cached entry of a refresh token was gone when its new pair was published.
+
+    It was evicted or consumed. The rows tell for this release, and
+    ``_was_used_elsewhere`` for earlier ones, see ``_publish_rotation``."""
 
 
 def _workspace_and_connection_is_active(
@@ -289,6 +324,18 @@ def _org_is_gated_on_fresh_connection(organization_id) -> bool:
         close_old_connections()
 
 
+def _on_fresh_connection(call: Callable[..., Any], /, **kwargs: Any) -> Any:
+    """Run a row function with the same connection handling as above. Inside an
+    open transaction the connection is the caller's, so it is left alone."""
+    if connections[DEFAULT_DB_ALIAS].in_atomic_block:
+        return call(**kwargs)
+    close_old_connections()
+    try:
+        return call(**kwargs)
+    finally:
+        close_old_connections()
+
+
 def _access_token_hash(token: str) -> str:
     # Hash the decoded bytes, decoded the way Fernet decodes them: base64
     # decoding skips stray characters, so one token has many spellings that
@@ -314,8 +361,6 @@ def access_token_is_revoked(token: str) -> bool:
     than authenticating unchecked."""
     if cache.get(_revoked_access_key(token)) is not None:
         return True
-    from datetime import datetime
-
     from mcp_server.oauth_revocation import principal_revoked_since
     from mcp_server.oauth_utils import decrypt_oauth_token
 
@@ -376,6 +421,10 @@ def _mark_refresh_hash_revoked(token_hash: str) -> None:
 
 def _spent_refresh_key(token: str) -> str:
     return f"{SPENT_REFRESH_PREFIX}{_refresh_token_hash(token)}"
+
+
+def _renewing_refresh_key(token: str) -> str:
+    return f"{RENEWING_REFRESH_PREFIX}{_refresh_token_hash(token)}"
 
 
 def _revoked_grant_key(grant_id: str) -> str:
@@ -447,6 +496,7 @@ def _record_client_owner(client_id: str, user_id: str, organization_id: str) -> 
 class FutureAGIAuthorizationCode(AuthorizationCode):
     """Authorization code with Future AGI user context."""
 
+    scopes: ToolGroups
     user_id: str
     organization_id: str
     workspace_id: str | None = None
@@ -460,6 +510,7 @@ class FutureAGIAuthorizationCode(AuthorizationCode):
 class FutureAGIAccessToken(AccessToken):
     """Access token with Future AGI user context."""
 
+    scopes: ToolGroups
     user_id: str
     organization_id: str
     workspace_id: str | None = None
@@ -472,11 +523,15 @@ class FutureAGIAccessToken(AccessToken):
     refresh_token_hash: str | None = None
     # Shared identifier for the grant family across refresh rotations.
     grant_id: str | None = None
+    # The recorded family of the grant. None for grants of earlier releases and
+    # for grants without a refresh token.
+    refresh_family_id: str | None = None
 
 
 class FutureAGIRefreshToken(RefreshToken):
     """Refresh token with Future AGI user context."""
 
+    scopes: ToolGroups
     user_id: str
     organization_id: str
     workspace_id: str | None = None
@@ -490,9 +545,14 @@ class FutureAGIRefreshToken(RefreshToken):
     session_hash: str | None = None
     # Shared identifier for the grant family across refresh rotations.
     grant_id: str | None = None
-    # Set when loaded from a spent-token record: the token was already
-    # consumed by rotation, so /revoke can end its grant but /token refuses it.
+    # The recorded family of the grant. None while it lives only in the cache.
+    refresh_family_id: str | None = None
+    # Set when the token was already consumed by rotation or its grant has
+    # ended, so /revoke can end the grant but /token refuses it.
     spent: bool = Field(default=False, exclude=True)
+    # Set together with ``spent`` when the renewal that consumed the token was
+    # still running while this request loaded it.
+    spent_while_loading: bool = Field(default=False, exclude=True)
 
 
 def _refresh_is_revoked(refresh_token: FutureAGIRefreshToken) -> bool:
@@ -501,14 +561,361 @@ def _refresh_is_revoked(refresh_token: FutureAGIRefreshToken) -> bool:
     return grant_is_revoked(refresh_token.grant_id)
 
 
+def _refresh_issued_at(payload: dict[str, Any] | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat((payload or {})["issued_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _earlier_release_issued_after(
+    token: str, *, user_id: str, grant_id: str | None
+) -> bool:
+    """Whether a pod of an earlier release issued a refresh token in the grant of
+    ``token`` after that one.
+
+    Such a pod renews in the cache and writes no rows. The last thing it writes is the
+    new pair, in the index of the user's grants. Its refresh tokens do not name their
+    grant id and those of this release do, so a pair that was published here and whose
+    rows were rolled back does not count.
+    """
+    from mcp_server.oauth_utils import decrypt_oauth_token
+
+    issued_at = _refresh_issued_at(decrypt_oauth_token(token, allow_expired=True))
+    if issued_at is None:
+        return False
+    for member in _grant_index_members(f"{USER_GRANTS_INDEX_PREFIX}{user_id}"):
+        try:
+            pair = json.loads(member)
+        except ValueError:
+            continue
+        refresh_key = pair.get("refresh_key")
+        if pair.get("grant_id") != grant_id or not refresh_key:
+            continue
+        other = decrypt_oauth_token(
+            refresh_key.removeprefix(REFRESH_PREFIX), allow_expired=True
+        )
+        if not other or other.get("grant_id"):
+            continue
+        # Pairs from before the grant was recorded are in the index too.
+        other_issued_at = _refresh_issued_at(other)
+        if other_issued_at is not None and other_issued_at > issued_at:
+            return True
+    return False
+
+
+def _spent_record_is_new(token: str) -> bool:
+    """Whether the pod that wrote the token's spent record may still be renewing it."""
+    seconds_left = _cached_seconds_left(_spent_refresh_key(token))
+    return seconds_left is not None and seconds_left > REFRESH_TTL - RENEWING_TTL
+
+
+def _earlier_release_is_renewing(token: str, record: dict[str, Any]) -> bool:
+    """Whether a pod of an earlier release, which wrote ``record``, the spent record of
+    ``token``, may still be on its way to the new pair."""
+    return _spent_record_is_new(token) and not _earlier_release_issued_after(
+        token, user_id=record["user_id"], grant_id=record.get("grant_id")
+    )
+
+
+def _has_a_successor(
+    token: str, record: dict[str, Any] | None, *, user_id: str, grant_id: str | None
+) -> bool:
+    """Whether the cache shows that a renewal of ``token`` went through. ``record`` is
+    its spent record if there is one.
+
+    This release writes that record last and names the family in it. A pod of an earlier
+    release writes it before the new pair and can stop there, so only the pair counts.
+    """
+    if record is not None:
+        if record.get("refresh_family_id") is not None:
+            return True
+        # The id under which that pod issues the new pair.
+        grant_id = record.get("grant_id")
+    return _earlier_release_issued_after(token, user_id=user_id, grant_id=grant_id)
+
+
+def _was_used_elsewhere(
+    token: str, record: dict[str, Any] | None, *, user_id: str, grant_id: str | None
+) -> bool:
+    """Whether a token was renewed although its row says unused. Its cached entry is
+    gone, and ``record`` is its spent record if there is one.
+
+    If the record of an earlier release is new, that pod may still be on its way to the
+    new pair. This is a server error, so that the client keeps the token and tries
+    again.
+    """
+    if _has_a_successor(token, record, user_id=user_id, grant_id=grant_id):
+        return True
+    if record is not None and _spent_record_is_new(token):
+        raise AccountCheckUnavailable("another pod may still renew the refresh token")
+    return False
+
+
+def _access_from_payload(token: str, payload: dict[str, Any]) -> FutureAGIAccessToken:
+    """An access token described by its own contents."""
+    return FutureAGIAccessToken(
+        token=token,
+        client_id=payload.get("client_id", ""),
+        scopes=payload.get("scope", []),
+        expires_at=(
+            int(datetime.fromisoformat(payload["expires_at"]).timestamp())
+            if payload.get("expires_at")
+            else None
+        ),
+        user_id=payload["user_id"],
+        organization_id=payload["org_id"],
+        workspace_id=payload.get("workspace_id"),
+        grant_id=payload.get("grant_id"),
+        refresh_family_id=payload.get("refresh_family_id"),
+        connection_id=payload.get("connection_id"),
+        connection_generation=payload.get("connection_generation"),
+        api_key_id=payload.get("api_key_id"),
+        cache_backed=bool(payload.get("cache_backed", False)),
+    )
+
+
+def _access_issued_at(payload: dict[str, Any]) -> float | None:
+    """When an access token was issued. Those of earlier releases name only their
+    expiry."""
+    issued_at = payload.get("issued_at")
+    try:
+        if issued_at is not None:
+            return datetime.fromisoformat(issued_at).timestamp()
+        return datetime.fromisoformat(payload["expires_at"]).timestamp() - ACCESS_TTL
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _minted_refresh_expiry(token: str) -> datetime:
+    """The expiry a refresh token was minted with, even if it has passed. The
+    configured lifetime applies only to a token that names none."""
+    from mcp_server.oauth_utils import decrypt_oauth_token, refresh_token_expiry
+
+    payload = decrypt_oauth_token(token, allow_expired=True)
+    if payload and payload.get("expires_at"):
+        return datetime.fromisoformat(payload["expires_at"])
+    return refresh_token_expiry()
+
+
+def cached_grant_id(refresh_token: str) -> str | None:
+    """The grant id in the cached entry of a refresh token, if there is one."""
+    entry = cache.get(f"{REFRESH_PREFIX}{refresh_token}")
+    return entry.get("grant_id") if isinstance(entry, dict) else None
+
+
+def _recorded_or_named_grant_id(
+    stored: StoredRefresh, payload: dict[str, Any] | None
+) -> str:
+    """The id the cached markers of a recorded grant use. The row names it. If
+    ``/mcp/oauth/token/`` recorded the grant without it, the token itself may."""
+    if stored.grant_id == stored.family_id and payload:
+        return str(payload.get("grant_id") or stored.grant_id)
+    return stored.grant_id
+
+
+def _refresh_from_row(token: str, stored: StoredRefresh) -> FutureAGIRefreshToken:
+    """What the row says about a refresh token. That is enough to end its grant,
+    not to renew it."""
+    from mcp_server.oauth_utils import decrypt_oauth_token
+
+    payload = decrypt_oauth_token(token, allow_expired=True)
+    return FutureAGIRefreshToken(
+        token=token,
+        client_id=stored.client_id,
+        scopes=list(stored.scope or ()),
+        user_id=stored.user_id,
+        organization_id=stored.organization_id,
+        workspace_id=stored.workspace_id,
+        connection_id=stored.connection_id,
+        grant_id=_recorded_or_named_grant_id(stored, payload),
+        refresh_family_id=stored.family_id,
+    )
+
+
+def _rebuild_refresh(token: str, stored: StoredRefresh) -> FutureAGIRefreshToken | None:
+    """An unused refresh token whose cached entry was evicted, or None.
+
+    It is rebuilt from its own contents, which must agree with the row. Tokens of
+    earlier releases and of ``/mcp/oauth/token/`` name no grant id.
+    """
+    from mcp_server.oauth_utils import SCOPED_REFRESH_TOKEN_TYPE, decrypt_oauth_token
+
+    payload = decrypt_oauth_token(token)
+    grant_id = _recorded_or_named_grant_id(stored, payload)
+    if (
+        not payload
+        or payload.get("type") != SCOPED_REFRESH_TOKEN_TYPE
+        or payload.get("client_id") != stored.client_id
+        or payload.get("user_id") != stored.user_id
+        or payload.get("org_id") != stored.organization_id
+        or payload.get("connection_id") != stored.connection_id
+        or payload.get("grant_id") not in (None, grant_id)
+    ):
+        return None
+    return FutureAGIRefreshToken(
+        token=token,
+        client_id=stored.client_id,
+        scopes=[
+            scope
+            for scope in payload.get("scope") or []
+            if stored.scope is None or scope in stored.scope
+        ],
+        user_id=stored.user_id,
+        organization_id=stored.organization_id,
+        workspace_id=stored.workspace_id,
+        connection_id=stored.connection_id,
+        connection_generation=payload.get("connection_generation"),
+        api_key_id=payload.get("api_key_id"),
+        session_hash=payload.get("session_hash"),
+        grant_id=grant_id,
+        refresh_family_id=stored.family_id,
+    )
+
+
+def _used_record(
+    previous: FutureAGIRefreshToken, successor: FutureAGIRefreshToken
+) -> dict[str, Any]:
+    """What the cache keeps of a renewed token, so that its grant can be ended with
+    it. The grant is named as in its successor."""
+    return {
+        **previous.model_dump(mode="json", exclude={"token"}),
+        "grant_id": successor.grant_id,
+        "refresh_family_id": successor.refresh_family_id,
+    }
+
+
+def _restore_refresh_entry(
+    refresh_token: FutureAGIRefreshToken, successor: FutureAGIRefreshToken
+) -> None:
+    """Put the cached entry of a token without a row back after its renewal failed. The
+    entry is the only copy of such a token. It comes back for ``RENEWING_TTL``, long
+    enough for the client to try again, and not for a whole refresh lifetime.
+
+    Called once, by the renewal that minted ``successor``. That token is cached only if
+    this renewal consumed the entry and published it, in one step. Otherwise the entry
+    is still there or another pod has consumed it, and nothing is changed. The entry
+    also stays away if its grant was revoked or the token has another successor.
+
+    Only ``successor`` is removed, which nobody received. The pair of another pod has
+    other keys and is never touched.
+    """
+    successor_key = f"{REFRESH_PREFIX}{successor.token}"
+    try:
+        if cache.get(successor_key) is None:
+            return
+        renewed = _has_a_successor(
+            refresh_token.token,
+            cache.get(_spent_refresh_key(refresh_token.token)),
+            user_id=refresh_token.user_id,
+            grant_id=refresh_token.grant_id,
+        )
+        if not renewed and not _refresh_is_revoked(refresh_token):
+            cache.add(
+                f"{REFRESH_PREFIX}{refresh_token.token}",
+                refresh_token.model_dump(mode="json"),
+                RENEWING_TTL,
+            )
+        cache.delete(successor_key)
+    except Exception:
+        logger.exception(
+            "oauth_refresh_entry_not_restored", client_id=refresh_token.client_id
+        )
+
+
+def _withdraw_refresh_entry(refresh_token: FutureAGIRefreshToken) -> None:
+    """Remove the cached entry that a failed renewal had written for a recorded token.
+    The row still holds the token. An earlier release reads only the entry, and may have
+    renewed the token already."""
+    try:
+        cache.delete(f"{REFRESH_PREFIX}{refresh_token.token}")
+    except Exception:
+        logger.exception(
+            "oauth_refresh_entry_not_withdrawn", client_id=refresh_token.client_id
+        )
+
+
+# How often a renewal tries to publish its pair when the entry keeps going away.
+_PUBLISH_ATTEMPTS = 3
+
+
+def _publish_rotation(
+    *,
+    previous: FutureAGIRefreshToken,
+    recorded: bool,
+    access: FutureAGIAccessToken,
+    refresh: FutureAGIRefreshToken,
+) -> None:
+    """Consume the presented token's cached entry and publish the new pair.
+
+    Runs last in the transaction that records the rotation, so raising here rolls
+    the rows back and leaves the presented token valid. That transaction holds the
+    grant's lock, so of all pods that write the rows only this one renews it now.
+
+    If this fails after the entry was consumed, a recorded token is read from its row,
+    and exchange_refresh_token puts back the entry of one that has no row.
+    """
+    grant_key = f"{REFRESH_PREFIX}{previous.token}"
+    entry = previous.model_dump(mode="json")
+    entry_written = False
+    # Written before the entry is consumed and the rows are committed, and removed
+    # only after the spent record is written. A request that finds the token used but
+    # no spent record sees by this that the renewal is not over. If the renewal fails,
+    # the record expires: removing it could remove the one of the next renewal.
+    cache.set(
+        _renewing_refresh_key(previous.token),
+        _used_record(previous, refresh),
+        RENEWING_TTL,
+    )
+    for _ in range(_PUBLISH_ATTEMPTS):
+        if cache.get(grant_key) is None:
+            # Evicted, or just consumed by a pod of an earlier release, which
+            # writes only the cache. For a grant without rows the entry was the
+            # only copy, so it is refused either way.
+            if (
+                not recorded
+                or _refresh_is_revoked(previous)
+                or _was_used_elsewhere(
+                    previous.token,
+                    cache.get(_spent_refresh_key(previous.token)),
+                    user_id=previous.user_id,
+                    grant_id=previous.grant_id,
+                )
+            ):
+                raise GrantUnavailableError
+            # Needed only for the next step, so it does not outlive this renewal.
+            entry_written = True
+            cache.set(grant_key, entry, RENEWING_TTL)
+        try:
+            _commit_token_exchange(
+                grant_key=grant_key,
+                grant_kind="refresh",
+                grant_token=previous.token,
+                access=access,
+                refresh=refresh,
+            )
+            return
+        except RefreshEntryMissingError:
+            # The entry went away after the check above. Look again.
+            continue
+        except Exception:
+            if entry_written:
+                _withdraw_refresh_entry(previous)
+            raise
+    # The token is valid and unused, only the cache does not keep its entry. That
+    # is a server error, so that the client keeps the token.
+    logger.error("oauth_refresh_entry_not_kept", client_id=previous.client_id)
+    raise AccountCheckUnavailable("the cache does not keep the refresh entry")
+
+
 _COMMIT_EXCHANGE_LUA = """
 -- Atomically verify grant & client registration, renew/backfill client
 -- attribution keys together on Redis's single clock, consume the grant, and
 -- publish the new refresh/access token pair.
-if redis.call('EXISTS', KEYS[1]) == 0 then
-    return 'grant_missing'
-end
 if ARGV[8] == '1' and redis.call('EXISTS', KEYS[7]) == 1 then
+    return 'grant_revoked'
+end
+if redis.call('EXISTS', KEYS[1]) == 0 then
     return 'grant_missing'
 end
 if redis.call('EXISTS', KEYS[2]) == 0 then
@@ -585,6 +992,17 @@ def _locmem_alive(backend: LocMemCache, made_key: str, now: float) -> bool:
         return False
     exp = expire_info.get(made_key, -1)
     return exp is None or bool(exp > now)
+
+
+def _cached_seconds_left(key: str) -> float | None:
+    """How long the cache still keeps ``key``. Not above 0 if it is gone, None if it
+    does not expire."""
+    backend = _resolve_locmem_backend()
+    if backend is None:
+        seconds: float | None = cast(Any, cache).ttl(key)
+        return seconds
+    expires_at = cast(Any, backend)._expire_info.get(backend.make_key(key), 0)
+    return None if expires_at is None else float(expires_at) - _locmem_now()
 
 
 def _try_redis_commit_token_exchange(
@@ -734,7 +1152,8 @@ def _commit_token_exchange(
 
     If registration renewal or token publication fails (including on expiry or
     transient cache errors), the grant is not consumed and any partial writes
-    are rolled back so the caller's grant remains usable.
+    are rolled back so the caller's grant remains usable. A refresh token without
+    a cached entry raises ``RefreshEntryMissingError``, a revoked one ``TokenError``.
     """
     ttl = max(CLIENT_TTL, REFRESH_TTL)
     revoked_refresh_key = (
@@ -769,7 +1188,10 @@ def _commit_token_exchange(
                 error="invalid_grant",
                 error_description="authorization code already used",
             )
-        raise TokenError(
+        refusal = (
+            RefreshEntryMissingError if redis_outcome == "grant_missing" else TokenError
+        )
+        raise refusal(
             error="invalid_grant",
             error_description="refresh token is no longer valid",
         )
@@ -837,6 +1259,7 @@ def _commit_token_exchange(
             )
 
         prior_grant_val = None if backend is not None else cache.get(grant_key)
+        consumed: bool | None = None
 
         try:
             if backend is not None:
@@ -866,7 +1289,7 @@ def _commit_token_exchange(
                         error="invalid_grant",
                         error_description="authorization code already used",
                     )
-                raise TokenError(
+                raise RefreshEntryMissingError(
                     error="invalid_grant",
                     error_description="refresh token is no longer valid",
                 )
@@ -920,7 +1343,7 @@ def _commit_token_exchange(
                         else:
                             raw_cache.pop(made, None)
                             expire_info.pop(made, None)
-            elif prior_grant_val is not None:
+            elif prior_grant_val is not None and consumed is not False:
                 restore_ttl = CODE_TTL if grant_kind == "code" else REFRESH_TTL
                 try:
                     cache.delete(new_access_key)
@@ -979,6 +1402,16 @@ def _grant_index_add(key: str, member: str, ttl: int) -> None:
     members = set(existing) if isinstance(existing, (list, set, tuple)) else set()
     members.add(member)
     cache.set(key, list(members), ttl)
+
+
+def _grant_index_members(key: str) -> list[str]:
+    """What ``_grant_index_add`` collected under ``key``. The index keeps it."""
+    redis_client = _raw_redis_client()
+    if redis_client is not None and hasattr(cache, "make_key"):
+        members = redis_client.smembers(cache.make_key(key))
+    else:
+        members = cache.get(key) or ()
+    return [m.decode("utf-8") if isinstance(m, bytes) else str(m) for m in members]
 
 
 def _grant_index_pop_all(key: str) -> list[str]:
@@ -1112,9 +1545,11 @@ def _frontend_base_url() -> str:
 
 
 class FutureAGIOAuthProvider:
-    """OAuth 2.0 provider backed by Django cache (Redis).
+    """OAuth 2.0 provider backed by Django cache (Redis) and PostgreSQL.
 
     Implements the OAuthAuthorizationServerProvider protocol from the MCP SDK.
+    Registrations and codes are cached. Refresh grants are recorded in PostgreSQL
+    and cached as copies, so losing a cached refresh token does not end its grant.
     In DEBUG mode, authorization is auto-approved using the first active user.
     In production, users are redirected to a frontend consent page.
     """
@@ -1123,6 +1558,76 @@ class FutureAGIOAuthProvider:
         # Normalize to avoid double-slash redirect paths when the URL ends with "/".
         # Example: "https://dev.futureagi.com/" -> "https://dev.futureagi.com"
         self.frontend_url = (frontend_url or _frontend_base_url()).rstrip("/")
+
+    # ── Recorded refresh grants ──────────
+
+    async def _grant_rows(self, call: Callable[..., Any], /, **kwargs: Any) -> Any:
+        """Run one function of ``provider_refresh_grants``. A database problem is
+        a server error, never a refusal, so the client keeps its token."""
+        try:
+            return await sync_to_async(_on_fresh_connection)(call, **kwargs)
+        except GrantUnavailableError as e:
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            ) from e
+        except (DatabaseError, InterfaceError) as e:
+            logger.error(
+                "oauth_refresh_grants_unavailable", error_type=type(e).__name__
+            )
+            raise AccountCheckUnavailable("the refresh grant is unavailable") from e
+
+    async def _end_family(
+        self, token: FutureAGIAccessToken | FutureAGIRefreshToken, *, reason: str
+    ) -> None:
+        """End the token's grant in the rows. A token that names no grant has
+        nothing to end there."""
+        family_id = token.refresh_family_id
+        if not family_id:
+            if not token.grant_id:
+                return
+            family_id = provider_refresh_grants.family_id_for(token.grant_id)
+        await self._grant_rows(
+            provider_refresh_grants.end,
+            family_id=family_id,
+            reason=reason,
+            grant_id=token.grant_id,
+            connection_id=token.connection_id,
+            client_id=token.client_id,
+            scope=token.scopes,
+        )
+
+    async def _has_no_row(self, refresh_token: FutureAGIRefreshToken) -> bool:
+        """Whether the rows were read and none of them holds the token, used or not.
+        False if they cannot be read: then nobody knows whether there is one."""
+        try:
+            stored: StoredRefresh | None = await self._grant_rows(
+                provider_refresh_grants.find,
+                token_hash=_refresh_token_hash(refresh_token.token),
+            )
+        except Exception:
+            return False
+        return stored is None
+
+    async def _discard_family(self, family_id: str) -> None:
+        """Remove a grant whose tokens were never handed out. Best effort: nobody
+        holds a token of it."""
+        try:
+            await self._grant_rows(provider_refresh_grants.discard, family_id=family_id)
+        except Exception:
+            logger.exception("oauth_unused_grant_not_removed", family_id=family_id)
+
+    async def _note_revocation(self, refresh_token: FutureAGIRefreshToken) -> None:
+        """Copy a revocation found in the cache to the rows, so that it outlives
+        its marker. Best effort: the marker refuses the token either way."""
+        try:
+            await self._end_family(
+                refresh_token, reason=provider_refresh_grants.CLIENT_REVOKED
+            )
+        except Exception:
+            logger.exception(
+                "oauth_revocation_not_recorded", client_id=refresh_token.client_id
+            )
 
     # ── Client Registration ──────────────────────────────────────────
 
@@ -1238,7 +1743,11 @@ class FutureAGIOAuthProvider:
         client: OAuthClientInformationFull,
         authorization_code: FutureAGIAuthorizationCode,
     ) -> OAuthToken:
-        from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
+        from mcp_server.oauth_utils import (
+            generate_oauth_token,
+            generate_refresh_token,
+            refresh_token_expiry,
+        )
 
         code_key = f"{CODE_PREFIX}{authorization_code.code}"
         if (
@@ -1310,7 +1819,11 @@ class FutureAGIOAuthProvider:
         )
 
         session_hash = authorization_code.session_hash
-        grant_id = secrets.token_urlsafe(32)
+        # Issue a refresh token only when the client registered for it. Such a
+        # grant is recorded, and its grant id is also the id of its family.
+        issue_refresh = "refresh_token" in (client.grant_types or ())
+        family_id = str(uuid4()) if issue_refresh else None
+        grant_id = family_id or secrets.token_urlsafe(32)
         # Generate access token
         access_token_str, expires_at = await sync_to_async(generate_oauth_token)(
             user_id=authorization_code.user_id,
@@ -1320,14 +1833,14 @@ class FutureAGIOAuthProvider:
             scope=authorization_code.scopes,
             session_hash=session_hash,
             grant_id=grant_id,
+            refresh_family_id=family_id,
             connection_id=connection_id,
             connection_generation=connection_generation,
             api_key_id=api_key_id,
             cache_backed=True,
         )
 
-        # Generate refresh token only when the client registered for it.
-        issue_refresh = "refresh_token" in (client.grant_types or ())
+        refresh_expires_at = refresh_token_expiry()
         refresh_token_str: str | None = None
         if issue_refresh:
             refresh_token_str = await sync_to_async(generate_refresh_token)(
@@ -1336,9 +1849,11 @@ class FutureAGIOAuthProvider:
                 client_id=authorization_code.client_id,
                 scope=authorization_code.scopes,
                 session_hash=session_hash,
+                grant_id=grant_id,
                 connection_id=connection_id,
                 connection_generation=connection_generation,
                 api_key_id=api_key_id,
+                expires_at=refresh_expires_at,
             )
 
         # Store access token metadata in cache. Each record carries the shared
@@ -1362,6 +1877,7 @@ class FutureAGIOAuthProvider:
                 else None
             ),
             grant_id=grant_id,
+            refresh_family_id=family_id,
         )
 
         # Store refresh token metadata in cache when issued
@@ -1381,18 +1897,35 @@ class FutureAGIOAuthProvider:
                 access_expires_at=access_data.expires_at,
                 session_hash=session_hash,
                 grant_id=grant_id,
+                refresh_family_id=family_id,
+            )
+            # Recorded before the code is consumed: a failure here leaves the
+            # code usable, and a published pair always has its rows.
+            await self._grant_rows(
+                provider_refresh_grants.issue,
+                family_id=family_id,
+                connection_id=connection_id,
+                client_id=authorization_code.client_id,
+                scope=authorization_code.scopes,
+                token_hash=_refresh_token_hash(refresh_token_str),
+                expires_at=refresh_expires_at,
             )
         # Parallel submissions of the same code can all reach the owner claim,
         # but they carry the same principal. Commit consumes the code, renews
         # the registration, and publishes the token pair together so a failure
         # never consumes the code without issuing tokens.
-        await sync_to_async(_commit_token_exchange)(
-            grant_key=code_key,
-            grant_kind="code",
-            grant_token=authorization_code.code,
-            access=access_data,
-            refresh=refresh_data,
-        )
+        try:
+            await sync_to_async(_commit_token_exchange)(
+                grant_key=code_key,
+                grant_kind="code",
+                grant_token=authorization_code.code,
+                access=access_data,
+                refresh=refresh_data,
+            )
+        except Exception:
+            if family_id is not None:
+                await self._discard_family(family_id)
+            raise
 
         logger.info(
             "oauth_code_exchanged",
@@ -1469,59 +2002,184 @@ class FutureAGIOAuthProvider:
             if not await sync_to_async(access_token_is_active_in_cache)(token):
                 return None
 
-        return FutureAGIAccessToken(
-            token=token,
-            client_id=payload.get("client_id", ""),
-            scopes=payload.get("scope", []),
-            expires_at=(
-                int(
-                    __import__("datetime")
-                    .datetime.fromisoformat(payload["expires_at"])
-                    .timestamp()
-                )
-                if payload.get("expires_at")
-                else None
-            ),
-            user_id=payload["user_id"],
-            organization_id=payload["org_id"],
-            workspace_id=payload.get("workspace_id"),
-            grant_id=grant_id,
-            connection_id=payload.get("connection_id"),
-            connection_generation=payload.get("connection_generation"),
-            api_key_id=payload.get("api_key_id"),
-            cache_backed=bool(payload.get("cache_backed", False)),
+        return _access_from_payload(token, payload)
+
+    async def load_access_token_to_revoke(
+        self, token: str
+    ) -> FutureAGIAccessToken | None:
+        """The access token as ``/revoke`` loads it.
+
+        A token that no longer signs in, because it expired or its cached record
+        is gone, is still read from its own contents while a refresh token of its
+        grant could be alive. It can only be used to end that grant.
+        """
+        from mcp_server.oauth_utils import (
+            decrypt_oauth_token,
+            refresh_token_ttl_seconds,
         )
 
+        loaded = await self.load_access_token(token)
+        if loaded is not None:
+            return loaded
+        payload = await sync_to_async(decrypt_oauth_token)(token, allow_expired=True)
+        if not payload or payload.get("type") != "mcp_oauth":
+            return None
+        issued_at = _access_issued_at(payload)
+        if issued_at is None or time.time() - issued_at > refresh_token_ttl_seconds():
+            return None
+        return _access_from_payload(token, payload)
+
     # ── Refresh Token ────────────────────────────────────────────────
+
+    async def _read_refresh_token(
+        self,
+        client: OAuthClientInformationFull,
+        refresh_token: str,
+        *,
+        to_renew: bool,
+    ) -> FutureAGIRefreshToken | None:
+        """The client's refresh token as the rows and the cache describe it, used
+        or not. Reading it changes nothing. Without ``to_renew``, to end its grant,
+        the row alone or a first renewal in progress is enough to describe it."""
+        spent_key = _spent_refresh_key(refresh_token)
+        # Read before the row. This release writes the record when the renewal is
+        # over, and names the family in it. A record without a family is from an
+        # earlier release, which writes it before the new pair and can still fail.
+        record = await sync_to_async(cache.get)(spent_key)
+        over = record is not None and record.get("refresh_family_id") is not None
+        renewing_there = (
+            to_renew
+            and record is not None
+            and not over
+            and await sync_to_async(_earlier_release_is_renewing)(refresh_token, record)
+        )
+        stored: StoredRefresh | None = await self._grant_rows(
+            provider_refresh_grants.find,
+            token_hash=_refresh_token_hash(refresh_token),
+        )
+        if stored is not None and stored.client_id != client.client_id:
+            return None
+        used = stored is not None and stored.used
+        ended = stored is not None and stored.revoked
+        spent = used or ended
+        renewing = None
+        spent_while_loading = False
+        data = await sync_to_async(cache.get)(f"{REFRESH_PREFIX}{refresh_token}")
+        if not over and (data is None or spent):
+            # In this order: a renewal writes its spent record before it removes the
+            # record that it is running. If neither is there, the renewal that used
+            # the token is over and its spent record was lost.
+            renewing = await sync_to_async(cache.get)(
+                _renewing_refresh_key(refresh_token)
+            )
+            latest = await sync_to_async(cache.get)(spent_key)
+            written_meanwhile = latest is not None and latest != record
+            # Without a row, a first renewal here can be waiting for its commit.
+            renewing_here = renewing is not None and (used or stored is None)
+            still_running = (
+                written_meanwhile or renewing_here or (renewing_there and not used)
+            )
+            # A grant that has ended is ended again, whoever used the token.
+            spent_while_loading = still_running and not ended
+            record = latest or record
+        if to_renew and data is None and stored is not None and not spent:
+            # The row knows only the renewals by this release.
+            if await sync_to_async(_was_used_elsewhere)(
+                refresh_token,
+                record,
+                user_id=stored.user_id,
+                grant_id=stored.grant_id,
+            ):
+                spent = True
+            else:
+                # The entry was evicted, so the token is rebuilt below. A record that
+                # is still there was left by a renewal that did not go through.
+                record, spent_while_loading = None, False
+        if data is None:
+            if record is not None:
+                # An older token already rotated out of the grant: load it from
+                # its spent record so that its grant can still be ended.
+                data = {**record, "token": refresh_token}
+                spent = True
+            elif renewing is not None and stored is None and not to_renew:
+                data = {**renewing, "token": refresh_token}
+        rt: FutureAGIRefreshToken | None = None
+        if data is not None:
+            try:
+                rt = FutureAGIRefreshToken.model_validate(data)
+            except Exception:
+                logger.exception("oauth_load_refresh_failed")
+        if rt is None and stored is not None:
+            rebuild = _rebuild_refresh if to_renew and not spent else _refresh_from_row
+            rt = await sync_to_async(rebuild)(refresh_token, stored)
+        if rt is None or rt.client_id != client.client_id:
+            return None
+        if stored is not None:
+            rt.refresh_family_id = stored.family_id
+        # A token that names its family was recorded. If its row is gone, so is
+        # the grant.
+        rt.spent = spent or (stored is None and rt.refresh_family_id is not None)
+        rt.spent_while_loading = spent_while_loading
+        # The row holds the expiry. A used or ended token has none here: its grant
+        # can be ended however old the token is.
+        rt.expires_at = (
+            None if rt.spent or stored is None else int(stored.expires_at.timestamp())
+        )
+        return rt
 
     async def load_refresh_token(
         self,
         client: OAuthClientInformationFull,
         refresh_token: str,
     ) -> FutureAGIRefreshToken | None:
-        data = await sync_to_async(cache.get)(f"{REFRESH_PREFIX}{refresh_token}")
-        if data is None:
-            # An older token already rotated out of the grant: load it from
-            # its spent record so /revoke can still end the grant family.
-            spent = await sync_to_async(cache.get)(_spent_refresh_key(refresh_token))
-            if spent is None:
-                return None
-            data = {**spent, "token": refresh_token, "spent": True}
-        # Revoked together with the access token issued with it.
-        if await sync_to_async(_refresh_token_is_revoked)(refresh_token):
+        """The refresh token as ``/token`` loads it.
+
+        A token that was used before this request ends its grant here. The SDK
+        compares the requested scopes next and may answer without calling
+        exchange_refresh_token.
+        """
+        rt = await self._read_refresh_token(client, refresh_token, to_renew=True)
+        if rt is None:
             return None
-        try:
-            rt = FutureAGIRefreshToken.model_validate(data)
-        except Exception:
-            logger.exception("oauth_load_refresh_failed")
+        # Revoked by its hash or with its whole grant. Pods of an earlier release
+        # write only these markers, so what they say is copied to the rows.
+        if await sync_to_async(_refresh_is_revoked)(rt):
+            await self._note_revocation(rt)
             return None
-        if rt.client_id != client.client_id:
+        if rt.spent_while_loading:
+            # Two requests sent the token at the same time. This one is refused,
+            # and the pair the other one receives keeps working.
+            logger.warning(
+                "oauth_refresh_token_used_concurrently",
+                client_id=rt.client_id,
+                user_id=rt.user_id,
+            )
             return None
-        if await sync_to_async(grant_is_revoked)(rt.grant_id):
-            return None
-        # The account is checked in exchange_refresh_token, not here, so that
-        # /revoke can still load and delete the token of an inactive account.
+        if rt.spent:
+            logger.warning(
+                "oauth_refresh_replay_rejected",
+                client_id=rt.client_id,
+                user_id=rt.user_id,
+                grant_id=rt.grant_id,
+            )
+            # The token was used before, or its grant has ended already. Either
+            # way nothing issued under the grant keeps working.
+            await self._end_grant(rt, reason=REUSE)
+        # The account is checked in exchange_refresh_token, not here.
         return rt
+
+    async def load_refresh_token_to_revoke(
+        self,
+        client: OAuthClientInformationFull,
+        refresh_token: str,
+    ) -> FutureAGIRefreshToken | None:
+        """The refresh token as ``/revoke`` loads it.
+
+        It loads even when it was used, or when a cached marker already says that
+        it was revoked: the rows may not say so yet, and revoke_token fails unless
+        they do. The account may be inactive. Loading by itself ends nothing.
+        """
+        return await self._read_refresh_token(client, refresh_token, to_renew=False)
 
     async def exchange_refresh_token(
         self,
@@ -1533,6 +2191,7 @@ class FutureAGIOAuthProvider:
             decrypt_oauth_token,
             generate_oauth_token,
             generate_refresh_token,
+            refresh_token_expiry,
         )
 
         token_session_hash = refresh_token.session_hash
@@ -1542,15 +2201,7 @@ class FutureAGIOAuthProvider:
                 token_session_hash = rt_payload.get("session_hash")
 
         if refresh_token.spent:
-            logger.warning(
-                "oauth_refresh_replay_rejected",
-                client_id=refresh_token.client_id,
-                user_id=refresh_token.user_id,
-                grant_id=refresh_token.grant_id,
-            )
-            # Replay of a rotated refresh token signals compromise: revoke the
-            # entire grant family so live descendant tokens stop working too.
-            await self.revoke_token(refresh_token)
+            # load_refresh_token has already ended the grant.
             raise TokenError(
                 error="invalid_grant",
                 error_description="refresh token already used or revoked",
@@ -1564,6 +2215,7 @@ class FutureAGIOAuthProvider:
                 client_id=refresh_token.client_id,
                 user_id=refresh_token.user_id,
             )
+            await self._note_revocation(refresh_token)
             raise TokenError(
                 error="invalid_grant",
                 error_description="refresh token is no longer valid",
@@ -1615,20 +2267,27 @@ class FutureAGIOAuthProvider:
                 client_id=refresh_token.client_id,
                 user_id=refresh_token.user_id,
             )
+            await self._note_revocation(refresh_token)
             raise TokenError(
                 error="invalid_grant",
                 error_description="refresh token is no longer valid",
             )
-        effective_scopes = scopes if scopes else refresh_token.scopes
-        grant_id = refresh_token.grant_id or secrets.token_urlsafe(32)
-
-        # Remember the consumed token and its grant so revoking it later still
-        # ends the grant family (tokens without a grant id join the new one).
-        spent_record = refresh_token.model_dump(mode="json", exclude={"token"})
-        spent_record["grant_id"] = grant_id
-        await sync_to_async(cache.set)(
-            _spent_refresh_key(refresh_token.token), spent_record, REFRESH_TTL
+        effective_scopes = tool_groups(scopes or refresh_token.scopes)
+        # A recorded token names its family. A grant of an earlier release is
+        # recorded by this renewal, in the family its grant id stands for (tokens
+        # without a grant id join the new one).
+        recorded = refresh_token.refresh_family_id is not None
+        family_id = (
+            refresh_token.refresh_family_id
+            or provider_refresh_grants.family_id_for(refresh_token.grant_id)
         )
+        grant_id = refresh_token.grant_id or family_id
+        token_expires_at = (
+            None
+            if recorded
+            else await sync_to_async(_minted_refresh_expiry)(refresh_token.token)
+        )
+        new_refresh_expires_at = refresh_token_expiry()
 
         # Generate new access token
         access_token_str, expires_at = await sync_to_async(generate_oauth_token)(
@@ -1639,6 +2298,7 @@ class FutureAGIOAuthProvider:
             scope=effective_scopes,
             session_hash=token_session_hash,
             grant_id=grant_id,
+            refresh_family_id=family_id,
             connection_id=refresh_token.connection_id,
             connection_generation=refresh_token.connection_generation,
             api_key_id=refresh_token.api_key_id,
@@ -1652,9 +2312,11 @@ class FutureAGIOAuthProvider:
             client_id=refresh_token.client_id,
             scope=effective_scopes,
             session_hash=token_session_hash,
+            grant_id=grant_id,
             connection_id=refresh_token.connection_id,
             connection_generation=refresh_token.connection_generation,
             api_key_id=refresh_token.api_key_id,
+            expires_at=new_refresh_expires_at,
         )
 
         # Store new access token, paired with the new refresh token
@@ -1672,6 +2334,7 @@ class FutureAGIOAuthProvider:
             cache_backed=True,
             refresh_token_hash=_refresh_token_hash(new_refresh_str),
             grant_id=grant_id,
+            refresh_family_id=family_id,
         )
 
         # Store new refresh token
@@ -1689,6 +2352,7 @@ class FutureAGIOAuthProvider:
             access_expires_at=access_data.expires_at,
             session_hash=token_session_hash,
             grant_id=grant_id,
+            refresh_family_id=family_id,
         )
         # Re-check grant revocation before committing the rotated pair in case an
         # older token of the grant was revoked while minting.
@@ -1698,17 +2362,73 @@ class FutureAGIOAuthProvider:
                 client_id=refresh_token.client_id,
                 user_id=refresh_token.user_id,
             )
+            await self._note_revocation(refresh_token)
             raise TokenError(
                 error="invalid_grant",
                 error_description="refresh token is no longer valid",
             )
-        await sync_to_async(_commit_token_exchange)(
-            grant_key=f"{REFRESH_PREFIX}{refresh_token.token}",
-            grant_kind="refresh",
-            grant_token=refresh_token.token,
-            access=access_data,
-            refresh=new_refresh_data,
-        )
+        # The rows and the cached pair change together: the pair is published as
+        # the last step of the transaction that records the rotation.
+        try:
+            await self._grant_rows(
+                provider_refresh_grants.rotate,
+                family_id=family_id,
+                grant_id=grant_id,
+                connection_id=refresh_token.connection_id,
+                client_id=refresh_token.client_id,
+                scope=refresh_token.scopes,
+                token_hash=_refresh_token_hash(refresh_token.token),
+                token_expires_at=token_expires_at,
+                recorded=recorded,
+                successor_hash=_refresh_token_hash(new_refresh_str),
+                successor_expires_at=new_refresh_expires_at,
+                publish=partial(
+                    _publish_rotation,
+                    previous=refresh_token,
+                    recorded=recorded,
+                    access=access_data,
+                    refresh=new_refresh_data,
+                ),
+            )
+        except TokenError:
+            if await sync_to_async(_refresh_is_revoked)(refresh_token):
+                await self._note_revocation(refresh_token)
+            raise
+        except Exception:
+            # The commit can fail after the entry was consumed. A recorded token is
+            # read from its row then. One that was not recorded has only the entry,
+            # which is put back only if the rows were read and do not hold the token.
+            # If only the reply to the commit was lost, they hold it as used, and its
+            # successor stays as it is.
+            if not recorded and await self._has_no_row(refresh_token):
+                await sync_to_async(_restore_refresh_entry)(
+                    refresh_token, new_refresh_data
+                )
+            raise
+
+        # Remember the consumed token and its grant for pods of an earlier
+        # release, which read only the cache. Written after the commit: left by a
+        # failed one, it would make an honest retry look like a second use.
+        try:
+            await sync_to_async(cache.set)(
+                _spent_refresh_key(refresh_token.token),
+                _used_record(refresh_token, new_refresh_data),
+                REFRESH_TTL,
+            )
+        except Exception:
+            logger.exception(
+                "oauth_spent_refresh_not_marked", client_id=refresh_token.client_id
+            )
+        # Now the renewal is over, see _publish_rotation. Also without the record
+        # above: the row says that the token is used.
+        try:
+            await sync_to_async(cache.delete)(
+                _renewing_refresh_key(refresh_token.token)
+            )
+        except Exception:
+            logger.exception(
+                "oauth_renewing_refresh_not_removed", client_id=refresh_token.client_id
+            )
 
         logger.info(
             "oauth_refresh_exchanged",
@@ -1730,10 +2450,22 @@ class FutureAGIOAuthProvider:
         self,
         token: FutureAGIAccessToken | FutureAGIRefreshToken,
     ) -> None:
+        await self._end_grant(token, reason=provider_refresh_grants.CLIENT_REVOKED)
+
+    async def _end_grant(
+        self,
+        token: FutureAGIAccessToken | FutureAGIRefreshToken,
+        *,
+        reason: str,
+    ) -> None:
+        # The rows first: once they say so, the grant cannot be renewed, and a
+        # retry after a cache error below still finds the token and finishes.
+        await self._end_family(token, reason=reason)
         if isinstance(token, FutureAGIAccessToken):
             # Mark the paired refresh token first, then the grant family, then
-            # this access token: if the refresh or grant write fails, this
-            # access token still loads so a retry can finish the whole grant.
+            # this access token. If a write fails, this access token may already
+            # be refused, because the rows above mark a recorded grant as well.
+            # /revoke still reads it from its contents, so a retry can finish.
             if token.refresh_token_hash:
                 await sync_to_async(_mark_refresh_hash_revoked)(
                     token.refresh_token_hash
