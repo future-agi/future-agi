@@ -183,17 +183,20 @@ EVAL_ROWS = [
 ]
 
 
-def scored(n, trace, value):
-    return (uuid.UUID(int=n), trace, SCORE_CONFIG, value, H0, 1)
+def scored(n, trace, value, error=0, status="completed"):
+    return (uuid.UUID(int=n), trace, SCORE_CONFIG, value, error, status, H0, 1)
 
 
-# A score eval on the same traces, with a NaN and an infinite score.
+# A score eval on the same traces, with a NaN and an infinite score, and
+# scores on an errored and a pending row.
 SCORE_ROWS = [
     scored(30, T_NEW, 0.5),
     scored(31, T_OLD, 0.25),
     scored(32, T_ROOT, 0.75),
     scored(33, T_NEW, math.inf),
     scored(34, T_OLD, math.nan),
+    scored(35, T_NEW, 1.0, error=1),
+    scored(36, T_OLD, 1.0, status="pending"),
 ]
 
 
@@ -212,7 +215,7 @@ def ch():
             )
             client.execute(
                 "INSERT INTO tracer_eval_logger (id, trace_id,"
-                " custom_eval_config_id, output_float, created_at,"
+                " custom_eval_config_id, output_float, error, status, created_at,"
                 " _peerdb_version) VALUES",
                 SCORE_ROWS,
             )
@@ -323,7 +326,8 @@ def test_a_score_eval_counts_each_finite_score_in_points(ch, settings):
     query = why_compare.compare_query(PROJECT, metric, *WINDOW, prompt([OLD]), [])
     rows = run(ch, query)
     # 0.5 on the new version, 0.25 and 0.75 on the old one, times 100; the
-    # NaN and infinite scores are left out, so every sum stays finite.
+    # NaN and infinite scores are left out, so every sum stays finite; so are
+    # the errored and pending rows' scores.
     assert by_side(rows, "traces", "m_sum", "y_sum", "y_sq") == {
         1: (1, 1.0, 50.0, 2500.0),
         0: (2, 2.0, 100.0, 6250.0),

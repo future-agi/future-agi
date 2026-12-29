@@ -6,6 +6,7 @@ from django.test import SimpleTestCase
 from simulate.models.harness_versioning import HarnessAgentVersionRuntime
 from simulate.services.agent_versions import _has_runtime_version, manual_version
 from simulate.services.harness_agent_changes import AgentEdit, Trigger
+from simulate.services.hosted_harness import HostedHarnessError
 
 
 class LegacyAgentUnblockTests(SimpleTestCase):
@@ -16,6 +17,7 @@ class LegacyAgentUnblockTests(SimpleTestCase):
     ):
         definition = SimpleNamespace(
             connector_type=connector,
+            id="agent-1",
             provider=connector,
             agent_type="voice",
             websocket_url=None,
@@ -48,6 +50,10 @@ class LegacyAgentUnblockTests(SimpleTestCase):
             patch(
                 "simulate.services.agent_versions._has_runtime_version",
                 return_value=has_runtime_version,
+            ),
+            patch(
+                "simulate.services.agent_versions.environment_owned",
+                return_value=False,
             ),
             patch(
                 "simulate.services.agent_versions._configured_connector",
@@ -142,3 +148,17 @@ class LegacyAgentUnblockTests(SimpleTestCase):
             )
         )
         excluded_qs.exists.assert_called_once_with()
+
+    def test_environment_owned_legacy_agent_is_refused(self):
+        definition = SimpleNamespace(id="agent-1")
+
+        with (
+            patch(
+                "simulate.services.agent_versions.environment_owned",
+                return_value=True,
+            ),
+            self.assertRaises(HostedHarnessError) as refused,
+        ):
+            manual_version(definition)
+
+        self.assertEqual(refused.exception.code, "managed_by_environment")

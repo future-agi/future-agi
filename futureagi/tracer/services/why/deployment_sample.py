@@ -6,7 +6,7 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_version_column,
 )
 from tracer.services.clickhouse.query_builders.base import _unix_microseconds
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
+from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.why_compare import TRACE_LOOKBACK
 from tracer.services.clickhouse.v2.query_builders.why_events import (
@@ -14,6 +14,7 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
     STATEMENT_BOUNDS,
     bounded_params,
 )
+from tracer.services.clickhouse.v2.query_builders.why_series import EVAL_COUNTED
 from tracer.services.topics.change_dimensions import (
     canonical_dimensions,
     deployment_query,
@@ -46,14 +47,13 @@ def _eval_query(metric, start, end, limit):
         raise ValueError("Invalid deployment sample size")
     table, live = eval_logger_source(include_cdc_tombstone_guard=True)
     version = eval_logger_version_column(table)
-    if metric["output"] == PASS_FAIL:
-        scored = "output_bool IS NOT NULL"
-        failed = "output_bool = 0"
-    elif metric["output"] == SCORE:
-        scored = "output_float IS NOT NULL AND isFinite(output_float)"
-        failed = "CAST(NULL, 'Nullable(UInt8)')"
-    else:
+    if metric["output"] not in EVAL_COUNTED:
         raise ValueError("Unsupported eval output")
+    failed = (
+        "output_bool = 0"
+        if metric["output"] == PASS_FAIL
+        else "CAST(NULL, 'Nullable(UInt8)')"
+    )
     # Newer installations record the definition that actually scored the
     # row. Never fill historical rows from today's template version.
     definition = (
@@ -66,7 +66,7 @@ def _eval_query(metric, start, end, limit):
             failed, definition_hash
         FROM (
             SELECT id, trace_id, created_at, ({failed}) AS failed,
-                ({live}) AS row_live, ({scored}) AS row_scored,
+                output_bool, output_float, ({live}) AS row_live,
                 ({eval_completed_predicate(table)}) AS row_completed,
                 {definition} AS definition_hash
             FROM {table}
@@ -76,7 +76,7 @@ def _eval_query(metric, start, end, limit):
             ORDER BY {version} DESC
             LIMIT 1 BY id
         )
-        WHERE row_live AND row_scored AND row_completed
+        WHERE row_live AND {EVAL_COUNTED[metric["output"]]}
         ORDER BY created_at DESC, id
         LIMIT %(cap)s
         {STATEMENT_BOUNDS}, max_result_bytes = 16777216

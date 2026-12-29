@@ -80,6 +80,52 @@ describe("DatasetColumnValuePicker exact pagination", () => {
   });
 });
 
+describe("DatasetColumnValuePicker list value on a scalar column", () => {
+  beforeEach(() => {
+    datasetValueQuery.current = {
+      data: ["English", "French", "Spanish"],
+      isLoading: false,
+      isError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+      isFetchingNextPage: false,
+    };
+  });
+
+  const renderPicker = (value, onChange = vi.fn()) =>
+    render(
+      React.createElement(DatasetColumnValuePicker, {
+        fieldType: "string",
+        value,
+        onChange,
+        property: { id: "column-1" },
+        projectId: "dataset-1",
+      }),
+    );
+
+  it("shows every value of an any-of list and keeps them on edit", () => {
+    const onChange = vi.fn();
+    renderPicker(["English", "French"], onChange);
+
+    expect(screen.getByText("English")).toBeInTheDocument();
+    expect(screen.getByText("French")).toBeInTheDocument();
+
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Spanish" } });
+    fireEvent.click(screen.getByRole("option", { name: "Spanish" }));
+    expect(onChange).toHaveBeenLastCalledWith([
+      "English",
+      "French",
+      "Spanish",
+    ]);
+  });
+
+  it("keeps the single-value editor for a one-item list", () => {
+    renderPicker(["English"]);
+    expect(screen.getByRole("combobox")).toHaveValue("English");
+  });
+});
+
 describe("unwrapScalarValue", () => {
   it("preserves arrays for canonical list operators", () => {
     expect(unwrapScalarValue(["english"], "string", "in")).toEqual(["english"]);

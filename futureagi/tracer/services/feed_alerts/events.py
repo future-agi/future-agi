@@ -110,7 +110,14 @@ def _matches(rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent) -> bool:
         return False
     value = rule.trigger_value
     if rule.trigger_type == FeedAlertTrigger.NEW_ISSUE:
-        trigger = event.event_kind == "new_issue" and not before
+        created = event.event_kind == "new_issue" and not before
+        if (getattr(rule, "filters", None) or {}).get("severities"):
+            # Grouped issues start at a placeholder medium; wait for the first grade.
+            trigger = after.get("severity_source") != "default" and (
+                created or before.get("severity_source") == "default"
+            )
+        else:
+            trigger = created
     elif rule.trigger_type == FeedAlertTrigger.SEVERITY_REACHED:
         # F6 starts at a placeholder medium; legacy clusters have a seed grade.
         assessed = after.get("severity_source") != "default"

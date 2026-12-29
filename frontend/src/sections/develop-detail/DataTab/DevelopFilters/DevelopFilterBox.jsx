@@ -296,7 +296,13 @@ export const DatasetColumnValuePicker = ({
     </Button>
   ) : null;
 
-  if (fieldType === "array" || freeSoloValues) {
+  // A list with several values (e.g. an Ask AI "A or B" answer) needs the
+  // multi-value editor even on a scalar column, or all but the first are lost.
+  if (
+    fieldType === "array" ||
+    freeSoloValues ||
+    (Array.isArray(value) && value.length > 1)
+  ) {
     const arrVal = normalizePickerValues(value);
     const suggestionValues = normalizePickerValues(suggestions);
     const customInputValue = inputValue.trim();

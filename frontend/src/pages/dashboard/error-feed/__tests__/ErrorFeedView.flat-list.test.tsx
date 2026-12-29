@@ -56,6 +56,7 @@ const issue = (
   users_affected: 1,
   fix_layer: "tools",
   trends: [],
+  events_7d: 0,
   project,
   project_id: projectId,
   last_seen: lastSeen,

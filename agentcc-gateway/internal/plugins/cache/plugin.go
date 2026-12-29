@@ -609,6 +609,9 @@ type routing struct {
 	Route      string
 	Plugins    json.RawMessage
 	Transforms json.RawMessage
+	// Effort or thinking level from a translated Messages request, kept so
+	// requests with different effort levels never share a cached fallback entry.
+	MessagesEffort string
 }
 
 // namespaceWithRouting partitions the namespace by the request's routing. A
@@ -635,6 +638,9 @@ func namespaceWithRouting(ns string, rc *models.RequestContext) string {
 	}
 	if rc.Request != nil && rc.Model != rc.Request.Model {
 		r.NamedModel = rc.Model
+	}
+	if effort := rc.Metadata["messages_effort"]; effort != "" && !isCallerMetadataKey(rc, "messages_effort") {
+		r.MessagesEffort = effort
 	}
 	if r.Provider != nil && reflect.ValueOf(*r.Provider).IsZero() {
 		r.Provider = nil // "provider": {} asks for nothing
