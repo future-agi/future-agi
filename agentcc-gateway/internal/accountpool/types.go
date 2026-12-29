@@ -162,12 +162,21 @@ type QuotaWindow struct {
 	UsedPct       float64    `json:"used_pct,omitempty"`
 	RemainingPct  float64    `json:"remaining_pct,omitempty"`
 	Status        string     `json:"status,omitempty"`
-	ResetAt       *time.Time `json:"reset_at,omitempty"`
+	ResetsAt      *time.Time `json:"resets_at,omitempty"`
+	Label         string     `json:"label,omitempty"`
+	WindowSeconds int64      `json:"window_seconds,omitempty"`
 	ResetAfterSec int64      `json:"reset_after_seconds,omitempty"`
 	LimitName     string     `json:"limit_name,omitempty"`
 }
 type QuotaSnapshot struct {
 	Windows                  []QuotaWindow `json:"windows,omitempty"`
+	RPMResetAt               *time.Time    `json:"rpm_reset_at,omitempty"`
+	TPMResetAt               *time.Time    `json:"tpm_reset_at,omitempty"`
+	RepresentativeWindow     string        `json:"representative_window,omitempty"`
+	PlanType                 string        `json:"plan_type,omitempty"`
+	OverageStatus            string        `json:"overage_status,omitempty"`
+	UsageSource              string        `json:"usage_source,omitempty"`
+	UsageSyncedAt            *time.Time    `json:"usage_synced_at,omitempty"`
 	DailyResetAt             *time.Time    `json:"daily_reset_at,omitempty"`
 	MonthlyResetAt           *time.Time    `json:"monthly_reset_at,omitempty"`
 	RPMRemaining             int64         `json:"rpm_remaining,omitempty"`
@@ -310,14 +319,15 @@ type AccountView struct {
 
 // PoolModelSummary describes a model available across caller-accessible pools.
 type PoolModelSummary struct {
-	ID              string   `json:"id"`
-	Provider        string   `json:"provider"`
-	AccountCount    int      `json:"account_count"`
-	ActiveAccounts  int      `json:"active_accounts"`
-	CoolingAccounts int      `json:"cooling_accounts"`
-	HeadroomPct     float64  `json:"headroom_pct"`
-	Scopes          []Scope  `json:"scopes"`
-	AuthTypes       []string `json:"auth_types"`
+	ID              string        `json:"id"`
+	Provider        string        `json:"provider"`
+	AccountCount    int           `json:"account_count"`
+	ActiveAccounts  int           `json:"active_accounts"`
+	CoolingAccounts int           `json:"cooling_accounts"`
+	HeadroomPct     float64       `json:"headroom_pct"`
+	Scopes          []Scope       `json:"scopes"`
+	AuthTypes       []string      `json:"auth_types"`
+	Quota           QuotaSnapshot `json:"quota"`
 }
 
 // PoolHealthSummary summarizes aggregate pool status for a caller.
@@ -350,26 +360,26 @@ type PoolHealthSummary struct {
 
 // CreateAccountRequest is the payload for POST /v1/account-pools.
 type CreateAccountRequest struct {
-	Provider          string     `json:"provider"`
-	Label             string     `json:"label"`
-	AuthType          AuthType   `json:"auth_type"`
-	Scope             Scope      `json:"scope"`
-	APIKey            string     `json:"api_key,omitempty"`
-	AccessToken       string     `json:"access_token,omitempty"`
-	RefreshToken      string     `json:"refresh_token,omitempty"`
-	OAuthAccessToken  string     `json:"oauth_access_token,omitempty"`
-	OAuthRefreshToken string     `json:"oauth_refresh_token,omitempty"`
-	TokenExpiresAt    *time.Time `json:"token_expires_at,omitempty"`
-	BaseURL           string     `json:"base_url,omitempty"`
-	Models            []string   `json:"models,omitempty"`
-	Priority          int        `json:"priority,omitempty"`
-	Weight            int        `json:"weight,omitempty"`
-	DailyTokenCap     int64      `json:"daily_token_cap,omitempty"`
-	MonthlyUSDCap     float64    `json:"monthly_usd_cap,omitempty"`
-	Strategy          Strategy   `json:"strategy,omitempty"`
-	OAuthProvider     string     `json:"oauth_provider,omitempty"`
-	Credentials       *CredentialMaterial
-	OAuthScopes       []string `json:"oauth_scopes,omitempty"`
+	Provider          string              `json:"provider"`
+	Label             string              `json:"label"`
+	AuthType          AuthType            `json:"auth_type"`
+	Scope             Scope               `json:"scope"`
+	APIKey            string              `json:"api_key,omitempty"`
+	AccessToken       string              `json:"access_token,omitempty"`
+	RefreshToken      string              `json:"refresh_token,omitempty"`
+	OAuthAccessToken  string              `json:"oauth_access_token,omitempty"`
+	OAuthRefreshToken string              `json:"oauth_refresh_token,omitempty"`
+	TokenExpiresAt    *time.Time          `json:"token_expires_at,omitempty"`
+	BaseURL           string              `json:"base_url,omitempty"`
+	Models            []string            `json:"models,omitempty"`
+	Priority          int                 `json:"priority,omitempty"`
+	Weight            int                 `json:"weight,omitempty"`
+	DailyTokenCap     int64               `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap     float64             `json:"monthly_usd_cap,omitempty"`
+	Strategy          Strategy            `json:"strategy,omitempty"`
+	OAuthProvider     string              `json:"oauth_provider,omitempty"`
+	Credentials       *CredentialMaterial `json:"credentials,omitempty"`
+	OAuthScopes       []string            `json:"oauth_scopes,omitempty"`
 }
 
 // OAuthClientConfigRequest configures a workspace's OAuth2 app credentials for a provider.

@@ -1558,6 +1558,7 @@ func (m *OAuthManager) pollDeviceAuthorization(ctx context.Context, caller Calle
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "agentcc-gateway/oauth")
 
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
@@ -1976,7 +1977,7 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 	}
 	var req *http.Request
 	var err error
-	if mat.TokenURL == AnthropicOAuthTokenURL {
+	if isAnthropicOAuthTokenURL(mat.TokenURL) {
 		bodyMap := map[string]string{
 			"grant_type":    "refresh_token",
 			"refresh_token": mat.RefreshToken,
@@ -1984,6 +1985,7 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 		if clientID != "" {
 			bodyMap["client_id"] = clientID
 		}
+		bodyMap["scope"] = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
 		if mat.ClientSecret != "" {
 			bodyMap["client_secret"] = mat.ClientSecret
 		}
@@ -2020,6 +2022,28 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 		return CredentialMaterial{}, fmt.Errorf("%w: refresh request failed", ErrOAuthExchangeFailed)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTemporaryRedirect || resp.StatusCode == http.StatusPermanentRedirect {
+		loc := strings.TrimSpace(resp.Header.Get("Location"))
+		from, ferr := url.Parse(mat.TokenURL)
+		to, terr := url.Parse(loc)
+		allowedMigration := strings.EqualFold(from.Hostname(), "console.anthropic.com") && strings.EqualFold(to.Hostname(), "platform.claude.com")
+		if ferr != nil || terr != nil || from.Hostname() == "" || !allowedMigration || !isSafeOAuthURL(loc) {
+			return CredentialMaterial{}, fmt.Errorf("%w: unsafe refresh redirect", ErrOAuthExchangeFailed)
+		}
+		resp.Body.Close()
+		req2 := req.Clone(ctx)
+		req2.URL = to
+		if req.GetBody != nil {
+			if body, berr := req.GetBody(); berr == nil {
+				req2.Body = body
+			}
+		}
+		resp, err = m.httpClient.Do(req2)
+		if err != nil {
+			return CredentialMaterial{}, fmt.Errorf("%w: refresh redirect failed", ErrOAuthExchangeFailed)
+		}
+		defer resp.Body.Close()
+	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return CredentialMaterial{}, fmt.Errorf("%w: unexpected refresh redirect (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
@@ -2032,7 +2056,11 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 
 	var tok oauthTokenResponse
 	if err := json.Unmarshal(body, &tok); err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || tok.AccessToken == "" {
-		return CredentialMaterial{}, fmt.Errorf("%w: refresh status %d", ErrOAuthExchangeFailed, resp.StatusCode)
+		detail := strings.TrimSpace(tok.Error)
+		if detail == "" {
+			detail = strings.TrimSpace(tok.ErrorDesc)
+		}
+		return CredentialMaterial{}, fmt.Errorf("%w: refresh status %d (%s)", ErrOAuthExchangeFailed, resp.StatusCode, detail)
 	}
 
 	updated := mat
@@ -2074,4 +2102,12 @@ func (m *OAuthManager) evictExpiredLocked(now time.Time) {
 			delete(m.pending, k)
 		}
 	}
+}
+
+func isAnthropicOAuthTokenURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Path, "/v1/oauth/token") && (strings.EqualFold(u.Hostname(), "platform.claude.com") || strings.EqualFold(u.Hostname(), "console.anthropic.com"))
 }

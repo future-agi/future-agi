@@ -1592,6 +1592,7 @@ func (h *Handlers) clampTimeout(d time.Duration) time.Duration {
 // ChatCompletion handles POST /v1/chat/completions.
 func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
+	r = r.WithContext(models.WithUpstreamHeaderObserver(r.Context(), rc.RecordUpstreamHeaders))
 	defer rc.Release()
 	defer h.releaseAccountPoolReservation(rc)
 	defer rc.RunFinalizers()

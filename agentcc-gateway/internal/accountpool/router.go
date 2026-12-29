@@ -1344,6 +1344,22 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		})
 		if err == nil {
 			mat = refreshed
+		} else {
+			// An expired OAuth grant must be visible to callers and excluded from this attempt.
+			// Swallowing invalid_grant/401 leaves a poisoned account selected indefinitely.
+			msg := strings.ToLower(err.Error())
+			if strings.Contains(msg, "invalid_grant") || strings.Contains(msg, "status 401") || strings.Contains(msg, "http 401") {
+				_, _ = m.store.Update(acctID, func(cur *Account) error {
+					if cur.WorkspaceID != wsID {
+						return ErrNotFound
+					}
+					cur.ReauthRequired = true
+					cur.UpdatedAt = m.now()
+					return nil
+				})
+				m.quota.Release(reservationID)
+				return nil, err
+			}
 		}
 	}
 
@@ -1814,6 +1830,7 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 	raw := m.store.List(caller.WorkspaceID)
 	type agg struct {
 		provider  string
+		quota     QuotaSnapshot
 		total     int
 		active    int
 		cooling   int
@@ -1850,6 +1867,7 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 			}
 			if snap.HeadroomPct > entry.headroom {
 				entry.headroom = snap.HeadroomPct
+				entry.quota = snap
 			}
 			entry.scopes[a.Scope] = true
 			entry.authTypes[string(a.AuthType)] = true
@@ -1879,6 +1897,7 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 			HeadroomPct:     round2(e.headroom),
 			Scopes:          scopes,
 			AuthTypes:       auths,
+			Quota:           e.quota,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -2928,8 +2947,15 @@ func accountModelKey(a *Account, model string) string {
 			found = m
 			break
 		}
-		if _, suffix, ok := strings.Cut(model, "/"); ok && found == "" && strings.EqualFold(m, suffix) {
-			found = m
+		if prefix, suffix, ok := strings.Cut(model, "/"); ok && found == "" {
+			// OpenRouter model IDs belong to OpenRouter; never let a native
+			// Anthropic account hijack openrouter/claude-* routing.
+			if strings.EqualFold(prefix, "openrouter") && !strings.EqualFold(a.Provider, "openrouter") {
+				continue
+			}
+			if strings.EqualFold(m, suffix) {
+				found = m
+			}
 		}
 	}
 	found = strings.ToLower(found)

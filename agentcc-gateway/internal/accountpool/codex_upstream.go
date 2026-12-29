@@ -1155,14 +1155,16 @@ func (p *CodexUpstreamProvider) CreateResponse(ctx context.Context, reqBody []by
 		req.Header.Set("ChatGPT-Account-Id", p.chatGPTAccountID)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("OpenAI-Beta", codexOpenAIBetaHeader)
+	req.Header.Set("originator", codexOriginatorHeader)
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
 		return nil, 0, &models.APIError{Status: http.StatusBadGateway, Code: "codex_upstream_unreachable", Message: "Failed to reach OpenAI Codex upstream"}
 	}
 	defer resp.Body.Close()
 	models.ObserveUpstreamHeaders(ctx, resp.Header)
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	body, readErr := answer.Read(ctx, resp, 10*1024*1024)
 	if readErr != nil {
 		return nil, resp.StatusCode, readErr
 	}
@@ -1191,7 +1193,7 @@ func (p *CodexUpstreamProvider) StreamResponse(ctx context.Context, reqBody []by
 	}
 	models.ObserveUpstreamHeaders(ctx, resp.Header)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, _ := answer.Read(ctx, resp, 4096)
 		resp.Body.Close()
 		return nil, resp.StatusCode, &models.APIError{Status: resp.StatusCode, UpstreamStatus: resp.StatusCode, Code: "codex_upstream_error", Message: fmt.Sprintf("OpenAI Codex upstream returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))), UpstreamHeaders: models.CopyRateLimitHeaders(resp.Header), RetryAfter: resp.Header.Get("Retry-After")}
 	}

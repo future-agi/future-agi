@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	baseCooldownDuration    = 15 * time.Second
-	maxCooldownDuration     = 5 * time.Minute
-	estCacheSavingsPerToken = 0.000002 // conservative ~$2.00 saved per 1M cached read tokens
+	baseCooldownDuration     = 15 * time.Second
+	maxCooldownDuration      = 5 * time.Minute
+	maxExplicitResetCooldown = 7 * 24 * time.Hour
+	estCacheSavingsPerToken  = 0.000002 // conservative ~$2.00 saved per 1M cached read tokens
 )
 
 type accountQuotaState struct {
@@ -530,6 +531,8 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 	monthlyReset := time.Date(now.UTC().Year(), now.UTC().Month()+1, 1, 0, 0, 0, 0, time.UTC)
 	snap := QuotaSnapshot{
 		Windows:                  cloneQuotaWindows(cp.windows),
+		RPMResetAt:               timePtr(cp.rpmResetAt),
+		TPMResetAt:               timePtr(cp.tpmResetAt),
 		DailyResetAt:             &dailyReset,
 		MonthlyResetAt:           &monthlyReset,
 		RPMRemaining:             cp.rpmRemaining,
@@ -595,12 +598,16 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 	} {
 		if raw := strings.TrimSpace(h.Get(spec.used)); raw != "" {
 			if pct, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64); err == nil {
+				if !strings.Contains(raw, "%") && pct <= 1 {
+					pct *= 100
+				}
 				w := st.windows[spec.name]
+				w.WindowSeconds = map[string]int64{"5h": 18000, "7d": 604800, "primary": 0, "secondary": 0}[spec.name]
 				w.Name = spec.name
 				w.UsedPct = clampPct(pct)
 				w.RemainingPct = round2(100 - clampPct(pct))
 				if t, ok := parseResetHeader(h.Get(spec.reset), now); ok {
-					w.ResetAt = &t
+					w.ResetsAt = &t
 					if t.After(now) {
 						w.ResetAfterSec = int64(t.Sub(now).Seconds())
 					}
@@ -732,4 +739,12 @@ func cloneQuotaWindows(in map[string]QuotaWindow) []QuotaWindow {
 		out = append(out, w)
 	}
 	return out
+}
+
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	x := t
+	return &x
 }

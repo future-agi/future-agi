@@ -103,10 +103,14 @@ func (p *Provider) endpoint(path string) string {
 
 func (p *Provider) oauthEndpoint(path string) string {
 	endpoint := p.endpoint(path)
-	if !p.oauthBearer {
+	if !p.oauthBearer && !strings.HasPrefix(strings.TrimSpace(p.apiKey), "sk-ant-oat") {
 		return endpoint
 	}
-	return endpoint + "?beta=true"
+	sep := "?"
+	if strings.Contains(endpoint, "?") {
+		sep = "&"
+	}
+	return endpoint + sep + "beta=true"
 }
 
 // acquireSemaphore takes one of the entry's upstream slots. Its error, a
@@ -373,6 +377,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 		return nil, 502, nil, models.ErrUpstreamProvider(0, "anthropic request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
@@ -408,6 +413,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 		return nil, 502, nil, models.ErrUpstreamProvider(0, "anthropic count_tokens request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
@@ -448,7 +454,8 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		p.releaseSemaphore(ctx)
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		models.ObserveUpstreamHeaders(ctx, resp.Header)
+		respBody, _ := answer.Read(ctx, resp, 1024*1024)
 		return nil, resp.StatusCode, NativeError(resp.StatusCode, resp.Header, respBody, p.apiKey)
 	}
 

@@ -248,3 +248,12 @@ unsupported POST /v1/account-pools/oauth/start
 unsupported POST /v1/account-pools/policy
 unsupported POST /v1/account-pools/test
 unsupported POST /v1/account-pools/{id}/oauth/refresh
+unsupported PUT /-/account-pools/policy
+unsupported GET /-/account-pools/{id}/usage
+unsupported POST /-/account-pools/{id}/usage/refresh
+unsupported PUT /agentcc/account-pools/policy
+unsupported GET /agentcc/account-pools/{id}/usage
+unsupported POST /agentcc/account-pools/{id}/usage/refresh
+unsupported PUT /v1/account-pools/policy
+unsupported GET /v1/account-pools/{id}/usage
+unsupported POST /v1/account-pools/{id}/usage/refresh
