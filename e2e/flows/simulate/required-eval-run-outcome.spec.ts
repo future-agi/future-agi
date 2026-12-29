@@ -98,7 +98,7 @@ test(
     await test.step('add scenarios from failing cases and read the run picker', async () => {
       await page.getByRole('button', { name: ADD_SCENARIOS, exact: true }).click({ timeout: UI_READY });
       await page.getByRole('button', { name: FAILING_SOURCE }).click({ timeout: UI_READY });
-      await expect(page.getByTestId(FAILING_PANEL).getByLabel(RUN_PICKER, { exact: true }))
+      await expect(page.getByTestId(FAILING_PANEL).getByRole('combobox', { name: RUN_PICKER, exact: true }))
         .toHaveText(NONE_PASSED, { timeout: UI_READY });
     }, { timeout: 2 * UI_READY });
 
