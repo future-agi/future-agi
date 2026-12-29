@@ -18,10 +18,18 @@ const RAW_SVG = "PHN2ZyB4bWxucz0ieCI+PC9zdmc+";
 describe("unit: normalizeImageSrc (TH-16792)", () => {
   it("normalizes raw base64 PNG, JPEG, GIF, and WebP payloads into data URIs", () => {
     expect(normalizeImageSrc(RAW_BLUE_PNG)).toBe(DATA_BLUE_PNG);
-    expect(normalizeImageSrc(RAW_JPEG)).toBe(`data:image/jpeg;base64,${RAW_JPEG}`);
-    expect(normalizeImageSrc(RAW_GIF89)).toBe(`data:image/gif;base64,${RAW_GIF89}`);
-    expect(normalizeImageSrc(RAW_GIF87)).toBe(`data:image/gif;base64,${RAW_GIF87}`);
-    expect(normalizeImageSrc(RAW_WEBP)).toBe(`data:image/webp;base64,${RAW_WEBP}`);
+    expect(normalizeImageSrc(RAW_JPEG)).toBe(
+      `data:image/jpeg;base64,${RAW_JPEG}`,
+    );
+    expect(normalizeImageSrc(RAW_GIF89)).toBe(
+      `data:image/gif;base64,${RAW_GIF89}`,
+    );
+    expect(normalizeImageSrc(RAW_GIF87)).toBe(
+      `data:image/gif;base64,${RAW_GIF87}`,
+    );
+    expect(normalizeImageSrc(RAW_WEBP)).toBe(
+      `data:image/webp;base64,${RAW_WEBP}`,
+    );
   });
 
   it("strips line wrapping whitespace from raw base64 payloads", () => {
@@ -79,9 +87,9 @@ describe("unit: normalizeImageSrc (TH-16792)", () => {
 
 describe("unit: extractPartImageSrc (TH-16792)", () => {
   it("extracts normalized image srcs across FI, OpenAI, Anthropic, Gemini, and native OTel shapes", () => {
-    expect(
-      extractPartImageSrc({ type: "image", image: RAW_BLUE_PNG }),
-    ).toBe(DATA_BLUE_PNG);
+    expect(extractPartImageSrc({ type: "image", image: RAW_BLUE_PNG })).toBe(
+      DATA_BLUE_PNG,
+    );
     expect(
       extractPartImageSrc({ type: "image", "image.url": DATA_BLUE_PNG }),
     ).toBe(DATA_BLUE_PNG);
@@ -91,9 +99,9 @@ describe("unit: extractPartImageSrc (TH-16792)", () => {
         "image_url.url": "https://cdn.example.com/pic.png",
       }),
     ).toBe("https://cdn.example.com/pic.png");
-    expect(
-      extractPartImageSrc({ "image.url": DATA_BLUE_PNG }),
-    ).toBe(DATA_BLUE_PNG);
+    expect(extractPartImageSrc({ "image.url": DATA_BLUE_PNG })).toBe(
+      DATA_BLUE_PNG,
+    );
     expect(
       extractPartImageSrc({
         type: "image_url",
@@ -140,16 +148,12 @@ describe("unit: extractPartImageSrc (TH-16792)", () => {
   });
 
   it("returns empty string for attachment refs, non-image parts, arbitrary records, and throwing getters", () => {
-    const throwingPart = Object.defineProperty(
-      { type: "image" },
-      "image",
-      {
-        enumerable: true,
-        get() {
-          throw new Error("getter must not run");
-        },
+    const throwingPart = Object.defineProperty({ type: "image" }, "image", {
+      enumerable: true,
+      get() {
+        throw new Error("getter must not run");
       },
-    );
+    });
 
     for (const part of [
       null,
@@ -185,7 +189,9 @@ describe("unit: ImageCard (TH-16792)", () => {
     expect(img).toHaveAttribute("src", DATA_BLUE_PNG);
     expect(img).toHaveAttribute("referrerpolicy", "no-referrer");
 
-    fireEvent.click(screen.getByRole("button", { name: "Open full-size preview" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open full-size preview" }),
+    );
     expect(setImageUrl).toHaveBeenCalledWith(DATA_BLUE_PNG);
   });
 

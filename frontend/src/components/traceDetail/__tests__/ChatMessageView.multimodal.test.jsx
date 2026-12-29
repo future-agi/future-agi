@@ -16,8 +16,7 @@ const RAW_BLUE_PNG =
 const DATA_BLUE_PNG = `data:image/png;base64,${RAW_BLUE_PNG}`;
 
 const GENAI_MULTIMODAL_ATTRIBUTES = {
-  "gen_ai.input.messages.0.message.content":
-    "What single color is this image?",
+  "gen_ai.input.messages.0.message.content": "What single color is this image?",
   "gen_ai.input.messages.0.message.role": "user",
   "gen_ai.input.messages.1.message_content.image": RAW_BLUE_PNG,
   "gen_ai.input.messages.1.message_content.type": "image",
