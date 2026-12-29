@@ -142,6 +142,43 @@ class TestFlattenSpanAttributes:
         assert entry["payload"].endswith("…")
 
 
+class TestFlattenRequestedKeys:
+    ROW = {
+        "attrs_string": {"keep": "k", "drop": "d", "input.value": "x"},
+        "attributes_extra": json.dumps({"extra_keep": [1, 2], "extra_drop": [3]}),
+    }
+
+    def _flatten_keys(self, keys, entry=None):
+        entry = {} if entry is None else entry
+        flatten_span_attributes_into_entry(entry, dict(self.ROW), keys=keys)
+        return entry
+
+    def test_only_requested_keys_surface(self):
+        assert self._flatten_keys(["keep", "extra_keep", "keep"]) == {
+            "keep": "k",
+            "extra_keep": [1, 2],
+        }
+
+    def test_empty_keys_surface_no_attributes(self):
+        entry = self._flatten_keys(set(), entry={"span_id": "s1"})
+        assert entry == {"span_id": "s1"}
+
+    def test_requested_skip_prefix_stays_hidden(self):
+        assert self._flatten_keys(["input.value"]) == {}
+
+    def test_requested_key_does_not_clobber_standard_column(self):
+        entry = self._flatten_keys(["keep"], entry={"keep": "standard"})
+        assert entry == {"keep": "standard"}
+
+    def test_none_keeps_every_attribute(self):
+        assert self._flatten_keys(None) == {
+            "keep": "k",
+            "drop": "d",
+            "extra_keep": [1, 2],
+            "extra_drop": [3],
+        }
+
+
 def test_observe_list_preview_truncates_utf8_without_splitting_codepoints(settings):
     settings.OBSERVABILITY_LIST_CELL_PREVIEW_MAX_BYTES = 1_024
 

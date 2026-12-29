@@ -157,7 +157,8 @@ describe("New grouping", () => {
     });
     expect(await screen.findByText("Product area · 3 groups")).toBeVisible();
     expect(screen.getByText("500 sessions")).toBeVisible();
-    expect(screen.getByText("~42 credits to start")).toBeVisible();
+    // 41.2 of the server's credits of $0.01.
+    expect(screen.getByText("~$0.42 to start")).toBeVisible();
     expect(screen.queryByText("Not billed on this deployment")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Create grouping" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -568,7 +569,7 @@ describe("lensModel", () => {
     h.pricing = { data: { billed: false } };
     setup();
     expect(screen.getByText("Not billed on this deployment")).toBeVisible();
-    expect(screen.queryByText(/credits to start/)).toBeNull();
+    expect(screen.queryByText(/to start$/)).toBeNull();
   });
 
   it("says when a grouping could not sort, in Group by and on the page", () => {

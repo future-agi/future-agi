@@ -29,6 +29,16 @@ from agentcc.services.key_metadata import (
 
 REFUSED_CODE = "key_cannot_be_replaced"
 CHANGED_CODE = "key_changed_meanwhile"
+BUDGET_NOT_MOVED_CODE = "key_budget_not_moved"
+BUDGET_NOT_MOVED = (
+    "This key was not replaced, because its budget could not be moved to the new "
+    "key. The current key still works. Try again."
+)
+# Added to a refusal when the gateway did not confirm that the new key has ended.
+NEW_KEY_NOT_CONFIRMED_ENDED = (
+    "The gateway did not confirm that it ended the new key. Nobody was given its "
+    "secret, and the gateway drops it at its next key sync."
+)
 
 # Rows that make a key what it is to another part of the product.
 _LINKED_ROWS = {

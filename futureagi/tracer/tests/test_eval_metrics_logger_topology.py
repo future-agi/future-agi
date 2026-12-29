@@ -355,6 +355,32 @@ def test_v1_default_hourly_sql_and_binds(output_type, value_sql):
 
 
 @pytest.mark.unit
+def test_v2_pass_fail_graph_plots_the_failed_rate_when_failed_is_selected():
+    default_query, default_params = EvalMetricsQueryBuilderV2(
+        EVAL_CONFIG_ID, PROJECT_ID, START, END, "day", PASS_FAIL
+    ).build()
+    failed_query, failed_params = EvalMetricsQueryBuilderV2(
+        EVAL_CONFIG_ID, PROJECT_ID, START, END, "day", PASS_FAIL, pass_fail_value=False
+    ).build()
+
+    assert "output_bool = 0" in failed_query
+    assert "output_bool = 1" not in failed_query
+    assert failed_query == default_query.replace("output_bool = 1", "output_bool = 0")
+    assert failed_params == default_params
+
+
+@pytest.mark.unit
+def test_v1_hourly_pass_fail_graph_counts_failures_when_failed_is_selected():
+    query, params = EvalMetricsQueryBuilder(
+        EVAL_CONFIG_ID, PROJECT_ID, START, END, "day", PASS_FAIL, pass_fail_value=False
+    ).build()
+
+    assert "(sum(bool_fail) * 100.0)" in query
+    assert "sum(bool_pass) + sum(bool_fail)" in query
+    assert "pass_fail_value" not in params
+
+
+@pytest.mark.unit
 def test_preaggregated_eval_graph_remains_directly_project_scoped(settings):
     """Only raw logger reads omit project_id; the rollup owns that column."""
 

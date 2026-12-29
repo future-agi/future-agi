@@ -172,6 +172,74 @@ describe("AddNewDataset", () => {
     expect(payload).not.toHaveProperty("trace_ids");
   });
 
+  async function submitAndGetPayload(props) {
+    POST.mockResolvedValueOnce({
+      data: { result: { status: "processing", dataset_id: "ds-1" } },
+    });
+    renderComponent(props);
+    const user = userEvent.setup();
+    await user.type(
+      screen.getByPlaceholderText("Enter new dataset name"),
+      "topic-dataset",
+    );
+    await user.click(screen.getByRole("button", { name: /add to dataset/i }));
+    await vi.waitFor(() => {
+      expect(POST).toHaveBeenCalledTimes(1);
+    });
+    return POST.mock.lastCall[1];
+  }
+
+  it("sends list_topic with select-all on the Trace tab", async () => {
+    const payload = await submitAndGetPayload({
+      selectAll: true,
+      currentTab: "trace",
+      selectedTraces: ["deselected-trace"],
+      selectAllFilters: [],
+      selectAllTopic: "want:topic-1",
+    });
+    expect(payload).toMatchObject({
+      select_all: true,
+      trace_ids: ["deselected-trace"],
+      filters: [],
+      list_topic: "want:topic-1",
+    });
+  });
+
+  it.each([
+    [
+      "without select-all",
+      { selectAll: false, selectAllTopic: "want:topic-1" },
+    ],
+    [
+      "on Spans",
+      {
+        selectAll: true,
+        currentTab: "spans",
+        selectedTraces: [],
+        selectedSpans: ["deselected-span"],
+        selectAllFilters: [],
+        selectAllTopic: "want:topic-1",
+      },
+    ],
+    ["when unset", { selectAll: true, selectAllFilters: [] }],
+  ])("omits list_topic %s", async (_label, props) => {
+    const payload = await submitAndGetPayload(props);
+    expect(payload).not.toHaveProperty("list_topic");
+  });
+
+  it("omits list_topic on the Trace tab with a selected span", async () => {
+    const payload = await submitAndGetPayload({
+      selectAll: true,
+      currentTab: "trace",
+      selectedNode: "span-9",
+      selectAllFilters: [],
+      selectAllTopic: "want:topic-1",
+    });
+    expect(payload).toMatchObject({ span_ids: ["span-9"] });
+    expect(payload).not.toHaveProperty("trace_ids");
+    expect(payload).not.toHaveProperty("list_topic");
+  });
+
   // ── onSuccess handler: toast variants ────────────────────────────────────
 
   it("shows info toast when result.status is not 'completed'", () => {
