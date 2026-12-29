@@ -82,7 +82,7 @@ export default function GeneratePromptDrawer({
   };
 
   const { mutate: generatePrompt } = useMutation({
-    mutationFn: async ({ prompt, runId }) => {
+    mutationFn: async ({ prompt, runId = activeRunRef.current }) => {
       const isActiveRun = () => activeRunRef.current === runId;
       let resolvedUrl;
       try {
