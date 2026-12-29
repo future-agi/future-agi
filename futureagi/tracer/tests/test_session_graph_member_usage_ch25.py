@@ -434,9 +434,10 @@ def test_every_cost_and_token_chart_point_equals_the_session_list(
             assert listed[session_id][0] == expected
         elif field == 2:
             assert listed[session_id][1] == expected
-    # Buckets with no session are zero.
-    assert points[START]["value"] == 0.0
-    assert points[START + timedelta(hours=5)]["value"] == 0.0
+    # Buckets with no session have a sum, 0, and no average.
+    of_nothing = None if metric_id == "cost" else 0.0
+    assert points[START]["value"] == of_nothing
+    assert points[START + timedelta(hours=5)]["value"] == of_nothing
     # The statement carried the member pass and its caps.
     graph_calls = [
         call for call in analytics.calls if "session_member_usage AS (" in call.sql

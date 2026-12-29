@@ -8,6 +8,7 @@ from agentcc.services.org_config_secrets import (
     ENCRYPTED_SENTINEL,
     mask_org_config_secrets,
 )
+from agentcc.services.url_safety import WEBHOOK_UNRESOLVABLE_URL_ERROR
 from agentcc.services.webhook_delivery import fixed_webhook_error
 
 
@@ -62,3 +63,11 @@ def test_fixed_webhook_error_returns_fixed_codes_without_url_or_secret():
         assert "hooks.example.com" not in msg
         assert "s3cret" not in msg
         assert "tok999" not in msg
+
+
+def test_unresolvable_webhook_error_is_preserved_for_display():
+    for exc in (
+        ValueError(WEBHOOK_UNRESOLVABLE_URL_ERROR),
+        requests.ConnectionError(WEBHOOK_UNRESOLVABLE_URL_ERROR),
+    ):
+        assert fixed_webhook_error(exc) == WEBHOOK_UNRESOLVABLE_URL_ERROR

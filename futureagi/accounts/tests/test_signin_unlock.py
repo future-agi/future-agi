@@ -1,11 +1,14 @@
 """Tests for one-time emailed sign-in unlock tokens after account-wide lockout."""
 
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
+from redis.exceptions import ConnectionError as RedisConnectionError
+from rest_framework.test import APIClient
 
 from accounts.models import User
 from accounts.services.auth_security_rate import (
@@ -55,7 +58,7 @@ class TestSigninUnlockService:
     def test_request_signin_unlock_emails_only_blocked_active_user(
         self, organization, settings
     ):
-        settings.FRONTEND_URL = "https://app.example.test"
+        settings.FRONTEND_BASE_URL = "https://app.example.test"
         user = User.objects.create_user(
             email="unlock-owner@example.com",
             password="Strong-Password-123!",
@@ -105,6 +108,30 @@ class TestSigninUnlockService:
         ) as mock_mail:
             assert request_signin_unlock(user.email) is False
             mock_mail.assert_not_called()
+
+    def test_request_signin_unlock_needs_a_backend_that_delivers(
+        self, organization, settings
+    ):
+        user = User.objects.create_user(
+            email="console-unlock@example.com",
+            password="Strong-Password-123!",
+            name="Console Unlock",
+            organization=organization,
+        )
+        _block_account(user.email)
+        delivering = settings.EMAIL_BACKEND
+
+        with patch(
+            "accounts.services.signin_unlock.send_mail", return_value=1
+        ) as mock_mail:
+            settings.EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+            assert request_signin_unlock(user.email) is False
+            mock_mail.assert_not_called()
+
+            # No link was issued, so no cooldown holds back the first real one.
+            settings.EMAIL_BACKEND = delivering
+            assert request_signin_unlock(user.email) is True
+            mock_mail.assert_called_once()
 
     def test_consume_token_clears_account_and_peer_blocks_and_is_single_use(
         self, organization
@@ -156,10 +183,18 @@ class TestSigninUnlockService:
         assert results.count(False) == 5
 
     def test_build_signin_unlock_url_formats_frontend_path(self, settings):
-        settings.FRONTEND_URL = "https://app.example.test/"
+        settings.APP_BASE_URL = "http://internal-backend:8000"
+        settings.FRONTEND_BASE_URL = "https://app.example.test/"
         url = build_signin_unlock_url("tok_abc123")
         assert (
             url == "https://app.example.test/auth/jwt/unlock-account?token=tok_abc123"
+        )
+
+    def test_build_signin_unlock_url_falls_back_to_the_app_address(self, settings):
+        settings.APP_BASE_URL = "http://localhost:3000"
+        settings.FRONTEND_BASE_URL = ""
+        assert build_signin_unlock_url("tok_abc123") == (
+            "http://localhost:3000/auth/jwt/unlock-account?token=tok_abc123"
         )
 
     def test_keep_account_block_grants_single_use_owner_pass_only_for_redeeming_peer(
@@ -197,7 +232,7 @@ class TestSigninUnlockService:
     ):
         from rest_framework.test import APIClient
 
-        settings.FRONTEND_URL = "https://app.example.test"
+        settings.FRONTEND_BASE_URL = "https://app.example.test"
         owner_ip = "198.51.100.55"
         other_ip = "203.0.113.88"
         password = "Strong-Password-123!"
@@ -345,3 +380,168 @@ class TestSigninUnlockService:
         ):
             assert has_owner_signin_pass("err@example.com", "198.51.100.1") is False
             assert consume_owner_signin_pass("err@example.com", "198.51.100.1") is False
+
+
+REDEEM_URL = "/accounts/signin-unlock/redeem/"
+OWNER_IP = "198.51.100.90"
+OTHER_IP = "203.0.113.90"
+PASSWORD = "Strong-Password-123!"
+
+
+def _redeem(token, peer=OWNER_IP, **extra):
+    return APIClient().post(
+        REDEEM_URL, {"token": token}, format="json", REMOTE_ADDR=peer, **extra
+    )
+
+
+def _sign_in(email, peer):
+    with patch("accounts.views.user.verify_recaptcha", return_value=True):
+        return APIClient().post(
+            "/accounts/token/",
+            {"email": email, "password": PASSWORD},
+            format="json",
+            REMOTE_ADDR=peer,
+        )
+
+
+@pytest.mark.django_db
+class TestSigninUnlockRedeemView:
+    """POST /accounts/signin-unlock/redeem/, from the page the email links to."""
+
+    @pytest.fixture(autouse=True)
+    def _each_peer_is_its_own_address(self, settings):
+        settings.AUTH_TRUSTED_PROXY_CIDRS = ""
+        cache.clear()
+
+    @pytest.fixture
+    def owner(self, organization):
+        owner = User.objects.create_user(
+            email="redeem-owner@example.com",
+            password=PASSWORD,
+            name="Redeem Owner",
+            organization=organization,
+        )
+        _block_account(owner.email, client_ip=OTHER_IP)
+        return owner
+
+    @pytest.fixture
+    def token(self, owner):
+        token = issue_signin_unlock_token(owner)
+        assert token is not None
+        return token
+
+    def test_the_emailed_link_lets_the_owner_sign_in_once(self, owner, settings):
+        settings.FRONTEND_BASE_URL = "https://app.example.test"
+        assert _sign_in(owner.email, OWNER_IP).status_code == 400
+
+        with patch(
+            "accounts.services.signin_unlock.send_mail", return_value=1
+        ) as mock_mail:
+            assert request_signin_unlock(owner.email) is True
+        link = re.search(
+            r"https://app\.example\.test/auth/jwt/unlock-account\?token=(\S+)",
+            mock_mail.call_args.kwargs["message"],
+        )
+        assert link is not None
+
+        response = _redeem(link.group(1))
+        assert response.status_code == 200
+        # A fixed answer: it never names the account.
+        assert response.json() == {
+            "status": True,
+            "result": {"message": "Sign-in is unlocked."},
+        }
+        assert response["Cache-Control"] == "no-store"
+
+        # Every other peer is limited as before.
+        blocked = _sign_in(owner.email, OTHER_IP)
+        assert blocked.status_code == 400
+        assert blocked.json()["result"]["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
+        # The peer that redeemed the link signs in, once.
+        assert _sign_in(owner.email, OWNER_IP).status_code == 200
+        again = _sign_in(owner.email, OWNER_IP)
+        assert again.status_code == 400
+        assert again.json()["result"]["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
+    def test_only_a_post_spends_the_token(self, owner, token):
+        client = APIClient()
+        for method in (client.get, client.head):
+            response = method(REDEEM_URL, {"token": token}, REMOTE_ADDR=OWNER_IP)
+            assert response.status_code == 405
+        assert has_owner_signin_pass(owner.email, OWNER_IP) is False
+
+        assert _redeem(token).status_code == 200
+        assert has_owner_signin_pass(owner.email, OWNER_IP) is True
+
+    @pytest.mark.parametrize(
+        ("body", "content_type"),
+        [
+            ("{}", "application/json"),
+            ("[]", "application/json"),
+            ('{"token": ""}', "application/json"),
+            ('{"token": null}', "application/json"),
+            ('{"token": 5}', "application/json"),
+            ('{"token": ["x"]}', "application/json"),
+            ('{"token": "\\ud800"}', "application/json"),
+            ('{"token":', "application/json"),
+            ("token=unknown", "application/x-www-form-urlencoded"),
+        ],
+        ids=[
+            "missing",
+            "not-an-object",
+            "empty",
+            "null",
+            "number",
+            "list",
+            "not-ascii",
+            "malformed",
+            "form",
+        ],
+    )
+    def test_a_body_without_a_token_is_refused_like_an_unknown_token(
+        self, body, content_type
+    ):
+        unknown = _redeem("unknown-token")
+        assert unknown.status_code == 400
+
+        response = APIClient().post(
+            REDEEM_URL, body, content_type=content_type, REMOTE_ADDR=OWNER_IP
+        )
+        assert response.status_code == 400
+        assert response.content == unknown.content
+        assert response["Cache-Control"] == "no-store"
+
+    def test_a_used_and_an_expired_token_are_refused_like_an_unknown_one(
+        self, owner, token
+    ):
+        unknown = _redeem("unknown-token")
+
+        assert _redeem(token).status_code == 200
+        used = _redeem(token, peer=OTHER_IP)
+        assert (used.status_code, used.content) == (400, unknown.content)
+        assert has_owner_signin_pass(owner.email, OTHER_IP) is False
+
+        expiring = issue_signin_unlock_token(owner)
+        assert expiring is not None
+        cache.clear()  # The token's time ran out.
+        expired = _redeem(expiring)
+        assert (expired.status_code, expired.content) == (400, unknown.content)
+        assert owner.email.encode() not in unknown.content
+
+    def test_an_old_session_does_not_affect_the_answer(self, token):
+        response = _redeem(token, HTTP_AUTHORIZATION="Bearer an-ended-session")
+        assert response.status_code == 200
+
+    def test_an_unavailable_store_is_a_service_error(self, token):
+        with patch(
+            "accounts.views.signin_unlock.consume_signin_unlock_token",
+            side_effect=RedisConnectionError("store unavailable"),
+        ):
+            response = _redeem(token)
+        assert response.status_code == 503
+        assert response.json()["result"]["error_code"] == "LOGIN_SERVICE_UNAVAILABLE"
+        assert response["Cache-Control"] == "no-store"
+
+        # The link still works once the store is back.
+        assert _redeem(token).status_code == 200

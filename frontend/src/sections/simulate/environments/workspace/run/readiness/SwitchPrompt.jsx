@@ -7,6 +7,21 @@ import RunPlanNote from "../RunPlanNote";
 import { RUN_PLAN_COPY as COPY } from "./readiness.constants";
 
 // Offers the version a fix saved over an older pick, with how many scenarios run on it.
+/**
+ * @typedef {object} SwitchPromptProps
+ * @property {string} envId
+ * @property {"environment" | "suite"} piece
+ * @property {import("../dialog/runDialog.types").VersionPicks} picks
+ * @property {import("../dialog/runDialog.types").Version} saved
+ * @property {string[] | null} [keys]
+ * @property {string[] | null} [exclude]
+ * @property {number} [trials]
+ * @property {boolean} [enabled]
+ * @property {() => void} onSwitch
+ * @property {() => void} onKeep
+ */
+
+/** @param {SwitchPromptProps} props */
 export default function SwitchPrompt({
   envId,
   piece,
@@ -32,7 +47,12 @@ export default function SwitchPrompt({
           <Button variant="outlined" size="small" onClick={onSwitch}>
             {COPY.switchVersion(named(saved))}
           </Button>
-          <Button variant="outlined" size="small" color="inherit" onClick={onKeep}>
+          <Button
+            variant="outlined"
+            size="small"
+            color="inherit"
+            onClick={onKeep}
+          >
             {COPY.keepVersion}
           </Button>
         </>

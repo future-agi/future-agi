@@ -8,7 +8,7 @@ import pytest
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.topics import TopicAssignment, TopicSessionFact
 from tracer.models.why import RESCORE_CONFIG_KEY, WhyExplanation
-from tracer.services.why import explanations, topic_series
+from tracer.services.why import explanations, pairs, topic_series
 from tracer.tests._topics import live, topic
 from tracer.tests.test_why_topic_series import DAY, END, URL, _request
 from tracer.tests.test_why_topic_series import enabled as enabled
@@ -73,6 +73,7 @@ def test_submit_and_revalidate_eval(scene, auth_client, output, reverse, directi
     assert metric["output"] == ("SCORE" if output == "score" else "PASS_FAIL")
     assert bool(metric.get("reverse_output")) == reverse
     assert metric["higher_is_better"] is direction
+    assert (metric["higher_is_better"] is True) == pairs.flips_on_pass(metric)
     assert explanations._metric_readable(row)
     scene.template.config = {"output": output, "reverse_output": not reverse}
     scene.template.save(update_fields=["config"])

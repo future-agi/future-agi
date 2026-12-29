@@ -140,7 +140,8 @@ export function releaseAnnotations(releases, theme) {
       borderWidth: 0,
       style: {
         color: theme.palette.text.tertiary,
-        background: "transparent",
+        // The label is centred on its own line, which must not run through it.
+        background: theme.palette.background.paper,
         fontSize: theme.typography?.s3?.fontSize,
       },
     },

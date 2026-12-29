@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { KeyOptimizerMapping } from "src/sections/test-detail/CreateEditOptimization/common";
+import { KeyOptimizerMapping } from "src/api/simulate-environments/optimizerLabels";
 
 /**
  * The past self-improvement (agent-prompt-optimiser) runs for one execution —
@@ -49,9 +49,10 @@ export function mapOptimizationRuns(raw) {
 export function useOptimizationRuns(executionId) {
   const query = useQuery({
     queryKey: ["agent-optimization-runs", executionId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
         .get(endpoints.optimizeSimulate.getOptimizationRuns(), {
+          signal,
           params: { test_execution_id: executionId, page: 1, page_size: 50 },
         })
         .then((res) => res.data),

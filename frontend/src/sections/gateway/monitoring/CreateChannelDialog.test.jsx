@@ -89,6 +89,22 @@ describe("CreateChannelDialog", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("requires an https URL for Microsoft Teams", async () => {
+    const user = userEvent.setup();
+    render(<CreateChannelDialog open onClose={vi.fn()} gatewayId="default" />);
+
+    await user.click(screen.getByLabelText(/Type/));
+    await user.click(screen.getByRole("option", { name: "Microsoft Teams" }));
+    await user.type(screen.getByLabelText(/Channel name/), "teams-alerts");
+    await user.type(screen.getByLabelText(/URL/), "http://teams.example/hook");
+
+    expect(
+      screen.getByText("Microsoft Teams webhook URLs must use https."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add channel" })).toBeDisabled();
+    expect(mockUpdateMutate).not.toHaveBeenCalled();
+  });
+
   it("offers only the channel types the gateway can deliver to", async () => {
     const user = userEvent.setup();
     render(<CreateChannelDialog open onClose={vi.fn()} gatewayId="default" />);
@@ -97,6 +113,6 @@ describe("CreateChannelDialog", () => {
 
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Webhook", "Slack", "Log Only"]);
+    ).toEqual(["Webhook", "Slack", "Microsoft Teams", "Log Only"]);
   });
 });

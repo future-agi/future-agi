@@ -673,6 +673,39 @@ describe("WorldPanel", () => {
       });
     });
 
+    it("keeps a saved site on screen when the environment was read again while it saved", async () => {
+      let answer;
+      vi.mocked(updateHarnessEnvironmentSurfaceSites).mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      const user = userEvent.setup();
+      const { rerender } = render(<WorldPanel env={surfaceEnv} backed />);
+      await user.type(
+        screen.getByTestId("allow-site-input"),
+        "checkout.stripe.com",
+      );
+      await user.click(screen.getByTestId("allow-site-button"));
+
+      const readBeforeTheSave = {
+        ...surfaceEnv,
+        worldSurface: {
+          ...surfaceEnv.worldSurface,
+          allowed_sites: ["docs.acme.com", "status.acme.com"],
+        },
+      };
+      rerender(<WorldPanel env={readBeforeTheSave} backed />);
+      expect(screen.getByText("status.acme.com")).toBeInTheDocument();
+      answer({
+        surface: { allowed_sites: ["docs.acme.com", "checkout.stripe.com"] },
+      });
+
+      expect(
+        await screen.findByText("checkout.stripe.com"),
+      ).toBeInTheDocument();
+    });
+
     it("shows accurate browser/desktop surface action copy instead of 'the world answers none of them'", () => {
       render(
         <WorldPanel

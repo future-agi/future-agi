@@ -220,7 +220,10 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
         {summary && (
           <Stack direction="row" spacing={2}>
             <Typography variant="caption" color="text.secondary">
-              {summary.totalSpans || summary.total_spans} spans
+              {summary.totalSpans || summary.total_spans}{" "}
+              {(summary.totalSpans || summary.total_spans) === 1
+                ? "span"
+                : "spans"}
             </Typography>
             <Typography variant="caption" color="text.secondary">
               {formatLatency(summary.total_duration_ms)}

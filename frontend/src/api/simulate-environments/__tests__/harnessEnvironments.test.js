@@ -95,7 +95,9 @@ describe("getHarnessEnvironment", () => {
 
   it("GETs the environment detail by id (path already contracted)", async () => {
     await getHarnessEnvironment("env-6");
-    expect(axios.get).toHaveBeenCalledWith(`${BASE}env-6/`);
+    expect(axios.get).toHaveBeenCalledWith(`${BASE}env-6/`, {
+      signal: undefined,
+    });
   });
 });
 

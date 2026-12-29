@@ -105,6 +105,8 @@ export const OBSERVE_COPY = {
   showPicks: (k: number) => `Show the ${k.toLocaleString("en-US")} handed over`,
   traces: (n: number) => plural(n, "trace"),
   failed: "Failed",
+  // Its status alone: an agent that logs no error can still have done it wrong.
+  noError: "No error",
   alreadyAdded: "Already added",
   alreadyDrafted: "Drafted",
   missingState: "Missing: starting state",
@@ -170,8 +172,9 @@ export const PROGRESS_COPY = {
     queued: "Queued",
     pending: "Not drafted",
     blocked: "Blocked",
-    // Not drafted: the environment holds it already, or its source is gone.
-    duplicate: "Already in this environment",
+    // Not drafted: another case of this import or of the environment is the
+    // same conversation, or its source is gone.
+    duplicate: "Same as another one here",
     unavailable: "Source gone",
   } as Record<string, string>,
   stop: "Stop",
@@ -250,7 +253,7 @@ export const REVIEW_COPY = {
     added: "Added",
     discarded: "Discarded",
     // [ours]
-    duplicate: "Already in this environment",
+    duplicate: "Same as another one here",
     unavailable: "Source gone",
   } as Record<string, string>,
   variant: "· generated variant",

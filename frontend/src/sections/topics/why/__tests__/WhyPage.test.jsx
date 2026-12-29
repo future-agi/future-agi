@@ -22,6 +22,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { paths } from "src/routes/paths";
+import { roomAtEnd } from "src/sections/common/ux/__tests__/roomAtEnd";
 
 const state = vi.hoisted(() => ({
   query: null,
@@ -300,6 +301,12 @@ beforeEach(() => {
 afterEach(() => {
   setTopicsTabOverride(null);
   setWhyExplainerOverride(null);
+});
+
+it("ends above the chat button, so that Open fix plan can be reached", () => {
+  renderPage();
+  // The button's top is 124 px above the bottom.
+  expect(roomAtEnd(strip())).toBeGreaterThanOrEqual(124);
 });
 
 describe("The Checked strip", () => {

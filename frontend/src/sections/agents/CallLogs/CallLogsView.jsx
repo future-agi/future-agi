@@ -10,7 +10,7 @@ import { useUrlState } from "src/routes/hooks/use-url-state";
 import PropTypes from "prop-types";
 import LiveCallMonitor from "src/components/live-call-monitor/LiveCallMonitor";
 
-const CallLogsView = ({ agentType }) => {
+const CallLogsView = ({ agentType, versionId }) => {
   const [activeTab, setActiveTab] = useState("test");
   const [liveCallId, setLiveCallId] = useState(null);
 
@@ -77,12 +77,13 @@ const CallLogsView = ({ agentType }) => {
       <Box sx={{ flex: 1, minHeight: 0 }}>
         {/* Tab content below */}
         {activeTab === CALL_LOGS_TAB_IDS.LIVE_CALL_LOGS && (
-          <CallLogsGrid id={agentDefinitionId} />
+          <CallLogsGrid id={agentDefinitionId} versionId={versionId} />
         )}
         {activeTab === CALL_LOGS_TAB_IDS.TEST_CALL_LOGS && (
           <CallLogsGrid
             agentType={agentType}
             id={agentDefinitionId}
+            versionId={versionId}
             onRowClicked={handleRowClicked}
           />
         )}
@@ -98,6 +99,7 @@ const CallLogsView = ({ agentType }) => {
 };
 CallLogsView.propTypes = {
   agentType: PropTypes.string,
+  versionId: PropTypes.string,
 };
 
 export default CallLogsView;
