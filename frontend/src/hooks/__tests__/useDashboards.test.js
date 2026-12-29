@@ -2802,7 +2802,7 @@ describe("useDashboardQuery error boundary", () => {
     expect(body.time_range).not.toHaveProperty("timezone");
   });
 
-  describe("server that predates the zone field", () => {
+  describe("a rejected request", () => {
     const today = {
       metrics: [{ name: "Latency" }],
       time_range: { preset: "today" },
@@ -2812,42 +2812,30 @@ describe("useDashboardQuery error boundary", () => {
       time_range: { preset: "today", timezone: "America/Los_Angeles" },
     };
 
-    it("retries a rejected zoned request once without the zone", async () => {
-      const { result } = renderDashboardQuery();
-      mocks.post.mockRejectedValueOnce({ statusCode: 400 });
+    it.each([
+      ["plain", today, []],
+      [
+        "refreshed",
+        { queryConfig: today, refresh: true },
+        [{ params: { refresh: true } }],
+      ],
+    ])(
+      "surfaces a refused zone on a %s request and never resends it as the UTC day",
+      async (_, request, options) => {
+        const { result } = renderDashboardQuery();
+        mocks.post.mockRejectedValueOnce({ statusCode: 400 });
 
-      let response;
-      await act(async () => {
-        response = await result.current.mutateAsync({
-          queryConfig: today,
-          refresh: true,
+        await act(async () => {
+          await expect(result.current.mutateAsync(request)).rejects.toEqual({
+            statusCode: 400,
+          });
         });
-      });
 
-      expect(response).toEqual({ data: { result: { metrics: [] } } });
-      expect(mocks.post.mock.calls).toEqual([
-        ["/tracer/dashboard/query/", zoned, { params: { refresh: true } }],
-        ["/tracer/dashboard/query/", today, { params: { refresh: true } }],
-      ]);
-    });
-
-    it("rejects after the one retry when the plain request is also refused", async () => {
-      const { result } = renderDashboardQuery();
-      mocks.post
-        .mockRejectedValueOnce({ statusCode: 400 })
-        .mockRejectedValueOnce({ statusCode: 400 });
-
-      await act(async () => {
-        await expect(result.current.mutateAsync(today)).rejects.toEqual({
-          statusCode: 400,
-        });
-      });
-
-      expect(mocks.post.mock.calls).toEqual([
-        ["/tracer/dashboard/query/", zoned],
-        ["/tracer/dashboard/query/", today],
-      ]);
-    });
+        expect(mocks.post.mock.calls).toEqual([
+          ["/tracer/dashboard/query/", zoned, ...options],
+        ]);
+      },
+    );
 
     it("does not retry a zoned request that failed for another reason", async () => {
       const { result } = renderDashboardQuery();

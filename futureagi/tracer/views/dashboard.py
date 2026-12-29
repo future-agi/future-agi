@@ -7092,7 +7092,13 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             if _dashboard_snapshot_is_renderable(rollup_payload):
                 return self._gm.success_response(rollup_payload)
-            if refresh and exact_refresh_workers_ready(namespace):
+            # A worker that predates ``time_range.timezone`` refuses a zoned
+            # identity, so read it inline until every worker accepts it.
+            zoned_ready = (
+                "timezone" not in (query_config.get("time_range") or {})
+                or settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY
+            )
+            if refresh and zoned_ready and exact_refresh_workers_ready(namespace):
                 return _schedule_heavy_dashboard_read()
 
         # One HTTP request (or explicit background refresh) owns one wall

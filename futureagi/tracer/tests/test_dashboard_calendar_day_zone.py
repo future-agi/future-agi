@@ -29,7 +29,7 @@ from tracer.services.clickhouse.query_builders.dataset_dashboard import (
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
     SimulationQueryBuilder,
 )
-from tracer.views.dashboard import DashboardReadQuerySerializer
+from tracer.views.dashboard import DashboardReadQuerySerializer, DashboardWidgetViewSet
 
 # now (UTC), zone -> today start, yesterday start, yesterday end (all UTC).
 # The frontend getDateRange test reads the same fixture, so a change on one
@@ -371,3 +371,52 @@ def test_worker_replay_of_zoned_identity_computes_the_local_day(
         LA_TODAY_START
     )
     assert datetime.fromisoformat(payload["time_range"]["end"]) == _utc(FROZEN_NOW)
+
+
+@pytest.mark.django_db
+def test_zoned_refresh_reads_inline_until_workers_accept_the_zone(
+    workspace, observe_project, settings
+):
+    from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
+    from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
+
+    settings.EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
+    settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY = False
+
+    def _config(time_range: dict) -> dict:
+        return {
+            **_query_body(time_range),
+            "project_ids": [str(observe_project.id)],
+        }
+
+    zoned = _config({"preset": "today", "timezone": LA})
+    view = DashboardWidgetViewSet()
+    with (
+        patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            wraps=read_or_schedule_exact_snapshot,
+        ),
+        patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService"),
+        patch("tracer.views.dashboard.probe_candidate_estimates", return_value={}),
+        patch("tracer.views.dashboard._fetch_exact_dashboard_rows", return_value=[]),
+    ):
+        inline = view._execute_ch_query_config(zoned, workspace, refresh=True)
+        assert inline.status_code == 200
+        assert inline.data["result"]["query_complete"] is True
+        # An old worker would refuse the zone, so none is handed the identity.
+        enqueue.assert_not_called()
+
+        bare = view._execute_ch_query_config(
+            _config({"preset": "today"}), workspace, refresh=True
+        )
+        assert bare.status_code == 200
+        enqueue.assert_called_once()
+
+        settings.DASHBOARD_ZONED_REFRESH_WORKERS_READY = True
+        refreshed = view._execute_ch_query_config(zoned, workspace, refresh=True)
+        assert refreshed.status_code == 200
+        assert enqueue.call_count == 2
+        job = enqueue.call_args.kwargs["kwargs"]
+        assert job["namespace"] == "dashboard-query"
+        assert job["identity"]["query_config"]["time_range"]["timezone"] == LA

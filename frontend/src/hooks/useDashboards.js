@@ -994,26 +994,15 @@ export function useDashboardQuery() {
       const refresh = wrappedRequest && request.refresh === true;
       const signal = wrappedRequest ? request.signal : undefined;
       const body = withViewerDay(queryConfig);
-      const post = (payload) => {
-        if (refresh) {
-          return axios.post(endpoints.dashboard.query, payload, {
-            params: DASHBOARD_QUERY_REFRESH_PARAMS,
-            ...(signal ? { signal } : {}),
-          });
-        }
-        return signal
-          ? axios.post(endpoints.dashboard.query, payload, { signal })
-          : axios.post(endpoints.dashboard.query, payload);
-      };
-
-      const zoned = body.time_range !== queryConfig?.time_range;
-      if (!zoned) return post(body);
-      // A server that predates the zone field rejects it with a 400. Retry
-      // once without it, so the widget keeps the UTC day during a rollout.
-      return post(body).catch((error) => {
-        if (error?.statusCode !== 400) throw error;
-        return post({ ...queryConfig });
-      });
+      if (refresh) {
+        return axios.post(endpoints.dashboard.query, body, {
+          params: DASHBOARD_QUERY_REFRESH_PARAMS,
+          ...(signal ? { signal } : {}),
+        });
+      }
+      return signal
+        ? axios.post(endpoints.dashboard.query, body, { signal })
+        : axios.post(endpoints.dashboard.query, body);
     },
     // Dashboard surfaces render a generic retry state. Keep raw backend/DB
     // details out of the global mutation snackbar.
