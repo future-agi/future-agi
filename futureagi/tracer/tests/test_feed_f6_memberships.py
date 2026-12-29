@@ -878,6 +878,31 @@ def test_eval_traces_tab_total_is_the_same_with_a_search_matching_every_member(
     assert [row.id for row in searched] == [str(first), str(second)]
 
 
+def test_eval_traces_tab_total_traces_counts_the_listed_traces(
+    observe_project, search_store
+):
+    """``aggregates.total_traces`` is the unsearched ``total``: a legacy
+    member with no root span and a session with no trace are in neither."""
+    cluster = _eval_cluster(observe_project, "EVAL-AGG-TOTAL")
+    now = timezone.now()
+    first, rootless, second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    for minutes, tid in enumerate((first, rootless, second)):
+        _create_eval_member(
+            cluster, trace_id=tid, created_at=now - timedelta(minutes=minutes)
+        )
+    _create_eval_member(
+        cluster, trace_session_id=uuid.uuid4(), created_at=now - timedelta(hours=1)
+    )
+    for tid in (first, second):
+        search_store.roots[str(tid)] = _root(tid, attrs={"input.value": "billing"})
+
+    with patch.object(feed, "_session_rep_trace_map", return_value={}):
+        tab = feed.get_traces_tab(cluster.cluster_id, [str(observe_project.id)])
+
+    assert (tab.aggregates.total_traces, tab.total) == (2, 2)
+    assert [row.id for row in tab.traces] == [str(first), str(second)]
+
+
 def test_f6_search_matches_a_rootless_trace_by_id_only(omega_issue, search_store):
     report, cluster, _state, _finding = omega_issue
     project_id = str(cluster.project_id)

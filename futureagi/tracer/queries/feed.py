@@ -3808,18 +3808,16 @@ def _fetch_traces_aggregates(
     """Compute per-cluster aggregates for the Traces tab stat bar.
 
     ``avg_score`` and ``avg_turns`` are ``None`` when nothing was measured, so
-    the UI can show "no data" instead of a fake zero.
+    the UI can show "no data" instead of a fake zero. They cover the traces
+    that get a row (``_member_traces_listed``), so ``total_traces`` is the
+    tab's unsearched ``total``.
     """
-    member_trace_ids, member_session_ids = _cluster_member_ids(cluster_id, project_id)
-    trace_ids = list(member_trace_ids)
-    if member_session_ids:
-        trace_ids.extend(
-            _session_rep_trace_map(member_session_ids, project_id).values()
-        )
+    trace_ids, session_by_trace = _member_traces_listed(cluster_id, project_id)
     if not trace_ids:
         return TracesAggregates()
+    member_session_ids = list(dict.fromkeys(session_by_trace.values()))
 
-    total_traces = len(set(trace_ids))
+    total_traces = len(trace_ids)
 
     has_issues_map = dict(
         TraceInvestigationReport.objects.filter(
@@ -4015,6 +4013,38 @@ def _member_traces_with_rows(trace_ids: list[str], project_id: str) -> list[str]
     return kept
 
 
+def _issue_members(cluster_id: str, project_id: str) -> QuerySet:
+    """The issue's current members, newest first."""
+    return (
+        _members_with_occurrence_time()
+        .filter(cluster__cluster_id=cluster_id, cluster__project_id=project_id)
+        # Raw ``trace_id``/``trace_session_id`` only; traces hydrate from CH.
+        .order_by("-occurrence_at")
+    )
+
+
+def _member_traces_listed(
+    cluster_id: str, project_id: str
+) -> tuple[list[str], dict[str, str]]:
+    """``(trace_ids, session_by_trace)``: every trace of the issue that gets
+    a Traces tab row, newest first, each once (every Omega trace; legacy/eval
+    ones through ``_member_traces_with_rows``)."""
+    omega = _is_omega_group(cluster_id, project_id)
+    trace_ids, session_by_trace, _ = _member_page_traces(
+        _issue_members(cluster_id, project_id),
+        omega=omega,
+        project_id=project_id,
+        units=slice(None),
+    )
+    if not omega:
+        trace_ids = _member_traces_with_rows(trace_ids, project_id)
+        kept = set(trace_ids)
+        session_by_trace = {
+            tid: sid for tid, sid in session_by_trace.items() if tid in kept
+        }
+    return trace_ids, session_by_trace
+
+
 def _fetch_trace_rows(
     cluster_id: str,
     project_id: str,
@@ -4038,12 +4068,7 @@ def _fetch_trace_rows(
     match past the page, and ``total`` is then a lower bound
     (``total_exact`` is ``False``).
     """
-    base = (
-        _members_with_occurrence_time()
-        .filter(cluster__cluster_id=cluster_id, cluster__project_id=project_id)
-        # Raw ``trace_id``/``trace_session_id`` only; traces hydrate from CH.
-        .order_by("-occurrence_at")
-    )
+    base = _issue_members(cluster_id, project_id)
     omega = _is_omega_group(cluster_id, project_id)
     total_exact = True
     if not search and omega:
@@ -4055,10 +4080,10 @@ def _fetch_trace_rows(
             units=slice(offset, offset + limit),
         )
     else:
-        trace_ids, all_sessions, _ = _member_page_traces(
-            base, omega=omega, project_id=project_id, units=slice(None)
-        )
         if search:
+            trace_ids, all_sessions, _ = _member_page_traces(
+                base, omega=omega, project_id=project_id, units=slice(None)
+            )
             matches, total_exact = _search_member_traces(
                 trace_ids,
                 search,
@@ -4067,7 +4092,7 @@ def _fetch_trace_rows(
                 need=offset + limit + 1,
             )
         else:
-            matches = _member_traces_with_rows(trace_ids, project_id)
+            matches, all_sessions = _member_traces_listed(cluster_id, project_id)
         total = len(matches)
         page_trace_ids = matches[offset : offset + limit]
         session_by_trace = {
@@ -4162,8 +4187,8 @@ def get_traces_tab(
     search: str = "",
 ) -> TracesTabResponse | None:
     """Full Traces tab payload, its rows gated in ``organization`` and
-    narrowed by ``search`` (``_fetch_trace_rows``); the aggregates cover the
-    whole issue."""
+    narrowed by ``search`` (``_fetch_trace_rows``); the aggregates cover every
+    trace that gets a row, whatever the search."""
     cluster = _cluster_qs_for_access(cluster_id, project_ids).first()
     if not cluster:
         return None
