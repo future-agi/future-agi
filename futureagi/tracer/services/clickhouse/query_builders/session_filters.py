@@ -39,7 +39,7 @@ _CANONICAL_UUID_RE = re.compile(
 )
 
 
-def is_native_session_id_filter(item: dict[str, Any]) -> bool:
+def is_native_session_id_filter(item: object) -> bool:
     """Return True when ``item`` targets the native UUID session column."""
     if not isinstance(item, dict):
         return False

@@ -453,8 +453,19 @@ def test_session_list_view_returns_400_instead_of_500_for_non_uuid_session_id(
         lambda *_args, **_kwargs: None,
     )
 
-    def _run_session_list_builder(_self, *, project_id, filters, **_kwargs):
-        SessionListQueryBuilderV2(project_id=project_id, filters=filters).build()
+    def _run_session_list_builder(
+        _self,
+        _request,
+        project_id,
+        _project,
+        _analytics,
+        validated_data,
+        **_kwargs,
+    ):
+        SessionListQueryBuilderV2(
+            project_id=project_id,
+            filters=validated_data.get("filters", []),
+        ).build()
         raise ServerException(
             f"Cannot parse string '{BAD_SESSION_LABEL}' as UUID",
             code=376,
