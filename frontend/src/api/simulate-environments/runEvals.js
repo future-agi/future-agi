@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { kpisKeyPrefix } from "src/hooks/useKpis";
 import { harnessEnvironmentKey } from "./environment";
 import { runEvaluationsAgain } from "./harnessEnvironments";
 import { liveRunKey, liveRunTrialsKeyPrefix } from "./liveRun";
@@ -41,9 +42,6 @@ export function refreshGradedRun(queryClient, executionId) {
   queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
 }
 
-// Changing an environment's required evals, pass thresholds, or applied set
-// re-evaluates pass/fail verdicts and summary pass rates across its runs.
-// Invalidate every run-level read so switching tabs never serves stale figures.
 export function refreshEnvironmentRunVerdicts(
   queryClient,
   { envId, runTestId } = {},
@@ -55,6 +53,7 @@ export function refreshEnvironmentRunVerdicts(
   });
   queryClient.invalidateQueries({ queryKey: runResultsKeyPrefix });
   queryClient.invalidateQueries({ queryKey: runAnalyticsKeyPrefix });
+  queryClient.invalidateQueries({ queryKey: kpisKeyPrefix });
   queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
   queryClient.invalidateQueries({
     queryKey: envId ? [...compareRunsKeyPrefix, envId] : compareRunsKeyPrefix,

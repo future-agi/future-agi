@@ -9,6 +9,7 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
   deleteAppliedEvaluation: vi.fn(),
   updateAppliedEvaluation: vi.fn(),
   setEvaluationRequirement: vi.fn(),
+  addSuggestedEvaluation: vi.fn(),
 }));
 
 const {
@@ -16,12 +17,14 @@ const {
   deleteAppliedEvaluation,
   updateAppliedEvaluation,
   setEvaluationRequirement,
+  addSuggestedEvaluation,
 } = await import("src/api/simulate-environments/harnessEnvironments");
 const {
   useRenameEnvironment,
   useRemoveAppliedEvaluation,
   useEditAppliedEvaluation,
   useSetEvaluationRequirement,
+  useAddSuggestedEvaluation,
   environmentRunTestKey,
   myEnvironmentsListKey,
   SIMULATE_ENVIRONMENTS_KEY,
@@ -37,6 +40,26 @@ const makeWrapper = () => {
   );
   return { client, wrapper };
 };
+
+const RUN_VERDICT_KEYS = [
+  ["run-test-executions", "rt-1", 0, 10, null],
+  ["simulation-run-results-v3", "exec-1", "summary"],
+  ["simulation-run-analytics-v3", "exec-1"],
+  ["test-execution-detail", "KPIS", "exec-1"],
+  ["test-execution-detail", "KPIS", "exec-1", "summary"],
+  ["simulation-call-detail-v3", "call-1"],
+  ["harness-run-compare", "env-1", "exec-1,exec-2"],
+  ["simulation-live-run", "exec-1"],
+  [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+];
+
+const seedRunVerdicts = (client) =>
+  RUN_VERDICT_KEYS.forEach((key) => client.setQueryData(key, { cached: true }));
+
+const expectRunVerdictsInvalidated = (client, invalidated) =>
+  RUN_VERDICT_KEYS.forEach((key) =>
+    expect(client.getQueryState(key)?.isInvalidated).toBe(invalidated),
+  );
 
 describe("useRenameEnvironment (§8)", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -73,6 +96,8 @@ describe("useRemoveAppliedEvaluation (§9)", () => {
       ["simulation-run-results-v3", "exec-1", "summary"],
       ["simulation-run-analytics-v3", "exec-1"],
       ["simulation-run-analytics-v3", "exec-1", "reliability"],
+      ["test-execution-detail", "KPIS", "exec-1"],
+      ["test-execution-detail", "KPIS", "exec-1", "summary"],
       ["simulation-call-detail-v3", "call-1"],
       ["harness-run-compare", "env-1", "exec-1,exec-2", 1, 25, "", {}, "goal", "movement"],
       ["simulation-live-run", "exec-1"],
@@ -361,6 +386,34 @@ describe("useEditAppliedEvaluation", () => {
     });
   });
 
+  it("refreshes every run verdict once the edit is saved", async () => {
+    updateAppliedEvaluation.mockResolvedValue(UPDATED);
+    const { client, wrapper } = makeWrapper();
+    seedRunVerdicts(client);
+    const { result } = renderHook(() => useEditAppliedEvaluation(), {
+      wrapper,
+    });
+
+    await result.current.mutateAsync(vars);
+    expectRunVerdictsInvalidated(client, true);
+  });
+
+  it("refreshes run verdicts for a row that is gone, not for a refused edit", async () => {
+    const { client, wrapper } = makeWrapper();
+    seedRunVerdicts(client);
+    const { result } = renderHook(() => useEditAppliedEvaluation(), {
+      wrapper,
+    });
+
+    updateAppliedEvaluation.mockRejectedValueOnce({ statusCode: 400 });
+    await expect(result.current.mutateAsync(vars)).rejects.toBeTruthy();
+    expectRunVerdictsInvalidated(client, false);
+
+    updateAppliedEvaluation.mockRejectedValueOnce({ statusCode: 404 });
+    await expect(result.current.mutateAsync(vars)).rejects.toBeTruthy();
+    expectRunVerdictsInvalidated(client, true);
+  });
+
   it("marks its errors as handled by the caller", () => {
     const { client, wrapper } = makeWrapper();
     renderHook(() => useEditAppliedEvaluation(), { wrapper });
@@ -407,5 +460,38 @@ describe("useEditAppliedEvaluation", () => {
 
     await expect(result.current.mutateAsync(vars)).rejects.toBeTruthy();
     expect(client.getQueryData(environmentRunTestKey("rt-1"))).toBe(RAW);
+  });
+});
+
+describe("useAddSuggestedEvaluation", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const vars = { id: "env-1", name: "resolution", required: true };
+
+  it("refreshes every run verdict once the evaluation is added", async () => {
+    addSuggestedEvaluation.mockResolvedValue({
+      id: "env-1",
+      overview: { run: { run_test_id: "rt-1" } },
+    });
+    const { client, wrapper } = makeWrapper();
+    seedRunVerdicts(client);
+    const { result } = renderHook(() => useAddSuggestedEvaluation(), {
+      wrapper,
+    });
+
+    await result.current.mutateAsync(vars);
+    expectRunVerdictsInvalidated(client, true);
+  });
+
+  it("leaves run verdicts cached when the add is refused", async () => {
+    addSuggestedEvaluation.mockRejectedValue({ statusCode: 409 });
+    const { client, wrapper } = makeWrapper();
+    seedRunVerdicts(client);
+    const { result } = renderHook(() => useAddSuggestedEvaluation(), {
+      wrapper,
+    });
+
+    await expect(result.current.mutateAsync(vars)).rejects.toBeTruthy();
+    expectRunVerdictsInvalidated(client, false);
   });
 });

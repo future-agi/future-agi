@@ -280,6 +280,19 @@ export function useUpdateEnvironmentEgressDomains() {
   });
 }
 
+const runTestIdFor = (queryClient, id, detail) =>
+  detail?.overview?.run?.run_test_id ??
+  queryClient.getQueryData(harnessEnvironmentKey(id))?.overview?.run
+    ?.run_test_id;
+
+const refreshRunVerdicts = (queryClient, envId, runTestId) => {
+  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  refreshEnvironmentRunVerdicts(queryClient, { envId, runTestId });
+};
+
+const isAppliedOrGone = (error) =>
+  !error || (error.statusCode ?? error.response?.status) === 404;
+
 // Remove an applied evaluation (soft delete → 204). Re-fetch the detail and
 // read `evaluations.selected` rather than dropping the row locally. The caller
 // must surface the error: 409 while still building, 404 if already removed.
@@ -292,11 +305,6 @@ export function useUpdateEnvironmentEgressDomains() {
 // This also invalidates every run test's eval list (the remove has only the
 // environment id, not the run test's), which the picker's "Added evaluations"
 // box reads, so a removed eval can be picked again.
-const runTestIdFor = (queryClient, id, detail) =>
-  detail?.overview?.run?.run_test_id ??
-  queryClient.getQueryData(harnessEnvironmentKey(id))?.overview?.run
-    ?.run_test_id;
-
 export function useRemoveAppliedEvaluation() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -311,13 +319,8 @@ export function useRemoveAppliedEvaluation() {
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
-      const status = error?.statusCode ?? error?.response?.status;
-      if (!error || status === 404) {
-        queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-        refreshEnvironmentRunVerdicts(queryClient, {
-          envId: id,
-          runTestId: runTestIdFor(queryClient, id),
-        });
+      if (isAppliedOrGone(error)) {
+        refreshRunVerdicts(queryClient, id, runTestIdFor(queryClient, id));
       }
     },
   });
@@ -379,11 +382,14 @@ export function useEditAppliedEvaluation() {
           : raw,
       );
     },
-    onSettled: (_data, _error, { id }) => {
+    onSettled: (_data, error, { id, runTestId }) => {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
+      if (isAppliedOrGone(error)) {
+        refreshRunVerdicts(queryClient, id, runTestId);
+      }
     },
   });
 }
@@ -546,11 +552,14 @@ export function useAddSuggestedEvaluation() {
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
     },
-    onSettled: (_data, _error, { id }) => {
+    onSettled: (_data, error, { id }) => {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
+      if (!error) {
+        refreshRunVerdicts(queryClient, id, runTestIdFor(queryClient, id));
+      }
     },
   });
 }
@@ -578,11 +587,11 @@ export function useSetEvaluationRequirement() {
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-      refreshEnvironmentRunVerdicts(queryClient, {
-        envId: id,
-        runTestId: runTestIdFor(queryClient, id, detail),
-      });
+      refreshRunVerdicts(
+        queryClient,
+        id,
+        runTestIdFor(queryClient, id, detail),
+      );
     },
   });
 }
