@@ -685,6 +685,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
 		var sawFinishReason, sawOutput bool
+		var end common.StreamEnd
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -733,6 +734,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				)
 				continue
 			}
+			end.Sees(&chunk)
 			for _, c := range chunk.Choices {
 				if c.FinishReason != nil && *c.FinishReason != "" {
 					sawFinishReason = true
@@ -754,7 +756,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
+			if end.ReadFailed(ctx, err) {
 				if errors.Is(err, bufio.ErrTooLong) {
 					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
 				} else {
@@ -767,10 +769,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		// - Streams that closed before sending any model output are left to
 		//   waitForManagedStreamStart / awaitCanonicalStreamStart so pre-output
 		//   clean closes stay void (502) rather than network-drop (provider_0).
-		// - OpenAI-compatible upstreams that emitted finish_reason without a
-		//   trailing [DONE] sentinel still complete normally.
-		// - Mid-generation clean EOF without [DONE] or finish_reason fails.
-		if ctx.Err() == nil && sawOutput && !sawFinishReason {
+		// - OpenAI-compatible upstreams that emitted the finish_reason of every
+		//   choice without a trailing [DONE] sentinel still complete normally.
+		// - Clean EOF without [DONE] while a choice has no finish_reason fails,
+		//   also when another choice has one.
+		if ctx.Err() == nil && (sawOutput || sawFinishReason) && !end.Complete() {
 			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
 		}
 	}()
