@@ -509,8 +509,55 @@ class E2EAuditLogsPathMiddleware:
         return self.get_response(request)
 
 
+_E2E_RETELL_FIXTURE_PREFIX = "retell-e2e-secret-"
+_e2e_probe_fixture_lock = _threading.Lock()
+
+
+def _install_e2e_credential_probe_fixture() -> None:
+    """Recognise the synthetic Retell key minted by agent-connections-seed.ts
+    for SIM-E2E-068 without making live calls to api.retellai.com. All other
+    keys still run the real credential probes."""
+    with _e2e_probe_fixture_lock:
+        from simulate.services import harness_agent_versions as _hav
+        from simulate.services.harness_credential_probes import ProbeResult
+
+        if getattr(_hav, "_e2e_probe_fixture_installed", False):
+            return
+        _orig_probe_values = _hav._probe_values
+
+        def _e2e_probe_values(values):
+            retell_key = str((values or {}).get("RETELL_API_KEY") or "").strip()
+            if retell_key.startswith(_E2E_RETELL_FIXTURE_PREFIX):
+                rest = {k: v for k, v in values.items() if k != "RETELL_API_KEY"}
+                results = _orig_probe_values(rest) if rest else []
+                return [
+                    ProbeResult(
+                        provider="retell",
+                        label="Retell",
+                        aliases=("RETELL_API_KEY",),
+                        ok=True,
+                        message="Retell accepted RETELL_API_KEY",
+                    ),
+                    *results,
+                ]
+            return _orig_probe_values(values)
+
+        _hav._probe_values = _e2e_probe_values
+        _hav._e2e_probe_fixture_installed = True
+
+
+class E2ECredentialProbeFixtureMiddleware:
+    def __init__(self, get_response):
+        _install_e2e_credential_probe_fixture()
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+
 MIDDLEWARE = [
     "tfc.settings.e2e.E2ECloudBillingMiddleware",
     "tfc.settings.e2e.E2EAuditLogsPathMiddleware",
+    "tfc.settings.e2e.E2ECredentialProbeFixtureMiddleware",
     *production_settings.MIDDLEWARE,
 ]

@@ -130,6 +130,9 @@ QUIET_REQUESTS_KEY = "requested_quietly"
 # A version made before versions were recorded, recorded by the first build that named
 # it once its check passed; it marks no owner, so the agent stays as it was.
 RECORDED_AT_BUILD = "recorded_at_build"
+# Move metadata held on a draft whose credentials could not be verified inline;
+# applied to the definition and observability provider once preflight promotes it.
+PENDING_MOVE_KEY = "pending_move"
 _OWN_PAYLOAD_KEYS = (
     "legacy_secret_refs",
     "secret_refs",
@@ -145,6 +148,7 @@ _OWN_PAYLOAD_KEYS = (
     PRODUCTION_REQUESTS_KEY,
     QUIET_REQUESTS_KEY,
     RECORDED_AT_BUILD,
+    PENDING_MOVE_KEY,
 )
 _PROVIDER_ALIASES: dict[str, tuple[str, ...]] = {
     ProviderType.VAPI: CONNECTOR_ALIASES["vapi"],
@@ -3590,6 +3594,23 @@ def _probed_with(wanted: set[str]) -> set[str]:
     }
 
 
+def probe_credential_values(
+    values: Mapping[str, str], *, among: Iterable[str] | None = None
+) -> list[Any]:
+    tried = {str(name).upper(): str(value) for name, value in values.items() if value}
+    wanted = None if among is None else {str(name).upper() for name in among}
+    if wanted is not None:
+        probed = _probed_with(wanted)
+        tried = {name: value for name, value in tried.items() if name in probed}
+    if not tried:
+        return []
+    return [
+        result
+        for result in _probe_values(tried)
+        if wanted is None or wanted.intersection(result.aliases)
+    ]
+
+
 def rejected_value_names(
     values: Mapping[str, str], *, among: Iterable[str] | None = None
 ) -> list[str]:
@@ -4791,10 +4812,11 @@ def activate_agent_version(version: AgentVersion) -> list[Any]:
         moved: list[Any] | ProductionOutcome = "has_production"
         if becomes_production(version, runtime):
             values = parent is not None and values_only(runtime, parent)
+            pending_move = bool(payload.get(PENDING_MOVE_KEY))
             is_production = AgentVersion._base_manager.filter(
                 id=version.id, status=AgentVersion.StatusChoices.ACTIVE
             ).exists()
-            if not (values and is_production):
+            if not ((values or pending_move) and is_production):
                 moved = _activate_production(version, only_if_none=True)
             if moved == "has_production" and values:
                 # Only the values differ from the production version the change
@@ -4803,6 +4825,12 @@ def activate_agent_version(version: AgentVersion) -> list[Any]:
                 # other.
                 moved = _activate_production(
                     version, only_from=parent_version_id, values=True, once=True
+                )
+            elif moved == "has_production" and pending_move:
+                # A deferred hosted-platform move passed preflight: promote it
+                # while its parent is still production and apply the move.
+                moved = _activate_production(
+                    version, only_from=parent_version_id, once=True
                 )
         if moved == "has_production":
             offered = [
@@ -5730,6 +5758,70 @@ def _keeps_production(
     )
 
 
+def apply_move_destination(
+    locked_def: AgentDefinition,
+    *,
+    target_provider: str,
+    target_connector: str,
+    target_id: str,
+    current_target: str,
+    same_platform: bool,
+) -> None:
+    """Update a locked definition and its observability poller after a move."""
+    from tracer.models.observability_provider import ObservabilityProvider
+
+    target_logical = logical(
+        "retell" if target_provider == "retell_chat" else target_provider
+    )
+    new_assistant_col = "" if target_connector == "livekit" else target_id
+    def_update_fields = ["provider", "assistant_id", "api_key", "updated_at"]
+    if locked_def.observability_provider_id is not None:
+        obs_row = (
+            ObservabilityProvider.no_workspace_objects.select_for_update()
+            .filter(pk=locked_def.observability_provider_id, deleted=False)
+            .first()
+        )
+        if obs_row is not None:
+            if not same_platform:
+                obs_row.enabled = False
+                obs_row.poll_state = {}
+                obs_row.last_fetched_at = None
+                if target_logical in ("vapi", "retell"):
+                    obs_row.provider = target_logical
+                    obs_row.save(
+                        update_fields=[
+                            "enabled",
+                            "provider",
+                            "poll_state",
+                            "last_fetched_at",
+                            "updated_at",
+                        ]
+                    )
+                else:
+                    obs_row.save(
+                        update_fields=[
+                            "enabled",
+                            "poll_state",
+                            "last_fetched_at",
+                            "updated_at",
+                        ]
+                    )
+                    locked_def.observability_provider = None
+                    def_update_fields.append("observability_provider")
+            elif target_id != current_target:
+                obs_row.poll_state = {}
+                obs_row.mark_poll_start()
+                obs_row.last_fetched_at = None
+                obs_row.save(
+                    update_fields=["poll_state", "last_fetched_at", "updated_at"]
+                )
+    locked_def.provider = target_provider
+    locked_def.assistant_id = new_assistant_col
+    # Clear legacy definition-level fallback key so it never follows a move.
+    locked_def.api_key = ""
+    locked_def.save(update_fields=def_update_fields)
+
+
 def make_production(
     version: AgentVersion,
     *,
@@ -5746,7 +5838,20 @@ def make_production(
     was production before, so a late second activation undoes no choice made since;
     a discarded version never becomes production."""
     Statuses = AgentVersion.StatusChoices
+    has_pending_move = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=version.id,
+        agent_payload__has_key=PENDING_MOVE_KEY,
+    ).exists()
     with transaction.atomic():
+        # Acquire definition lock before lock_agent_production and runtime lock to
+        # match create_agent_version and move_version lock order.
+        locked_def = (
+            AgentDefinition.no_workspace_objects.select_for_update()
+            .filter(pk=version.agent_definition_id)
+            .first()
+            if has_pending_move
+            else None
+        )
         lock_agent_production(version.agent_definition_id)
         if _keeps_production(
             version, only_if_none=only_if_none, only_from=only_from, once=once
@@ -5766,6 +5871,43 @@ def make_production(
             ),
             updated_at=now,
         )
+        pending = (
+            (runtime.agent_payload or {}).get(PENDING_MOVE_KEY)
+            if runtime is not None
+            else None
+        )
+        if isinstance(pending, Mapping) and locked_def is not None:
+            current_provider = str(locked_def.provider or "").strip()
+            current_logical = logical(
+                "retell" if current_provider == "retell_chat" else current_provider
+            )
+            target_provider = str(pending.get("target_provider") or "").strip()
+            target_connector = str(pending.get("target_connector") or "").strip()
+            target_id = str(pending.get("target_id") or "").strip()
+            target_logical = logical(
+                "retell" if target_provider == "retell_chat" else target_provider
+            )
+            current_target = (
+                str(pending.get("from_target") or "").strip()
+                if current_logical == "livekit"
+                else str(locked_def.assistant_id or "").strip()
+            )
+            apply_move_destination(
+                locked_def,
+                target_provider=target_provider,
+                target_connector=target_connector,
+                target_id=target_id,
+                current_target=current_target,
+                same_platform=current_logical == target_logical,
+            )
+            cleaned_payload = {
+                k: v
+                for k, v in (runtime.agent_payload or {}).items()
+                if k != PENDING_MOVE_KEY
+            }
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                id=runtime.id
+            ).update(agent_payload=cleaned_payload, updated_at=now)
     return "promoted"
 
 
@@ -5774,14 +5916,17 @@ def becomes_production(
 ) -> bool:
     """Whether activating a connected agent's version makes it production: the agent
     has no production version that can be built, or the version was made from the
-    production version, differs from it in its values alone and was never
-    production before."""
+    production version, differs from it in its values alone (or carries a deferred
+    move) and was never production before."""
     if not _keeps_production(version, only_if_none=True):
         return True
     parent = runtime.parent
     return (
         parent is not None
-        and values_only(runtime, parent)
+        and (
+            values_only(runtime, parent)
+            or bool((runtime.agent_payload or {}).get(PENDING_MOVE_KEY))
+        )
         and not _keeps_production(version, only_from=parent.agent_version_id, once=True)
     )
 

@@ -32,9 +32,11 @@ from simulate.services.connected_agent_config import (
     runtime_connection,
 )
 from simulate.services.harness_agent_versions import (
+    PENDING_MOVE_KEY,
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    apply_move_destination,
     becomes_production,
     bound_environments,
     create_agent_version,
@@ -47,6 +49,7 @@ from simulate.services.harness_agent_versions import (
     missing_required_choices,
     missing_required_names,
     next_version_number,
+    probe_credential_values,
     promote_to_production,
     record_hand_move,
     recorded_at_build,
@@ -66,7 +69,6 @@ from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from simulate.services.voice_binding import MARKER, logical
-from tracer.models.observability_provider import ObservabilityProvider
 
 logger = structlog.get_logger(__name__)
 
@@ -1283,6 +1285,247 @@ def skills_version(
         )
 
 
+@dataclass(frozen=True)
+class _MoveContext:
+    parent: AgentVersion
+    current_provider: str
+    current_target: str
+    target_connector: str
+    same_platform: bool
+    livekit_url: str
+    cleaned_secrets: dict[str, str]
+    is_noop: bool
+    destination_changed: bool
+
+
+def _prepare_move_context(
+    definition: AgentDefinition,
+    *,
+    target_provider: str,
+    target_id: str,
+    secret_values: Mapping[str, str] | None,
+) -> _MoveContext:
+    parent = _parent(definition)
+    parent_runtime = _runtime(parent)
+    if parent_runtime is not None and parent_runtime.source_kind in (
+        SourceKind.GITHUB,
+        SourceKind.ARCHIVE,
+        SourceKind.PHONE,
+    ):
+        raise HostedHarnessError(
+            "move_unsupported",
+            "Only a hosted platform agent can be moved to another platform or ID",
+            status_code=422,
+        )
+    parent_snapshot = (
+        parent.configuration_snapshot
+        if isinstance(parent.configuration_snapshot, dict)
+        else {}
+    )
+    parent_source = (
+        dict(parent_runtime.source or {}) if parent_runtime is not None else {}
+    )
+    current_provider = str(
+        parent_source.get("provider")
+        or (
+            "livekit"
+            if parent_runtime is not None
+            and parent_runtime.source_kind == SourceKind.LIVEKIT
+            else ""
+        )
+        or parent_snapshot.get("provider")
+        or definition.provider
+        or ""
+    ).strip()
+    if current_provider not in _HOSTED_MOVE_SOURCES:
+        raise HostedHarnessError(
+            "move_unsupported",
+            "Only a hosted platform agent can be moved to another platform or ID",
+            status_code=422,
+        )
+    is_chat = (
+        current_provider in _CHAT_HOSTED_PROVIDERS
+        or definition.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+    )
+    allowed_targets = _CHAT_MOVE_TARGETS if is_chat else _VOICE_MOVE_TARGETS
+    if target_provider not in allowed_targets:
+        raise HostedHarnessError(
+            "move_channel_mismatch",
+            "An agent can only move to a platform of its own channel",
+            status_code=422,
+        )
+
+    target_connector = _CONNECTOR_ALIASES.get(target_provider, target_provider)
+    current_logical = logical(_SYNC_PROVIDERS.get(current_provider, current_provider))
+    target_logical = logical(_SYNC_PROVIDERS.get(target_provider, target_provider))
+    same_platform = current_logical == target_logical
+
+    parent_row = ProviderCredentials.objects.filter(agent_version_id=parent.id).first()
+    if current_logical == "livekit":
+        parent_config = (
+            (parent_runtime.agent_payload or {}).get("config") or {}
+            if parent_runtime is not None
+            else {}
+        )
+        current_target = str(
+            parent_source.get("agent_name")
+            or getattr(parent_row, "agent_name", "")
+            or parent_snapshot.get("livekit_agent_name")
+            or definition.assistant_id
+            or ""
+        ).strip()
+        current_server = str(
+            getattr(parent_row, "server_url", "")
+            or parent_snapshot.get("livekit_url")
+            or parent_config.get("livekit_url")
+            or ""
+        ).strip()
+    else:
+        current_target = str(
+            parent_source.get("assistant_id")
+            or getattr(parent_row, "assistant_id", "")
+            or parent_snapshot.get("assistant_id")
+            or definition.assistant_id
+            or ""
+        ).strip()
+        current_server = ""
+
+    cleaned_secrets = {
+        str(k): str(v) for k, v in (secret_values or {}).items() if str(v).strip()
+    }
+    values_made_by_environment(cleaned_secrets, generated_value_names(parent.id))
+
+    livekit_url = ""
+    if target_connector == "livekit":
+        livekit_url = next(
+            (
+                v.strip()
+                for k, v in cleaned_secrets.items()
+                if k.upper() == "LIVEKIT_URL"
+            ),
+            "",
+        )
+        if not livekit_url and same_platform:
+            livekit_url = current_server
+
+    is_noop = (
+        same_platform
+        and target_id == current_target
+        and not cleaned_secrets
+        and (target_connector != "livekit" or livekit_url == current_server)
+    )
+    if not is_noop and not same_platform:
+        required_aliases = CONNECTOR_ALIASES.get(target_connector, ())
+        present_upper = {k.upper() for k in cleaned_secrets}
+        missing = [alias for alias in required_aliases if alias not in present_upper]
+        if missing:
+            raise HostedHarnessError(
+                "credentials_need_reentry",
+                (
+                    "Enter the LiveKit URL, API key and API secret to move to LiveKit."
+                    if target_connector == "livekit"
+                    else "Enter the API key for the new platform."
+                ),
+                status_code=422,
+                details={"missing": missing},
+            )
+
+    destination_changed = (
+        not same_platform
+        or target_id != current_target
+        or (target_connector == "livekit" and livekit_url != current_server)
+    )
+    return _MoveContext(
+        parent=parent,
+        current_provider=current_provider,
+        current_target=current_target,
+        target_connector=target_connector,
+        same_platform=same_platform,
+        livekit_url=livekit_url,
+        cleaned_secrets=cleaned_secrets,
+        is_noop=is_noop,
+        destination_changed=destination_changed,
+    )
+
+
+def _validate_move_credentials(ctx: _MoveContext) -> bool:
+    """Validate newly submitted credentials before creating or promoting a move.
+
+    Refuses explicitly rejected credentials and non-retryable failures (such as
+    an invalid or refused LiveKit URL) with 422 ``credentials_rejected``.
+    Returns ``False`` when a probe fails retryably or remains unverified so the
+    caller leaves the version as a pending draft instead of displacing active
+    production.
+    """
+    if ctx.is_noop or not ctx.cleaned_secrets:
+        return True
+    from simulate.services.voice_binding_writer import _fresh
+
+    fresh_secrets = {
+        name: value
+        for name, value in ctx.cleaned_secrets.items()
+        if _fresh(value.strip())
+    }
+    if not fresh_secrets:
+        return True
+
+    # Never send a parent version's stored secrets to a moved destination.
+    values: dict[str, str] = (
+        {} if ctx.destination_changed else dict(stored_version_values(ctx.parent.id))
+    )
+    if ctx.target_connector == "livekit" and ctx.livekit_url:
+        from simulate.services.harness_credential_probes import (
+            LIVEKIT_URL_REFUSED_MESSAGE,
+            livekit_https_origin,
+        )
+        from tfc.utils.ssrf_guard import SsrfBlocked
+
+        try:
+            livekit_https_origin(ctx.livekit_url)
+        except SsrfBlocked:
+            raise HostedHarnessError(
+                "credentials_rejected",
+                LIVEKIT_URL_REFUSED_MESSAGE,
+                status_code=422,
+                details={"invalid": ["LIVEKIT_URL"]},
+            ) from None
+        values["LIVEKIT_URL"] = ctx.livekit_url
+    values.update(fresh_secrets)
+
+    results = probe_credential_values(values, among=fresh_secrets.keys())
+    rejected: set[str] = set()
+    hard_invalid: set[str] = set()
+    hard_message = ""
+    unverified_failure = False
+    for result in results:
+        if result.rejected:
+            rejected.update(result.aliases)
+        elif not result.ok and not result.retryable and not result.unverified:
+            hard_invalid.update(result.aliases)
+            if not hard_message and result.message:
+                hard_message = result.message
+        elif not result.ok:
+            unverified_failure = True
+
+    if rejected:
+        invalid = sorted(rejected)
+        raise HostedHarnessError(
+            "credentials_rejected",
+            "The provider rejected " + ", ".join(invalid),
+            status_code=422,
+            details={"invalid": invalid},
+        )
+    if hard_invalid:
+        invalid = sorted(hard_invalid)
+        raise HostedHarnessError(
+            "credentials_rejected",
+            hard_message or ("The provider rejected " + ", ".join(invalid)),
+            status_code=422,
+            details={"invalid": invalid},
+        )
+    return not unverified_failure
+
+
 def move_version(
     definition: AgentDefinition,
     *,
@@ -1292,8 +1535,8 @@ def move_version(
     user: Any = None,
 ) -> AgentVersion:
     """Move a hosted platform agent to a new assistant ID or another live platform
-    of its own channel, saving a new active version while keeping the agent, its
-    prior versions, credentials and runs intact."""
+    of its own channel, validating submitted credentials before saving and promoting
+    while keeping the agent, its prior versions, credentials and runs intact."""
     if environment_owned(definition.id):
         raise HostedHarnessError(
             "managed_by_environment",
@@ -1308,222 +1551,140 @@ def move_version(
             "Provider and target ID are required to move an agent",
             status_code=400,
         )
+
+    # Probe credentials outside the definition row lock so external I/O never
+    # blocks concurrent reads or writes on the agent.
+    pre_ctx = _prepare_move_context(
+        definition,
+        target_provider=target_provider,
+        target_id=target_id,
+        secret_values=secret_values,
+    )
+    if pre_ctx.is_noop:
+        return pre_ctx.parent
+    credentials_verified = _validate_move_credentials(pre_ctx)
+
     with transaction.atomic():
-        locked_def = AgentDefinition.no_workspace_objects.select_for_update().get(
-            pk=definition.pk
+        locked_def = (
+            AgentDefinition.no_workspace_objects.select_for_update()
+            .filter(pk=definition.pk, deleted=False)
+            .first()
         )
-        parent = _parent(locked_def)
-        parent_runtime = _runtime(parent)
-        if parent_runtime is not None and parent_runtime.source_kind in (
-            SourceKind.GITHUB,
-            SourceKind.ARCHIVE,
-            SourceKind.PHONE,
-        ):
+        if locked_def is None:
             raise HostedHarnessError(
-                "move_unsupported",
-                "Only a hosted platform agent can be moved to another platform or ID",
-                status_code=422,
+                "agent_not_found", "Agent definition not found", status_code=404
             )
-        parent_snapshot = (
-            parent.configuration_snapshot
-            if isinstance(parent.configuration_snapshot, dict)
-            else {}
-        )
-        parent_source = (
-            dict(parent_runtime.source or {}) if parent_runtime is not None else {}
-        )
-        current_provider = str(
-            parent_source.get("provider")
-            or (
-                "livekit"
-                if parent_runtime is not None
-                and parent_runtime.source_kind == SourceKind.LIVEKIT
-                else ""
-            )
-            or parent_snapshot.get("provider")
-            or locked_def.provider
-            or ""
-        ).strip()
-        if current_provider not in _HOSTED_MOVE_SOURCES:
+        if environment_owned(locked_def.id):
             raise HostedHarnessError(
-                "move_unsupported",
-                "Only a hosted platform agent can be moved to another platform or ID",
-                status_code=422,
+                "managed_by_environment",
+                "An environment manages this agent; change its connection from there",
+                status_code=409,
             )
-        is_chat = (
-            current_provider in _CHAT_HOSTED_PROVIDERS
-            or locked_def.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+        ctx = _prepare_move_context(
+            locked_def,
+            target_provider=target_provider,
+            target_id=target_id,
+            secret_values=secret_values,
         )
-        allowed_targets = _CHAT_MOVE_TARGETS if is_chat else _VOICE_MOVE_TARGETS
-        if target_provider not in allowed_targets:
-            raise HostedHarnessError(
-                "move_channel_mismatch",
-                "An agent can only move to a platform of its own channel",
-                status_code=422,
-            )
-
-        target_connector = _CONNECTOR_ALIASES.get(target_provider, target_provider)
-        current_logical = logical(
-            _SYNC_PROVIDERS.get(current_provider, current_provider)
-        )
-        target_logical = logical(_SYNC_PROVIDERS.get(target_provider, target_provider))
-        same_platform = current_logical == target_logical
-
-        parent_row = ProviderCredentials.objects.filter(
-            agent_version_id=parent.id
-        ).first()
-        if current_logical == "livekit":
-            current_target = str(
-                parent_source.get("agent_name")
-                or getattr(parent_row, "agent_name", "")
-                or parent_snapshot.get("livekit_agent_name")
-                or locked_def.assistant_id
-                or ""
-            ).strip()
-            current_server = str(
-                getattr(parent_row, "server_url", "")
-                or parent_snapshot.get("livekit_url")
-                or ""
-            ).strip()
-        else:
-            current_target = str(
-                parent_source.get("assistant_id")
-                or getattr(parent_row, "assistant_id", "")
-                or parent_snapshot.get("assistant_id")
-                or locked_def.assistant_id
-                or ""
-            ).strip()
-            current_server = ""
-
-        cleaned_secrets = {
-            str(k): str(v) for k, v in (secret_values or {}).items() if str(v).strip()
-        }
-        values_made_by_environment(cleaned_secrets, generated_value_names(parent.id))
-
-        livekit_url = ""
-        if target_connector == "livekit":
-            livekit_url = cleaned_secrets.get("LIVEKIT_URL", "").strip()
-            if not livekit_url and same_platform:
-                livekit_url = current_server
-
+        if ctx.is_noop:
+            return ctx.parent
         if (
-            same_platform
-            and target_id == current_target
-            and not cleaned_secrets
-            and (target_connector != "livekit" or livekit_url == current_server)
+            ctx.livekit_url != pre_ctx.livekit_url
+            or ctx.destination_changed != pre_ctx.destination_changed
+            or (not ctx.destination_changed and ctx.parent.id != pre_ctx.parent.id)
         ):
-            return parent
-
-        required_aliases = CONNECTOR_ALIASES.get(target_connector, ())
-        if not same_platform:
-            missing = [
-                alias for alias in required_aliases if not cleaned_secrets.get(alias)
-            ]
-            if missing:
-                raise HostedHarnessError(
-                    "credentials_need_reentry",
-                    (
-                        "Enter the LiveKit URL, API key and API secret to move to"
-                        " LiveKit."
-                        if target_connector == "livekit"
-                        else "Enter the API key for the new platform."
-                    ),
-                    status_code=422,
-                    details={"missing": missing},
-                )
+            raise HostedHarnessError(
+                "credentials_need_reentry",
+                "Provider configuration changed",
+                status_code=409,
+            )
 
         source: dict[str, Any] = (
-            {"kind": "provider"} if target_connector != "livekit" else {}
+            {"kind": "provider"} if ctx.target_connector != "livekit" else {}
         )
         agent_payload = connected_payload(
-            target_connector,
+            ctx.target_connector,
             target=target_id,
             inbound=locked_def.inbound,
             speaks_first=locked_def.target_speaks_first,
-            prompt=parent.description or "",
-            livekit_url=livekit_url,
+            prompt=ctx.parent.description or "",
+            livekit_url=ctx.livekit_url,
         )
 
         version = create_agent_version(
             locked_def,
-            parent=parent,
+            parent=ctx.parent,
             env=None,
             source=source,
             agent_payload=agent_payload,
-            secret_values=cleaned_secrets or None,
+            secret_values=ctx.cleaned_secrets or None,
             trigger=Trigger.AGENT_PAYLOAD,
             user=user,
         )
-        new_assistant_col = "" if target_connector == "livekit" else target_id
-        def_update_fields = ["provider", "assistant_id", "api_key", "updated_at"]
-        if locked_def.observability_provider_id is not None:
-            obs_row = (
-                ObservabilityProvider.no_workspace_objects.select_for_update()
-                .filter(pk=locked_def.observability_provider_id, deleted=False)
-                .first()
+        version_runtime = _runtime(version)
+        can_promote = credentials_verified or (
+            version_runtime is not None
+            and version_runtime.preflight_status == Status.PASSED
+        )
+        new_assistant_col = "" if ctx.target_connector == "livekit" else target_id
+        if can_promote:
+            if version_runtime is not None and PENDING_MOVE_KEY in (
+                version_runtime.agent_payload or {}
+            ):
+                cleaned_payload = {
+                    k: v
+                    for k, v in (version_runtime.agent_payload or {}).items()
+                    if k != PENDING_MOVE_KEY
+                }
+                HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    id=version_runtime.id
+                ).update(agent_payload=cleaned_payload, updated_at=timezone.now())
+            apply_move_destination(
+                locked_def,
+                target_provider=target_provider,
+                target_connector=ctx.target_connector,
+                target_id=target_id,
+                current_target=ctx.current_target,
+                same_platform=ctx.same_platform,
             )
-            if obs_row is not None:
-                if not same_platform:
-                    obs_row.enabled = False
-                    obs_row.poll_state = {}
-                    obs_row.last_fetched_at = None
-                    if target_logical in ("vapi", "retell"):
-                        obs_row.provider = target_logical
-                        obs_row.save(
-                            update_fields=[
-                                "enabled",
-                                "provider",
-                                "poll_state",
-                                "last_fetched_at",
-                                "updated_at",
-                            ]
-                        )
-                    else:
-                        obs_row.save(
-                            update_fields=[
-                                "enabled",
-                                "poll_state",
-                                "last_fetched_at",
-                                "updated_at",
-                            ]
-                        )
-                        locked_def.observability_provider = None
-                        def_update_fields.append("observability_provider")
-                elif target_id != current_target:
-                    obs_row.poll_state = {}
-                    obs_row.mark_poll_start()
-                    obs_row.last_fetched_at = None
-                    obs_row.save(
-                        update_fields=["poll_state", "last_fetched_at", "updated_at"]
-                    )
-        locked_def.provider = target_provider
-        locked_def.assistant_id = new_assistant_col
-        # Clear legacy definition-level fallback key so it never follows a move.
-        locked_def.api_key = ""
-        locked_def.save(update_fields=def_update_fields)
         version = AgentVersion.no_workspace_objects.get(pk=version.pk)
         snapshot = dict(version.configuration_snapshot or {})
         if MARKER not in snapshot:
             snapshot["provider"] = target_provider
             snapshot["assistant_id"] = new_assistant_col
-            if target_connector == "livekit":
+            if ctx.target_connector == "livekit":
                 snapshot["livekit_agent_name"] = target_id
-                if livekit_url:
-                    snapshot["livekit_url"] = livekit_url
+                if ctx.livekit_url:
+                    snapshot["livekit_url"] = ctx.livekit_url
             else:
                 snapshot["livekit_agent_name"] = ""
                 snapshot["livekit_url"] = ""
             version.configuration_snapshot = snapshot
             version.save(update_fields=["configuration_snapshot", "updated_at"])
-        make_production(version)
+        if can_promote:
+            make_production(version)
+        elif version_runtime is not None:
+            pending_payload = {
+                **(version_runtime.agent_payload or {}),
+                PENDING_MOVE_KEY: {
+                    "target_provider": target_provider,
+                    "target_connector": ctx.target_connector,
+                    "target_id": target_id,
+                    "from_target": ctx.current_target,
+                },
+            }
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                id=version_runtime.id
+            ).update(agent_payload=pending_payload, updated_at=timezone.now())
         version.refresh_from_db()
         logger.info(
             "agent_moved_destination",
             agent_definition_id=str(locked_def.id),
             version_id=str(version.id),
-            from_provider=current_provider,
+            from_provider=ctx.current_provider,
             to_provider=target_provider,
-            same_platform=same_platform,
+            same_platform=ctx.same_platform,
+            promoted=can_promote,
         )
         return version
 

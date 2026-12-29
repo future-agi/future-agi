@@ -17,10 +17,16 @@ from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_overview import annotate_agent_rows
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
+    PENDING_MOVE_KEY,
     create_agent_version,
     credential_set,
 )
+from simulate.services.harness_credential_probes import (
+    LIVEKIT_URL_REFUSED_MESSAGE,
+    ProbeResult,
+)
 from simulate.services.voice_binding import MARKER, Bound, resolve_voice_binding
+from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_harness_connected_versions import _connect
 
 pytestmark = pytest.mark.django_db
@@ -626,3 +632,592 @@ def test_move_updates_observability_provider_and_keeps_production_project(
     assert obs.enabled is False
     assert agent.observability_provider_id is None
     assert agent.production_project_id == project.id
+
+
+PROBES = "simulate.services.harness_agent_versions._probe_values"
+NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+
+
+def _hosted_livekit_agent(organization, workspace):
+    agent = AgentDefinition.objects.create(
+        agent_name="LiveKit Support",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="livekit_bridge",
+        assistant_id="",
+        inbound=True,
+        description="Initial LiveKit instructions.",
+        organization=organization,
+        workspace=workspace,
+    )
+    version = create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={},
+        agent_payload={
+            "connector": "livekit",
+            "mode": "connect_only",
+            "config": {
+                "agent_name": "worker-v1",
+                "livekit_url": "wss://working.example.livekit.cloud",
+                "inbound": True,
+                "target_system_prompt": "Initial LiveKit instructions.",
+            },
+            "definition_owner": CONNECTED_OWNER,
+        },
+        secret_values={
+            "LIVEKIT_URL": "wss://working.example.livekit.cloud",
+            "LIVEKIT_API_KEY": "lk-working-key",
+            "LIVEKIT_API_SECRET": "lk-working-secret",
+        },
+        trigger=Trigger.CONNECT,
+        activate=False,
+    )
+    AgentVersion.no_workspace_objects.filter(pk=version.pk).update(
+        status=AgentVersion.StatusChoices.ACTIVE
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    version.refresh_from_db()
+    return agent, version
+
+
+def test_move_to_livekit_with_rejected_credentials_returns_422_and_preserves_production(
+    auth_client, organization, workspace
+):
+    from django.utils import timezone
+
+    from simulate.services.production_project import reserve_production_project
+    from tracer.models.observability_provider import (
+        ObservabilityProvider,
+        ProviderChoices,
+    )
+
+    agent, v1 = _hosted_vapi_agent(organization, workspace)
+    project = reserve_production_project(
+        agent_definition=agent, name="move-lk-reject-keep", workspace=workspace
+    )
+    fetched_at = timezone.now()
+    obs = ObservabilityProvider.no_workspace_objects.create(
+        project=project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+        last_fetched_at=fetched_at,
+        poll_state={"cursor": "vapi-cursor-1"},
+    )
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(
+        observability_provider=obs
+    )
+
+    seen_values = []
+
+    def reject_livekit(values):
+        seen_values.append(dict(values))
+        return [
+            ProbeResult(
+                provider="livekit",
+                label="LiveKit",
+                aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+                ok=False,
+                message="LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET",
+                rejected=True,
+                reason_code="auth_rejected",
+            )
+        ]
+
+    with patch(PROBES, side_effect=reject_livekit):
+        response = _change(
+            auth_client,
+            agent,
+            kind="move",
+            provider="livekit_bridge",
+            assistant_id="bad-worker",
+            secret_values={
+                "LIVEKIT_URL": "wss://bad.example.livekit.cloud",
+                "LIVEKIT_API_KEY": "lk-dead-key",
+                "LIVEKIT_API_SECRET": "lk-dead-secret",
+            },
+        )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    body = response.json()
+    assert body["code"] == "credentials_rejected"
+    assert body["details"]["invalid"] == [
+        "LIVEKIT_API_KEY",
+        "LIVEKIT_API_SECRET",
+        "LIVEKIT_URL",
+    ]
+    raw_body = response.content.decode()
+    assert "lk-dead-key" not in raw_body
+    assert "lk-dead-secret" not in raw_body
+
+    # Probe received only the new destination's values, never the old Vapi key.
+    assert seen_values == [
+        {
+            "LIVEKIT_URL": "wss://bad.example.livekit.cloud",
+            "LIVEKIT_API_KEY": "lk-dead-key",
+            "LIVEKIT_API_SECRET": "lk-dead-secret",
+        }
+    ]
+
+    # Production version, definition fields, and observability remain intact.
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    obs.refresh_from_db()
+    assert agent.provider == "vapi"
+    assert agent.assistant_id == "asst_v1"
+    assert agent.observability_provider_id == obs.id
+    assert agent.versions.count() == 1
+    assert agent.active_version.pk == v1.pk
+    assert v1.status == AgentVersion.StatusChoices.ACTIVE
+    assert obs.enabled is True
+    assert obs.provider == ProviderChoices.VAPI
+    assert obs.poll_state == {"cursor": "vapi-cursor-1"}
+    assert obs.last_fetched_at == fetched_at
+
+
+def test_same_platform_livekit_move_reusing_server_url_rejects_invalid_keys(
+    auth_client, organization, workspace
+):
+    agent, v1 = _hosted_livekit_agent(organization, workspace)
+    seen_values = []
+
+    def reject_livekit(values):
+        seen_values.append(dict(values))
+        return [
+            ProbeResult(
+                provider="livekit",
+                label="LiveKit",
+                aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+                ok=False,
+                message="LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET",
+                rejected=True,
+                reason_code="auth_rejected",
+            )
+        ]
+
+    # Omit LIVEKIT_URL so move_version inherits current_server for probing.
+    with patch(PROBES, side_effect=reject_livekit):
+        response = _change(
+            auth_client,
+            agent,
+            kind="move",
+            provider="livekit_bridge",
+            assistant_id="worker-v2",
+            secret_values={
+                "LIVEKIT_API_KEY": "lk-bad-key",
+                "LIVEKIT_API_SECRET": "lk-bad-secret",
+            },
+        )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    body = response.json()
+    assert body["code"] == "credentials_rejected"
+    assert body["details"]["invalid"] == [
+        "LIVEKIT_API_KEY",
+        "LIVEKIT_API_SECRET",
+        "LIVEKIT_URL",
+    ]
+    assert seen_values == [
+        {
+            "LIVEKIT_URL": "wss://working.example.livekit.cloud",
+            "LIVEKIT_API_KEY": "lk-bad-key",
+            "LIVEKIT_API_SECRET": "lk-bad-secret",
+        }
+    ]
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    assert agent.versions.count() == 1
+    assert agent.active_version.pk == v1.pk
+    assert v1.status == AgentVersion.StatusChoices.ACTIVE
+
+
+def test_move_to_livekit_with_refused_url_returns_422_and_preserves_production(
+    auth_client, organization, workspace
+):
+    agent, v1 = _hosted_vapi_agent(organization, workspace)
+
+    response = _change(
+        auth_client,
+        agent,
+        kind="move",
+        provider="livekit_bridge",
+        assistant_id="worker-ssrf",
+        secret_values={
+            "LIVEKIT_URL": "http://127.0.0.1:7880",
+            "LIVEKIT_API_KEY": "lk-key",
+            "LIVEKIT_API_SECRET": "lk-secret",
+        },
+    )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    body = response.json()
+    assert body["code"] == "credentials_rejected"
+    assert body["details"]["invalid"] == ["LIVEKIT_URL"]
+    assert LIVEKIT_URL_REFUSED_MESSAGE in body["error"]
+
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    assert agent.provider == "vapi"
+    assert agent.assistant_id == "asst_v1"
+    assert agent.versions.count() == 1
+    assert agent.active_version.pk == v1.pk
+    assert v1.status == AgentVersion.StatusChoices.ACTIVE
+
+
+@pytest.mark.parametrize(
+    ("target_provider", "target_id", "secret_key", "probe_provider"),
+    [
+        ("vapi", "asst_v2", "VAPI_API_KEY", "vapi"),
+        ("retell", "agent_r2", "RETELL_API_KEY", "retell"),
+    ],
+)
+def test_move_hosted_voice_rejects_invalid_provider_key_without_mutating_production(
+    auth_client,
+    organization,
+    workspace,
+    target_provider,
+    target_id,
+    secret_key,
+    probe_provider,
+):
+    agent, v1 = _hosted_vapi_agent(organization, workspace)
+    seen_values = []
+
+    def reject_key(values):
+        seen_values.append(dict(values))
+        return [
+            ProbeResult(
+                provider=probe_provider,
+                label=probe_provider.title(),
+                aliases=(secret_key,),
+                ok=False,
+                message=f"{probe_provider} rejected {secret_key}",
+                rejected=True,
+                reason_code="auth_rejected",
+            )
+        ]
+
+    with patch(PROBES, side_effect=reject_key):
+        response = _change(
+            auth_client,
+            agent,
+            kind="move",
+            provider=target_provider,
+            assistant_id=target_id,
+            secret_values={secret_key: "bad-secret-value"},
+        )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    body = response.json()
+    assert body["code"] == "credentials_rejected"
+    assert body["details"]["invalid"] == [secret_key]
+    assert "bad-secret-value" not in response.content.decode()
+    assert seen_values == [{secret_key: "bad-secret-value"}]
+
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    assert agent.provider == "vapi"
+    assert agent.assistant_id == "asst_v1"
+    assert agent.versions.count() == 1
+    assert agent.active_version.pk == v1.pk
+    assert v1.status == AgentVersion.StatusChoices.ACTIVE
+
+
+def test_retell_chat_move_rejects_invalid_key_without_mutating_production(
+    auth_client, organization, workspace
+):
+    agent = AgentDefinition.objects.create(
+        agent_name="Orders Chat",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        provider="retell_chat",
+        assistant_id="chat_agent_1",
+        inbound=True,
+        description="Chat assistant.",
+        organization=organization,
+        workspace=workspace,
+    )
+    v1 = create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={"kind": "provider"},
+        agent_payload={
+            "connector": "retell_chat",
+            "mode": "connect_only",
+            "config": {"agent_id": "chat_agent_1"},
+            "definition_owner": CONNECTED_OWNER,
+        },
+        secret_values={"RETELL_API_KEY": "retell-chat-key-1"},
+        trigger=Trigger.CONNECT,
+        activate=False,
+    )
+    AgentVersion.no_workspace_objects.filter(pk=v1.pk).update(
+        status=AgentVersion.StatusChoices.ACTIVE
+    )
+
+    def reject_retell(values):
+        return [
+            ProbeResult(
+                provider="retell",
+                label="Retell",
+                aliases=("RETELL_API_KEY",),
+                ok=False,
+                message="Retell rejected RETELL_API_KEY",
+                rejected=True,
+                reason_code="auth_rejected",
+            )
+        ]
+
+    with patch(PROBES, side_effect=reject_retell):
+        response = _change(
+            auth_client,
+            agent,
+            kind="move",
+            provider="retell_chat",
+            assistant_id="chat_agent_2",
+            secret_values={"RETELL_API_KEY": "retell-chat-bad"},
+        )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.json()["code"] == "credentials_rejected"
+    assert response.json()["details"]["invalid"] == ["RETELL_API_KEY"]
+
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    assert agent.provider == "retell_chat"
+    assert agent.assistant_id == "chat_agent_1"
+    assert agent.versions.count() == 1
+    assert agent.active_version.pk == v1.pk
+    assert v1.status == AgentVersion.StatusChoices.ACTIVE
+
+
+def test_move_with_unreachable_provider_keeps_draft_until_preflight_passes(
+    auth_client, organization, workspace
+):
+    from django.utils import timezone
+
+    from simulate.services.production_project import reserve_production_project
+    from tracer.models.observability_provider import (
+        ObservabilityProvider,
+        ProviderChoices,
+    )
+
+    agent, v1 = _hosted_vapi_agent(organization, workspace)
+    project = reserve_production_project(
+        agent_definition=agent, name="move-unreachable-obs", workspace=workspace
+    )
+    obs = ObservabilityProvider.no_workspace_objects.create(
+        project=project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+        last_fetched_at=timezone.now(),
+        poll_state={"cursor": "vapi-live-cursor"},
+    )
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(
+        observability_provider=obs
+    )
+
+    def unreachable_livekit(values):
+        return [
+            ProbeResult(
+                provider="livekit",
+                label="LiveKit",
+                aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+                ok=False,
+                message="Could not validate these LiveKit credentials.",
+                retryable=True,
+                rejected=False,
+                reason_code="unreachable",
+            )
+        ]
+
+    with patch(PROBES, side_effect=unreachable_livekit):
+        response = _change(
+            auth_client,
+            agent,
+            kind="move",
+            provider="livekit_bridge",
+            assistant_id="dispatch-worker-pending",
+            secret_values={
+                "LIVEKIT_URL": "wss://pending.example.livekit.cloud",
+                "LIVEKIT_API_KEY": "lk-pending-key",
+                "LIVEKIT_API_SECRET": "lk-pending-secret",
+            },
+        )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    body = response.json()
+    assert body["created"] is True
+    assert body["version"]["status"] == "draft"
+
+    # Unverified credentials must not displace production or mutate definition/obs.
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    obs.refresh_from_db()
+    v2 = AgentVersion.no_workspace_objects.get(pk=body["version"]["id"])
+    runtime_v2 = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=v2)
+    assert v1.status == AgentVersion.StatusChoices.ACTIVE
+    assert v2.status == AgentVersion.StatusChoices.DRAFT
+    assert agent.active_version.pk == v1.pk
+    assert agent.provider == "vapi"
+    assert agent.assistant_id == "asst_v1"
+    assert agent.observability_provider_id == obs.id
+    assert obs.enabled is True
+    assert PENDING_MOVE_KEY in (runtime_v2.agent_payload or {})
+
+    # Once preflight passes, v2 promotes to production and applies the move cleanly.
+    with patch(NUDGE):
+        result = _preflight(v2)
+    assert result.status == HarnessAgentVersionRuntime.PreflightStatus.PASSED
+
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    v2.refresh_from_db()
+    obs.refresh_from_db()
+    runtime_v2.refresh_from_db()
+    assert v1.status == AgentVersion.StatusChoices.ARCHIVED
+    assert v2.status == AgentVersion.StatusChoices.ACTIVE
+    assert agent.active_version.pk == v2.pk
+    assert agent.provider == "livekit_bridge"
+    assert agent.assistant_id == ""
+    assert agent.observability_provider_id is None
+    assert obs.enabled is False
+    assert PENDING_MOVE_KEY not in (runtime_v2.agent_payload or {})
+
+
+def test_move_with_unreachable_provider_keeps_production_intact_when_preflight_fails(
+    auth_client, organization, workspace
+):
+    agent, v1 = _hosted_vapi_agent(organization, workspace)
+
+    def unreachable_livekit(values):
+        return [
+            ProbeResult(
+                provider="livekit",
+                label="LiveKit",
+                aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+                ok=False,
+                message="Could not validate these LiveKit credentials.",
+                retryable=True,
+                rejected=False,
+                reason_code="unreachable",
+            )
+        ]
+
+    with patch(PROBES, side_effect=unreachable_livekit):
+        response = _change(
+            auth_client,
+            agent,
+            kind="move",
+            provider="livekit_bridge",
+            assistant_id="dispatch-worker-broken",
+            secret_values={
+                "LIVEKIT_URL": "wss://broken.example.livekit.cloud",
+                "LIVEKIT_API_KEY": "lk-broken-key",
+                "LIVEKIT_API_SECRET": "lk-broken-secret",
+            },
+        )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    v2 = AgentVersion.no_workspace_objects.get(pk=response.json()["version"]["id"])
+
+    with (
+        patch(NUDGE),
+        patch(
+            "simulate.services.harness_agent_versions._run_preflight",
+            return_value=(
+                False,
+                {
+                    "checks": [
+                        {
+                            "id": "credentials_valid",
+                            "label": "Credentials",
+                            "status": "failed",
+                            "missing": [],
+                            "reason_code": "auth_rejected",
+                        }
+                    ],
+                    "missing": [],
+                    "invalid": [
+                        "LIVEKIT_API_KEY",
+                        "LIVEKIT_API_SECRET",
+                        "LIVEKIT_URL",
+                    ],
+                    "unverified": [],
+                    "rejected": [
+                        "LIVEKIT_API_KEY",
+                        "LIVEKIT_API_SECRET",
+                        "LIVEKIT_URL",
+                    ],
+                    "error": None,
+                },
+            ),
+        ),
+    ):
+        result = _preflight(v2)
+
+    assert result.status == HarnessAgentVersionRuntime.PreflightStatus.FAILED
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    v2.refresh_from_db()
+    assert v1.status == AgentVersion.StatusChoices.ACTIVE
+    assert v2.status == AgentVersion.StatusChoices.DRAFT
+    assert agent.active_version.pk == v1.pk
+    assert agent.provider == "vapi"
+    assert agent.assistant_id == "asst_v1"
+
+
+def test_move_to_livekit_with_valid_credentials_promotes_and_updates_definition(
+    auth_client, organization, workspace
+):
+    agent, v1 = _hosted_vapi_agent(organization, workspace)
+
+    def accept_livekit(values):
+        assert values == {
+            "LIVEKIT_URL": "wss://valid.example.livekit.cloud",
+            "LIVEKIT_API_KEY": "lk-valid-key",
+            "LIVEKIT_API_SECRET": "lk-valid-secret",
+        }
+        return [
+            ProbeResult(
+                provider="livekit",
+                label="LiveKit",
+                aliases=("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+                ok=True,
+                message="LiveKit accepted credentials",
+            )
+        ]
+
+    with patch(PROBES, side_effect=accept_livekit):
+        response = _change(
+            auth_client,
+            agent,
+            kind="move",
+            provider="livekit_bridge",
+            assistant_id="dispatch-worker-live",
+            secret_values={
+                "LIVEKIT_URL": "wss://valid.example.livekit.cloud",
+                "LIVEKIT_API_KEY": "lk-valid-key",
+                "LIVEKIT_API_SECRET": "lk-valid-secret",
+            },
+        )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    body = response.json()
+    assert body["created"] is True
+    assert body["version"]["status"] == "active"
+
+    agent.refresh_from_db()
+    v1.refresh_from_db()
+    v2 = agent.active_version
+    assert v1.status == AgentVersion.StatusChoices.ARCHIVED
+    assert v2.pk != v1.pk
+    assert agent.provider == "livekit_bridge"
+    assert agent.assistant_id == ""
+    assert agent.api_key == ""

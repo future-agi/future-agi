@@ -510,3 +510,54 @@ def test_set_org_live_view_disabled_preserves_other_orgs_global_flag(
     )
     assert org_b_restore["globalDisabled"] is False
     assert "e2e:live_view_global_disabled" not in store
+
+
+def test_e2e_credential_probe_fixture_only_accepts_synthetic_retell_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded, _ = _load_settings_e2e(monkeypatch, env={}, job_payloads={})
+
+    orig_calls: list[dict[str, str]] = []
+
+    class _ProbeResult:
+        def __init__(self, **kwargs: Any) -> None:
+            self.__dict__.update(kwargs)
+
+    sim_services = types.ModuleType("simulate.services")
+    hav_mod = types.ModuleType("simulate.services.harness_agent_versions")
+
+    def _orig_probe(values: dict[str, str]) -> list[Any]:
+        orig_calls.append(dict(values))
+        return [_ProbeResult(provider="orig", ok=False, rejected=True)]
+
+    hav_mod._probe_values = _orig_probe
+    probes_mod = types.ModuleType("simulate.services.harness_credential_probes")
+    probes_mod.ProbeResult = _ProbeResult
+
+    monkeypatch.setitem(sys.modules, "simulate.services", sim_services)
+    monkeypatch.setitem(
+        sys.modules, "simulate.services.harness_agent_versions", hav_mod
+    )
+    monkeypatch.setitem(
+        sys.modules, "simulate.services.harness_credential_probes", probes_mod
+    )
+
+    mw = loaded.E2ECredentialProbeFixtureMiddleware(lambda req: req)
+    # Second initialization stays idempotent and never double-wraps.
+    loaded.E2ECredentialProbeFixtureMiddleware(lambda req: req)
+    assert mw("ping") == "ping"
+
+    # Synthetic SIM-E2E-068 Retell key succeeds without calling live probes.
+    res_fixture = hav_mod._probe_values(
+        {"RETELL_API_KEY": "retell-e2e-secret-abc123-4411"}
+    )
+    assert len(res_fixture) == 1
+    assert res_fixture[0].provider == "retell"
+    assert res_fixture[0].ok is True
+    assert orig_calls == []
+
+    # Non-fixture Retell keys still run the original probe implementation.
+    res_real = hav_mod._probe_values({"RETELL_API_KEY": "not-a-fixture-key"})
+    assert len(res_real) == 1
+    assert res_real[0].rejected is True
+    assert orig_calls == [{"RETELL_API_KEY": "not-a-fixture-key"}]
