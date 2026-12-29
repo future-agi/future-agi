@@ -26,13 +26,15 @@ type rowQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// Matches Django's custom-rate lookup (tracer/utils/otel.py): the
-// organization's live row for the exact name, as visible from the span's
-// workspace under workspace_scope_q (tfc/utils/base_model.py). A default
-// workspace also sees other default workspaces' rows and the organization's
-// rows with no workspace; any other workspace sees only its own rows. A
-// workspace outside the organization sees nothing. deleted=false mirrors
-// Django's soft-delete manager, not a uniqueness constraint.
+// Matches Django's custom-rate lookup (tracer/utils/otel.py): among the
+// organization's live rows visible from the span's workspace under
+// workspace_scope_q (tfc/utils/base_model.py), the row for the exact name,
+// else the best row whose match_pattern covers the name (* is the only
+// wildcard): higher match_priority, then longer literal prefix, then older
+// row. A default workspace also sees other default workspaces' rows and the
+// organization's rows with no workspace; any other workspace sees only its
+// own rows. A workspace outside the organization sees nothing. deleted=false
+// mirrors Django's soft-delete manager, not a uniqueness constraint.
 const customPricingQuery = `
 SELECT m.input_token_cost, m.output_token_cost, h.froms, h.ins, h.outs
 FROM model_hub_customaimodel m
@@ -43,10 +45,16 @@ LEFT JOIN LATERAL (
          array_agg(input_token_cost ORDER BY effective_from)  AS ins,
          array_agg(output_token_cost ORDER BY effective_from) AS outs
   FROM model_hub_customaimodelprice WHERE custom_model_id = m.id) h ON true
-WHERE m.organization_id = $1 AND m.user_model_id = $2 AND m.deleted = false
+WHERE m.organization_id = $1 AND m.deleted = false
+  AND (m.user_model_id = $2
+       OR (m.match_pattern <> '' AND $2 LIKE
+           replace(replace(replace(replace(m.match_pattern,
+             '\', '\\'), '%', '\%'), '_', '\_'), '*', '%')))
   AND (m.workspace_id = w.id
        OR (w.is_default AND (m.workspace_id IS NULL
             OR (mw.is_default AND mw.organization_id = w.organization_id))))
+ORDER BY (m.user_model_id = $2) DESC, m.match_priority DESC,
+         length(split_part(m.match_pattern, '*', 1)) DESC, m.created_at ASC
 LIMIT 1`
 
 type customEntry struct {

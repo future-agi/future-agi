@@ -74,8 +74,8 @@ const firstSeen = (topic) =>
   Number.isFinite(Date.parse(topic?.first_seen_at))
     ? `First seen ${shortDay(topic.first_seen_at)}`
     : undefined;
-// A row chip's own words: the New chip's first day, the No errors chip's
-// signal ("No errors in Error Feed, but 38% of users asked again").
+// A row chip's own words: the New chip's first day, the Few errors chip's
+// signal ("Few or no errors in Error Feed, but 38% of users asked again").
 const rowChipTip = (id, topic, units) => {
   if (id === "new") return firstSeen(topic);
   if (id === "silent_failure" || id === "no_errors")

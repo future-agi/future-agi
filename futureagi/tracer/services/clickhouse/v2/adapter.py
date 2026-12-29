@@ -59,8 +59,14 @@ _OVERFLOW_KEY_PREFIXES = (
     "raw_log",
 )
 
+# Scalar keys that match an overflow prefix but stay typed, checked first.
+# Must match typedKeyExceptions in fi-collector/pkg/adapter/adapter.go.
+_TYPED_KEY_EXCEPTIONS = frozenset({"llm.prompt_template.version"})
+
 
 def _is_overflow_key(key: str) -> bool:
+    if key in _TYPED_KEY_EXCEPTIONS:
+        return False
     if key == "raw_log" or key.startswith("raw_log."):
         return True
     return any(key.startswith(p) for p in _OVERFLOW_KEY_PREFIXES if p != "raw_log")

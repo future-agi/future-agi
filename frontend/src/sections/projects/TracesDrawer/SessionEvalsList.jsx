@@ -113,12 +113,15 @@ export function useSessionEvals(
   return useInfiniteQuery({
     queryKey: ["sessionEvalLogs", sessionId],
     initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
+    // With its signal: a read of a session that somebody has gone on from is
+    // taken back, and does not stand in the way of the next one's.
+    queryFn: ({ pageParam, signal }) =>
       axios
         // page is 0-indexed on the backend (offset = page * page_size); the
         // response shape is { total, page, page_size, items }.
         .get(endpoints.project.getSessionEvalLogs(sessionId), {
           params: { page: pageParam, page_size: 100 },
+          signal,
         })
         .then((res) => res.data?.result || { items: [], total: 0 }),
     getNextPageParam: (lastPage, pages) => {

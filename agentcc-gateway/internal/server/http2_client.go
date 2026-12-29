@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 )
 
 const (
@@ -30,7 +32,7 @@ func endStoppedHTTP2Clients(s *http.Server, ln net.Listener, pause time.Duration
 		if !ok || state != http.StateActive || secure.ConnectionState().NegotiatedProtocol != "h2" {
 			return
 		}
-		if c, ok := secure.NetConn().(*pausingConn); ok && takeLittleAhead(c.TCPConn, http2ClientAhead) {
+		if c, ok := secure.NetConn().(*pausingConn); ok && answer.TakeLittleAhead(c, http2ClientAhead) {
 			c.pause.Store(int64(pause))
 		}
 	}

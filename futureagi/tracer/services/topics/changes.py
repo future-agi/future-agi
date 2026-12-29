@@ -977,7 +977,7 @@ def _cards_body(
     volume_of = context["volume"]
     all_words = growth.all_words(context["all_change"], words["many"])
     meanwhile = f", {all_words}" if all_words else ""
-    project_rates = context.get("base_rates") or analytics.project_rates(now)
+    project_rates = analytics.silent_base(context.get("base_rates"), now)
     goal_before = goal_before_words(window, compared)
 
     span = (end - timedelta(days=analytics.DAILY_DAYS), end)
@@ -1264,9 +1264,11 @@ def _cards_body(
                 action={"id": "copy_request", "label": "Open topic"},
             )
 
-    # Silent failures: users struggle, nothing is logged (F032).
+    # Silent failures: users struggle, few errors are logged (F032).
     for tid, row in by_id.items():
-        signal = analytics.silent_signal(now.get(tid) or {}, project_rates)
+        signal = analytics.silent_signal(
+            now.get(tid) or {}, project_rates, expected_handoff=tid in handoffs
+        )
         if not signal:
             continue
         rate = share(tid, f"s_{signal}")
@@ -1275,10 +1277,10 @@ def _cards_body(
             "silent",
             tid,
             (rate - base) * n_of(tid),
-            title=f"{row['name']}: users struggle, no error logged",
+            title=f"{row['name']}: users struggle, few errors logged",
             tooltip=(
                 f"{_pct(rate)} of users {SIGNAL_WORDS[signal]} ({_pct(base)} overall). "
-                "Error Feed shows nothing."
+                "Error Feed shows little."
             ),
             value={
                 "now": rate,

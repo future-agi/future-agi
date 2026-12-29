@@ -29,19 +29,48 @@ _PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 class TestBuildTraceQuery:
     """Tests for _build_trace_query function."""
 
+    @patch("tracer.utils.replay_session._session_alias_map")
     @patch("tracer.utils.replay_session.Trace")
-    def test_session_type_with_ids(self, mock_trace):
-        """Should filter by session_id when replay_type is session."""
+    def test_session_type_with_ids(self, mock_trace, mock_alias_map):
+        """Should filter by the picked session ids and the raw ids each one's
+        remap group holds, resolved here when the caller passes none."""
         mock_queryset = MagicMock()
         mock_trace.objects.filter.return_value = mock_queryset
 
         project_id = str(uuid.uuid4())
         session_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+        alias = str(uuid.uuid4())
+        mock_alias_map.return_value = {alias: session_ids[0]}
 
         _build_trace_query(project_id, "session", session_ids, select_all=False)
 
+        mock_alias_map.assert_called_once_with("session", session_ids, False)
         mock_trace.objects.filter.assert_called_once_with(project_id=project_id)
-        mock_queryset.filter.assert_called_once_with(session_id__in=session_ids)
+        mock_queryset.filter.assert_called_once_with(
+            session_id__in=[*session_ids, alias]
+        )
+
+    @patch("tracer.utils.replay_session._session_alias_map")
+    @patch("tracer.utils.replay_session.Trace")
+    def test_session_type_uses_the_callers_aliases(self, mock_trace, mock_alias_map):
+        """A caller that already read the remap is not read again."""
+        mock_queryset = MagicMock()
+        mock_trace.objects.filter.return_value = mock_queryset
+        session_ids = [str(uuid.uuid4())]
+        alias = str(uuid.uuid4())
+
+        _build_trace_query(
+            str(uuid.uuid4()),
+            "session",
+            session_ids,
+            select_all=False,
+            aliases={alias: session_ids[0]},
+        )
+
+        mock_alias_map.assert_not_called()
+        mock_queryset.filter.assert_called_once_with(
+            session_id__in=[*session_ids, alias]
+        )
 
     @patch("tracer.utils.replay_session.Trace")
     def test_session_type_select_all(self, mock_trace):
@@ -490,10 +519,11 @@ class TestGetTranscripts:
         assert trace_id in result
         assert result[trace_id]["replay_type"] == "trace"
 
+    @patch("tracer.utils.replay_session._session_alias_map", return_value={})
     @patch("tracer.utils.replay_session._get_transcripts_from_session_query")
     @patch("tracer.utils.replay_session._build_trace_query")
     def test_returns_transcripts_for_session_type(
-        self, mock_build_query, mock_get_session_transcripts
+        self, mock_build_query, mock_get_session_transcripts, _mock_aliases
     ):
         """Should return transcripts for session replay type."""
         session_id = str(uuid.uuid4())
@@ -1624,6 +1654,59 @@ class TestGetTranscriptsLimit:
         assert unbounded is not None
         assert len(unbounded) == 5
 
+    def test_consolidated_session_reads_traces_under_every_id(self, project):
+        """A PG trace keeps the session id it was ingested with: a picked
+        session's traces under another id of its remap group are read too,
+        under the picked id, and ranked as one session."""
+        import json
+        from datetime import UTC, datetime, timedelta
+
+        from tracer.models.trace import Trace
+
+        picked, alias, other = (str(uuid.uuid4()) for _ in range(3))
+        base = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        for sid, name, hours in (
+            (picked, "p1", 0),
+            (picked, "p2", 1),
+            (other, "o1", 2),
+            (alias, "a1", 3),
+        ):
+            trace = Trace.no_workspace_objects.create(
+                project=project, session_id=sid, input=name, output=f"out-{name}"
+            )
+            Trace.no_workspace_objects.filter(id=trace.id).update(
+                created_at=base + timedelta(hours=hours)
+            )
+        reader = self._mock_reader()
+        reader.resolve_ids.return_value = (
+            {picked: [picked], other: [other]},
+            {picked: picked, alias: picked, other: other},
+        )
+        sim_lookup = (
+            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id"
+        )
+        with (
+            patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+            patch(sim_lookup, return_value=set()),
+            patch(
+                "tracer.utils.replay_session._is_voice_trace_query",
+                return_value=False,
+            ),
+        ):
+            everything = get_transcripts(
+                str(project.id), "session", [picked, other], False
+            )
+            newest = get_transcripts(
+                str(project.id), "session", [picked, other], False, limit=1
+            )
+
+        reader.resolve_ids.assert_called_with("trace_session_id_remap", [picked, other])
+        assert set(everything) == {picked, other}
+        turns = json.loads(everything[picked]["transcript"])
+        assert [t["input"] for t in turns] == ["p1", "p2", "a1"]
+        assert set(newest) == {picked}
+        assert len(json.loads(newest[picked]["transcript"])) == 3
+
     def test_voice_session_replay_narrows_by_trace_count(self, project):
         self._seed_sessions(project, count=5)
         seen_counts: list[int] = []
@@ -1694,3 +1777,62 @@ class TestGetTranscriptsLimit:
             str(traces[-2].id),
             str(traces[-3].id),
         }
+
+
+@pytest.mark.unit
+class TestResolveReplaySessionIds:
+    """A select-all resolves through the shared session resolver."""
+
+    def test_returns_resolver_ids_as_strings_with_cap_and_no_workspace(self):
+        from model_hub.services.bulk_selection import ResolveResult
+        from tracer.utils.replay_session import (
+            MAX_REPLAY_SELECT_ALL_SESSIONS,
+            resolve_replay_session_ids,
+        )
+
+        project = MagicMock(id=uuid.uuid4())
+        user = MagicMock()
+        found = [uuid.uuid4(), uuid.uuid4()]
+        filters = [
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": ["2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z"],
+                },
+            }
+        ]
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_session_ids",
+            return_value=ResolveResult(ids=found, total_matching=2, truncated=False),
+        ) as resolver:
+            ids = resolve_replay_session_ids(
+                project=project, filters=filters, exclude_ids=["x"], user=user
+            )
+
+        assert ids == [str(one) for one in found]
+        kwargs = resolver.call_args.kwargs
+        assert kwargs["project_id"] == project.id
+        assert kwargs["filters"] == filters
+        assert kwargs["exclude_ids"] == ["x"]
+        assert kwargs["organization"] is project.organization
+        assert kwargs["workspace"] is None
+        assert kwargs["cap"] == MAX_REPLAY_SELECT_ALL_SESSIONS
+        assert kwargs["user"] is user
+        assert kwargs["deadline"] is not None
+
+
+@pytest.mark.unit
+class TestSelectedCount:
+    def test_counts_stored_ids(self):
+        from tracer.serializers.replay_session import ReplaySessionResponseSerializer
+
+        row = MagicMock(select_all=False, ids=["a", "b", "c"])
+        assert ReplaySessionResponseSerializer().get_selected_count(row) == 3
+
+    def test_is_unknown_for_a_legacy_select_all_row(self):
+        from tracer.serializers.replay_session import ReplaySessionResponseSerializer
+
+        row = MagicMock(select_all=True, ids=["excluded"])
+        assert ReplaySessionResponseSerializer().get_selected_count(row) is None

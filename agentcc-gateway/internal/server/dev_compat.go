@@ -41,9 +41,6 @@ func (s *Server) ServedPriceTableName(rc *models.RequestContext) string {
 	if rc == nil {
 		return ""
 	}
-	if rc.ServedPriceTable != nil {
-		return *rc.ServedPriceTable
-	}
 	if p, ok := rc.ServedBy.(providers.Provider); ok && p != nil {
 		return providers.PriceTableName(p)
 	}
