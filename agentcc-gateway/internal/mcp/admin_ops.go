@@ -167,7 +167,11 @@ func (s *Server) AdminStatus(orgID string) (*gatewayadmin.MCPAdminStatus, error)
 	if err != nil {
 		return nil, err
 	}
-	out := &gatewayadmin.MCPAdminStatus{Enabled: true, OrgEnabled: v.orgEnabled, Servers: []*gatewayadmin.MCPAdminServerStatus{}}
+	accessDefault := "deny"
+	if v.snapshot != nil {
+		accessDefault = v.snapshot.MCPAccess().Default
+	}
+	out := &gatewayadmin.MCPAdminStatus{Enabled: true, OrgEnabled: v.orgEnabled, AccessDefault: accessDefault, Servers: []*gatewayadmin.MCPAdminServerStatus{}}
 	for _, ps := range v.pool.Servers() {
 		row := &gatewayadmin.MCPAdminServerStatus{
 			ServerID: ps.ID, Era: strPtr(ps.Era), Transport: strPtr(ps.Transport),

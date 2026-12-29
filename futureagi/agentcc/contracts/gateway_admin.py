@@ -953,6 +953,7 @@ class MCPAdminServerStatus(GatewayAdminContractModel):
 class MCPAdminStatus(GatewayAdminContractModel):
     enabled: bool
     org_enabled: bool = Field(..., validation_alias=AliasChoices('org_enabled', 'orgEnabled'))
+    access_default: Literal["deny", "allow"]
     servers: list[MCPAdminServerStatus]
     sessions: Annotated[int, Field(ge=0)]
     tools: Annotated[int, Field(ge=0)]
