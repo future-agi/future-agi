@@ -12,74 +12,7 @@ import { paths } from "src/routes/paths";
 import { GatewayStatusChip } from "../../components/frame";
 import AppLogo from "../components/AppLogo";
 import { FutureAgiMark } from "../components/BrandedRedirectOverlay";
-
-export const POSTURE_BADGES = {
-  platform_key: {
-    label: "Managed by Future AGI",
-    icon: "solar:shield-check-bold",
-    accent: "primary",
-    detail: "Future AGI manages credentials and routing for this MCP server.",
-  },
-  platform_oauth: {
-    label: "Managed by Future AGI",
-    icon: "solar:shield-check-bold",
-    accent: "primary",
-    detail: "Future AGI manages OAuth sign-in, token refresh, and tool routing.",
-  },
-  dcr: {
-    label: "Served through Future AGI",
-    icon: "solar:cloud-check-linear",
-    accent: "info",
-    detail: "Registered dynamically and served through your Future AGI gateway.",
-  },
-  no_auth: {
-    label: "Served through Future AGI",
-    icon: "solar:cloud-check-linear",
-    accent: "info",
-    detail: "Zero-key connector served through your Future AGI gateway.",
-  },
-  org_oauth: {
-    label: "Your credentials, served through Future AGI",
-    icon: "solar:lock-keyhole-bold",
-    accent: "neutral",
-    detail: "Uses your organization's OAuth app, guarded and served by Future AGI.",
-  },
-  api_key: {
-    label: "Your credentials, served through Future AGI",
-    icon: "solar:key-minimalistic-linear",
-    accent: "neutral",
-    detail: "Encrypted in Future AGI's vault and served through your gateway.",
-  },
-};
-
-export function postureMeta(posture) {
-  return POSTURE_BADGES[posture] || POSTURE_BADGES.platform_oauth;
-}
-
-export function connectionStatusMeta(state, gatewaySynced = true) {
-  if (gatewaySynced === false || state === "not_synced") {
-    return {
-      tone: "warning",
-      label: "Saved, waiting for gateway",
-    };
-  }
-  if (state === "needs_sign_in") {
-    return {
-      tone: "warning",
-      label: "Needs sign-in",
-    };
-  }
-  if (state === "disabled") {
-    return {
-      tone: "neutral",
-      label: "Disabled",
-    };
-  }
-  return {
-    tone: "healthy",
-    label: "Connected",
-  };
-}
+import { connectionStatusMeta, postureMeta } from "./managedMcpHelpers";
 
 export default function ManagedMcpHeader({
   app,

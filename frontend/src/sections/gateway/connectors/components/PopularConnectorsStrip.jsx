@@ -5,7 +5,6 @@ import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
 import CircularProgress from "@mui/material/CircularProgress";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
 
 import Iconify from "src/components/iconify";
 
@@ -211,8 +210,6 @@ function StripConnectorCard({
   onQuickConnect,
   onTryTool,
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const tools = appToolCount(app);
   const oneClickMode = appOneClickMode(app);
   const isDirectOneClick =
@@ -253,18 +250,13 @@ function StripConnectorCard({
         p: 1.25,
         borderRadius: 1.25,
         border: "1px solid",
-        borderColor: connected
-          ? alpha(theme.palette.success.main, 0.45)
-          : "divider",
+        borderColor: connected ? "success.main" : "divider",
         bgcolor: "background.paper",
         minWidth: 0,
         transition: "border-color 140ms ease, background-color 140ms ease",
         "&:hover": {
           borderColor: connected ? "success.main" : "border.strong",
-          bgcolor: alpha(
-            theme.palette.primary.main,
-            isDark ? 0.06 : 0.025,
-          ),
+          bgcolor: "action.hover",
         },
       }}
     >
@@ -449,7 +441,7 @@ export default function PopularConnectorsStrip({
           <Iconify
             icon="solar:stars-minimalistic-linear"
             width={15}
-            sx={{ color: "primary.main" }}
+            sx={{ color: "text.secondary" }}
           />
           <Typography
             component="h2"
@@ -457,7 +449,7 @@ export default function PopularConnectorsStrip({
             fontWeight="fontWeightMedium"
             color="text.primary"
           >
-            Popular apps · 1-Click Connect
+            Popular enterprise apps · 1-Click Connect
           </Typography>
         </Box>
       </Box>

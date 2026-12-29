@@ -24,6 +24,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -85,6 +86,9 @@ _DCR_FALLBACK_CODES = frozenset(
         "discovery_failed",
     }
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class QuickConnectError(Exception):
@@ -249,8 +253,12 @@ def _virtual_server_mcp_url(slug: str) -> str:
         bases = mcp_oauth_config.resource_bases()
         if bases:
             return f"{bases[0].rstrip('/')}/v/{slug}"
-    except Exception:  # noqa: BLE001 - fall back to relative path when gateway URL unset
-        pass
+    except Exception as exc:  # noqa: BLE001 - fall back to relative path when gateway URL unset
+        logger.debug(
+            "Falling back to relative MCP virtual server URL for %s (%s)",
+            slug,
+            type(exc).__name__,
+        )
     return f"/mcp/v/{slug}"
 
 

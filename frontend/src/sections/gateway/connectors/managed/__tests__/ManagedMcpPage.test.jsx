@@ -4,11 +4,10 @@ import { HelmetProvider } from "react-helmet-async";
 import { Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor, within } from "src/utils/test-utils";
+import { render, screen, within } from "src/utils/test-utils";
 
 import ManagedMcpPage from "../ManagedMcpPage";
-import { postureMeta } from "../ManagedMcpHeader";
-import { PERSONAL_TOOL_RUN_NOTE } from "../ManagedMcpToolsPanel";
+import { PERSONAL_TOOL_RUN_NOTE, postureMeta } from "../managedMcpHelpers";
 
 const { api, org, snackbars, browser } = vi.hoisted(() => ({
   api: {

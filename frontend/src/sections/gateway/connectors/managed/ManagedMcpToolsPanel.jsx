@@ -15,15 +15,13 @@ import { paths } from "src/routes/paths";
 import { GatewayStatusChip } from "../../components/frame";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import TryTool from "../components/TryTool";
+import { PERSONAL_TOOL_RUN_NOTE } from "./managedMcpHelpers";
 
 const ACCESS_META = {
   allow: { tone: "healthy", label: "Allow" },
   ask: { tone: "warning", label: "Ask approval" },
   deny: { tone: "error", label: "Deny" },
 };
-
-export const PERSONAL_TOOL_RUN_NOTE =
-  "Test runs use shared accounts. Run this tool from your connected client.";
 
 export default function ManagedMcpToolsPanel({
   app,

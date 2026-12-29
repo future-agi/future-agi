@@ -9,25 +9,8 @@ import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 
 import { isPlaceholderGatewayUrl } from "../../mcp/connect/clientInstalls";
-import { mcpEndpoint } from "../../mcp/virtual/virtualServers";
 import { GATEWAY_MONO } from "../../utils/fonts";
-import { PLACEHOLDER_BASE_URL } from "../../utils/snippetBaseUrl";
-
-export function resolvePerAppEndpointUrl({ endpoint, baseUrl, appId }) {
-  const slug = endpoint?.slug || appId;
-  if (
-    typeof endpoint?.url === "string" &&
-    endpoint.url.trim() &&
-    endpoint.url.includes("/mcp/v/")
-  ) {
-    return endpoint.url.trim();
-  }
-  const originBase =
-    typeof baseUrl === "string" && baseUrl.trim()
-      ? baseUrl.trim()
-      : PLACEHOLDER_BASE_URL;
-  return mcpEndpoint(originBase, slug) || `${PLACEHOLDER_BASE_URL.replace(/\/v1$/, "")}/mcp/v/${slug}`;
-}
+import { resolvePerAppEndpointUrl } from "./managedMcpHelpers";
 
 export default function ManagedMcpEndpointCard({
   appName,

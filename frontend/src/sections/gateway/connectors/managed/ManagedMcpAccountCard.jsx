@@ -14,7 +14,7 @@ import { GATEWAY_MONO } from "../../utils/fonts";
 import { CONNECTION_SCOPES } from "../connection-scope";
 import { ConnectionScopeBadge } from "../components/ConnectionScopePicker";
 import SignInAccounts from "../components/SignInAccounts";
-import { connectionStatusMeta, postureMeta } from "./ManagedMcpHeader";
+import { connectionStatusMeta, postureMeta } from "./managedMcpHelpers";
 
 const VISIBLE_SCOPES_LIMIT = 6;
 

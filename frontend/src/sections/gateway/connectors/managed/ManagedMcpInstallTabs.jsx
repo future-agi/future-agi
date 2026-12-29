@@ -10,13 +10,11 @@ import { alpha, useTheme } from "@mui/material/styles";
 
 import Iconify from "src/components/iconify";
 
-import {
-  clientInstalls,
-  isPlaceholderGatewayUrl,
-} from "../../mcp/connect/clientInstalls";
-import { SLUG_PATTERN } from "../../mcp/virtual/virtualServers";
 import { GATEWAY_MONO } from "../../utils/fonts";
-import { resolvePerAppEndpointUrl } from "./ManagedMcpEndpointCard";
+import {
+  buildManagedClientInstallMap,
+  resolvePerAppEndpointUrl,
+} from "./managedMcpHelpers";
 
 const INSTALL_TABS = [
   { id: "claude", label: "Claude", sourceId: "claude" },
@@ -29,98 +27,11 @@ const INSTALL_TABS = [
   { id: "json-cli", label: "JSON/CLI", sourceId: "omega" },
 ];
 
-const FALLBACK_ORIGIN = "https://gateway.invalid";
-
 const FOCUS_SX = {
   outline: "2px solid",
   outlineColor: "border.focus",
   outlineOffset: 2,
 };
-
-function safeOriginFromEndpoint(endpointUrl, baseUrl) {
-  for (const candidate of [endpointUrl, baseUrl]) {
-    if (!candidate) continue;
-    try {
-      const parsed = new URL(String(candidate));
-      if (
-        ["https:", "http:"].includes(parsed.protocol) &&
-        !isPlaceholderGatewayUrl(parsed.origin)
-      ) {
-        return parsed.origin;
-      }
-    } catch {
-      // try next candidate
-    }
-  }
-  return null;
-}
-
-export function buildManagedClientInstallMap({
-  endpointUrl,
-  baseUrl,
-  slug,
-  clientOAuthEnabled = true,
-}) {
-  const origin = safeOriginFromEndpoint(endpointUrl, baseUrl);
-  const effectiveOrigin = origin || FALLBACK_ORIGIN;
-  const safeSlug = SLUG_PATTERN.test(String(slug || ""))
-    ? String(slug)
-    : "connector";
-  const rows = clientInstalls(effectiveOrigin, safeSlug, {
-    clientOAuth: clientOAuthEnabled !== false,
-  });
-
-  const byId = new Map();
-  for (const row of rows) {
-    const rewrittenSnippet =
-      !origin && row.snippet
-        ? row.snippet.replaceAll(
-            `${FALLBACK_ORIGIN}/mcp/v/${safeSlug}`,
-            endpointUrl,
-          )
-        : row.snippet;
-    byId.set(row.id, {
-      ...row,
-      endpoint: endpointUrl,
-      snippet: rewrittenSnippet,
-      deepLink: origin ? row.deepLink : undefined,
-      isPlaceholder: !origin,
-    });
-  }
-
-  const omegaRow = byId.get("omega");
-  const jsonBlock = JSON.stringify(
-    {
-      mcpServers: {
-        [safeSlug]: {
-          url: endpointUrl,
-          headers: {
-            Authorization: "Bearer ${env:FUTUREAGI_KEY}",
-          },
-        },
-      },
-    },
-    null,
-    2,
-  );
-  const cliCommand = omegaRow?.snippet || "";
-  byId.set("json-cli", {
-    id: "json-cli",
-    name: "JSON & Omega CLI",
-    endpoint: endpointUrl,
-    format: "code",
-    snippet: cliCommand
-      ? `# Omega CLI\n${cliCommand}\n\n# Standard MCP JSON config\n${jsonBlock}`
-      : jsonBlock,
-    note:
-      omegaRow?.note ||
-      "Use the Omega CLI command or paste the JSON config into any Streamable HTTP MCP client.",
-    docs: null,
-    isPlaceholder: !origin,
-  });
-
-  return byId;
-}
 
 export default function ManagedMcpInstallTabs({
   appName,
