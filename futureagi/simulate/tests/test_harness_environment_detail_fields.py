@@ -123,7 +123,8 @@ def test_the_world_lists_only_its_own_tables(organization, workspace):
             "tables": [
                 {
                     **table,
-                    "internal": table["name"] == "harness_seed_sentinel",
+                    "internal": table["name"]
+                    in {"_alk_actors", "harness_seed_sentinel"},
                     "columns": None,
                 }
                 for table in STORES[0]["tables"]
