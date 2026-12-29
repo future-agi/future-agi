@@ -65,7 +65,7 @@ func metricsGateway(t *testing.T) (string, *Server, *metrics.Registry) {
 	return ts.URL, srv, reg
 }
 
-func chatCall(t *testing.T, gateway, key, model string) int {
+func countedChatCall(t *testing.T, gateway, key, model string) int {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, gateway+"/v1/chat/completions",
 		strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`))
@@ -106,13 +106,13 @@ func grepMetrics(out string) string {
 func TestRequestCountersCarryStatusIncludingKeyGateRefusals(t *testing.T) {
 	gw, _, reg := metricsGateway(t)
 
-	if got := chatCall(t, gw, "sk-open", "gpt-4o"); got != http.StatusOK {
+	if got := countedChatCall(t, gw, "sk-open", "gpt-4o"); got != http.StatusOK {
 		t.Fatalf("allowed call status = %d, want 200", got)
 	}
-	if got := chatCall(t, gw, "sk-open", "gpt-4o-broken"); got != http.StatusBadGateway {
+	if got := countedChatCall(t, gw, "sk-open", "gpt-4o-broken"); got != http.StatusBadGateway {
 		t.Fatalf("failing provider status = %d, want 502", got)
 	}
-	if got := chatCall(t, gw, "", "gpt-4o"); got != http.StatusUnauthorized {
+	if got := countedChatCall(t, gw, "", "gpt-4o"); got != http.StatusUnauthorized {
 		t.Fatalf("no-key status = %d, want 401", got)
 	}
 

@@ -333,7 +333,9 @@ def schedule_virtual_bundle_group_resync(
         else:
             sync_virtual_bundle_group_access(org_id=oid, workspace_ids=wids_tuple)
 
-    transaction.on_commit(_resync)
+    # robust: a failed resync is logged and the hooks registered after it still
+    # run, such as the key cache refresh that follows a workspace removal.
+    transaction.on_commit(_resync, robust=True)
 
 
 @receiver(post_save, sender="accounts.WorkspaceMembership")

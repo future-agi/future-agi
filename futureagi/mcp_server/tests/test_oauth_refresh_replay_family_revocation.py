@@ -14,6 +14,8 @@ from mcp_server.oauth_provider import (
     grant_is_revoked,
 )
 
+pytestmark = pytest.mark.usefixtures("memory_grants")
+
 
 @pytest.fixture(autouse=True)
 def _clear_cache():

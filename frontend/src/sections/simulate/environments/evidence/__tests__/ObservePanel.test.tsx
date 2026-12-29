@@ -634,6 +634,53 @@ describe("ObservePanel", () => {
     expect(within(table).queryByText("Passed")).toBeNull();
   });
 
+  // Under load the server can answer a page with no rows, a count it is not
+  // sure of and where to go on.
+  it("counts what every page brought, and calls no list empty while more is read", async () => {
+    let scrolled: ((entries: { isIntersecting: boolean }[]) => void) | null =
+      null;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: NonNullable<typeof scrolled>) {
+          scrolled = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const partly = sessionPage([], { total: 0, lowerBound: true });
+    Object.assign(partly.result.metadata, {
+      next_cursor: "c2",
+      query_status: "degraded",
+    });
+    show(
+      {
+        [`POST ${SESSIONS}`]: (body: unknown) =>
+          (body as { cursor?: string }).cursor ? sessionPage(ROWS) : partly,
+      },
+      {
+        kind: "session",
+        ids: ROWS.map((row) => row.id),
+        topic: { topic_id: "t1", name: "Refund status" },
+      },
+    );
+
+    const count = await screen.findByTestId("observe-count");
+    await waitFor(() => expect(count).toHaveTextContent("3 of — picked"));
+    expect(screen.queryByText("No sessions in this range.")).toBeNull();
+
+    await waitFor(() => {
+      scrolled?.([{ isIntersecting: true }]);
+      expect(screen.getByText("Where is my refund?")).toBeInTheDocument();
+    });
+    expect(count).toHaveTextContent("3 of 3 picked");
+    expect(
+      screen.queryByText("Some results may be missing; narrow the date range."),
+    ).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it("offers a dataset in the drawer when the environment has no agent", async () => {
     const { onSelectSource } = show();
     // Same panel, an environment with no agent.
@@ -684,6 +731,9 @@ describe("ObservePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Traces" }));
 
     expect(await screen.findByText("refund_tool_call")).toBeInTheDocument();
+    // Its status says nothing of whether the agent did its job.
+    expect(screen.getByText("No error")).toBeInTheDocument();
+    expect(screen.queryByText("Passed")).toBeNull();
     expect(screen.getByTestId("observe-count")).toHaveTextContent(
       "1 trace in this range",
     );

@@ -146,7 +146,7 @@ _FIXTURE_SPANS = (
     ("child-conversation", "conversation-child", "llm-root", "conversation"),
 )
 VOICE_TRACES = {"voice-call"}
-ALL_SPAN_COUNT = len(_FIXTURE_SPANS)
+ALL_TRACES = {trace_id for trace_id, *_ in _FIXTURE_SPANS}
 
 
 class _LiveAnalytics:
@@ -304,8 +304,8 @@ def test_voice_graph_counts_the_voice_list_population(
 
     assert trace_graph.status_code == status.HTTP_200_OK, trace_graph.content
     assert voice_graph.status_code == status.HTTP_200_OK, voice_graph.content
-    # The unscoped trace graph is unchanged: every span in the window.
-    assert _traffic_sum(trace_graph) == ALL_SPAN_COUNT
+    # The unscoped trace graph counts every trace in the window.
+    assert _traffic_sum(trace_graph) == len(ALL_TRACES)
     # The Voice chart counts exactly the Voice list's calls (one span each).
     assert _traffic_sum(voice_graph) == len(VOICE_TRACES)
     voice_result = voice_graph.json().get("result", voice_graph.json())

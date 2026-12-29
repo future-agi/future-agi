@@ -664,6 +664,18 @@ def test_undoing_an_added_topic_gives_the_sessions_of_the_run_back(world, found)
         assert (row.topic_id, row.sub_topic_id) == (home.pk, sub and sub.pk)
 
 
+def _changer(client, project):
+    """Makes a change as a person does; which one it was."""
+
+    def change(**given):
+        body = {"project_id": str(project.pk), "lens": "want", **given}
+        found = client.post("/tracer/topics/edits/", body, format="json")
+        assert found.status_code == 200, found.content
+        return found.json()["result"]["edit_id"]
+
+    return change
+
+
 def test_two_sessions_of_the_run_can_be_moved_and_put_back_one_by_one(
     world, auth_client, _keep_service_state, settings, monkeypatch
 ):
@@ -674,12 +686,7 @@ def test_two_sessions_of_the_run_can_be_moved_and_put_back_one_by_one(
     night.begin(project)
     _sort_into(world, world["refunds"])
     (place,) = night.waiting_for(project, "want", world["refunds"].pk)
-
-    def change(**given):
-        body = {"project_id": str(project.pk), "lens": "want", **given}
-        found = auth_client.post("/tracer/topics/edits/", body, format="json")
-        assert found.status_code == 200, found.content
-        return found.json()["result"]["edit_id"]
+    change = _changer(auth_client, project)
 
     units = sorted(_units_of(place))
     moves = [
@@ -690,6 +697,31 @@ def test_two_sessions_of_the_run_can_be_moved_and_put_back_one_by_one(
         payload = TopicEdit.no_workspace_objects.get(pk=made).payload
         assert set(payload["from"].values()) == {None}
         change(op="undo", edit_id=made)
+
+
+def test_a_move_into_a_topic_the_run_has_just_shown_can_be_put_back(
+    world, auth_client, _keep_service_state, settings, monkeypatch
+):
+    """A session moved there waits for the topic until the run is over: its undo
+    moved nothing, and the run's end put it in the topic after all."""
+    project = world["project"]
+    switch_on(settings, monkeypatch)
+    night.begin(project)
+    made, _ = _add_a_topic(world)
+    night._show(project)
+    change = _changer(auth_client, project)
+    unit = _one_of_refunds(world)
+    rows = TopicAssignment.no_workspace_objects.filter(unit_id=unit, lens="want")
+    place = rows.values_list("topic_id", "sub_topic_id", "assigned_by", "distance")
+    before = place.get()
+
+    moved = change(op="move_session", unit_ids=[unit], into=str(made.pk))
+    assert place.get() == (None, made.pk, "human", None)
+    change(op="undo", edit_id=moved)
+    assert place.get() == before
+    assert night.settle(project)
+    night.end(project)
+    assert place.get() == before
 
 
 # ─── What a person does ──────────────────────────────────────────────────────

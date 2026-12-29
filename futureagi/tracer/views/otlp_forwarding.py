@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from integrations.permissions import can_manage_integrations
 from integrations.services.credentials import CredentialManager
+from integrations.services.outbound import url_destination_key
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
@@ -38,6 +39,10 @@ def _project(request, project_id):
 OTLP_ADMIN_MESSAGE = (
     "Only an organization Owner or Admin, or an Admin of this workspace, "
     "can change, remove or test where this project's spans are forwarded."
+)
+
+OTLP_DESTINATION_CHANGE_NEEDS_HEADERS_MESSAGE = (
+    "Re-enter the headers, or clear the saved headers, to change the endpoint URL."
 )
 
 
@@ -145,6 +150,18 @@ class ProjectOtlpForwardingView(APIView):
             )
             if config is None:
                 config = ProjectOtlpForwarding(project=project)
+            elif config.deleted:
+                # GET never shows a soft-deleted row; do not revive its headers.
+                config.headers_encrypted = None
+            if (
+                config.headers_encrypted
+                and "headers" not in data
+                and url_destination_key(config.endpoint_url)
+                != url_destination_key(data["endpoint_url"])
+            ):
+                return GeneralMethods().bad_request(
+                    OTLP_DESTINATION_CHANGE_NEEDS_HEADERS_MESSAGE
+                )
             config.deleted = False
             config.deleted_at = None
             config.endpoint_url = data["endpoint_url"]

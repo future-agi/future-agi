@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 const (
@@ -511,6 +513,8 @@ func TestBatchStoreSaveSplitsLargeResultsAcrossBoundedCalls(t *testing.T) {
 	ctx := context.Background()
 
 	createTestBatch(t, store, "batch-chunked", testBatchOrg)
+	hook := &batchTransferHook{t: t, payloadLimit: 512}
+	mainClient.Redis().AddHook(hook)
 	results := make(map[int][]byte, 20)
 	payload := string(bytes.Repeat([]byte("x"), 100))
 	for i := 0; i < 20; i++ {
@@ -518,17 +522,33 @@ func TestBatchStoreSaveSplitsLargeResultsAcrossBoundedCalls(t *testing.T) {
 	}
 
 	write := testBatchWrite("batch-chunked", "completed", 20, true, results)
+	write.Total = len(results)
 	if kept, err := store.Save(ctx, write); err != nil || !kept {
 		t.Fatalf("chunked Save = %v, %v; want kept", kept, err)
 	}
 
+	if hook.uploads.Load() < 2 {
+		t.Fatalf("result payloads sent in %d calls", hook.uploads.Load())
+	}
 	stored, found, err := store.Load(ctx, "batch-chunked")
 	if err != nil || !found {
 		t.Fatalf("Load after chunked Save = found %v, %v", found, err)
 	}
-	read, next, err := stored.ResultsFrom(ctx, 0, 20)
-	if err != nil || next != 20 || len(read) != 20 {
-		t.Fatalf("read %d results up to %d, %v; want 20", len(read), next, err)
+	read := make(map[int][]byte)
+	for from := 0; from < 20; {
+		part, next, err := stored.ResultsFrom(ctx, from, 20)
+		if err != nil || next <= from || next > 20 {
+			t.Fatalf("step from %d to %d, %v", from, next, err)
+		}
+		size := 0
+		for i, value := range part {
+			read[i] = value
+			size += len(value)
+		}
+		if size > 512 {
+			t.Fatalf("result page holds %d bytes", size)
+		}
+		from = next
 	}
 	for i, want := range results {
 		if !bytes.Equal(read[i], want) {
@@ -548,5 +568,290 @@ func TestBatchStoreSaveSplitsLargeResultsAcrossBoundedCalls(t *testing.T) {
 	}
 	if !mainClient.Available() {
 		t.Fatal("chunked batch writes opened the main breaker")
+	}
+}
+
+// Measure the arguments go-redis actually sends, including EVAL fallback,
+// keys, array headers and bulk string framing. For script replies, count
+// the returned indexes, metadata and bytes together.
+type batchTransferHook struct {
+	payloadLimit  int
+	uploads       atomic.Int64
+	t             *testing.T
+	writes, reads atomic.Int64
+	afterWrite    func() error
+}
+
+func (h *batchTransferHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func batchBulkSize(n int) int {
+	return n + len(strconv.Itoa(n)) + 5
+}
+
+func batchCommandSize(cmd redis.Cmder) int {
+	args := cmd.Args()
+	n := 3 + len(strconv.Itoa(len(args)))
+	for _, arg := range args {
+		switch v := arg.(type) {
+		case []byte:
+			n += batchBulkSize(len(v))
+		case string:
+			n += batchBulkSize(len(v))
+		case bool:
+			n += batchBulkSize(1)
+		default:
+			n += batchBulkSize(len(fmt.Sprint(arg)))
+		}
+	}
+	return n
+}
+
+func batchReplySize(value any) int {
+	switch v := value.(type) {
+	case []any:
+		n := 3 + len(strconv.Itoa(len(v)))
+		for _, item := range v {
+			n += batchReplySize(item)
+		}
+		return n
+	case int64:
+		return len(strconv.FormatInt(v, 10)) + 3
+	case string:
+		return batchBulkSize(len(v))
+	default:
+		return 5
+	}
+}
+
+func (h *batchTransferHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if h.payloadLimit > 0 {
+			// Batch records, results and pieces are byte slice arguments.
+			payload := 0
+			for _, arg := range cmd.Args() {
+				if raw, ok := arg.([]byte); ok {
+					payload += len(raw)
+				}
+			}
+			if payload > h.payloadLimit {
+				h.t.Errorf("%s holds %d payload bytes, limit %d", cmd.Name(), payload, h.payloadLimit)
+			}
+			if payload > 0 {
+				h.uploads.Add(1)
+			}
+		}
+		sent := batchCommandSize(cmd)
+		if sent > DefaultBatchMaxCallBytes {
+			h.t.Errorf("%s sent %d bytes", cmd.Name(), sent)
+		}
+		if err := next(ctx, cmd); err != nil {
+			return err
+		}
+		var received int
+		switch c := cmd.(type) {
+		case *redis.Cmd:
+			received = batchReplySize(c.Val())
+		case *redis.StringCmd:
+			received = batchBulkSize(len(c.Val()))
+		case *redis.MapStringStringCmd:
+			for k, v := range c.Val() {
+				received += batchBulkSize(len(k)) + batchBulkSize(len(v))
+			}
+		}
+		if received > DefaultBatchMaxCallBytes {
+			h.t.Errorf("%s returned %d bytes", cmd.Name(), received)
+		}
+		if received >= 256<<10 {
+			h.reads.Add(1)
+		}
+		if sent >= 256<<10 {
+			h.writes.Add(1)
+			if h.afterWrite != nil {
+				return h.afterWrite()
+			}
+		}
+		return nil
+	}
+}
+
+func (h *batchTransferHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		sent := 0
+		for _, cmd := range cmds {
+			sent += batchCommandSize(cmd)
+		}
+		if sent > DefaultBatchMaxCallBytes {
+			h.t.Errorf("pipeline sent %d bytes", sent)
+		}
+		return next(ctx, cmds)
+	}
+}
+
+func TestBatchSavePublishesAllIndexesTogether(t *testing.T) {
+	for name, sizes := range map[string][]int{
+		"aggregate":         {600 << 10, 600 << 10, 600 << 10},
+		"one large answer":  {1536 << 10},
+		"record and result": {batch.RedisBodyBytes - 64},
+		"boundary":          {DefaultBatchMaxCallBytes - 1, DefaultBatchMaxCallBytes, DefaultBatchMaxCallBytes + 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			connect, prefix := batchStoreTestRedis(t)
+			main, peer := connect(), connect()
+			store, reader := NewBatchStore(main.WithOwnBreaker(), prefix), NewBatchStore(peer, prefix)
+			ctx, id := t.Context(), "batch-atomic"
+			createTestBatch(t, store, id, testBatchOrg)
+			results := map[int][]byte{}
+			for i, size := range sizes {
+				results[i] = bytes.Repeat([]byte{byte('a' + i)}, size)
+			}
+			w := testBatchWrite(id, "completed", len(results), true, results)
+			w.Total = len(results)
+			interrupted := errors.New("interrupted upload")
+			hook := &batchTransferHook{t: t, afterWrite: func() error { return interrupted }}
+			main.Redis().AddHook(hook)
+			if kept, err := store.Save(ctx, w); kept || !errors.Is(err, interrupted) {
+				t.Fatalf("interruption = %v, %v", kept, err)
+			}
+			old, found, err := reader.Load(ctx, id)
+			if err != nil || !found || !old.LeaseHeld || !bytes.Equal(old.Record, testBatchRecord(id, testBatchOrg, "processing", "", 0)) {
+				t.Fatalf("interrupted save changed the batch, found %v, lease %v, err %v", found, old.LeaseHeld, err)
+			}
+			if values, _, err := old.ResultsFrom(ctx, 0, w.Total); err != nil || len(values) != 0 {
+				t.Fatalf("interrupted save published %d results, %v", len(values), err)
+			}
+			hook.afterWrite = nil
+			peer.Redis().AddHook(hook)
+			if kept, err := store.Save(ctx, w); err != nil || !kept {
+				t.Fatalf("retry = %v, %v", kept, err)
+			}
+			stored, found, err := reader.Load(ctx, id)
+			if err != nil || !found || stored.LeaseHeld || !bytes.Equal(stored.Record, w.Record) {
+				t.Fatalf("retry found %v, lease %v, err %v", found, stored.LeaseHeld, err)
+			}
+			for from := 0; from < w.Total; {
+				values, next, err := stored.ResultsFrom(ctx, from, w.Total)
+				if err != nil || next <= from || next > w.Total {
+					t.Fatalf("step from %d to %d, %v", from, next, err)
+				}
+				for i := from; i < next; i++ {
+					if !bytes.Equal(values[i], results[i]) {
+						t.Fatalf("result %d differs", i)
+					}
+				}
+				from = next
+			}
+			if hook.writes.Load() < 2 || hook.reads.Load() == 0 || !main.Available() {
+				t.Fatalf("large commands sent %d, received %d, main available %v", hook.writes.Load(), hook.reads.Load(), main.Available())
+			}
+		})
+	}
+}
+
+func TestBatchUploadKeepsAnotherOwnersLease(t *testing.T) {
+	connect, prefix := batchStoreTestRedis(t)
+	client, peer := connect(), connect()
+	store := NewBatchStore(client, prefix)
+	ctx, id := t.Context(), "batch-fenced"
+	createTestBatch(t, store, id, testBatchOrg)
+	client.Redis().AddHook(&batchTransferHook{t: t, afterWrite: func() error {
+		return peer.Redis().Set(ctx, store.leaseKey(id), "another", time.Minute).Err()
+	}})
+	w := testBatchWrite(id, "completed", 1, true, map[int][]byte{0: bytes.Repeat([]byte("a"), 1536<<10)})
+	w.Total = 1
+	if kept, err := store.Save(ctx, w); err != nil || kept {
+		t.Fatalf("stale write = %v, %v", kept, err)
+	}
+	if held, _, err := store.Renew(ctx, id, testBatchOrg, testBatchOwner, testBatchLease, testBatchTTL); err != nil || held {
+		t.Fatalf("stale renewal = %v, %v", held, err)
+	}
+	if got := string(storedRecord(t, peer, store.leaseKey(id))); got != "another" {
+		t.Fatalf("lease = %q", got)
+	}
+	if keyCount(t, peer, store.resultsKey(id)) != 0 {
+		t.Fatal("published stale result")
+	}
+	if ttl := peer.Redis().PTTL(ctx, store.resultsKey(id)+":parts").Val(); ttl <= 0 || ttl > testBatchTTL {
+		t.Fatalf("interrupted pieces kept for %s", ttl)
+	}
+}
+
+func TestBatchUploadFailuresOpenOnlyTheStateBreaker(t *testing.T) {
+	for _, keyed := range []bool{false, true} {
+		t.Run(strconv.FormatBool(keyed), func(t *testing.T) {
+			connect, prefix := batchStoreTestRedis(t)
+			main := connect()
+			state := main.WithOwnBreaker()
+			store := NewBatchStore(state, prefix)
+			ctx, id := t.Context(), "batch-breaker"
+			createTestBatch(t, store, id, testBatchOrg)
+			hook := &batchTransferHook{t: t, afterWrite: func() error { return context.DeadlineExceeded }}
+			main.Redis().AddHook(hook)
+			body := bytes.Repeat([]byte("x"), 1536<<10)
+			w := testBatchWrite(id, "completed", 1, true, map[int][]byte{0: body})
+			upload := func() error {
+				_, err := store.Save(ctx, w)
+				return err
+			}
+			if keyed {
+				replicated := batch.NewRedisStore(state, prefix+"v2:")
+				m := batch.Meta{ID: id, Owner: testBatchOrg, Status: "processing", Total: 1, CreatedAt: time.Now()}
+				requests := []*models.ChatCompletionRequest{{Model: string(body)}}
+				upload = func() error { return replicated.Create(ctx, m, requests, time.Hour) }
+			}
+			for range 3 {
+				if err := upload(); err == nil {
+					t.Fatal("expected an interrupted upload")
+				}
+			}
+			if state.Available() || !main.Available() || hook.writes.Load() != 3 {
+				t.Fatalf("state available %v, main available %v, transfers %d", state.Available(), main.Available(), hook.writes.Load())
+			}
+			if err := upload(); err == nil || hook.writes.Load() != 3 {
+				t.Fatalf("open circuit sent an upload, %v", err)
+			}
+			if err := main.Do(func(rdb redis.UniversalClient) error { return rdb.Ping(ctx).Err() }); err != nil {
+				t.Fatalf("main client ping = %v", err)
+			}
+		})
+	}
+}
+
+func TestBatchFinalSaveChecksPiecesFromProgress(t *testing.T) {
+	store, client, _ := newTestBatchStore(t)
+	ctx, id := t.Context(), "batch-progress-pieces"
+	createTestBatch(t, store, id, testBatchOrg)
+	result := bytes.Repeat([]byte("x"), 1536<<10)
+	progress := testBatchWrite(id, "processing", 1, false, map[int][]byte{0: result})
+	progress.Total = 1
+	if kept, err := store.Save(ctx, progress); err != nil || !kept {
+		t.Fatalf("progress = %v, %v", kept, err)
+	}
+	parts := store.resultsKey(id) + ":parts"
+	if held, _, err := store.Renew(ctx, id, testBatchOrg, testBatchOwner, testBatchLease, time.Minute); err != nil || !held {
+		t.Fatalf("renewal = %v, %v", held, err)
+	}
+	if ttl := client.Redis().PTTL(ctx, parts).Val(); ttl <= 0 || ttl > time.Minute {
+		t.Fatalf("renewed parts kept for %s", ttl)
+	}
+	dropKey(t, client, parts)
+	final := testBatchWrite(id, "completed", 1, true, nil)
+	final.Total = 1
+	var missing batch.MissingResults
+	if kept, err := store.Save(ctx, final); kept || !errors.As(err, &missing) || len(missing) != 1 || missing[0] != 0 {
+		t.Fatalf("incomplete final save = %v, %v", kept, err)
+	}
+	stored, found, err := store.Load(ctx, id)
+	if err != nil || !found || !stored.LeaseHeld || !bytes.Equal(stored.Record, progress.Record) {
+		t.Fatalf("incomplete final changed progress, %v", err)
+	}
+	final.Results = progress.Results
+	if kept, err := store.Save(ctx, final); err != nil || !kept {
+		t.Fatalf("repair = %v, %v", kept, err)
+	}
+	if values, next, err := stored.ResultsFrom(ctx, 0, 1); err != nil || next != 1 || !bytes.Equal(values[0], result) {
+		t.Fatalf("repaired item has %d bytes, %v", len(values[0]), err)
+	}
+	if ttl := client.Redis().PTTL(ctx, parts).Val(); ttl < 59*time.Minute || ttl > testBatchTTL {
+		t.Fatalf("finished parts kept for %s", ttl)
 	}
 }

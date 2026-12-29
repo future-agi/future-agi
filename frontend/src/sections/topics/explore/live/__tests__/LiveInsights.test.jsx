@@ -62,6 +62,12 @@ vi.mock("src/sections/insights-hub/dashboardWidgetApi", () => ({
   WEEKLY_REVIEW: "Weekly AI review",
   addTopicsWidget: (...args) => widgets.add(...args),
 }));
+// Whether the workspace role may write (false: a Viewer).
+const access = vi.hoisted(() => ({ canWrite: true }));
+vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCanStartRuns: () => access.canWrite,
+}));
 // The project's releases the charts read: none unless a test sets them.
 const releases = vi.hoisted(() => ({ list: [], asked: [] }));
 vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
@@ -142,6 +148,8 @@ beforeEach(() => {
   reads.error = false;
   reads.simulateReady = true;
   reads.refetch.mockReset();
+  access.canWrite = true;
+  widgets.add.mockReset();
   releases.list = [];
   releases.asked = [];
   globalThis.sessionStorage?.clear();
@@ -244,6 +252,22 @@ describe("Explore view states", () => {
         expect.objectContaining({ variant: "success" }),
       ),
     );
+  });
+
+  // The server refuses a Viewer the add, so the ⋯ item says why instead.
+  it("disables Add to dashboard in the ⋯ for a Viewer and says why", async () => {
+    access.canWrite = false;
+    reads.views.spend = envelope("spend", { title: "Where the money goes" });
+    setup("spend");
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const item = screen.getByRole("menuitem", { name: "Add to dashboard" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    fireEvent.mouseOver(item);
+    expect(
+      await screen.findByText("Viewers can't add views to a dashboard."),
+    ).toBeInTheDocument();
+    fireEvent.click(item);
+    expect(widgets.add).not.toHaveBeenCalled();
   });
 
   it("still calls an ok view with nothing in it empty, and shows the sorting footnote", () => {
@@ -378,6 +402,32 @@ describe("What moved", () => {
     expect(tip).toHaveTextContent("Got worse or better: −2.0");
     expect(tip).toHaveTextContent("Fewer people asked: −0.1");
     expect(tip).toHaveTextContent("Click to open Refund status");
+  });
+
+  it("draws the No problem found step without a topic to open", async () => {
+    const np = {
+      kind: "topic",
+      topic_id: null,
+      np: true,
+      name: "No problem found",
+      value: 3.6,
+    };
+    reads.views.moved = {
+      ...moved,
+      items: [...items.slice(0, 3), np, ...items.slice(3)],
+    };
+    const { onOpen } = setup("moved");
+    expect(screen.getByLabelText(/^No problem found: \+3\.6/)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /^No problem found/ }),
+    ).toBeNull();
+    fireEvent.click(screen.getByLabelText(/^No problem found/));
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.mouseOver(screen.getByLabelText(/^No problem found/));
+    await expect(
+      screen.findByRole("tooltip", {}, { timeout: 300 }),
+    ).rejects.toThrow();
+    expect(screen.queryByText(/Click to open No problem found/)).toBeNull();
   });
 
   it("says a topic's share of the votes moved, not how many asked", async () => {
@@ -2255,14 +2305,16 @@ describe("Who is hit hardest, row by row", () => {
                   worse: true,
                   sev: 0.8,
                   sessions: 400,
-                  rest: 0.03,
+                  rest: null,
+                  rest_rate: 0.03,
                 },
                 {
                   value: 0.02,
                   ratio: 0.5,
                   worse: false,
                   sessions: 900,
-                  rest: 0.05,
+                  rest: null,
+                  rest_rate: 0.05,
                 },
               ],
             },
@@ -2277,6 +2329,16 @@ describe("Who is hit hardest, row by row", () => {
     expect(screen.getByText("4.1x")).toBeVisible();
     expect(screen.getByText("2.0%")).toBeVisible();
     expect(screen.queryByText("0.5x")).toBeNull();
+    // Each cell compares against the rate outside its group.
+    expect(
+      screen.getByRole("button", { name: /12\.0% vs 3\.0% for the rest/ }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /2\.0% vs 5\.0% for the rest/ }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /vs – for the rest/ }),
+    ).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Repeated the same answer" }),
     );
@@ -2353,11 +2415,11 @@ describe("What to fix first, by the kind of fix", () => {
         name: "Copy feature request: Change delivery address",
       }),
     ).toBeInTheDocument();
-    // Always low and High volume say what kind of fix it is.
+    // Below average and High volume say what kind of fix it is.
     const track = screen.getByRole("button", {
       name: /^Track an order: 100 unresolved/,
     });
-    expect(within(track).getByText("Always low")).toBeVisible();
+    expect(within(track).getByText("Below average")).toBeVisible();
     // Those in none of these topics add up in one Other row.
     expect(
       screen.getByRole("button", {

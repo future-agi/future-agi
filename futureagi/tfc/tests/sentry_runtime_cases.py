@@ -403,10 +403,8 @@ def test_feed_wsgi(monkeypatch):
         queries.TraceErrorGroup(cluster_id="wire-fixture", issue_group="Example")
     ]
     monkeypatch.setattr(queries, "_base_qs", lambda _: page)
-    monkeypatch.setattr(queries, "_fetch_trends_batch", lambda _: {})
-    monkeypatch.setattr(queries, "_cluster_member_keys", lambda _: [])
-    monkeypatch.setattr(queries, "_fetch_latest_trace_id_batch", lambda _: {})
-    monkeypatch.setattr(queries, "voice_project_ids", lambda _: set())
+    monkeypatch.setattr(queries, "_page_members", lambda _: ({}, {}))
+    monkeypatch.setattr(queries, "_voice_projects", lambda _: (set(), {}))
     monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
     monkeypatch.setattr(feed, "monotonic_ns", count(step=1_000_000).__next__)

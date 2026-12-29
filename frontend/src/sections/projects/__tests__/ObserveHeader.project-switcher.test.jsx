@@ -3,14 +3,11 @@ import PropTypes from "prop-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { useGetProjectDetails } from "src/api/project/project-detail";
 import axios from "src/utils/axios";
 import ObserveHeader from "../ObserveHeader";
 
 const OBSERVE_ID = "project-current";
-
-const h = vi.hoisted(() => ({
-  queryClient: null,
-}));
 
 vi.mock("react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -29,13 +26,6 @@ vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
 vi.mock("src/auth/hooks/use-auth-context", () => ({
   useSafeAuthContext: () => ({ authenticated: true, role: "Owner" }),
 }));
-vi.mock("src/api/project/project-detail", () => ({
-  projectDetailQueryKey: (id) => ["project-detail", id],
-  useGetProjectDetails: (id) => ({
-    data: h.queryClient?.getQueryData(["project-detail", id]),
-    isPlaceholderData: false,
-  }),
-}));
 vi.mock("../LLMTracing/states", () => ({
   resetTraceGridStore: vi.fn(),
   resetSpanGridStore: vi.fn(),
@@ -52,6 +42,7 @@ vi.mock("src/utils/axios", () => ({
   endpoints: {
     project: {
       listProjects: () => "/tracer/project/list_project_ids/",
+      projectExperimentDetail: (id) => `/tracer/project/${id}/`,
       getTraceForObserveExport: "/tracer/trace/get_trace_export_data/",
       getSpansForObserveExport:
         "/tracer/observation-span/get_spans_export_data/",
@@ -113,16 +104,19 @@ const makeResponse = (projects, hasMore = false) => ({
   },
 });
 
+const PROJECT_RESPONSE = {
+  data: {
+    status: true,
+    result: { id: OBSERVE_ID, name: "Current", source: "traces" },
+  },
+};
+
+const newQueryClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 const renderHeader = () => {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  queryClient.setQueryData(["project-detail", OBSERVE_ID], {
-    id: OBSERVE_ID,
-    name: "Current",
-    source: "traces",
-  });
-  h.queryClient = queryClient;
+  const queryClient = newQueryClient();
+  queryClient.setQueryData(["project-detail", OBSERVE_ID], PROJECT_RESPONSE);
   return render(
     <QueryClientProvider client={queryClient}>
       <ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />
@@ -140,6 +134,35 @@ describe("ObserveHeader bounded project switcher", () => {
 
     expect(screen.getByText("Current")).toBeInTheDocument();
     expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("says that it is loading until the project's name is here", async () => {
+    let answer;
+    axios.get.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    // The page around the header is the one that reads the project.
+    const Page = () => {
+      useGetProjectDetails(OBSERVE_ID);
+      return <ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />;
+    };
+    render(
+      <QueryClientProvider client={newQueryClient()}>
+        <Page />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByText("Select a project")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(`/tracer/project/${OBSERVE_ID}/`),
+    );
+
+    answer(PROJECT_RESPONSE);
+    expect(await screen.findByText("Current")).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
   });
 
   it("fetches a bounded page on dropdown open and searches on the server without client filtering", async () => {

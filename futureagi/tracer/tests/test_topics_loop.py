@@ -455,6 +455,22 @@ class TestDataset:
         Row.objects.create(dataset=made, order=1)
         assert (read()["rows"], read()["filling"]) == (2, False)
 
+    def test_its_page_says_how_many_rows_are_to_come(
+        self, auth_client, observe_project
+    ):
+        made = _dataset_for(_topics.topic(observe_project, "Refunds"), expected=2)
+
+        def read():
+            url = f"/model-hub/develops/{made.id}/get-dataset-table/"
+            return auth_client.get(url).json()["result"]["metadata"]
+
+        Row.objects.create(dataset=made, order=0)
+        assert (read()["total_rows"], read()["expected_rows"]) == (1, 2)
+
+        Row.objects.create(dataset=made, order=1)
+        assert read()["total_rows"] == 2
+        assert "expected_rows" not in read()
+
     def test_a_row_somebody_deleted_did_come_in(self, observe_project, workspace):
         refunds = _topics.topic(observe_project, "Refunds")
         made = _dataset_for(refunds, expected=5)
@@ -638,6 +654,15 @@ class TestBuildDataset:
             "filters": "Status is ERROR",
             "rows": 3,
         }
+
+    def test_marks_what_was_asked_as_its_input(self, auth_client, observe_project):
+        refunds = _topics.topic(observe_project, "Refunds")
+        made = self._build(auth_client, observe_project, refunds).json()["result"]
+
+        read = auth_client.get(f"/model-hub/dataset/columns/{made['dataset_id']}/")
+
+        [column] = read.json()["result"]["columns"]
+        assert (column["name"], column["role"]) == ("input", "input")
 
     def test_a_second_request_is_handed_the_first(self, auth_client, observe_project):
         refunds = _topics.topic(observe_project, "Refunds")

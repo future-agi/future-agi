@@ -17,6 +17,8 @@ from django.db.models import Exists, OuterRef, Q, Value
 from django.db.models.fields.json import KT
 from django.db.models.functions import Concat, Now
 from django.utils import timezone
+from rest_framework import status
+from rest_framework.exceptions import APIException
 
 from simulate.authentication import CodingAgentNeedsSuiteVersion
 from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
@@ -192,8 +194,35 @@ def _read_time(value: object) -> datetime | None:
     return stamp if timezone.is_aware(stamp) else None
 
 
+class ReadAccountingUnavailable(APIException):
+    """An environment has nowhere to record a full-access read, so the call is refused
+    and no such read is served without its stamp. The code is the one the closing mark
+    of an MCP key request answers with."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_code = "read_accounting_unavailable"
+    default_detail = (
+        "Full-access read accounting is unavailable because an environment's stored"
+        " metadata is malformed."
+    )
+
+
+def _metadata_to_stamp(payload: object) -> dict[str, Any] | None:
+    """The metadata a read stamp is added to: empty when absent or null, which hold
+    nothing to keep. ``None`` when the payload or its metadata is any other value that
+    is not a mapping, since a stamp would replace it."""
+    if not isinstance(payload, dict):
+        return None
+    metadata = payload.get("metadata")
+    if metadata is None:
+        return {}
+    return metadata if isinstance(metadata, dict) else None
+
+
 def mark_full_scope_read(organization_id: UUID) -> None:
-    """Stamp every reachable set, even before sampling or promoting a suite."""
+    """Stamp every reachable set, even before sampling or promoting a suite. Raises
+    ``ReadAccountingUnavailable`` and leaves every row as stored when one of them
+    cannot hold a stamp."""
     # Even an unversioned environment can already serve rows that a later suite adopts.
     locked_rows = (
         environment_jobs()
@@ -211,12 +240,14 @@ def mark_full_scope_read(organization_id: UUID) -> None:
     with transaction.atomic(using=DEFAULT_DB_ALIAS, durable=True):
         for locked in locked_rows.iterator():
             now: datetime = locked.read_at
-            metadata = locked.payload.get("metadata", {})
-            if not isinstance(metadata, dict):
+            metadata = _metadata_to_stamp(locked.payload)
+            if metadata is None:
+                # Skipping the row would serve a read that nothing records, and a later
+                # write can turn the stored value into a mapping without a stamp.
                 logger.warning(
                     "malformed_environment_metadata", environment=str(locked.pk)
                 )
-                metadata = {}
+                raise ReadAccountingUnavailable()
             stored = metadata.get(HELD_BACK_METADATA_KEY)
             if HELD_BACK_METADATA_KEY in metadata and not (
                 isinstance(stored, dict)
@@ -226,8 +257,8 @@ def mark_full_scope_read(organization_id: UUID) -> None:
                 logger.warning(
                     "malformed_held_back_metadata", environment=str(locked.pk)
                 )
-            # Don't deserialize the set, even if present. Old caller-supplied
-            # fields cannot prevent this row or another from receiving its stamp.
+            # Don't deserialize the set, even if present. A malformed set inside the
+            # metadata cannot prevent this row or another from receiving its stamp.
             previous = _read_time(metadata.get(FULL_SCOPE_READ_AT))
             if previous is None and FULL_SCOPE_READ_AT in metadata:
                 logger.warning(
