@@ -487,6 +487,7 @@ def agent_move(
     from_environment_version_id: Any = None,
     production: bool = False,
     quiet: bool = False,
+    may_pin: bool = True,
 ) -> AgentMove:
     """The move to make once the pairing of ``version`` with the defaults validates."""
     from simulate.services.harness_agent_versions import (
@@ -512,7 +513,7 @@ def agent_move(
         "production": production,
         "quiet": quiet,
         "from_hand_move_at": hand.get("at") if isinstance(hand, dict) else None,
-        "pins": _outside_production(version.id),
+        "pins": may_pin and _outside_production(version.id),
     }
 
 
