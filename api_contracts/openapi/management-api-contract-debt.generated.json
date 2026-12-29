@@ -1,7 +1,7 @@
 {
   "generated_from": "api_contracts/openapi/swagger.json",
   "summary": {
-    "mutation_endpoints_without_body_schema": 0,
+    "mutation_endpoints_without_body_schema": 1,
     "operations_without_response_schema": 0,
     "broad_success_response_schemas": 0,
     "operations_without_error_response_schema": 0,
@@ -23,7 +23,7 @@
       "broad_error_response_schemas": 0
     },
     "agentcc": {
-      "mutation_endpoints_without_body_schema": 0,
+      "mutation_endpoints_without_body_schema": 1,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,
       "operations_without_error_response_schema": 0,
@@ -120,13 +120,6 @@
       "operations_without_error_response_schema": 0,
       "broad_error_response_schemas": 0
     },
-    "telemetry": {
-      "mutation_endpoints_without_body_schema": 0,
-      "operations_without_response_schema": 0,
-      "broad_success_response_schemas": 0,
-      "operations_without_error_response_schema": 0,
-      "broad_error_response_schemas": 0
-    },
     "tracer": {
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
@@ -163,7 +156,17 @@
       "broad_error_response_schemas": 0
     }
   },
-  "mutation_endpoints_without_body_schema": [],
+  "mutation_endpoints_without_body_schema": [
+    {
+      "group": "agentcc",
+      "method": "POST",
+      "path": "/agentcc/account-pools/{account_id}/usage/refresh/",
+      "operation_id": "agentcc_account-pools_usage_refresh_create",
+      "tags": [
+        "agentcc"
+      ]
+    }
+  ],
   "operations_without_response_schema": [],
   "broad_success_response_schemas": []
 }
