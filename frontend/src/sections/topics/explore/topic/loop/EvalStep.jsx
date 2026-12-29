@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import {
   Alert,
   Button,
@@ -113,8 +113,9 @@ function goesWith({ answers = 0, issues = [], issue_count, status }, units) {
 }
 
 /**
- * Why the eval wasn't saved, by how far it got. `replaced`: the one it takes
- * the place of is paused by then.
+ * Why the eval wasn't saved, by how far it got. `replaced`: what became of the
+ * one it takes the place of by then, "paused" or, where it had not started
+ * yet, "stopped".
  */
 function failureText(failure, phase, replaced) {
   if (phase === "check")
@@ -125,9 +126,28 @@ function failureText(failure, phase, replaced) {
   if (phase === "start") return stepError(failure, "start");
   if (phase === "replace")
     return "The eval there is couldn't be paused, so it goes on answering new ones and the new one wasn't saved. Try again: nothing is read twice.";
-  return replaced
-    ? "The old eval is paused, but the new one wasn't saved, so nothing answers new ones now. Try again: nothing is read twice."
-    : "Its answers for this topic are on their way, but the eval that answers new ones wasn't saved. Try again: nothing is read twice.";
+  if (phase === "resume")
+    return "The eval is saved, but it is paused and couldn't be started, so nothing answers new ones now. Try again: nothing is read twice.";
+  if (replaced)
+    return `The old eval is ${replaced}, but the new one wasn't saved, so nothing answers new ones now. Try again: nothing is read twice.${
+      replaced === "paused" ? " Or close this and resume the old one." : ""
+    }`;
+  return "Its answers for this topic are on their way, but the eval that answers new ones wasn't saved. Try again: nothing is read twice.";
+}
+
+/**
+ * How far an Undo got that failed. It pauses an eval, then deletes it: `was`
+ * is the eval before, `left` what the topic has now, undefined where that
+ * could not be read.
+ */
+function undoFailureText(was, left, units) {
+  if (!left)
+    return "It couldn't be told whether the eval was removed. Look for it in Tasks, or try Undo again.";
+  if (left.status === "paused" && was.status !== "paused")
+    return `Undo stopped half way: the eval is paused, so new ${units.many} are not answered, but it is still in Tasks. Try Undo again to remove it, or resume it.`;
+  return `Nothing was undone: the eval is still in Tasks${
+    left.status === "paused" ? ", paused" : ` and answers new ${units.many}`
+  }. Try again.`;
 }
 
 /** Whether two questions are one evaluator's, as a saved one is found again. */
@@ -211,9 +231,13 @@ export default function EvalStep({
   // A new "Passes when" for the eval there is: the new one takes its place.
   const [changing, setChanging] = useState(false);
   // How far a press got that failed, so trying again goes on from there:
-  // `run`, the run it started, for the sessions aren't read twice, and
-  // `replaced`, once the eval there was is paused.
+  // `run`, the run it started, for the sessions aren't read twice,
+  // `replaced`, once the eval there was is paused, and `created`, the id of the
+  // new one once it is saved.
   const [attempt, setAttempt] = useState(null);
+  // The eval an Undo set out to delete: gone when it is looked for again, it
+  // was deleted though the answer to that never came.
+  const removing = useRef(null);
   const started = attempt?.run ?? null;
   const made = loop.data?.eval ?? null;
   const paused = made?.status === "paused";
@@ -296,6 +320,31 @@ export default function EvalStep({
       View eval
     </Button>
   );
+  // The run an eval was made with. One that can't be stopped goes on answering,
+  // and is billed for it: that is said, with a way to stop it.
+  const stopRun = async (runId) => !runId || cancelEvalRun(projectId, runId);
+  const sayRunLeft = (runId) =>
+    enqueueSnackbar(
+      "The run that gave the eval’s first answers couldn’t be stopped. It may go on answering, and using credits.",
+      {
+        variant: "warning",
+        autoHideDuration: VIEW_MS,
+        action: (key) => (
+          <Button
+            color="inherit"
+            size="small"
+            onClick={async () => {
+              closeSnackbar(key);
+              if (await stopRun(runId))
+                enqueueSnackbar("The run was stopped.", { variant: "success" });
+              else sayRunLeft(runId);
+            }}
+          >
+            Stop it
+          </Button>
+        ),
+      },
+    );
   const confirm = async () => {
     setBusy(true);
     setError(null);
@@ -307,7 +356,9 @@ export default function EvalStep({
     let phase = "check";
     try {
       let existing = null;
-      if (!got.replaced) {
+      // What the topic has is by then this press's own doing, once the old
+      // eval is out of the way or the new one saved.
+      if (!got.replaced && !got.created) {
         // An eval saved since the page read it: nothing new is started.
         const read = await loop.refetch();
         if (read.isError) throw read.error;
@@ -358,8 +409,15 @@ export default function EvalStep({
       if (existing && !existing.shared) {
         phase = "replace";
         await replaceEvalTask(existing);
-        reached({ replaced: true });
-        await cancelEvalRun(projectId, existing.run_id);
+        reached({
+          // One that never answered may be deleted rather than paused.
+          replaced:
+            existing.status === "pending" && existing.answers === 0
+              ? "stopped"
+              : "paused",
+        });
+        if (!(await stopRun(existing.run_id)))
+          reached({ runLeft: existing.run_id });
       }
       phase = "create";
       const created = await createSessionTask({
@@ -371,11 +429,15 @@ export default function EvalStep({
       });
       if (typeof created?.id !== "string" || !isUUID(created.id))
         throw new Error("Creation unconfirmed");
+      reached({ created: created.id });
       // One that asked this before, and was replaced since, answers again:
       // from now on, as a new one would. What came while it was stopped was
       // the other's to answer, and is not billed a second time.
       const again = created.matchedStatus === "paused";
-      if (again) await resumeLiveTask(created.id, { fromNow: true });
+      if (again) {
+        phase = "resume";
+        await resumeLiveTask(created.id, { fromNow: true });
+      }
       close();
       setAttempt(null);
       const notice = createdNotice(again ? undefined : created.matchedStatus);
@@ -387,6 +449,7 @@ export default function EvalStep({
         autoHideDuration: VIEW_MS,
         action: view,
       });
+      if (got.runLeft) sayRunLeft(got.runLeft);
     } catch (failure) {
       if (failure?.name === "AskNeedsConfirm") estimate.refetch();
       setError(failureText(failure, phase, got.replaced));
@@ -398,11 +461,15 @@ export default function EvalStep({
   };
 
   const undo = async () => {
+    setError(null);
     // Since the page read it somebody may have asked its question elsewhere,
     // or removed it: then nothing goes.
     const read = await loop.refetch();
     if (read.isError) throw read.error;
-    const now = read.data?.eval;
+    const tried = removing.current?.id === made.id ? removing.current : null;
+    // Deleted by the press before, whose answer was lost: that one goes on.
+    const isGone = Boolean(tried) && !read.data?.eval;
+    const now = isGone ? tried : read.data?.eval;
     if (now?.id !== made.id || now.shared) {
       enqueueSnackbar(
         now?.id === made.id
@@ -412,13 +479,46 @@ export default function EvalStep({
       );
       return;
     }
-    await deleteEvalTask(now);
+    if (!isGone) {
+      // Its run is named only while it answers: tried again, it is still known
+      // which one to stop.
+      removing.current = { ...now, run_id: now.run_id ?? tried?.run_id };
+      try {
+        await deleteEvalTask(now);
+      } catch (failure) {
+        const after = await loop.refetch();
+        const left = after.isError ? undefined : after.data?.eval ?? null;
+        // Another one there does not tell whether this one is gone or paused
+        // behind it. The drawer closes: pressed again there, Undo would remove
+        // the other one.
+        if (left && left.id !== now.id) {
+          removing.current = null;
+          refresh();
+          enqueueSnackbar(
+            "It couldn’t be told whether the eval was removed: the topic has another one now. Look for it in Tasks.",
+            { variant: "warning", autoHideDuration: VIEW_MS },
+          );
+          return;
+        }
+        // Nothing there any more: it was deleted, and only the answer lost.
+        if (left !== null) {
+          setError(undoFailureText(now, left, units));
+          refresh();
+          throw failure;
+        }
+      }
+    }
     // The run it was made with stops too.
-    await cancelEvalRun(projectId, now.run_id);
+    const runId = removing.current.run_id;
+    const isStopped = await stopRun(runId);
+    removing.current = null;
     await refresh();
     // One that it had taken the place of, or that a merged topic brought, is
-    // the topic's again: paused, or answering all along.
-    const { data } = await loop.refetch();
+    // the topic's again: paused, or answering all along. Where that can't be
+    // read the one that was removed may still be named.
+    const after = await loop.refetch();
+    const data =
+      after.isError || after.data?.eval?.id === now.id ? null : after.data;
     const before = data?.eval?.status;
     const gone = `Undone. New ${units.many} are no longer answered for “${topic.name}”.`;
     const text = !before
@@ -427,6 +527,7 @@ export default function EvalStep({
         ? `${gone} The eval before it is still there, paused.`
         : `Undone. Another eval of “${topic.name}” is still there and goes on answering ${answeredWords(data.eval, units)}.`;
     enqueueSnackbar(text, { variant: "success", autoHideDuration: VIEW_MS });
+    if (!isStopped) sayRunLeft(runId);
   };
   const resume = async () => {
     setBusy(true);

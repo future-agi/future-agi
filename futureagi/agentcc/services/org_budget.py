@@ -131,3 +131,63 @@ def settle_org_budget(
         # A marked Hard limit without an action blocks. Unmarked it has to say so.
         settled["hard_limit"] = {**hard, "action": "block"}
     return settled
+
+
+def effective_org_budget(budgets: Any) -> dict[str, Any] | None:
+    """Effective organization-wide budget derived from the gateway push transform.
+
+    Returns the level, limit, period, action, and optional throttle RPM that
+    the gateway will enforce so clients render server-computed fields instead
+    of re-deriving precedence and carry-over rules.
+    """
+    if not isinstance(budgets, dict):
+        return None
+    level: str | None
+    marked = marked_org_budget(budgets)
+    if marked is not None:
+        level = marked[0]
+    elif _is_budget(budgets.get("org_limit")):
+        level = "org_limit"
+    elif isinstance(budgets.get("hard_limit"), dict):
+        level = "hard_limit"
+    else:
+        level = next(
+            (
+                key
+                for key in ("organization", "org")
+                if isinstance(budgets.get(key), dict)
+            ),
+            None,
+        )
+    if level is None:
+        return None
+
+    from agentcc.services.config_push import _transform_budgets
+
+    pushed = _transform_budgets(budgets)
+    if not isinstance(pushed, dict):
+        return None
+    raw_limit = pushed.get("org_limit")
+    limit = (
+        float(raw_limit)
+        if isinstance(raw_limit, (int, float)) and not isinstance(raw_limit, bool)
+        else 0.0
+    )
+    period = pushed.get("org_period") or pushed.get("default_period") or "monthly"
+    action = pushed.get("action")
+    if not action:
+        action = "block" if pushed.get("hard_limit") is True else "warn"
+    result: dict[str, Any] = {
+        "level": level,
+        "limit": limit,
+        "period": period,
+        "action": action,
+    }
+    throttle_rpm = pushed.get("throttle_rpm")
+    if (
+        action == "throttle"
+        and isinstance(throttle_rpm, int)
+        and not isinstance(throttle_rpm, bool)
+    ):
+        result["throttle_rpm"] = throttle_rpm
+    return result

@@ -38,6 +38,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from tracer.services.topics import freshness, pg_memory
+from tracer.services.topics.change_dimensions import LINKED_ID_KEYS
 from tracer.utils.skill_files_read import (
     CONTAINER_KEYS,
     PREFIX,
@@ -139,14 +140,15 @@ ID_KEYS = frozenset(
         "gen_ai.response.id",
         "gen_ai.tool.call.id",
         "call_id",
+        *LINKED_ID_KEYS,
     }
 )
 ID_RE = re.compile(
     r"(^|[._])(trace|span|session|call|response|tool\.call|conversation)[._]?id$",
     re.IGNORECASE,
 )
-# Outcomes, not groups of users: never suggested.
-NOT_GROUPS = frozenset({"status", "error_rate"})
+# Outcomes and linked ids, not groups of users: never suggested.
+NOT_GROUPS = frozenset({"status", "error_rate", *LINKED_ID_KEYS})
 
 ID_REASON = "Per-session ID: can’t be split"
 LIST_REASON = "List: can’t be split"
@@ -815,7 +817,9 @@ def _segments(cuts: list[float], whole: bool = False) -> list[dict]:
     return segments
 
 
-def _segment_of(segments: list[dict], number: float) -> str:
+def _match(segments: list[dict], number: float) -> str | None:
+    """The first group holding ``number``: the point group by equality, a
+    range by [lo, hi); None when no group holds it."""
     for segment in segments:
         if segment["point"]:
             if number == segment["lo"]:
@@ -827,7 +831,33 @@ def _segment_of(segments: list[dict], number: float) -> str:
         if hi is not None and not segment["last"] and number >= hi:
             continue
         return str(segment["v"])
-    return str(segments[-1]["v"])
+    return None
+
+
+def _segment_of(segments: list[dict], number: float) -> str:
+    v = _match(segments, number)
+    return str(segments[-1]["v"]) if v is None else v
+
+
+def bucket_of(values: list[dict], number: float) -> str | None:
+    """The listed number group (``values`` as split returns them) holding
+    ``number``, or None. Wire cuts are rounded (``_r4``), so is the number."""
+    segments = []
+    for value in values:
+        cut = value.get("cut")
+        if not cut or value.get("is_other") or value.get("is_unset"):
+            continue
+        lo, hi = cut.get("lo"), cut.get("hi")
+        segments.append(
+            {
+                "v": value["v"],
+                "lo": lo,
+                "hi": hi,
+                "point": lo is not None and lo == hi,
+                "last": False,
+            }
+        )
+    return _match(segments, _r4(number))
 
 
 def _observe(raws: list) -> tuple[str, str]:

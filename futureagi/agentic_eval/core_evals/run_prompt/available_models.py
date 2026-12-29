@@ -4164,9 +4164,9 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 90,
         "pricing": {
-            "input_per_1M_tokens": 1.25,
-            "cached_input_per_1M_tokens": 0.125,
-            "output_per_1M_tokens": 10.0,
+            "input_per_1M_tokens": 1.5,
+            "cached_input_per_1M_tokens": 0.15,
+            "output_per_1M_tokens": 7.5,
         },
         "notes": "Highest performance and price among Gemini models; excels at reasoning and code. "
         "Latest update: June 2025.",
@@ -8505,14 +8505,6 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "chat",
-        "best_for": ["fast, cost-effective chat", "general-purpose conversation"],
-        "use_case": ["real-time chatbots", "summarization", "translation"],
-        "cutoff": "05-2024",
-        "rate_limits": {
-            "requests_per_minute": 20,
-            "free": {"requests_per_minute": 20, "requests_per_day": 1000},
-        },
-        "latency": 10,
         "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
     },
     {
@@ -8520,14 +8512,6 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "chat",
-        "best_for": ["fast, high-quality chat", "large context"],
-        "use_case": ["real-time chatbots", "long-form text", "multilingual support"],
-        "cutoff": "05-2024",
-        "rate_limits": {
-            "requests_per_minute": 20,
-            "free": {"requests_per_minute": 20, "requests_per_day": 1000},
-        },
-        "latency": 10,
         "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
     },
     {
@@ -8535,18 +8519,6 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "chat",
-        "best_for": [
-            "general-purpose chat",
-            "instruction following",
-            "cost-effective deployments",
-        ],
-        "use_case": ["chatbots", "Q&A", "summarization"],
-        "cutoff": "05-2025",
-        "rate_limits": {
-            "requests_per_minute": 20,
-            "free": {"requests_per_minute": 20, "requests_per_day": 1000},
-        },
-        "latency": 10,
         "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.2},
     },
     {
@@ -8554,14 +8526,6 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "speech-to-text",
-        "best_for": ["English transcription"],
-        "use_case": ["voice assistants", "call transcription", "subtitles"],
-        "cutoff": "05-2025",
-        "rate_limits": {
-            "requests_per_minute": 30,
-            "free": {"requests_per_minute": 30, "requests_per_day": 1200},
-        },
-        "latency": 3,
         "pricing": {"input_per_1M_tokens": 0.4, "output_per_1M_tokens": 0.4},
     },
     {
@@ -8569,14 +8533,6 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "chat",
-        "best_for": ["instruction following", "assistant tasks"],
-        "use_case": ["chatbots", "summarization", "QA"],
-        "cutoff": "06-2025",
-        "rate_limits": {
-            "requests_per_minute": 20,
-            "free": {"requests_per_minute": 20, "requests_per_day": 1000},
-        },
-        "latency": 7,
         "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.6},
     },
     {
@@ -8584,14 +8540,6 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "chat",
-        "best_for": ["experimental reasoning", "generative tasks"],
-        "use_case": ["research", "complex inference"],
-        "cutoff": "05-2025",
-        "rate_limits": {
-            "requests_per_minute": 8,
-            "free": {"requests_per_minute": 8, "requests_per_day": 400},
-        },
-        "latency": 11,
         "pricing": {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 1.0},
     },
     {
@@ -8599,20 +8547,12 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "tts",
-        "best_for": ["Arabic speech synthesis"],
-        "use_case": ["voice apps", "media dubbing"],
         "supported_voices": [
             "Ahmad-PlayAI",
             "Amira-PlayAI",
             "Khalid-PlayAI",
             "Nasser-PlayAI",
         ],
-        "cutoff": "06-2025",
-        "rate_limits": {
-            "requests_per_minute": 30,
-            "free": {"requests_per_minute": 30, "requests_per_day": 1000},
-        },
-        "latency": 2,
         "pricing": {"input_per_1M_tokens": 0.6, "output_per_1M_tokens": 0.6},
     },
     {
@@ -8620,14 +8560,6 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "chat",
-        "best_for": ["small-scale reasoning", "lightweight inference"],
-        "use_case": ["prototyping", "experimentation"],
-        "cutoff": "05-2025",
-        "rate_limits": {
-            "requests_per_minute": 15,
-            "free": {"requests_per_minute": 15, "requests_per_day": 700},
-        },
-        "latency": 6,
         "pricing": {"input_per_1M_tokens": 0.4, "output_per_1M_tokens": 0.4},
     },
     {
@@ -8635,8 +8567,6 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "tts",
-        "best_for": ["multilingual speech synthesis"],
-        "use_case": ["assistive tech", "media", "chatbot voices"],
         "supported_voices": [
             "Arista-PlayAI",
             "Atlas-PlayAI",
@@ -8659,12 +8589,6 @@ RETIRED_MODELS: list[dict] = [
             "Thunder-PlayAI",
         ],
         "supported_formats": ["wav"],
-        "cutoff": "06-2025",
-        "rate_limits": {
-            "requests_per_minute": 25,
-            "free": {"requests_per_minute": 25, "requests_per_day": 900},
-        },
-        "latency": 2,
         "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
     },
     {
@@ -8672,14 +8596,6 @@ RETIRED_MODELS: list[dict] = [
         "providers": "groq",
         "api_key_name": "GROQ_API_KEY",
         "mode": "chat",
-        "best_for": ["deep reasoning", "complex tasks"],
-        "use_case": ["R&D", "knowledge-intensive Q&A"],
-        "cutoff": "07-2025",
-        "rate_limits": {
-            "requests_per_minute": 5,
-            "free": {"requests_per_minute": 5, "requests_per_day": 250},
-        },
-        "latency": 15,
         "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 1.5},
     },
     {
@@ -8687,130 +8603,48 @@ RETIRED_MODELS: list[dict] = [
         "providers": "fireworks_ai",
         "api_key_name": "FIREWORKS_AI_API_KEY",
         "mode": "chat",
-        "parameters": 1000000000,
-        "context_window": "unknown",
-        "best_for": ["lightweight instruction following", "chatbots", "simple Q&A"],
-        "speed": "very fast",
-        "languages": ["English"],
-        "notes": "Llama v3p2 1B Instruct is a lightweight, instruction-tuned model for basic chat and "
-        "Q&A, suitable for low-resource environments.",
     },
     {
         "model_name": "fireworks_ai/accounts/fireworks/models/llama-v3p2-3b-instruct",
         "providers": "fireworks_ai",
         "api_key_name": "FIREWORKS_AI_API_KEY",
         "mode": "chat",
-        "parameters": 3000000000,
-        "context_window": "unknown",
-        "best_for": [
-            "efficient instruction following",
-            "chatbots",
-            "multilingual chat",
-        ],
-        "speed": "fast",
-        "languages": ["English", "multilingual"],
-        "notes": "Llama v3p2 3B Instruct is a compact, instruction-tuned model for efficient chat and "
-        "multilingual Q&A.",
     },
     {
         "model_name": "fireworks_ai/accounts/fireworks/models/llama-v3p2-11b-vision-instruct",
         "providers": "fireworks_ai",
         "api_key_name": "FIREWORKS_AI_API_KEY",
         "mode": "chat",
-        "parameters": 11000000000,
-        "context_window": "unknown",
-        "best_for": ["vision-language tasks", "multimodal chat", "complex Q&A"],
-        "speed": "fast",
-        "languages": ["English", "multilingual"],
-        "notes": "Llama v3p2 11B Vision Instruct is a mid-sized, vision-capable model for multimodal "
-        "chat and advanced Q&A.",
     },
     {
         "model_name": "fireworks_ai/accounts/fireworks/models/firefunction-v2",
         "providers": "fireworks_ai",
         "api_key_name": "FIREWORKS_AI_API_KEY",
         "mode": "chat",
-        "parameters": "unknown",
-        "context_window": "unknown",
-        "best_for": [
-            "general-purpose chat",
-            "text generation",
-            "instruction following",
-        ],
-        "speed": "fast",
-        "languages": ["English"],
-        "notes": "Firefunction-v2 is a proprietary Fireworks AI model designed for fast, "
-        "general-purpose chat and instruction following. It is optimized for low latency and "
-        "high throughput, suitable for a wide range of text generation and conversational "
-        "tasks[2][5][9].",
     },
     {
         "model_name": "fireworks_ai/accounts/fireworks/models/mixtral-8x22b-instruct-hf",
         "providers": "fireworks_ai",
         "api_key_name": "FIREWORKS_AI_API_KEY",
         "mode": "chat",
-        "parameters": 141000000000,
-        "active_parameters": 39000000000,
-        "context_window": 64000,
-        "best_for": [
-            "math reasoning",
-            "code generation",
-            "multilingual chat",
-            "function calling",
-            "long-context document analysis",
-        ],
-        "speed": "medium",
-        "languages": ["English", "German", "French", "Spanish", "Italian"],
-        "notes": "Mixtral 8x22B Instruct is a sparse Mixture-of-Experts model (141B total, 39B active "
-        "per token) with a 64K context window. It outperforms all open models on coding and "
-        "math tasks, supports function calling, and is highly efficient for large-scale and "
-        "multilingual applications. Released under Apache 2.0 license[6][8][10][11][12].",
     },
     {
         "model_name": "fireworks_ai/accounts/fireworks/models/qwen2-72b-instruct",
         "providers": "fireworks_ai",
         "api_key_name": "FIREWORKS_AI_API_KEY",
         "mode": "chat",
-        "parameters": 72000000000,
-        "context_window": "unknown",
-        "best_for": ["advanced chat", "reasoning", "multilingual tasks"],
-        "speed": "standard",
-        "languages": ["English", "multilingual"],
-        "notes": "Qwen2-72B-Instruct is a large, instruction-tuned model for advanced chat, reasoning, "
-        "and multilingual applications. Hosted on Fireworks AI for fast inference and "
-        "scalable deployment[1][9].",
     },
     {
         "model_name": "fireworks_ai/accounts/fireworks/models/yi-large",
         "providers": "fireworks_ai",
         "api_key_name": "FIREWORKS_AI_API_KEY",
         "mode": "chat",
-        "parameters": "34B or larger",
-        "context_window": "up to 200000",
-        "best_for": [
-            "multilingual chat",
-            "long-context summarization",
-            "complex reasoning",
-        ],
-        "speed": "fast",
-        "languages": ["English", "Chinese", "multilingual"],
-        "notes": "Yi-Large is a high-capacity, multilingual model with support for very large context "
-        "windows (up to 200K tokens), suitable for long-document analysis and advanced "
-        "chat[1][9].",
     },
     {
         "model_name": "fireworks_ai/accounts/fireworks/models/deepseek-coder-v2-instruct",
         "providers": "fireworks_ai",
         "api_key_name": "FIREWORKS_AI_API_KEY",
         "mode": "chat",
-        "parameters": "unknown (large)",
-        "context_window": "unknown",
-        "best_for": ["code generation", "instruction following", "developer chat"],
-        "speed": "fast",
-        "languages": ["English", "multilingual"],
-        "notes": "Deepseek Coder V2 Instruct is a large code-specialized model for chat-based "
-        "programming, code generation, and developer Q&A. Hosted on Fireworks AI for "
-        "low-latency inference[1][9].",
     },
 ]
 

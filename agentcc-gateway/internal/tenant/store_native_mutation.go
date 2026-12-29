@@ -127,6 +127,7 @@ func (s *Store) commitNativeLocked(m *nativeMutation, stamp routebinding.Stamp) 
 	}
 	for _, org := range m.notify {
 		delete(s.redactors, org)
+		delete(s.providerIndexes, org)
 	}
 	switch m.kind {
 	case "set", "delete":
@@ -136,6 +137,7 @@ func (s *Store) commitNativeLocked(m *nativeMutation, stamp routebinding.Stamp) 
 		}
 	case "bulk":
 		clear(s.redactors)
+		clear(s.providerIndexes)
 		s.gen++
 		s.loadedGen = s.gen
 	case "fetch":

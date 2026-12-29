@@ -27,8 +27,8 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
-  agentDetailQueryKey,
   pollWhileChecking,
+  refreshAfterAgentEnvironmentBuild,
   toVersion,
   useAgentDetail,
   useAgentVersion,
@@ -823,9 +823,7 @@ export default function BuildEnvironmentDialog({
         }),
         buildKey.current,
       );
-      queryClient.invalidateQueries({
-        queryKey: agentDetailQueryKey(agent.id),
-      });
+      refreshAfterAgentEnvironmentBuild(queryClient, agent.id);
       onBuilding?.(dto.job.job_id);
       takeReturnToTopic(dto.job.job_id);
       onClose();

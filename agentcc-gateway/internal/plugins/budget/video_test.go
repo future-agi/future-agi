@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"reflect"
@@ -17,6 +18,10 @@ func (r *scopeRecorder) RecordSpend(org, level, key, period, model string, cost 
 func (r *scopeRecorder) GetSpend(string, string, string, string) (float64, map[string]float64, bool) {
 	return 0, nil, true
 }
+func (r *scopeRecorder) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	return readEach(r.GetSpend, org, levels)
+}
+
 func (r *scopeRecorder) Available() bool { return true }
 func TestVideoHierarchyParityAndDirectSettlement(t *testing.T) {
 	b := &tenant.BudgetsConfig{Enabled: true, OrgLimit: 100, HardLimit: true, DefaultPeriod: "monthly", Teams: map[string]*tenant.BudgetLevelConfig{"team": {Limit: 20}}, Users: map[string]*tenant.BudgetLevelConfig{"owner": {Limit: 5, Period: "daily"}}, Keys: map[string]*tenant.BudgetLevelConfig{"name": {Limit: 10}}, Tags: map[string]*tenant.BudgetLevelConfig{"project:test": {Limit: 2}}}

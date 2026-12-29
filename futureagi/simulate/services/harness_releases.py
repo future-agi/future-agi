@@ -52,6 +52,7 @@ from simulate.models import (
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
+    HostedHarnessAttempt,
     HostedHarnessJob,
     HostedHarnessScenario,
 )
@@ -78,6 +79,7 @@ from simulate.services.hosted_harness import (
     canonical_json_bytes,
     create_hosted_job,
     next_run_cycle,
+    publication_refused,
     revoke_prior_attempt_credentials,
     still_stopping_error,
 )
@@ -2682,6 +2684,13 @@ def adaptation_settled(job: HostedHarnessJob) -> bool:
     return adaptation_of(job) is not None and job.state in _TERMINAL_STATES
 
 
+def _displaced(attempt: HostedHarnessAttempt | None, job: HostedHarnessJob) -> bool:
+    """Whether the job was queued again, or launched again, since `attempt` produced
+    what is being recorded; the caller holds its row lock. Without an attempt there is
+    nothing to compare."""
+    return attempt is not None and publication_refused(attempt, job)
+
+
 def _adaptation_failure(code: str, message: str) -> dict[str, Any]:
     return {
         "domain": "environment",
@@ -2878,7 +2887,11 @@ def _adapt(
 
 
 def complete_adaptation(
-    job: HostedHarnessJob, output: Path | None, verified: Any = None
+    job: HostedHarnessJob,
+    output: Path | None,
+    verified: Any = None,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """Finish an adaptation job from its `/work/authoring/adaptation` output (contract §7.5).
 
@@ -2887,10 +2900,13 @@ def complete_adaptation(
     registers the binding and the composition on the base suite and records
     `metadata.adaptation_result`; anything the platform refuses, or a failed result, fails the
     job with the reason. One that was canceled or deleted composes nothing, and one already
-    settled keeps its outcome: only the run it still owes is started.
+    settled keeps its outcome: only the run it still owes is started. `attempt` is the
+    one that left the output: a job queued again since then is returned as it is.
     """
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
+        if _displaced(attempt, locked):
+            return locked
         if not adaptation_settled(locked):
             _settle_adaptation(locked, output, verified)
     result = (locked.payload.get("metadata") or {}).get("adaptation_result") or {}
@@ -4272,10 +4288,15 @@ def _parked_checkpoint_key(job: Any, digest: str) -> str:
     return f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
 
 
-def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnessJob:
+def park_customization(
+    job: HostedHarnessJob,
+    checkpoint: bytes,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
+) -> HostedHarnessJob:
     """Keep a copy whose design paused on an unanswered question: its workspace is stored and the
     job waits, not ended, until Continue starts it again from there. A copy cancelled meanwhile
-    ends as cancelled instead."""
+    ends as cancelled instead, and one continued since `attempt` paused stays as is."""
     from simulate.models import HostedHarnessConversation
     from simulate.services.hosted_harness_conversation import (
         WORKSPACE_MAX_BYTES,
@@ -4285,10 +4306,10 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
     if len(checkpoint) > WORKSPACE_MAX_BYTES:
         raise _error("design_checkpoint_too_large", "the paused design is over 256 MiB")
     validate_workspace_archive(checkpoint)
-    # A copy already settled or cancelled stores nothing.
+    # A copy already settled, cancelled or continued stores nothing.
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if _settled_before_parking(locked):
+        if _displaced(attempt, locked) or _settled_before_parking(locked):
             return locked
     digest = hashlib.sha256(checkpoint).hexdigest()
     object_key = _parked_checkpoint_key(job, digest)
@@ -4296,9 +4317,9 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
     replaced_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if _settled_before_parking(locked):
-            # Settled or cancelled while the workspace was uploading: remove it, unless it is
-            # the very checkpoint the copy already keeps.
+        if _displaced(attempt, locked) or _settled_before_parking(locked):
+            # Settled, cancelled or continued while the workspace was uploading: remove
+            # it, unless it is the very checkpoint the copy already keeps.
             if (parked_checkpoint(locked) or {}).get("object_key") != object_key:
                 _remove(object_key)
             return locked
@@ -4355,8 +4376,6 @@ def _settled_before_parking(job: HostedHarnessJob) -> bool:
 def _parked_attempt_stopping(job: HostedHarnessJob) -> bool:
     """Whether the sandbox a copy paused in is not yet verified gone. Continuing before then
     would let that cleanup settle the queued copy instead of starting it again."""
-    from simulate.models import HostedHarnessAttempt
-
     parked = parked_checkpoint(job) or {}
     return HostedHarnessAttempt._base_manager.filter(
         job_id=job.id,
@@ -4479,13 +4498,18 @@ def _customization_failure(code: str, message: str) -> dict[str, Any]:
 
 
 def fail_customization(
-    job: HostedHarnessJob, code: str, message: str
+    job: HostedHarnessJob,
+    code: str,
+    message: str,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """End a copy as failed for a reason found outside its design output, such as a paused
-    design too large to keep; a copy already settled keeps its outcome."""
+    design too large to keep; a copy already settled keeps its outcome, and one
+    continued since `attempt` designed it is left as it is."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if not customization_settled(locked):
+        if not (_displaced(attempt, locked) or customization_settled(locked)):
             _settle_customization(
                 locked, None, failure=_customization_failure(code, message)
             )
@@ -4493,14 +4517,19 @@ def fail_customization(
 
 
 def complete_customization(
-    job: HostedHarnessJob, output: Path | None, attempt_id: Any = None
+    job: HostedHarnessJob,
+    output: Path | None,
+    attempt_id: Any = None,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """Finish a copy from the `design-output` of attempt `attempt_id`: a completed design
     registers the sealed environment and suite as the organization's own releases and records
-    them in `metadata.customization_result`; anything else fails the job with the reason."""
+    them in `metadata.customization_result`; anything else fails the job with the
+    reason. A copy continued since `attempt` designed it is left as it is."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if not customization_settled(locked):
+        if not (_displaced(attempt, locked) or customization_settled(locked)):
             _settle_customization(locked, output, attempt_id=attempt_id)
     return locked
 
