@@ -228,6 +228,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		if err != nil {
 			return nil, fmt.Errorf("translating message: %w", err)
 		}
+		// Anthropic represents OpenAI tool turns as user messages. Consecutive
+		// tool results must be one user turn, and a tool result immediately
+		// following a user turn belongs in that same turn. Keeping all blocks
+		// together preserves parallel tool calls and avoids adjacent user turns,
+		// which Anthropic rejects.
+		if msg.Role == "tool" && len(ar.Messages) > 0 && ar.Messages[len(ar.Messages)-1].Role == "user" {
+			if merged, ok := mergeAnthropicUserMessages(ar.Messages[len(ar.Messages)-1], am); ok {
+				ar.Messages[len(ar.Messages)-1] = merged
+				continue
+			}
+		}
 		ar.Messages = append(ar.Messages, am)
 	}
 
@@ -320,6 +331,50 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	}
 
 	return ar, nil
+}
+
+// mergeAnthropicUserMessages combines two translated user turns when their
+// content is a block array (the normal representation emitted by this file).
+// A quoted legacy string is promoted to a text block so a tool result can still
+// be coalesced without changing its visible content. Unknown content is left as
+// separate messages rather than being discarded.
+func mergeAnthropicUserMessages(left, right anthropicMessage) (anthropicMessage, bool) {
+	leftBlocks, ok := anthropicContentBlocks(left.Content)
+	if !ok {
+		return anthropicMessage{}, false
+	}
+	rightBlocks, ok := anthropicContentBlocks(right.Content)
+	if !ok {
+		return anthropicMessage{}, false
+	}
+	blocks := make([]anthropicContentBlock, 0, len(leftBlocks)+len(rightBlocks))
+	blocks = append(blocks, leftBlocks...)
+	blocks = append(blocks, rightBlocks...)
+	content, err := json.Marshal(blocks)
+	if err != nil {
+		return anthropicMessage{}, false
+	}
+	left.Content = content
+	return left, true
+}
+
+func anthropicContentBlocks(raw json.RawMessage) ([]anthropicContentBlock, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return []anthropicContentBlock{}, true
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var blocks []anthropicContentBlock
+		if err := json.Unmarshal(raw, &blocks); err != nil {
+			return nil, false
+		}
+		return blocks, true
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return []anthropicContentBlock{{Type: "text", Text: text}}, true
+	}
+	return nil, false
 }
 
 func translateMessage(msg models.Message) (anthropicMessage, error) {
