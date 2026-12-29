@@ -23,6 +23,7 @@ import (
 // nativeAPI is such an API. more is written after the body's own members.
 type nativeAPI struct {
 	name  string
+	model string
 	path  string // of a stream, when it has its own
 	plain string
 	text  string // the body around one text: stream, text, more
@@ -30,13 +31,13 @@ type nativeAPI struct {
 }
 
 var nativeAPIs = []nativeAPI{
-	{"messages", "/v1/messages", "/v1/messages",
+	{"messages", postBlockClaude, "/v1/messages", "/v1/messages",
 		`{"model":"` + postBlockClaude + `", "max_tokens":16,"stream":%v,"messages":[{"role":"user","content":%q}]%s}`,
 		`{"model":"` + postBlockClaude + `", "max_tokens":16,"stream":%v,"messages":[{"role":"user","content":[{"type":"text","text":%q},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]%s}`},
-	{"genai", "/v1beta/models/" + postBlockGemini + ":streamGenerateContent?alt=sse", "/v1beta/models/" + postBlockGemini + ":generateContent",
+	{"genai", postBlockGemini, "/v1beta/models/" + postBlockGemini + ":streamGenerateContent?alt=sse", "/v1beta/models/" + postBlockGemini + ":generateContent",
 		`{"contents": [{"role":"user","parts":[{"text":%[2]q}]}]%[3]s}`,
 		`{"contents": [{"role":"user","parts":[{"text":%[2]q},{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}]}]%[3]s}`},
-	{"responses", "/v1/responses", "/v1/responses",
+	{"responses", "gpt-4o", "/v1/responses", "/v1/responses",
 		`{"model":"gpt-4o", "stream":%v,"input":%q%s}`,
 		`{"model":"gpt-4o", "stream":%v,"input":[{"role":"user","content":[{"type":"input_text","text":%q},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]}]%s}`},
 }
@@ -93,12 +94,13 @@ func (g *nativeGateway) bodies() []string {
 
 // readsRequests is a check that keeps what it read, and refuses a text with "forbidden".
 type readsRequests struct {
-	mu   sync.Mutex
-	read []string
+	stage guardrails.Stage
+	mu    sync.Mutex
+	read  []string
 }
 
-func (*readsRequests) Name() string            { return "reads-requests" }
-func (*readsRequests) Stage() guardrails.Stage { return guardrails.StagePre }
+func (*readsRequests) Name() string              { return "reads-requests" }
+func (c *readsRequests) Stage() guardrails.Stage { return c.stage }
 func (c *readsRequests) Check(ctx context.Context, in *guardrails.CheckInput) *guardrails.CheckResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -204,7 +206,7 @@ func TestKeyPolicy_OnANativeRequestThatAnOrganizationsCheckRedacts(t *testing.T)
 		if code, answer := g.do(t, path, fmt.Sprintf(api.text, stream, "mail "+kpRedactEmail, "")); code != 200 {
 			t.Fatalf("HTTP %d: %s", code, answer)
 		}
-		if len(check.read) != 1 || !strings.HasSuffix(check.read[0], ": mail "+kpRedactEmail) {
+		if !slices.Equal(check.read, []string{api.model + ": mail " + kpRedactEmail}) {
 			t.Errorf("the policy read %q", check.read)
 		}
 		if sent := g.bodies(); len(sent) != 1 || strings.Contains(sent[0], kpRedactEmail) || !strings.Contains(sent[0], "mail [REDACTED:email]") {
@@ -213,8 +215,24 @@ func TestKeyPolicy_OnANativeRequestThatAnOrganizationsCheckRedacts(t *testing.T)
 	})
 }
 
-// A key gets a policy on the request while its call is at the provider. That call keeps
-// the configuration it began with, and the next one is checked before it is sent.
+// A key gets a policy on the answer while its call is at the provider. That call keeps
+// the configuration it began with, so the policy does not run for it. A stream is refused
+// at the start under such a policy.
+func TestANativeCallKeepsThePoliciesItBeganWith(t *testing.T) {
+	for _, api := range nativeAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			check := &readsRequests{stage: guardrails.StagePost}
+			g := newNativeGateway(t, postBlockSetup{checks: map[string]guardrails.Guardrail{check.Name(): check}})
+			g.during = func() { g.givePolicy(t, "enforce", check.Name()) }
+			if code, answer := g.do(t, api.plain, fmt.Sprintf(api.text, false, "forbidden", "")); code != 200 || len(check.read) != 0 {
+				t.Errorf("HTTP %d, the policy read %q: %s", code, check.read, answer)
+			}
+		})
+	}
+}
+
+// A key gets a policy on the request while its call is at the provider. The next call is
+// checked before it is sent.
 func TestAKeyGetsAPolicyWhileItsNativeCallRuns(t *testing.T) {
 	eachNativeAPI(t, func(t *testing.T, api nativeAPI, path string, stream bool) {
 		check := &readsRequests{}
@@ -233,8 +251,8 @@ func TestAKeyGetsAPolicyWhileItsNativeCallRuns(t *testing.T) {
 	})
 }
 
-// secret-detection reads the members beside the messages too, also when another check of
-// the organization has redacted the text before it.
+// secret-detection reads the members beside the messages too, also when a rule of the
+// config file has redacted the text before it.
 func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
 	const secret = "ghp_" + "0123456789abcdefghijABCDEFGHIJ012345"
 	members := map[string]string{
@@ -243,7 +261,7 @@ func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
 		"responses": `,"metadata":{"note":"` + secret + `"}`,
 	}
 	for _, redacts := range []bool{false, true} {
-		t.Run(fmt.Sprintf("after a check that redacts %v", redacts), func(t *testing.T) {
+		t.Run(fmt.Sprintf("after a rule that redacts %v", redacts), func(t *testing.T) {
 			eachNativeAPI(t, func(t *testing.T, api nativeAPI, path string, stream bool) {
 				s := postBlockSetup{checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
 					orgChecks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block", ConfidenceThreshold: 0.1}}}
@@ -254,6 +272,9 @@ func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
 				text := "mail " + kpRedactEmail
 				if code, answer := g.do(t, path, fmt.Sprintf(api.text, stream, text, "")); code != 200 {
 					t.Errorf("without a secret: HTTP %d: %s", code, answer)
+				}
+				if sent := g.bodies(); len(sent) != 1 || strings.Contains(sent[0], "mail [REDACTED:email]") != redacts {
+					t.Errorf("the provider got %q", sent)
 				}
 				code, answer := g.do(t, path, fmt.Sprintf(api.text, stream, text, members[api.name]))
 				if code != 403 || strings.Contains(answer, secret) || len(g.bodies()) != 1 {
