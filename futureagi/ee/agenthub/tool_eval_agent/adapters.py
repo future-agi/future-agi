@@ -269,7 +269,7 @@ def _recorded_tool_call_rows(call_execution: CallExecution) -> list[Any]:
 def extract_recorded_tool_call_entries(
     call_execution: CallExecution,
     *,
-    rows: list[Any] | None = None,
+    rows: Any = None,
     id_prefix: str = "livekit",
 ) -> list[dict[str, Any]]:
     """Normalize recorded tool trace rows owned by ``call_execution`` into plain entries."""
@@ -367,12 +367,13 @@ def extract_recorded_tool_call_entries(
 def _entries_to_transcript_messages(
     entries: list[dict[str, Any]],
 ) -> list[TranscriptMessage]:
-    if TranscriptMessage is None:
+    transcript_cls: Any = TranscriptMessage
+    if transcript_cls is None:
         return []
     messages: list[TranscriptMessage] = []
     for entry in entries:
         messages.append(
-            TranscriptMessage(
+            transcript_cls(
                 role="tool_call",
                 content=entry["name"],
                 time=entry["start_sec"],
@@ -382,7 +383,7 @@ def _entries_to_transcript_messages(
         )
         if entry["has_result"]:
             messages.append(
-                TranscriptMessage(
+                transcript_cls(
                     role="tool_call_result",
                     content=json.dumps(entry["result"]),
                     time=entry["end_sec"],
