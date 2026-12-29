@@ -417,7 +417,9 @@ class StandaloneEvalView(APIView):
                     sdk_uuid,
                     workspace=request.workspace,
                     # The same on every attempt of one gateway check.
-                    guardrail_check_id=request.headers.get("X-Guardrail-Check-Id"),
+                    guardrail_check_id=(getattr(request, "headers", None) or {}).get(
+                        "X-Guardrail-Check-Id"
+                    ),
                 )
                 output_entries[0]["evaluations"].append(response)
                 properties = get_mixpanel_properties(
