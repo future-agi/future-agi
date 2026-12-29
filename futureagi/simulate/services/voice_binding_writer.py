@@ -21,6 +21,7 @@ from simulate.services.agent_definition import (
     clear_moved_endpoint_keys,
     fresh_endpoint_key,
     is_masked,
+    pinned_endpoint,
     refuse_moved_endpoint_key,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
@@ -882,6 +883,7 @@ def edit_binding(
     # URL: a voice provider's key goes to its provider's API, or to a LiveKit
     # row's own server URL, so its endpoint URL can change freely.
     provider_before = agent.provider
+    url_before = agent.websocket_url
     provider_after = values["provider"] if "provider" in values else agent.provider
     endpoint_keyed = logical(provider_after) not in STORAGE
     moved = endpoint_keyed and refuse_moved_endpoint_key(
@@ -914,7 +916,10 @@ def edit_binding(
         if plan.successor is None:
             snapshot = dict(version.configuration_snapshot or {})
             changed_snapshot = False
-            for snap_key in ("provider", "agent_type", "websocket_url"):
+            synced = ["provider", "agent_type"]
+            if agent.websocket_url != url_before or not pinned_endpoint(version):
+                synced.append("websocket_url")
+            for snap_key in synced:
                 if snap_key in values:
                     new_val = getattr(agent, snap_key, "")
                     if snapshot.get(snap_key) != new_val:
@@ -945,16 +950,22 @@ def edit_binding(
             values,
             typed_keys,
             providers=(provider_before, agent.provider),
+            live_version=(
+                version if defer and not (plan.leaving_voice or changed) else None
+            ),
         )
 
 
-def clear_superseded_keys(agent, plan, values, typed_keys, *, providers):
+def clear_superseded_keys(
+    agent, plan, values, typed_keys, *, providers, live_version=None
+):
     """Once a save that moves the endpoint, changes the provider to or from a
     non-voice one, or leaves a voice provider is written, clear every key the
     agent stores, in the same transaction, on every version (drafts included),
     its legacy row and the definition. Only a key typed in this save
-    (``typed_keys``) stays, on the row and the definition that took it. The run
-    reads the newest version, which an edit of the active one may not be.
+    (``typed_keys``) stays, on the row and the definition that took it, and the key
+    of an active ``live_version`` pinned to its own endpoint. The run reads the
+    newest version, which an edit of the active one may not be.
     ``providers`` are the provider before the save and the one after.
     """
     written_key = plan.row_values.get("api_key")
@@ -965,6 +976,7 @@ def clear_superseded_keys(agent, plan, values, typed_keys, *, providers):
         providers=providers,
         keep_row_id=kept_row.pk if kept_row is not None else None,
         keep_definition_key=bool(definition_key) and definition_key in typed_keys,
+        live_version=live_version,
     )
 
 

@@ -1844,6 +1844,32 @@ def _store_provider_credentials(
     row.save()
 
 
+def store_endpoint_key(version: AgentVersion, name: str, key: str) -> None:
+    row = _own_provider_row(version.id) or ProviderCredentials(
+        agent_version=version,
+        provider_type=ProviderType.VAPI,
+        max_concurrency=settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY,
+    )
+    row.api_key = key
+    row.save()
+    runtime = _side_row(version.id, blob=True)
+    secret_set = credential_set(runtime)
+    if key:
+        secret_set.env[name] = key
+    fingerprints = _fingerprints(version.organization_id, secret_set, {})
+    runtime.credential_blob = _encode(secret_set)
+    runtime.credential_fingerprints = fingerprints
+    runtime.credential_set_hash = hashing.credential_set_hash(fingerprints)
+    runtime.save(
+        update_fields=[
+            "credential_blob",
+            "credential_fingerprints",
+            "credential_set_hash",
+            "updated_at",
+        ]
+    )
+
+
 # --- create -------------------------------------------------------------------------
 
 

@@ -7,23 +7,35 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from rest_framework import status
+from temporalio.exceptions import ApplicationError
 
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
+from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_version_diff import (
     compare_agent_versions,
     compute_parameter_diff,
 )
-from simulate.services.agent_versions import will_create_endpoint_version
+from simulate.services.agent_versions import _endpoint_parent
 from simulate.services.harness_agent_versions import (
     _changed_settings,
     _own_snapshot_facts,
     _summary,
+    version_credential_names,
 )
+from simulate.services.harness_releases import connected_agent_connection
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_runner import _build_target, _chat_target_credentials
 from simulate.services.voice_binding_writer import edit_binding
+from simulate.temporal.activities.hosted_runner import _resolve_provider_credential
+from simulate.tests.test_endpoint_key_clear_on_move import _resolve_for
 
 OLD_URL = "https://agent-v1.example.test/v1/chat/completions"
 NEW_URL = "https://agent-v2.example.test/v1/chat/completions"
 SAME_HOST_URL = "https://agent-v1.example.test/v2/chat/completions"
+THIRD_URL = "https://agent-v3.example.test/v1/chat/completions"
+OLD_KEY = "saved-endpoint-key"
+NEW_KEY = "typed-endpoint-key"
+TARGET_KEY = "ALK_RUNNER_TARGET_API_KEY"
 
 
 def _mock_edit_binding_context(*, moved: bool = False, api_key: str = ""):
@@ -327,7 +339,7 @@ class TestEndpointSettingsSummaryAndSnapshot:
         )
         assert snapshot["websocket_url"] == OLD_URL
 
-    def test_will_create_endpoint_version_for_connected_vs_legacy_agent(self):
+    def test_only_a_connected_chat_endpoint_is_versioned_on_edit(self):
         definition = SimpleNamespace(
             provider="others",
             agent_type="text",
@@ -349,7 +361,7 @@ class TestEndpointSettingsSummaryAndSnapshot:
                 return_value=http_runtime,
             ),
         ):
-            assert will_create_endpoint_version(definition) is True
+            assert _endpoint_parent(definition) == (parent, http_runtime)
 
         with (
             patch(
@@ -361,7 +373,7 @@ class TestEndpointSettingsSummaryAndSnapshot:
                 return_value=legacy_runtime,
             ),
         ):
-            assert will_create_endpoint_version(definition) is False
+            assert _endpoint_parent(definition) is None
 
 
 @pytest.mark.django_db
@@ -424,3 +436,203 @@ class TestChatEndpointEditVersioningAPI:
             "base_value": OLD_URL,
             "target_value": SAME_HOST_URL,
         } in diff["parameter_diffs"]
+
+
+@pytest.fixture
+def _no_preflight():
+    with patch("simulate.services.harness_agent_versions._schedule_preflight"):
+        yield
+
+
+def _live_endpoint(client, **fields):
+    created = client.post(
+        "/simulate/agent-definitions/create/",
+        {
+            "agent_name": "Keyed chat endpoint",
+            "agent_type": "text",
+            "provider": "others",
+            "description": "Answer support questions.",
+            "commit_message": "Initial version",
+            "websocket_url": OLD_URL,
+            "model": "gpt-4o-mini",
+            "languages": ["en"],
+            **fields,
+        },
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+    definition = AgentDefinition.objects.get(id=created.json()["agent"]["id"])
+    AgentVersion.objects.filter(agent_definition=definition).update(
+        status=AgentVersion.StatusChoices.ACTIVE
+    )
+    return definition
+
+
+def _edit(client, definition, how="put", **fields):
+    if how == "put":
+        edited = client.put(
+            f"/simulate/agent-definitions/{definition.id}/edit/", fields, format="json"
+        )
+    else:
+        edited = client.patch(
+            f"/simulate/api/agent-definition-operations/{definition.id}/",
+            fields,
+            format="json",
+        )
+    assert edited.status_code == status.HTTP_200_OK, edited.content
+
+
+def _versions(definition):
+    return list(
+        AgentVersion.objects.filter(agent_definition=definition).order_by(
+            "version_number"
+        )
+    )
+
+
+def _targets(definition):
+    definition = AgentDefinition.objects.get(id=definition.id)
+    targets = [
+        _chat_target_credentials(definition, agent_version=version)
+        for version in _versions(definition)
+    ]
+    return [(target.server_url, target.api_key) for target in targets]
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_no_preflight")
+class TestEndpointKeyFollowsTheEditedVersion:
+    @pytest.mark.parametrize("how", ["put", "patch"])
+    @pytest.mark.parametrize(
+        ("saved", "edit", "edited"),
+        [
+            ({"api_key": OLD_KEY}, {"api_key": NEW_KEY}, (OLD_URL, NEW_KEY)),
+            (
+                {"api_key": OLD_KEY},
+                {"websocket_url": NEW_URL, "api_key": NEW_KEY},
+                (NEW_URL, NEW_KEY),
+            ),
+            ({}, {"api_key": NEW_KEY}, (OLD_URL, NEW_KEY)),
+            (
+                {"api_key": OLD_KEY},
+                {"websocket_url": SAME_HOST_URL},
+                (SAME_HOST_URL, OLD_KEY),
+            ),
+        ],
+        ids=["same_host_new_key", "new_host_new_key", "first_key", "url_only"],
+    )
+    def test_an_edit_reaches_the_new_version_and_leaves_the_live_one(
+        self, auth_client, how, saved, edit, edited
+    ):
+        definition = _live_endpoint(auth_client, **saved)
+
+        _edit(auth_client, definition, how, **edit)
+
+        assert _targets(definition) == [(OLD_URL, saved.get("api_key", "")), edited]
+
+    @pytest.mark.parametrize("url", [OLD_URL, NEW_URL], ids=["same_host", "new_host"])
+    def test_a_cleared_key_leaves_the_new_version_without_one(self, auth_client, url):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+
+        _edit(auth_client, definition, websocket_url=url, api_key="")
+
+        assert _targets(definition) == [(OLD_URL, OLD_KEY), (url, "")]
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version=_versions(definition)[-1]
+        )
+        assert version_credential_names(runtime) == []
+
+    def test_a_cleared_key_does_not_return_with_the_next_url_edit(self, auth_client):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        _edit(auth_client, definition, api_key="")
+
+        _edit(auth_client, definition, websocket_url=SAME_HOST_URL)
+
+        assert _targets(definition) == [
+            (OLD_URL, OLD_KEY),
+            (OLD_URL, ""),
+            (SAME_HOST_URL, ""),
+        ]
+
+    def test_an_agent_left_without_a_key_moves_again_without_typing_one(
+        self, auth_client
+    ):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        _edit(auth_client, definition, websocket_url=NEW_URL, api_key="")
+
+        _edit(auth_client, definition, websocket_url=THIRD_URL)
+
+        assert _targets(definition) == [
+            (OLD_URL, OLD_KEY),
+            (NEW_URL, ""),
+            (THIRD_URL, ""),
+        ]
+
+    def test_saving_the_moved_endpoint_again_leaves_the_live_version_alone(
+        self, auth_client
+    ):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        moved = {"websocket_url": NEW_URL, "api_key": NEW_KEY}
+        _edit(auth_client, definition, **moved)
+
+        _edit(auth_client, definition, **moved)
+
+        assert _targets(definition) == [(OLD_URL, OLD_KEY), (NEW_URL, NEW_KEY)]
+
+    def test_a_key_held_only_on_the_credential_row_survives_a_url_edit(
+        self, auth_client
+    ):
+        definition = _live_endpoint(auth_client)
+        ProviderCredentials.objects.update_or_create(
+            agent_version=_versions(definition)[0],
+            defaults={"provider_type": "vapi", "api_key": OLD_KEY},
+        )
+
+        _edit(auth_client, definition, websocket_url=SAME_HOST_URL)
+
+        assert _targets(definition) == [(OLD_URL, OLD_KEY), (SAME_HOST_URL, OLD_KEY)]
+
+    def test_moving_back_restores_a_version_rewritten_in_place(self, auth_client):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        version = _versions(definition)[0]
+        AgentVersion.objects.filter(id=version.id).update(
+            configuration_snapshot={
+                **version.configuration_snapshot,
+                "websocket_url": NEW_URL,
+            }
+        )
+        AgentDefinition.objects.filter(id=definition.id).update(websocket_url=NEW_URL)
+
+        _edit(auth_client, definition, websocket_url=OLD_URL, api_key=OLD_KEY)
+
+        assert _targets(definition) == [(OLD_URL, OLD_KEY)]
+
+    def test_the_live_versions_key_is_sent_only_to_its_own_endpoint(self, auth_client):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        _edit(auth_client, definition, websocket_url=NEW_URL, api_key=NEW_KEY)
+        definition.refresh_from_db()
+        live = _versions(definition)[0]
+        target = _build_target(definition, agent_version=live)
+
+        def chat_key(url):
+            return _resolve_provider_credential(
+                target["secret_refs"]["api_key"],
+                {},
+                organization_id=str(definition.organization_id),
+                endpoint_url=url,
+            )
+
+        assert target["config"]["url"] == OLD_URL
+        assert chat_key(OLD_URL) == OLD_KEY
+        with pytest.raises(ApplicationError) as chat_refused:
+            chat_key(NEW_URL)
+        assert chat_refused.value.type == "target_endpoint_changed"
+
+        assert _resolve_for(live, OLD_URL)[TARGET_KEY] == OLD_KEY
+        with pytest.raises(HostedHarnessError) as build_refused:
+            _resolve_for(live, NEW_URL)
+        assert build_refused.value.code == "endpoint_key_refused"
+
+        connection, secrets = connected_agent_connection(definition.organization, live)
+        assert connection["config"]["url"] == OLD_URL
+        assert secrets == {"API_KEY": OLD_KEY}
