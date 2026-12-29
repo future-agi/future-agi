@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
@@ -260,6 +261,7 @@ type madeView struct {
 	there, made bool
 	dropped     bool // the wait for a first reader had ended when the answer came
 	before      func()
+	slow        time.Duration // what making the view takes longer
 }
 
 func (*madeView) Name() string    { return "made-view" }
@@ -270,7 +272,7 @@ func (p *madeView) ProcessRequest(_ context.Context, rc *models.RequestContext) 
 		p.before = nil
 	}
 	p.made = false
-	rc.AfterSelectedGuardrailRequest(func() { p.made = true })
+	rc.AfterSelectedGuardrailRequest(func() { time.Sleep(p.slow); p.made = true })
 	p.there = p.made
 	return pipeline.ResultContinue()
 }
@@ -408,6 +410,9 @@ func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
 			eachNativeAPI(t, func(t *testing.T, api nativeAPI, path string, stream bool) {
 				s := postBlockSetup{failOpen: tc.failOpen, checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
 					orgChecks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block", ConfidenceThreshold: 0.1}}}
+				if tc.failOpen { // a check that comes to its limit lets the request pass
+					s.checkTimeout = 500 * time.Millisecond
+				}
 				if tc.redacts {
 					s.requestRule, s.requestAction = requestCheck, "redact"
 				}
@@ -430,11 +435,13 @@ func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
 
 // secret-detection that is published after the handler has looked for a reader, and before
 // the request takes its snapshot, reads the request as the caller wrote it: a rule that
-// redacts the text before it changes nothing for it.
+// redacts the text before it changes nothing for it. The time that it takes to make the
+// view is not part of the check's own limit.
 func TestSecretDetection_PublishedWhileAMessagesRequestReachesTheChecks(t *testing.T) {
 	bothShapes(t, func(t *testing.T, stream bool) {
-		api, view := nativeAPIs[0], &madeView{}
-		g := newNativeGateway(t, postBlockSetup{checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
+		const limit = 500 * time.Millisecond
+		api, view := nativeAPIs[0], &madeView{slow: limit + 200*time.Millisecond}
+		g := newNativeGateway(t, postBlockSetup{failOpen: true, checkTimeout: limit, checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
 			requestRule: requestCheck, requestAction: "redact", plugins: []pipeline.Plugin{view}})
 		view.before = func() {
 			tenants := g.srv.handlers.tenantStore
