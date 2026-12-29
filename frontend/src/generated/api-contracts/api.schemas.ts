@@ -16364,6 +16364,16 @@ export interface CustomAIModelApi {
    * @maxLength 255
    */
   user_model_id: string;
+  /**
+   * @maxLength 200
+   * @pattern ^(?:[^\s?\[\]*][^\s?\[\]]*)?$
+   */
+  match_pattern?: string;
+  /**
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
   deleted?: boolean;
   /**
    * @minLength 1
@@ -16396,6 +16406,16 @@ export interface CustomAIModelCreateRequestApi {
   output_token_cost?: number;
   config_json?: CustomAIModelCreateRequestApiConfigJson;
   key?: string;
+  /**
+   * @maxLength 200
+   * @pattern ^(?:[^\s?\[\]*][^\s?\[\]]*)?$
+   */
+  match_pattern?: string;
+  /**
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
 }
 
 export interface CustomAIModelCreateResponseDataApi {
@@ -16433,6 +16453,8 @@ export interface CustomAIModelEditResultApi {
   model_provider: string;
   key?: CustomAIModelEditResultApiKey;
   config_json?: CustomAIModelEditResultApiConfigJson;
+  match_pattern: string;
+  match_priority: number;
 }
 
 export interface CustomAIModelEditResponseApi {
@@ -16449,6 +16471,16 @@ export interface CustomAIModelEditRequestApi {
   output_token_cost?: number;
   config_json?: CustomAIModelEditRequestApiConfigJson;
   key?: string;
+  /**
+   * @maxLength 200
+   * @pattern ^(?:[^\s?\[\]*][^\s?\[\]]*)?$
+   */
+  match_pattern?: string;
+  /**
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
 }
 
 export interface CustomAIModelBaselineRequestApi {
@@ -50164,8 +50196,8 @@ export interface HarnessScenarioTagsChangeResultApi {
 
 export interface HarnessScenarioTagsApi {
   /**
-   * The scenario's tags; an empty list clears them.
-   * @maxItems 20
+   * The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.
+   * @maxItems 100
    */
   tags: string[];
 }
@@ -76912,6 +76944,7 @@ export interface EvalTaskDetailsResultApi {
   last_run: string | null;
   run_type: EvalTaskDetailsResultApiRunType | null;
   row_type: EvalTaskDetailsResultApiRowType;
+  weekly_spend_limit_usd: string | null;
   run_condition: EvalTaskDetailsResultApiRunCondition;
   webhook_configured: boolean;
   webhook_condition: EvalTaskDetailsResultApiWebhookCondition;
@@ -78293,7 +78326,6 @@ export interface FeedStatsApi {
   reopened: number;
   acknowledged: number;
   resolved: number;
-  affected_users: number;
 }
 
 export interface FeedStatsApiResponseApi {
@@ -78803,6 +78835,8 @@ export interface TrendsTabResponseApi {
   events_over_time: EventsOverTimePointApi[];
   score_trends: ScoreTrendApi[];
   activity_heatmap: HeatmapCellApi[][];
+  /** @minLength 1 */
+  time_zone: string;
 }
 
 export interface TrendsTabApiResponseApi {
@@ -93079,6 +93113,10 @@ export interface UserAlertMonitorBulkMuteRequestApi {
   exclude_ids?: string[];
 }
 
+export type UserAlertMonitorDuplicateApiDefinition = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface UserAlertMonitorDuplicateApi {
   id: string;
   /**
@@ -93086,6 +93124,7 @@ export interface UserAlertMonitorDuplicateApi {
    * @maxLength 255
    */
   name: string;
+  definition?: UserAlertMonitorDuplicateApiDefinition;
 }
 
 export interface UserAlertMonitorDuplicateResultApi {
@@ -96005,6 +96044,7 @@ export interface WhyExplanationDetailApi {
   change_context?: WhyExplanationDetailApiChangeContextItem[];
   prompt_restore?: WhyPromptRestoreApi;
   rescore?: WhyExplanationDetailApiRescore;
+  rescore_allowed?: boolean;
 }
 
 export interface WhyExplanationDetailResponseApi {
@@ -103899,6 +103939,11 @@ export type ModelHubScoresListParams = {
    * @maximum 1000
    */
   limit?: number;
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  page_size?: number;
   source_type?: ModelHubScoresListSourceType;
   source_id?: string;
   label_id?: string;
@@ -109051,6 +109096,11 @@ export type TracerFeedIssuesTrendsListParams = {
    * @maximum 90
    */
   days?: number;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  tz?: string;
 };
 
 export type TracerGetAnnotationLabelsListParams = {
@@ -111703,6 +111753,10 @@ export type TracerTraceGetTraceExportDataParams = {
    * JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.
    */
   attribute_keys?: string;
+  /**
+   * true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.
+   */
+  bookmarked?: boolean;
   /**
    * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
    * @maxLength 128

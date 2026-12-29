@@ -731,10 +731,12 @@ class TestAlertEventPipeline:
         issue.severity_source = "llm"
         issue.save(update_fields=["priority", "severity_source"])
         events.record_issue_event(cluster=issue, before=before, source_key="grade:1")
-        for key in ("publish:1", "grade:1"):
-            events._queue_event(
-                ErrorFeedIssueEvent.no_workspace_objects.get(source_key=key)
-            )
+        assert not ErrorFeedIssueEvent.no_workspace_objects.filter(
+            source_key="publish:1"
+        ).exists()
+        events._queue_event(
+            ErrorFeedIssueEvent.no_workspace_objects.get(source_key="grade:1")
+        )
 
         delivery = ErrorFeedAlertDelivery.no_workspace_objects.get(rule=critical)
         assert delivery.event.source_key == "grade:1"

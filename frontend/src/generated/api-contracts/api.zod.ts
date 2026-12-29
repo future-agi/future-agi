@@ -30283,6 +30283,14 @@ export const ModelHubCustomModelsReadParams = zod.object({
 
 export const modelHubCustomModelsReadResponseUserModelIdMax = 255;
 
+export const modelHubCustomModelsReadResponseMatchPatternMax = 200;
+
+export const modelHubCustomModelsReadResponseMatchPatternRegExp = new RegExp(
+  "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+);
+export const modelHubCustomModelsReadResponseMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsReadResponseMatchPriorityMax = 2147483647;
+
 export const modelHubCustomModelsReadResponseProviderMax = 50;
 
 export const ModelHubCustomModelsReadResponse = zod.object({
@@ -30292,6 +30300,16 @@ export const ModelHubCustomModelsReadResponse = zod.object({
     .string()
     .min(1)
     .max(modelHubCustomModelsReadResponseUserModelIdMax),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsReadResponseMatchPatternMax)
+    .regex(modelHubCustomModelsReadResponseMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsReadResponseMatchPriorityMin)
+    .max(modelHubCustomModelsReadResponseMatchPriorityMax)
+    .optional(),
   deleted: zod.boolean().optional(),
   provider: zod
     .string()
@@ -30319,6 +30337,14 @@ export const ModelHubCustomModelsCreateBody = zod.object({
 
 export const modelHubCustomModelsCreateResponseUserModelIdMax = 255;
 
+export const modelHubCustomModelsCreateResponseMatchPatternMax = 200;
+
+export const modelHubCustomModelsCreateResponseMatchPatternRegExp = new RegExp(
+  "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+);
+export const modelHubCustomModelsCreateResponseMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsCreateResponseMatchPriorityMax = 2147483647;
+
 export const modelHubCustomModelsCreateResponseProviderMax = 50;
 
 export const ModelHubCustomModelsCreateResponse = zod.object({
@@ -30328,6 +30354,16 @@ export const ModelHubCustomModelsCreateResponse = zod.object({
     .string()
     .min(1)
     .max(modelHubCustomModelsCreateResponseUserModelIdMax),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsCreateResponseMatchPatternMax)
+    .regex(modelHubCustomModelsCreateResponseMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsCreateResponseMatchPriorityMin)
+    .max(modelHubCustomModelsCreateResponseMatchPriorityMax)
+    .optional(),
   deleted: zod.boolean().optional(),
   provider: zod
     .string()
@@ -30341,6 +30377,12 @@ export const ModelHubCustomModelsCreateResponse = zod.object({
 });
 
 export const modelHubCustomModelsCreateCreateBodyConfigJsonDefault = {};
+export const modelHubCustomModelsCreateCreateBodyMatchPatternMax = 200;
+
+export const modelHubCustomModelsCreateCreateBodyMatchPatternRegExp =
+  new RegExp("^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$");
+export const modelHubCustomModelsCreateCreateBodyMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsCreateCreateBodyMatchPriorityMax = 2147483647;
 
 export const ModelHubCustomModelsCreateCreateBody = zod.object({
   model_provider: zod.string().min(1),
@@ -30351,6 +30393,16 @@ export const ModelHubCustomModelsCreateCreateBody = zod.object({
     .looseObject({})
     .default(modelHubCustomModelsCreateCreateBodyConfigJsonDefault),
   key: zod.string().optional(),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsCreateCreateBodyMatchPatternMax)
+    .regex(modelHubCustomModelsCreateCreateBodyMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsCreateCreateBodyMatchPriorityMin)
+    .max(modelHubCustomModelsCreateCreateBodyMatchPriorityMax)
+    .optional(),
 });
 
 export const ModelHubCustomModelsCreateCreateResponse = zod.object({
@@ -30383,10 +30435,19 @@ export const ModelHubCustomModelsEditListResponse = zod.object({
     model_provider: zod.string().min(1),
     key: zod.looseObject({}).optional(),
     config_json: zod.looseObject({}).optional(),
+    match_pattern: zod.string(),
+    match_priority: zod.number(),
   }),
 });
 
 export const modelHubCustomModelsEditPartialUpdateBodyConfigJsonDefault = {};
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPatternMax = 200;
+
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPatternRegExp =
+  new RegExp("^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$");
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMin =
+  -2147483648;
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMax = 2147483647;
 
 export const ModelHubCustomModelsEditPartialUpdateBody = zod.object({
   id: zod.guid(),
@@ -30397,6 +30458,16 @@ export const ModelHubCustomModelsEditPartialUpdateBody = zod.object({
     .looseObject({})
     .default(modelHubCustomModelsEditPartialUpdateBodyConfigJsonDefault),
   key: zod.string().optional(),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsEditPartialUpdateBodyMatchPatternMax)
+    .regex(modelHubCustomModelsEditPartialUpdateBodyMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMin)
+    .max(modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMax)
+    .optional(),
 });
 
 export const ModelHubCustomModelsEditPartialUpdateResponse = zod.object({
@@ -59718,9 +59789,16 @@ DELETE /model-hub/scores/<id>/
 
 export const modelHubScoresListQueryLimitMax = 1000;
 
+export const modelHubScoresListQueryPageSizeMax = 1000;
+
 export const ModelHubScoresListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).max(modelHubScoresListQueryLimitMax).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubScoresListQueryPageSizeMax)
+    .optional(),
   source_type: zod
     .enum([
       "dataset_row",
@@ -101390,7 +101468,7 @@ export const SimulateApiHarnessEnvironmentsScenarioTagsSetParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax = 64;
 
-export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax = 20;
+export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax = 100;
 
 export const SimulateApiHarnessEnvironmentsScenarioTagsSetBody = zod.object({
   tags: zod
@@ -101400,7 +101478,9 @@ export const SimulateApiHarnessEnvironmentsScenarioTagsSetBody = zod.object({
         .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax),
     )
     .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax)
-    .describe("The scenario's tags; an empty list clears them."),
+    .describe(
+      "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
+    ),
 });
 
 export const SimulateApiHarnessEnvironmentsScenarioTagsSetResponse = zod.object(
@@ -176741,6 +176821,7 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
     last_run: zod.iso.datetime({ offset: true }).nullable(),
     run_type: zod.enum(["continuous", "historical", ""]).nullable(),
     row_type: zod.enum(["spans", "traces", "sessions", "voiceCalls"]),
+    weekly_spend_limit_usd: zod.string().nullable(),
     run_condition: zod.union([zod.looseObject({}), zod.null()]),
     webhook_configured: zod.boolean(),
     webhook_condition: zod.union([zod.looseObject({}), zod.null()]),
@@ -183465,7 +183546,6 @@ export const TracerFeedIssuesStatsListResponse = zod.object({
     reopened: zod.number(),
     acknowledged: zod.number(),
     resolved: zod.number(),
-    affected_users: zod.number(),
   }),
 });
 
@@ -184127,12 +184207,15 @@ export const TracerFeedIssuesTrendsListParams = zod.object({
 export const tracerFeedIssuesTrendsListQueryDaysDefault = 14;
 export const tracerFeedIssuesTrendsListQueryDaysMax = 90;
 
+export const tracerFeedIssuesTrendsListQueryTzMax = 64;
+
 export const TracerFeedIssuesTrendsListQueryParams = zod.object({
   days: zod
     .number()
     .min(1)
     .max(tracerFeedIssuesTrendsListQueryDaysMax)
     .default(tracerFeedIssuesTrendsListQueryDaysDefault),
+  tz: zod.string().min(1).max(tracerFeedIssuesTrendsListQueryTzMax).optional(),
 });
 
 export const tracerFeedIssuesTrendsListResponseStatusDefault = true;
@@ -184175,6 +184258,7 @@ export const TracerFeedIssuesTrendsListResponse = zod.object({
         }),
       ),
     ),
+    time_zone: zod.string().min(1),
   }),
 });
 
@@ -200292,6 +200376,7 @@ export const TracerSharedReadResponse = zod.object({
             }),
           ),
         ),
+        time_zone: zod.string().min(1),
       })
       .optional(),
     sidebar: zod
@@ -208029,6 +208114,12 @@ export const TracerTraceGetTraceExportDataQueryParams = zod.object({
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
     ),
+  bookmarked: zod
+    .boolean()
+    .optional()
+    .describe(
+      "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+    ),
   topic: zod
     .string()
     .max(tracerTraceGetTraceExportDataQueryTopicMax)
@@ -210868,6 +210959,9 @@ export const tracerUserAlertsDuplicateBodyNameMax = 255;
 export const TracerUserAlertsDuplicateBody = zod.object({
   id: zod.guid(),
   name: zod.string().min(1).max(tracerUserAlertsDuplicateBodyNameMax),
+  definition: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
 export const tracerUserAlertsDuplicateResponseStatusDefault = true;
@@ -216086,6 +216180,7 @@ export const TracerWhyExplanationsReadResponse = zod.object({
       })
       .optional(),
     rescore: zod.looseObject({}).optional(),
+    rescore_allowed: zod.boolean().optional(),
   }),
 });
 

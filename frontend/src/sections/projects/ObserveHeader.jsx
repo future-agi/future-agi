@@ -455,13 +455,6 @@ const ObserveHeader = ({
     ) {
       combinedFilters = [...viewConfig.filters];
     }
-    if (
-      !isSessionsExport &&
-      Array.isArray(viewConfig?.extra_filters) &&
-      viewConfig.extra_filters.length > 0
-    ) {
-      combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
-    }
     if (combinedFilters.length === 0) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]

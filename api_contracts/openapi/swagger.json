@@ -26072,10 +26072,22 @@
                             "$ref": "#/definitions/LangfuseIngestionResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "403": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiDetailErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
                     "default": {
@@ -71975,6 +71987,14 @@
                     },
                     {
                         "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "page_size",
                         "in": "query",
                         "required": false,
                         "type": "integer",
@@ -137590,6 +137610,14 @@
                         "default": 14,
                         "maximum": 90,
                         "minimum": 1
+                    },
+                    {
+                        "name": "tz",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -159117,6 +159145,14 @@
                         "type": "string"
                     },
                     {
+                        "name": "bookmarked",
+                        "in": "query",
+                        "description": "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+                        "required": false,
+                        "type": "boolean",
+                        "x-nullable": true
+                    },
+                    {
                         "name": "topic",
                         "in": "query",
                         "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
@@ -161042,6 +161078,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitorEntitlementResponse"
                         }
                     },
                     "404": {
@@ -226361,6 +226403,18 @@
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
+                },
                 "deleted": {
                     "title": "Deleted",
                     "type": "boolean"
@@ -226452,6 +226506,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
@@ -226525,7 +226591,9 @@
         "CustomAIModelEditResult": {
             "required": [
                 "model_name",
-                "model_provider"
+                "model_provider",
+                "match_pattern",
+                "match_priority"
             ],
             "type": "object",
             "properties": {
@@ -226556,6 +226624,14 @@
                 "config_json": {
                     "title": "Config json",
                     "type": "object"
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string"
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer"
                 }
             }
         },
@@ -226609,6 +226685,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
@@ -313417,13 +313505,13 @@
             "type": "object",
             "properties": {
                 "tags": {
-                    "description": "The scenario's tags; an empty list clears them.",
+                    "description": "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
                     "type": "array",
                     "items": {
                         "type": "string",
                         "maxLength": 64
                     },
-                    "maxItems": 20
+                    "maxItems": 100
                 }
             }
         },
@@ -375421,6 +375509,7 @@
                 "last_run",
                 "run_type",
                 "row_type",
+                "weekly_spend_limit_usd",
                 "run_condition",
                 "webhook_configured",
                 "webhook_condition"
@@ -375740,6 +375829,12 @@
                         "sessions",
                         "voiceCalls"
                     ]
+                },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
                 },
                 "run_condition": {
                     "title": "Run condition",
@@ -379174,8 +379269,7 @@
                 "for_review",
                 "reopened",
                 "acknowledged",
-                "resolved",
-                "affected_users"
+                "resolved"
             ],
             "type": "object",
             "properties": {
@@ -379201,10 +379295,6 @@
                 },
                 "resolved": {
                     "title": "Resolved",
-                    "type": "integer"
-                },
-                "affected_users": {
-                    "title": "Affected users",
                     "type": "integer"
                 }
             }
@@ -380829,7 +380919,8 @@
                 "metrics",
                 "events_over_time",
                 "score_trends",
-                "activity_heatmap"
+                "activity_heatmap",
+                "time_zone"
             ],
             "type": "object",
             "properties": {
@@ -380859,6 +380950,11 @@
                             "$ref": "#/definitions/HeatmapCell"
                         }
                     }
+                },
+                "time_zone": {
+                    "title": "Time zone",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -416154,6 +416250,16 @@
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
+                },
+                "definition": {
+                    "title": "Definition",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
                 }
             }
         },
@@ -422964,6 +423070,10 @@
                     "title": "Rescore",
                     "type": "object",
                     "x-nullable": true
+                },
+                "rescore_allowed": {
+                    "title": "Rescore allowed",
+                    "type": "boolean"
                 }
             }
         },

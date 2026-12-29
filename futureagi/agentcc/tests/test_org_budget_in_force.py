@@ -14,7 +14,7 @@ from agentcc.contracts.gateway_admin import BudgetsConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.budget_periods import effective_budget_periods
 from agentcc.services.config_push import _transform_budgets, validate_org_config
-from agentcc.services.org_budget import settle_org_budget
+from agentcc.services.org_budget import effective_org_budget, settle_org_budget
 from agentcc.services.org_config_writer import write_config_version
 
 SET_BUDGET = "/agentcc/gateways/default/set-budget/"
@@ -39,9 +39,6 @@ def _dialog(limit, on_exceed="block", saved_at=T1, alert_threshold=80, **extra):
         "saved_at": saved_at,
         **extra,
     }
-
-
-# --- Which budget is in force ------------------------------------------------
 
 
 @pytest.mark.unit
@@ -270,9 +267,6 @@ def test_a_period_of_its_own_counts():
     assert effective_budget_periods(saved) == {("org", ""): "total"}
 
 
-# --- Alert threshold and throttle rate ----------------------------------------
-
-
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "budgets",
@@ -340,9 +334,6 @@ def test_other_levels_keep_warning_where_they_did(flat, kept):
     assert pushed["warn_threshold"] == 0.5
     assert pushed["teams"]["core"]["alert_thresholds"] == kept
     assert pushed["keys"]["ci"]["alert_thresholds"] == [0.25]
-
-
-# --- Through the API ----------------------------------------------------------
 
 
 @pytest.fixture
@@ -630,3 +621,106 @@ def test_a_mark_in_a_patch_marks_nothing(auth_client, user, push):
     stored = _active(user).budgets
     assert "in_force" not in stored["hard_limit"]
     assert _pushed(stored)["org_limit"] == 1000
+
+
+@pytest.mark.unit
+def test_effective_org_budget_reports_enforced_level_period_action_and_rpm():
+    assert (
+        effective_org_budget({"enabled": True, "teams": {"eng": {"limit": 10}}}) is None
+    )
+
+    assert effective_org_budget(
+        {
+            "enabled": True,
+            "org_period": "weekly",
+            "org_limit": _dialog(1000, "warn", T1),
+            "hard_limit": {
+                **_dialog(200, "throttle", T2, throttle_rpm=45),
+                "in_force": True,
+            },
+        }
+    ) == {
+        "level": "hard_limit",
+        "limit": 200.0,
+        "period": "weekly",
+        "action": "throttle",
+        "throttle_rpm": 45,
+    }
+
+    assert effective_org_budget(
+        {
+            "enabled": True,
+            "org_limit": {"limit": 100, "in_force": True},
+            "hard_limit": {"limit": 50},
+        }
+    ) == {
+        "level": "org_limit",
+        "limit": 100.0,
+        "period": "monthly",
+        "action": "block",
+    }
+
+
+@pytest.mark.integration
+def test_org_config_serializer_effective_org_budget_deduplicated_nullable_single_call(
+    user, monkeypatch
+):
+    from agentcc.serializers import org_config as org_config_serializers
+    from agentcc.serializers.org_config import (
+        AgentccOrgConfigSerializer,
+        EffectiveOrgBudgetSerializer,
+    )
+
+    assert AgentccOrgConfigSerializer.Meta.fields.count("effective_org_budget") == 1
+    swagger_meta = getattr(
+        AgentccOrgConfigSerializer.get_effective_org_budget,
+        "_swagger_serializer",
+        None,
+    )
+    assert isinstance(swagger_meta, EffectiveOrgBudgetSerializer)
+    assert swagger_meta.allow_null is True
+
+    calls: list[object] = []
+    real_fn = org_config_serializers.effective_org_budget
+
+    def spy_effective_org_budget(budgets):
+        calls.append(budgets)
+        return real_fn(budgets)
+
+    monkeypatch.setattr(
+        org_config_serializers, "effective_org_budget", spy_effective_org_budget
+    )
+
+    empty_cfg = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        budgets={"enabled": True, "teams": {"eng": {"limit": 10}}},
+    )
+    empty_data = AgentccOrgConfigSerializer(empty_cfg).data
+    assert empty_data["effective_org_budget"] is None
+    assert len(calls) == 1
+
+    calls.clear()
+    active_cfg = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=2,
+        is_active=False,
+        budgets={
+            "enabled": True,
+            "org_period": "weekly",
+            "hard_limit": {
+                **_dialog(200, "throttle", T2, throttle_rpm=45),
+                "in_force": True,
+            },
+        },
+    )
+    active_data = AgentccOrgConfigSerializer(active_cfg).data
+    assert active_data["effective_org_budget"] == {
+        "level": "hard_limit",
+        "limit": 200.0,
+        "period": "weekly",
+        "action": "throttle",
+        "throttle_rpm": 45,
+    }
+    assert len(calls) == 1

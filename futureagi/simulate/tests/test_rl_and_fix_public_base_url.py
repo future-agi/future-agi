@@ -500,6 +500,7 @@ def test_gateway_export_refuses_http_public_base_url_before_issuing_credentials(
     plan = hosted_harness_gateway._plan_observability_export(
         world.job,
         world.job.payload,
+        secret_values={},
         selected_snapshot=world.gateway.snapshot,
         allowed_domains=(),
         max_egress_domains=None,

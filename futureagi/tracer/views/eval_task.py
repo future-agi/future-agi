@@ -4412,6 +4412,12 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "last_run": queryset.last_run,
                 "run_type": queryset.run_type,
                 "row_type": queryset.row_type,
+                # Decimal text, matching the request serializers' DecimalField.
+                "weekly_spend_limit_usd": (
+                    None
+                    if queryset.weekly_spend_limit_usd is None
+                    else str(queryset.weekly_spend_limit_usd)
+                ),
                 "run_condition": queryset.run_condition,
                 "webhook_configured": bool(queryset.webhook_url),
                 "webhook_condition": queryset.webhook_condition,

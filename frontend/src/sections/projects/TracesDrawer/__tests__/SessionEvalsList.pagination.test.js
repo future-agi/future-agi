@@ -103,6 +103,7 @@ describe("SessionEvalsList pagination", () => {
       expect(axios.get).toHaveBeenCalledTimes(1);
       expect(axios.get).toHaveBeenLastCalledWith(endpoint("session-a"), {
         params: { page: 0, page_size: 100 },
+        signal: expect.any(AbortSignal),
       });
       expect(screen.queryByText(logs[100].eval_name)).not.toBeInTheDocument();
 
@@ -112,6 +113,7 @@ describe("SessionEvalsList pagination", () => {
         await screen.findByText(logs[lastIndex].eval_name);
         expect(axios.get).toHaveBeenLastCalledWith(endpoint("session-a"), {
           params: { page, page_size: 100 },
+          signal: expect.any(AbortSignal),
         });
         expect(screen.getAllByText(/^session-a evaluation /)).toHaveLength(
           lastIndex + 1,
@@ -214,7 +216,12 @@ describe("SessionEvalsList pagination", () => {
       await screen.findByText(newLogs[0].eval_name);
       expect(axios.get).toHaveBeenLastCalledWith(endpoint("session-b"), {
         params: { page: 0, page_size: 100 },
+        signal: expect.any(AbortSignal),
       });
+      // What was still on its way for the session before is taken back.
+      expect(axios.get.mock.calls[1][1].signal.aborted).toBe(
+        state === "pending",
+      );
       if (state === "pending") {
         await act(async () => oldNext.resolve(response(oldLogs, 1)));
       }
@@ -227,6 +234,7 @@ describe("SessionEvalsList pagination", () => {
       await screen.findByText(newLogs[100].eval_name);
       expect(axios.get).toHaveBeenLastCalledWith(endpoint("session-b"), {
         params: { page: 1, page_size: 100 },
+        signal: expect.any(AbortSignal),
       });
       expect(
         screen.queryByText(/^session-a evaluation /),
