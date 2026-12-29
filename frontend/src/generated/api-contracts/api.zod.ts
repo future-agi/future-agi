@@ -207230,6 +207230,12 @@ export const TracerTraceGetTraceExportDataQueryParams = zod.object({
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
     ),
+  bookmarked: zod
+    .boolean()
+    .optional()
+    .describe(
+      "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+    ),
   topic: zod
     .string()
     .max(tracerTraceGetTraceExportDataQueryTopicMax)

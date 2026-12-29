@@ -110717,6 +110717,10 @@ export type TracerTraceGetTraceExportDataParams = {
    */
   attribute_keys?: string;
   /**
+   * true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.
+   */
+  bookmarked?: boolean;
+  /**
    * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
    * @maxLength 128
    */
