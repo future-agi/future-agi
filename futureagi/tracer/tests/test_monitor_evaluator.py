@@ -1357,6 +1357,21 @@ def test_spend_drop_after_intermittent_spend_uses_one_baseline(
     assert user_alert_monitor.last_evaluation_state == "normal"
 
 
+@pytest.mark.parametrize("current", [None, 1.0, 0.0])
+def test_spend_drop_counts_hours_without_spans_as_zero(
+    user_alert_monitor, current: float | None
+) -> None:
+    # Spend at 04, 06, 08 and 10; 05, 07 and 09 had no spans, so ClickHouse
+    # returns no row for them. A drop monitor fills them with 0 (mean 400 / 7),
+    # as for NULL buckets; read as [100] * 4 the band would be 85..115 and
+    # every quiet window would fire.
+    _set_anomaly(user_alert_monitor, operator="less_than", metric_type="token_usage")
+    history = _hourly_history(dict.fromkeys((4, 6, 8, 10), 100.0))
+    _run_anomaly(user_alert_monitor, current, history)
+    assert UserAlertMonitorLog.objects.count() == 0
+    assert user_alert_monitor.last_evaluation_state == "normal"
+
+
 def test_threshold_check_without_a_builder_builds_one_for_anomaly(
     user_alert_monitor,
 ) -> None:
