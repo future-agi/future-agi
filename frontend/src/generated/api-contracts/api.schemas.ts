@@ -54892,7 +54892,7 @@ export interface HarnessCompareCallApi {
   trial_index: number | null;
   attempt_number?: number;
   outcome: HarnessCompareCallApiOutcome;
-  /** Names of the required evaluations this call failed; any one fails the call. */
+  /** Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive. */
   required_evals_failed: string[];
   outcome_reason?: string | null;
   /** @minLength 1 */
@@ -68218,7 +68218,7 @@ export interface CallExecutionV3DetailResponseApi {
   sub_goals: string[];
   sub_goal_results: SubGoalResultApi[];
   outcome: CallExecutionV3DetailResponseApiOutcome;
-  /** Names of the required evaluations this call failed; any one fails the call. */
+  /** Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive. */
   required_evals_failed: string[];
   /** @minLength 1 */
   outcome_reason?: string;
@@ -69876,7 +69876,7 @@ export interface RunCallApi {
   trial_index: number;
   attempt_number?: number;
   outcome: RunCallApiOutcome;
-  /** Names of the required evaluations this call failed; any one fails the call. */
+  /** Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive. */
   required_evals_failed: string[];
   /** @minLength 1 */
   outcome_reason?: string;

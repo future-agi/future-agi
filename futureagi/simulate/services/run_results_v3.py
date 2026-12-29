@@ -1419,6 +1419,7 @@ def build_call_rows(
             if goal["subject_kind"] == "worker"
         }
         outcome = call_outcome(call, live_eval_configs, specs)
+        stored_evals = call.eval_outputs if isinstance(call.eval_outputs, dict) else {}
         for evaluation in evaluations:
             is_worker_eval = evaluation["subject_kind"] == "worker"
             is_sub_goal = evaluation["name"] in receipt_sub_goals
@@ -1466,7 +1467,13 @@ def build_call_rows(
                 "required_evals_failed": [
                     evaluation["name"]
                     for evaluation in evaluations
-                    if evaluation["required"] and evaluation["passed"] is False
+                    if evaluation["required"]
+                    and _eval_outcome(
+                        stored_evals.get(evaluation["id"]),
+                        live_eval_configs[evaluation["id"]],
+                        specs,
+                    )
+                    in ("failed", "error")
                 ],
                 "execution_status": call.status,
                 "harness_outcome_status": (

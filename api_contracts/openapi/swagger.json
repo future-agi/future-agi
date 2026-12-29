@@ -324061,7 +324061,7 @@
                     ]
                 },
                 "required_evals_failed": {
-                    "description": "Names of the required evaluations this call failed; any one fails the call.",
+                    "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -355624,7 +355624,7 @@
                     ]
                 },
                 "required_evals_failed": {
-                    "description": "Names of the required evaluations this call failed; any one fails the call.",
+                    "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -360083,7 +360083,7 @@
                     ]
                 },
                 "required_evals_failed": {
-                    "description": "Names of the required evaluations this call failed; any one fails the call.",
+                    "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                     "type": "array",
                     "items": {
                         "type": "string",

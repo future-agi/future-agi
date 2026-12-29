@@ -1078,6 +1078,7 @@ class TestRunResultsV3Views:
                 0.5,
             ),
             ("pass_fail", "Passed", False, 0.5, {}, "error", "inconclusive", None),
+            ("pass_fail", None, False, 0.5, {}, "timed_out", "inconclusive", None),
         ],
     )
     @pytest.mark.parametrize("required_rule", [False, True])
@@ -1158,7 +1159,7 @@ class TestRunResultsV3Views:
         )
 
         assert row["required_evals_failed"] == (
-            ["Quality Gate"] if expected == "failed" else []
+            ["Quality Gate"] if expected in ("failed", "inconclusive") else []
         )
 
         filtered = auth_client.get(
@@ -1178,7 +1179,7 @@ class TestRunResultsV3Views:
         )
         assert evaluation["passed"] == int(expected == "passed")
         assert evaluation["failed"] == int(expected == "failed")
-        assert evaluation["errored"] == int(status_value == "error")
+        assert evaluation["errored"] == int(expected == "inconclusive")
         if expected_score is None:
             assert evaluation["average_score"] is None
         else:
