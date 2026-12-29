@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from datetime import datetime, tzinfo
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -30,36 +32,23 @@ from tracer.services.clickhouse.query_builders.simulation_dashboard import (
 from tracer.views.dashboard import DashboardReadQuerySerializer
 
 # now (UTC), zone -> today start, yesterday start, yesterday end (all UTC).
-# The frontend dashboardDateRange tests carry the same literal table.
+# The frontend getDateRange test reads the same fixture, so a change on one
+# side fails the other side's test.
+CALENDAR_DAY_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "api_contracts"
+    / "dashboards"
+    / "calendar-day-cases.json"
+)
 CALENDAR_DAY_CASES = [
     (
-        "2026-01-15T01:00:00Z",
-        "America/Los_Angeles",
-        "2026-01-14T08:00:00Z",
-        "2026-01-13T08:00:00Z",
-        "2026-01-14T07:59:59.999999Z",
-    ),
-    (  # DST start: a 23 h yesterday
-        "2026-03-09T12:00:00Z",
-        "America/New_York",
-        "2026-03-09T04:00:00Z",
-        "2026-03-08T05:00:00Z",
-        "2026-03-09T03:59:59.999999Z",
-    ),
-    (  # DST end: a 25 h yesterday
-        "2026-11-02T12:00:00Z",
-        "America/New_York",
-        "2026-11-02T05:00:00Z",
-        "2026-11-01T04:00:00Z",
-        "2026-11-02T04:59:59.999999Z",
-    ),
-    (
-        "2026-01-15T20:00:00Z",
-        "Asia/Kolkata",
-        "2026-01-15T18:30:00Z",
-        "2026-01-14T18:30:00Z",
-        "2026-01-15T18:29:59.999999Z",
-    ),
+        case["now"],
+        case["zone"],
+        case["today_start"],
+        case["yesterday_start"],
+        case["yesterday_end"],
+    )
+    for case in json.loads(CALENDAR_DAY_FIXTURE.read_text())["cases"]
 ]
 
 LA = "America/Los_Angeles"

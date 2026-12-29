@@ -11,6 +11,7 @@ import {
   parseDashboardInstant,
   DEFAULT_DATE_PRESET,
 } from "../dashboardDateRange";
+import calendarDayCases from "../../../../../api_contracts/dashboards/calendar-day-cases.json";
 
 const NOW = new Date("2026-06-15T10:30:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -46,38 +47,17 @@ describe("getDateRange", () => {
     });
   });
 
-  // The same table the backend calendar-day tests use:
+  // The fixture the backend resolve_calendar_preset test also reads:
   // [now, zone, today start, yesterday start, yesterday end].
-  describe.each([
-    [
-      "2026-01-15T01:00:00.000Z",
-      "America/Los_Angeles",
-      "2026-01-14T08:00:00.000Z",
-      "2026-01-13T08:00:00.000Z",
-      "2026-01-14T07:59:59.999999Z",
-    ],
-    [
-      "2026-03-09T12:00:00.000Z",
-      "America/New_York",
-      "2026-03-09T04:00:00.000Z",
-      "2026-03-08T05:00:00.000Z",
-      "2026-03-09T03:59:59.999999Z",
-    ],
-    [
-      "2026-11-02T12:00:00.000Z",
-      "America/New_York",
-      "2026-11-02T05:00:00.000Z",
-      "2026-11-01T04:00:00.000Z",
-      "2026-11-02T04:59:59.999999Z",
-    ],
-    [
-      "2026-01-15T20:00:00.000Z",
-      "Asia/Kolkata",
-      "2026-01-15T18:30:00.000Z",
-      "2026-01-14T18:30:00.000Z",
-      "2026-01-15T18:29:59.999999Z",
-    ],
-  ])(
+  describe.each(
+    calendarDayCases.cases.map((c) => [
+      c.now,
+      c.zone,
+      c.today_start,
+      c.yesterday_start,
+      c.yesterday_end,
+    ]),
+  )(
     "local calendar day at %s in %s",
     (now, zone, todayStart, yesterdayStart, yesterdayEnd) => {
       afterEach(() => vi.unstubAllEnvs());
