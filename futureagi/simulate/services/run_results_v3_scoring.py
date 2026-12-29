@@ -263,7 +263,11 @@ def judge_stored_eval(eval_data: Any, spec: EvalScoringSpec) -> EvalJudgement:
     if not isinstance(eval_data, dict):
         return EvalJudgement(None, None)
     status = str(eval_data.get("status") or "").strip().lower()
-    if status in ERRORED_EVAL_STATUSES:
+    if (
+        status in ERRORED_EVAL_STATUSES
+        or status == "timed_out"
+        or eval_data.get("error") in (True, "error")
+    ):
         return EvalJudgement("error", None)
     if status in {"pending", "skipped"}:
         return EvalJudgement(None, None)

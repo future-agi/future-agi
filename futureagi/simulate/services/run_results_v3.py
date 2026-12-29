@@ -840,6 +840,8 @@ def eval_rows(
             status = derived.status if derived else normalize_eval_entry(data)
             if derived is not None and derived.reason is not None:
                 reason = derived.reason
+        elif data.get("error") in (True, "error"):
+            status = "failed"
         subject = data.get("subject")
         worker = worker_subject_id(subject)
         row: dict[str, Any] = {
@@ -892,6 +894,17 @@ _LIVE_CALL_STATUSES = frozenset(
     }
 )
 _PENDING_RECEIPT_STATUSES = frozenset({"pending_grade", "pending_grading"})
+_FAILED_EVAL_ROW_STATUSES = frozenset({"failed", "error", "timed_out"})
+
+
+def _is_failed_required_eval(evaluation: Mapping[str, Any]) -> bool:
+    """Whether a required evaluation row failed its verdict or failed to run."""
+    if not evaluation.get("required"):
+        return False
+    if evaluation.get("passed") is False:
+        return True
+    status = str(evaluation.get("status") or "").strip().lower()
+    return status in _FAILED_EVAL_ROW_STATUSES
 
 
 def _sub_goal_verdict(result: str | None, *, pending: bool = False) -> SubGoalVerdict:
@@ -1477,7 +1490,7 @@ def build_call_rows(
                 "required_evals_failed": [
                     evaluation["name"]
                     for evaluation in evaluations
-                    if evaluation["required"] and evaluation["passed"] is False
+                    if _is_failed_required_eval(evaluation)
                 ],
                 "execution_status": call.status,
                 "harness_outcome_status": (
