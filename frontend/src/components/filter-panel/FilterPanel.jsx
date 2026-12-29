@@ -814,6 +814,7 @@ const FilterPanel = ({
     parseQuery: aiParseQuery,
     loading: aiLoading,
     error: aiError,
+    limitMessage: aiLimitMessage,
   } = useAIFilter(aiSchema);
 
   const defaultRow = useMemo(() => {
@@ -1119,7 +1120,7 @@ const FilterPanel = ({
             variant="caption"
             sx={{ fontSize: 10, color: "text.secondary", px: 0.5 }}
           >
-            AI unavailable, using local parser
+            {aiLimitMessage || "AI unavailable, using local parser"}
           </Typography>
         )}
 

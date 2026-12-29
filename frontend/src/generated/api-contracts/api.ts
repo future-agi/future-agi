@@ -37711,6 +37711,11 @@ export type modelHubAiFilterCreateResponse422 = {
   status: 422;
 };
 
+export type modelHubAiFilterCreateResponse429 = {
+  data: ApiTextErrorResponseApi;
+  status: 429;
+};
+
 export type modelHubAiFilterCreateResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -37723,7 +37728,7 @@ export type modelHubAiFilterCreateResponse503 = {
 
 export type modelHubAiFilterCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 422 | 500 | 503>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 422 | 429 | 500 | 503>;
 };
 
 export type modelHubAiFilterCreateResponseSuccess =
@@ -37733,6 +37738,7 @@ export type modelHubAiFilterCreateResponseSuccess =
 export type modelHubAiFilterCreateResponseError = (
   | modelHubAiFilterCreateResponse400
   | modelHubAiFilterCreateResponse422
+  | modelHubAiFilterCreateResponse429
   | modelHubAiFilterCreateResponse500
   | modelHubAiFilterCreateResponse503
   | modelHubAiFilterCreateResponseDefault

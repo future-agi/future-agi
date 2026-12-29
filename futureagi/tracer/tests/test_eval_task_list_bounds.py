@@ -1,6 +1,8 @@
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
+from django.db import OperationalError
 
 from tracer.serializers.eval_task import (
     EvalTaskListQuerySerializer,
@@ -110,6 +112,73 @@ def test_each_eval_task_query_checks_wall_without_statement_timer(monkeypatch):
         assert pg.execute("SELECT 2") == "SELECT 2"
     assert pg.query_timeouts == ["0", "0"] and pg.timeout == "750ms"
     assert checks and all(check == {"floor_ms": 1} for check in checks)
+
+
+def test_capped_eval_task_read_sets_remaining_wall_per_statement(monkeypatch):
+    from tracer.tests.test_postgres_application_read_policy import FakePostgres
+    from tracer.views import eval_task
+
+    pg = FakePostgres(outer=True)
+    checks = []
+    deadline = SimpleNamespace(remaining_ms=lambda **kw: checks.append(kw) or 8_100)
+    monkeypatch.setattr(eval_task, "connection", pg)
+    monkeypatch.setattr(eval_task, "transaction", SimpleNamespace(atomic=pg.atomic))
+    with eval_task._bounded_eval_task_read_transaction(deadline, cap_statements=True):
+        assert pg.execute("SELECT 1") == "SELECT 1"
+        assert pg.execute("SELECT 2") == "SELECT 2"
+
+    set_timeout = "SELECT set_config('statement_timeout', %s, true)"
+    cap = (set_timeout, ("8100",))
+    assert pg.events.count(cap) == 2
+    for statement in ("SELECT 1", "SELECT 2"):
+        assert pg.events[pg.events.index((statement, ())) - 1] == cap
+    assert (set_timeout, ("750ms",)) in pg.events
+    assert pg.query_timeouts == ["8100", "8100"] and pg.timeout == "750ms"
+    assert checks and all(check == {"floor_ms": 1} for check in checks)
+
+
+def test_capped_decorator_returns_503_on_cancel(monkeypatch):
+    from tracer.views import eval_task
+
+    scopes = []
+    events = []
+
+    @contextmanager
+    def recording_scope(_deadline, *, cap_statements=False):
+        scopes.append(cap_statements)
+        yield
+
+    monkeypatch.setattr(
+        eval_task, "_bounded_eval_task_read_transaction", recording_scope
+    )
+    monkeypatch.setattr(
+        eval_task,
+        "logger",
+        SimpleNamespace(warning=lambda event, **kw: events.append((event, kw))),
+    )
+
+    class _Responses:
+        def custom_error_response(self, status_code, result, code=None):
+            return SimpleNamespace(
+                status_code=status_code,
+                data={"result": result, "code": code},
+            )
+
+    @_bounded_eval_task_read(cap_statements=True)
+    def cancelled_logs_read(_view, _request):
+        raise OperationalError("canceling statement due to statement timeout")
+
+    response = cancelled_logs_read(SimpleNamespace(_gm=_Responses()), SimpleNamespace())
+
+    assert response.status_code == 503
+    assert response.data["code"] == "eval_task_read_unavailable"
+    assert scopes == [True]
+    assert events == [
+        (
+            "eval_task.read_unavailable",
+            {"action": "cancelled_logs_read", "error_type": "OperationalError"},
+        )
+    ]
 
 
 def test_eval_task_progress_is_batched_for_the_finite_page(monkeypatch):

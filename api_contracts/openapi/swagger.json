@@ -29813,6 +29813,12 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "503": {
                         "description": "",
                         "schema": {
@@ -365549,7 +365555,7 @@
                     "title": "Height",
                     "type": "integer",
                     "default": 4,
-                    "maximum": 100,
+                    "maximum": 10000,
                     "minimum": 1
                 },
                 "query_config": {
@@ -367547,8 +367553,8 @@
                 "height": {
                     "title": "Height",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": -2147483648
+                    "maximum": 10000,
+                    "minimum": 1
                 },
                 "query_config": {
                     "title": "Query config",
@@ -372777,6 +372783,8 @@
                 "warnings_count",
                 "total_count",
                 "target_count",
+                "counts_sampled",
+                "counts_row_limit",
                 "error_groups",
                 "warning_groups",
                 "error_groups_truncated",
@@ -372836,6 +372844,15 @@
                 "target_count": {
                     "title": "Target count",
                     "type": "integer"
+                },
+                "counts_sampled": {
+                    "title": "Counts sampled",
+                    "type": "boolean"
+                },
+                "counts_row_limit": {
+                    "title": "Counts row limit",
+                    "type": "integer",
+                    "minimum": 1
                 },
                 "error_groups": {
                     "type": "array",
@@ -395375,6 +395392,11 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "token_revision": {
+                    "title": "Token revision",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "access_type": {
                     "title": "Access type",
                     "type": "string",
@@ -395554,6 +395576,11 @@
                     "readOnly": true,
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "token_revision": {
+                    "title": "Token revision",
+                    "type": "integer",
+                    "readOnly": true
                 },
                 "access_type": {
                     "title": "Access type",
@@ -411182,8 +411209,8 @@
                     "type": "string",
                     "x-nullable": true
                 },
-                "trace_session_id": {
-                    "title": "Trace session id",
+                "session_id": {
+                    "title": "Session id",
                     "type": "string",
                     "x-nullable": true
                 },
