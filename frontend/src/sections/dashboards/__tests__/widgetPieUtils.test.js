@@ -29,6 +29,19 @@ describe("getCenterValue", () => {
   it("shows nothing when there are no slices", () => {
     expect(getCenterValue(group("sum", []))).toBeNull();
   });
+
+  it("shows nothing when the API capped the breakdown", () => {
+    // A sum over the returned top values is not the metric's total.
+    const truncated = {
+      ...group("count", [10, 20, 30]),
+      seriesTruncated: true,
+    };
+    expect(getCenterValue(truncated)).toBeNull();
+    expect(getCenterValue(group("count", [10, 20, 30]))).toBe(60);
+    const single = { ...group("count", [7]), seriesTruncated: true };
+    expect(getCenterValue(single)).toBeNull();
+    expect(getCenterValue(group("count", [7]))).toBe(7);
+  });
 });
 
 // Review comment 6 on PR #2074: callouts used to prefix each slice with a

@@ -30,11 +30,14 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_source,
     eval_logger_version_column,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.v2.query_builders.why_events import (
     STATEMENT_BOUNDS,
     bounded_params,
     naive_utc,
+    ran_models,
 )
+from tracer.services.clickhouse.v2.query_builders.why_series import EVAL_COUNTED
 
 PROMPT = "prompt"
 MODEL = "model"
@@ -146,6 +149,9 @@ def _membership(project_id, start, end, candidate) -> tuple[str, str, dict]:
     params["value"] = candidate["value"]
     params["peers"] = list(candidate.get("peers", ()))
     had = f"has({_ARRAYS[candidate['kind']]}, %(value)s)"
+    if candidate["kind"] == MODEL:
+        had, names = ran_models("spellings", [candidate["value"]], start, end)
+        params.update(names)
     if candidate["kind"] == PROMPT:
         member = (
             "(has(prompts, %(value)s)"
@@ -295,8 +301,8 @@ def pairs_query(
                             ORDER BY {version} DESC
                             LIMIT 1 BY id
                         )
-                        WHERE row_live AND row_completed
-                          AND output_bool IS NOT NULL AND trace_id IS NOT NULL
+                        WHERE row_live AND {EVAL_COUNTED[PASS_FAIL]}
+                          AND trace_id IS NOT NULL
                         ORDER BY created_at DESC, log_id DESC
                         LIMIT 1 BY scored_trace, target
                     )

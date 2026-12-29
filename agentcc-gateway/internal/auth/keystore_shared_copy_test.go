@@ -159,6 +159,55 @@ func TestACopyBringsANewKeyToTheOtherGateways(t *testing.T) {
 	}
 }
 
+// A platform_sandbox key keeps its type where the others have it from a copy, and
+// through the lists that never have it, until it expires.
+func TestACopyAndTheListsKeepThePlatformSandboxType(t *testing.T) {
+	start := time.Now().Truncate(time.Second)
+	now, expires := start, start.Add(time.Hour)
+	other := []SyncedKey{{ID: "other", KeyHash: HashKey("sk-other")}}
+	shared := copies{}
+	first := gatewayAt(&now, shared)
+	key, raw, err := first.CreatePlatformSandbox("k", "", []string{"m"}, nil, map[string]string{"ephemeral": "true", "org_id": "org-p"}, "", &expires)
+	if err != nil || key.Source != "ephemeral" || key.KeyType != KeyTypePlatformSandbox {
+		t.Fatalf("created %+v (%v), want an ephemeral %s key", key, err, KeyTypePlatformSandbox)
+	}
+	shared.save(first, key.ID)
+	second := gatewayAt(&now, shared)
+	for _, at := range []time.Duration{time.Minute, 30 * time.Minute, 59 * time.Minute} {
+		now = start.Add(at)
+		for name, ks := range map[string]*KeyStore{"the gateway that made it": first, "another gateway": second} {
+			ks.syncFromList(other, now)
+			got := ks.Authenticate(raw)
+			if got == nil || got.KeyType != KeyTypePlatformSandbox || got.Source != "ephemeral" || got.Metadata["org_id"] != "org-p" {
+				t.Fatalf("on %s, %s after the mint: %+v, want the ephemeral %s key of org-p", name, at, got, KeyTypePlatformSandbox)
+			}
+		}
+	}
+	now = expires.Add(time.Second)
+	first.syncFromList(other, now)
+	second.syncFromList(other, now)
+	if first.Get(key.ID) != nil || second.Get(key.ID) != nil {
+		t.Error("a list past the key's expiry keeps it")
+	}
+	// The type is given only to a key with a model list and an end within a day.
+	late := start.Add(48 * time.Hour)
+	for name, mint := range map[string]func() (*APIKey, string, error){
+		"no models": func() (*APIKey, string, error) {
+			return first.CreatePlatformSandbox("k", "", nil, nil, nil, "", &expires)
+		},
+		"no expiry": func() (*APIKey, string, error) {
+			return first.CreatePlatformSandbox("k", "", []string{"m"}, nil, nil, "", nil)
+		},
+		"a late end": func() (*APIKey, string, error) {
+			return first.CreatePlatformSandbox("k", "", []string{"m"}, nil, nil, "", &late)
+		},
+	} {
+		if made, _, err := mint(); err == nil || made != nil {
+			t.Errorf("%s: created %+v (%v), want a refusal", name, made, err)
+		}
+	}
+}
+
 // An update can bring the key's expiry: it holds at once, also for a key that was
 // created with another one, and goes when the update clears it.
 func TestAnUpdateBringsTheExpiry(t *testing.T) {

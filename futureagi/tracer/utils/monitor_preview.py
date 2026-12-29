@@ -23,6 +23,7 @@ from tracer.services.clickhouse.read_budget import (
 from tracer.utils.monitor import (
     MONITOR_CH_SETTINGS,
     _compare,
+    get_baseline_bucket_seconds,
     get_interval_kind,
     percentage_change_threshold,
 )
@@ -201,6 +202,7 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
                         history_start,
                         history_end,
                         interval_kind=get_interval_kind(monitor),
+                        bucket_seconds=get_baseline_bucket_seconds(monitor),
                     )
                     stats = execute(query)
                     mean = stats[0].get("mean") if stats else None

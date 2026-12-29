@@ -133,6 +133,12 @@ export const PAGE_PARAMS = Object.freeze([
     params: ["access", "refresh", "code"],
   },
   {
+    id: "signin-unlock",
+    // The emailed sign-in unlock link opens with a one-time ?token=.
+    matches: (segments) => isPath(segments, "auth", "jwt", "unlock-account"),
+    params: ["token"],
+  },
+  {
     id: "mcp-authorization",
     // The MCP authorization page (/mcp/authorize) and the MCP OAuth API
     // routes. Matched by the path's last segments, so the same routes under
