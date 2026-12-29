@@ -123,4 +123,153 @@ describe("execution history", () => {
       history.close();
     }
   });
+
+  it("renders an error state with retry instead of 'No executions yet' when loading fails", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const request = vi
+      .spyOn(axios, "get")
+      .mockRejectedValueOnce({
+        status: false,
+        result: "Internal server error",
+        statusCode: 500,
+      })
+      .mockResolvedValueOnce(page([row("a-recovered")]));
+
+    window.history.replaceState({}, "", "/history/a");
+    const view = render(
+      <QueryClientProvider client={client}>
+        <Routes>
+          <Route path="/history/:agentId" element={<Executions />} />
+        </Routes>
+      </QueryClientProvider>,
+    );
+
+    try {
+      expect(
+        await screen.findByText("Couldn't load executions"),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Try again in a moment.",
+      );
+      expect(screen.queryByText("No executions yet")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("a-recovered")).toBeInTheDocument();
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      client.clear();
+      request.mockRestore();
+    }
+  });
+
+  it("still renders 'No executions yet' when the query succeeds with an empty list", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const request = vi.spyOn(axios, "get").mockResolvedValueOnce(page([]));
+
+    window.history.replaceState({}, "", "/history/a");
+    const view = render(
+      <QueryClientProvider client={client}>
+        <Routes>
+          <Route path="/history/:agentId" element={<Executions />} />
+        </Routes>
+      </QueryClientProvider>,
+    );
+
+    try {
+      expect(await screen.findByText("No executions yet")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Couldn't load executions"),
+      ).not.toBeInTheDocument();
+    } finally {
+      view.unmount();
+      client.clear();
+      request.mockRestore();
+    }
+  });
+
+  it("keeps loaded executions visible if a background refetch fails", async () => {
+    const history = openHistory();
+    try {
+      await screen.findByText("a-latest");
+      history.request.mockRejectedValueOnce({
+        status: false,
+        result: "Internal server error",
+        statusCode: 500,
+      });
+      await act(() => history.client.invalidateQueries({ queryKey: key("a") }));
+      expect(screen.getByRole("status")).toHaveTextContent("a-latest");
+      expect(
+        screen.queryByText("Couldn't load executions"),
+      ).not.toBeInTheDocument();
+    } finally {
+      history.close();
+    }
+  });
+
+  it("keeps loaded rows and offers a retry when the next page fails", async () => {
+    const history = openHistory();
+    try {
+      await screen.findByText("a-latest");
+      history.request.mockRejectedValueOnce({
+        status: false,
+        result: "Internal server error",
+        statusCode: 500,
+      });
+      let el = screen.getByText("Success");
+      while (el && getComputedStyle(el).overflowY !== "auto")
+        el = el.parentElement;
+      fireEvent.scroll(el);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Couldn't load more executions",
+      );
+      expect(screen.getByText("Success")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("Failed")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      history.close();
+    }
+  });
+
+  it("keeps the error up with a busy button while the first load is retried", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const request = vi
+      .spyOn(axios, "get")
+      .mockRejectedValueOnce({
+        status: false,
+        result: "Internal server error",
+        statusCode: 500,
+      })
+      .mockReturnValue(new Promise(() => {}));
+
+    window.history.replaceState({}, "", "/history/a");
+    const view = render(
+      <QueryClientProvider client={client}>
+        <Routes>
+          <Route path="/history/:agentId" element={<Executions />} />
+        </Routes>
+      </QueryClientProvider>,
+    );
+
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      expect(
+        await screen.findByRole("button", { name: /Retrying/ }),
+      ).toBeDisabled();
+      expect(screen.getByText("Couldn't load executions")).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      client.clear();
+      request.mockRestore();
+    }
+  });
 });

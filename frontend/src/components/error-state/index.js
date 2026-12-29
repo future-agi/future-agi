@@ -1,1 +1,1 @@
-export { default } from "./ErrorState";
+export { default, RetryButton } from "./ErrorState";
