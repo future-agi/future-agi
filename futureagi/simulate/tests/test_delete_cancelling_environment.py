@@ -12,7 +12,12 @@ from django.utils import timezone
 
 from simulate.constants.harness_environment import STAGE_CANCELLING
 from simulate.constants.hosted_harness import DELETE_CANCEL_REASON, USER_CANCELED
-from simulate.models import AgentDefinition, HostedHarnessJob, RunTest
+from simulate.models import (
+    AgentDefinition,
+    HostedHarnessJob,
+    RunStopRecord,
+    RunTest,
+)
 from simulate.selectors.agent_environments import (
     environment_jobs,
     listed_environment_jobs,
@@ -26,9 +31,13 @@ from simulate.services.hosted_harness import (
     register_attempt,
     request_cancellation,
 )
+from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.tests.hosted_job_payloads import hosted_job_payload
 
 CANCEL_WORKFLOW = "simulate.temporal.client.cancel_hosted_harness_gateway_workflow"
+DEFERRED_CANCEL = (
+    "simulate.tasks.hosted_harness_cancel.schedule_deferred_harness_cancel"
+)
 ENVIRONMENTS_URL = "/simulate/api/harness-environments/"
 
 
@@ -103,7 +112,14 @@ def test_row_stage_for_preserves_terminal_stage_even_with_cancel_requested_at(
 
 
 def _create_env_job(
-    organization, workspace, *, run_test=None, state=None, current_stage=None, **fields
+    organization,
+    workspace,
+    *,
+    run_test=None,
+    state=None,
+    current_stage=None,
+    payload=None,
+    **fields,
 ):
     resolved_state = state or HostedHarnessJob.State.RUNNING
     return HostedHarnessJob.no_workspace_objects.create(
@@ -113,7 +129,7 @@ def _create_env_job(
         idempotency_key=f"cancel-delete-{uuid4()}",
         request_digest=f"sha256:{'0' * 64}",
         schema_version="1.4",
-        payload=hosted_job_payload(),
+        payload=payload or hosted_job_payload(),
         state=resolved_state,
         current_stage=current_stage or resolved_state,
         seed=1,
@@ -302,3 +318,91 @@ def test_deleting_environment_upgrades_cancelling_child_run_reason(
     fields = finish_deferred_delete(child_run)
     assert fields == ["deleted", "deleted_at"]
     assert child_run.deleted is True
+
+
+def _sandbox_environment(
+    organization, workspace, *, cancelling: bool, registered: bool = False
+) -> HostedHarnessJob:
+    run_test = RunTest.objects.create(
+        name="Direct Cancel Run Test",
+        organization=organization,
+        workspace=workspace,
+    )
+    env_job = _create_env_job(
+        organization,
+        workspace,
+        run_test=run_test,
+        payload={
+            **hosted_job_payload(),
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+    )
+    if registered:
+        register_attempt(env_job.id, endpoint_base_url="https://example.test")
+    if cancelling:
+        env_job = request_cancellation(env_job, USER_CANCELED)
+    return env_job
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("registered", [False, True])
+@pytest.mark.parametrize("cancelling", [False, True])
+def test_deleting_an_environment_without_a_workflow_answers_and_confirms_the_stop(
+    auth_client, organization, workspace, cancelling, registered
+) -> None:
+    env_job = _sandbox_environment(
+        organization, workspace, cancelling=cancelling, registered=registered
+    )
+
+    with (
+        patch(CANCEL_WORKFLOW, side_effect=RuntimeError("workflow not found")),
+        patch(DEFERRED_CANCEL, return_value=False),
+    ):
+        response = auth_client.delete(
+            f"{ENVIRONMENTS_URL}{env_job.id}/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 204
+    ended = HostedHarnessJob._base_manager.get(id=env_job.id)
+    assert ended.deleted is True
+    assert ended.state == HostedHarnessJob.State.CANCELED
+    assert ended.cancel_reason == DELETE_CANCEL_REASON
+    assert (
+        ended.cancel_confirmed_by == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
+    )
+    assert ended.cancel_confirmed_at is not None
+    stop = RunStopRecord.no_workspace_objects.get(job_id=env_job.id)
+    assert stop.status == RunStopRecord.Status.CONFIRMED
+    assert RunTest.all_objects.get(id=env_job.run_test_id).deleted is True
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("hidden_first", [False, True])
+@pytest.mark.parametrize("cancelling", [False, True])
+def test_a_failed_direct_cancel_is_logged_and_still_hides_the_environment(
+    auth_client, organization, workspace, cancelling, hidden_first
+) -> None:
+    env_job = _sandbox_environment(organization, workspace, cancelling=cancelling)
+
+    def fail(_gateway, job, **_kwargs):
+        if hidden_first:
+            HostedHarnessJob._base_manager.filter(id=job.id).update(deleted=True)
+        raise RuntimeError("sandbox provider unreachable")
+
+    with (
+        patch(CANCEL_WORKFLOW, side_effect=RuntimeError("workflow not found")),
+        patch(DEFERRED_CANCEL, return_value=False),
+        patch.object(HostedHarnessGateway, "cancel", fail),
+        patch("simulate.services.hosted_harness.logger") as log,
+    ):
+        response = auth_client.delete(
+            f"{ENVIRONMENTS_URL}{env_job.id}/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 204
+    assert HostedHarnessJob._base_manager.get(id=env_job.id).deleted is True
+    log.exception.assert_called_with(
+        "hosted_harness_delete_direct_cancel_failed", job_id=str(env_job.id)
+    )

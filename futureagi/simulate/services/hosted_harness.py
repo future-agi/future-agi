@@ -5193,9 +5193,11 @@ def delete_environment(
                         "hosted_harness_delete_direct_cancel_failed", job_id=job_id
                     )
                     if job_id == parent_cancel_id:
-                        _soft_delete(
-                            HostedHarnessJob.no_workspace_objects.get(id=job_id)
-                        )
+                        still_visible = HostedHarnessJob.no_workspace_objects.filter(
+                            id=job_id
+                        ).first()
+                        if still_visible is not None:
+                            _soft_delete(still_visible)
 
 
 def _close_build_source_review(job: HostedHarnessJob) -> None:
