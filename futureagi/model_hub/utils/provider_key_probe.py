@@ -135,6 +135,29 @@ def _has_invalid_key_chars(api_key: Any) -> bool:
 _XAI_KEY_REJECTED_PREFIX = "incorrect api key provided"
 
 
+def key_rejected_as_bad_request(response: Any) -> bool:
+    """Return whether a 400 response explicitly identifies the API key."""
+    if getattr(response, "status_code", None) != HTTPStatus.BAD_REQUEST:
+        return False
+    try:
+        body = response.json()
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, str):
+        return error.lower().startswith(_XAI_KEY_REJECTED_PREFIX)
+    if not isinstance(error, dict):
+        return False
+    details = error.get("details")
+    if isinstance(details, list) and any(
+        isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID"
+        for item in details
+    ):
+        return True
+    message = str(error.get("message") or "").lower()
+    return "api key not valid" in message or "api_key_invalid" in message
+
+
 def _xai_key_rejected(response: Any) -> bool:
     if getattr(response, "status_code", None) != HTTPStatus.BAD_REQUEST:
         return False
@@ -269,8 +292,7 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
         return KEY_VERIFICATION_VERIFIED
     if (
         status_code == HTTPStatus.UNAUTHORIZED
-        or (auth_mode == "google" and _google_key_rejected(response))
-        or (canonical == "xai" and _xai_key_rejected(response))
+        or key_rejected_as_bad_request(response)
     ):
         logger.info(
             "provider_key_probe_rejected",

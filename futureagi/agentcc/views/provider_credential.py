@@ -81,6 +81,7 @@ from model_hub.services.gateway_provider_keys import (
     clear_discovery_result,
     record_discovery_result,
 )
+from model_hub.utils.provider_key_probe import answer_within, key_rejected_as_bad_request
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -108,6 +109,10 @@ _VERCEL_AI_GATEWAY_KEY_PATH = "/v1/credits"
 _PERPLEXITY_BASE_URL = "https://api.perplexity.ai"
 _PERPLEXITY_HOST = "api.perplexity.ai"
 _PERPLEXITY_KEY_PATH = "/orchestrator/v1/models"
+_KEY_CHECK_URLS = {
+    _PERPLEXITY_HOST: "https://api.perplexity.ai/v1/models",
+}
+_KEY_CHECK_SECONDS = 3
 _PRESET_DEFAULT_BASE_URLS = {
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com",
@@ -342,32 +347,7 @@ class ProviderTestOrgThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": org.pk}
 
 
-def _key_rejected_as_bad_request(response):
-    """Whether a 400 gives the key itself as the reason, as Google and xAI do.
-
-    Only the fields that name the reason are read; the body is neither logged
-    nor returned.
-    """
-    try:
-        body = response.json()
-    except (ValueError, RecursionError):
-        # A malformed or deeply nested body is not a key rejection, and this
-        # runs inside the caller's error handler, so it must not raise.
-        return False
-    error = body.get("error") if isinstance(body, dict) else None
-    if isinstance(error, str):
-        return error.lower().startswith(_XAI_KEY_REJECTED)
-    if isinstance(error, dict):
-        msg = str(error.get("message") or "").lower()
-        if msg.startswith(_XAI_KEY_REJECTED) or "invalid api key" in msg:
-            return True
-    details = error.get("details") if isinstance(error, dict) else None
-    reasons = {
-        str(item["reason"])
-        for item in (details if isinstance(details, list) else [])
-        if isinstance(item, dict) and item.get("reason")
-    }
-    return bool(_GOOGLE_KEY_REJECTED_REASONS & reasons)
+_key_rejected_as_bad_request = key_rejected_as_bad_request
 
 
 def _url_host(url: str) -> str:
@@ -409,9 +389,9 @@ def _perplexity_key_url(base_url: str) -> str:
 
 def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
     """Return True when the credential targets OpenRouter."""
-    if (provider_name or "").strip().lower() == "openrouter":
-        return True
-    return _is_openrouter_host(base_url)
+    if base_url:
+        return _is_openrouter_host(base_url)
+    return (provider_name or "").strip().lower() == "openrouter"
 
 
 def _openrouter_key_url(base_url: str, api_path_prefix: str | None = None) -> str:
@@ -1369,12 +1349,15 @@ class AgentccProviderCredentialViewSet(
                 self._probe_key(
                     _vercel_gateway_key_url(base_url), api_key, base_url=base_url
                 )
-            elif _is_perplexity_host(base_url) or (
+            elif (check_url := _KEY_CHECK_URLS.get(_url_host(base_url))) or (
                 not base_url and (provider_name or "").lower() == "perplexity"
             ):
                 refusals = (401,)
                 self._probe_key(
-                    _perplexity_key_url(base_url), api_key, base_url=base_url
+                    check_url or _perplexity_key_url(base_url),
+                    api_key,
+                    base_url=base_url,
+                    within=_KEY_CHECK_SECONDS,
                 )
         except http_requests.HTTPError as e:
             if getattr(e.response, "status_code", None) in refusals:
@@ -1405,6 +1388,7 @@ class AgentccProviderCredentialViewSet(
         *,
         base_url: str = "",
         refuse_redirects: bool = True,
+        within: float | None = None,
     ) -> None:
         """Ask a provider about a key and raise its refusal.
 
@@ -1427,12 +1411,15 @@ class AgentccProviderCredentialViewSet(
         else:
             http_get = http_requests.get
 
-        response = http_get(
-            url,
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=timeout,
-            allow_redirects=not refuse_redirects,
-        )
+        options: dict[str, Any] = {
+            "headers": {"Authorization": f"Bearer {api_key}"},
+            "timeout": timeout,
+            "allow_redirects": not refuse_redirects,
+        }
+        if within is None:
+            response = http_get(url, **options)
+        else:
+            response = answer_within(within, http_get, url, **options)
         if refuse_redirects:
             _refuse_provider_redirect(response)
         response.raise_for_status()
