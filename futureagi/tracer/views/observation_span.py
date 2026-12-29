@@ -1780,6 +1780,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         def _resolve_eval_config_ids(project_id):
             configs = list(
                 CustomEvalConfig.no_workspace_objects.filter(
+                    NOT_A_RESCORE_COPY,
                     project_id=project_id,
                     project__organization=_get_request_organization(request),
                     deleted=False,
