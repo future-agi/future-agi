@@ -8,6 +8,8 @@ import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import EvalPickerProvider from "../context/EvalPickerProvider";
 import EvalPickerConfigFull from "../EvalPickerConfigFull";
 import { serializeEvalConfig } from "../serializeEvalConfig";
+import { initialEvalFromRow, serializeEvalEdit } from "../savedSimulationEval";
+import { normalizeEvalPickerEval } from "../evalPickerValue";
 
 vi.mock("src/sections/evals/components/DatasetTestMode", () => {
   const M = React.forwardRef((props, _ref) => {
@@ -133,6 +135,7 @@ const { detail, versions } = vi.hoisted(() => ({
       name: "groundedness_judge",
       eval_type: "llm",
       owner: "user",
+      pass_threshold: 0.6,
       current_version: 2,
       config: {
         model: "gpt-4.1-mini",
@@ -323,5 +326,131 @@ describe("EvalPickerConfigFull saved-version selector & pin clarity (E735-5)", (
         /Auto · Default \(V2\)/,
       );
     });
+  });
+});
+
+describe("a saved simulation eval's version", () => {
+  const V1_PIN = {
+    version_pin: "v1",
+    run_config: { version_pin: "v1", pinned_version_id: "ver-1" },
+  };
+  const LATEST_PIN = {
+    version_pin: "latest",
+    run_config: { version_pin: "latest", pinned_version_id: "ver-2" },
+  };
+  const ID_PIN = { run_config: { pinned_version_id: "ver-1" } };
+  const loadedVersions = versions.data;
+
+  afterEach(() => {
+    versions.data = loadedVersions;
+  });
+
+  const reopen = (config) => {
+    const row = {
+      id: "cfg-1",
+      name: "groundedness",
+      template_id: "tpl-v-1",
+      mapping: { output: "old.path" },
+      config,
+    };
+    return {
+      row,
+      ...renderPicker({
+        source: "simulation",
+        evalData: normalizeEvalPickerEval(initialEvalFromRow(row)),
+      }),
+    };
+  };
+  const expectStatus = (status) =>
+    waitFor(() =>
+      expect(screen.getByTestId("eval-picker-pin-status")).toHaveTextContent(
+        status,
+      ),
+    );
+  const saveEdit = async ({ onSave, row }) => {
+    const update = await screen.findByRole("button", {
+      name: /Update Evaluation/i,
+    });
+    await waitFor(() => expect(update).toBeEnabled());
+    fireEvent.click(update);
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    return serializeEvalEdit(onSave.mock.calls[0][0], row);
+  };
+
+  it.each([
+    ["a numbered version", V1_PIN, /Pinned · V1/],
+    ["a label saved beside the settings", { version_pin: "v1" }, /Pinned · V1/],
+    ["the latest version", LATEST_PIN, /Pinned · Latest/],
+    ["a version id", ID_PIN, /Pinned · V1/],
+  ])("reopens on %s", async (_case, config, status) => {
+    reopen(config);
+    await expectStatus(status);
+  });
+
+  it.each([
+    ["a numbered version", V1_PIN, /Pinned · V1/],
+    ["the latest version", LATEST_PIN, /Pinned · Latest/],
+    ["a version id", ID_PIN, /Pinned · V1/],
+  ])("keeps %s on a mapping edit", async (_case, config, status) => {
+    const view = reopen(config);
+    await expectStatus(status);
+
+    const saved = await saveEdit(view);
+    expect(saved.mapping).toEqual({ output: "sim.output" });
+    expect(saved.config).toMatchObject(config);
+    expect(saved.config).not.toHaveProperty("pass_threshold");
+    expect(saved.config.run_config).not.toHaveProperty("pass_threshold");
+  });
+
+  it("clears it when Default version is chosen, and reopens on the default", async () => {
+    const view = reopen(V1_PIN);
+    await expectStatus(/Pinned · V1/);
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: "Saved eval version" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("listbox")).getByRole("option", {
+        name: /Default version/i,
+      }),
+    );
+
+    const { config } = await saveEdit(view);
+    expect(view.onSave.mock.calls[0][0].pass_threshold).toBe(0.6);
+    expect(config).toMatchObject({
+      version_pin: null,
+      run_config: { version_pin: null, pinned_version_id: null },
+    });
+    expect(config).not.toHaveProperty("pass_threshold");
+    expect(config.run_config).not.toHaveProperty("pass_threshold");
+
+    view.unmount();
+    reopen(config);
+    await expectStatus(/Auto · Default \(V2\)/);
+  });
+
+  it.each([
+    [
+      "its version no longer exists",
+      {
+        version_pin: "v9",
+        run_config: { version_pin: "v9", pinned_version_id: "ver-9" },
+      },
+      loadedVersions,
+    ],
+    [
+      "its version id no longer exists",
+      { run_config: { pinned_version_id: "ver-9" } },
+      loadedVersions,
+    ],
+    ["the versions have not loaded", V1_PIN, undefined],
+    ["the latest version has not loaded", LATEST_PIN, undefined],
+  ])("is not cleared by a save when %s", async (_case, config, loaded) => {
+    versions.data = loaded;
+    const saved = await saveEdit(reopen(config));
+
+    expect(saved.mapping).toEqual({ output: "sim.output" });
+    expect(saved.config).not.toHaveProperty("version_pin");
+    expect(saved.config.run_config).not.toHaveProperty("version_pin");
+    expect(saved.config.run_config).not.toHaveProperty("pinned_version_id");
   });
 });

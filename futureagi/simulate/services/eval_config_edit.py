@@ -331,7 +331,10 @@ def update_eval_config(
             )
         except KnowledgeBaseUnavailable as missing:
             raise EvalConfigEditRefused("Knowledge base not found") from missing
-        eval_config.config = _merge_eval_config(existing_config, normalized_config)
+        if new_template and new_template.id != eval_config.eval_template_id:
+            eval_config.config = normalized_config
+        else:
+            eval_config.config = _merge_eval_config(existing_config, normalized_config)
     elif new_template:
         # Template changed without new config: re-normalize existing config
         # against the new template's schema so it stays valid after the switch.

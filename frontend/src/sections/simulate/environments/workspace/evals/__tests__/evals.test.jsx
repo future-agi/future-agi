@@ -935,7 +935,7 @@ describe("EvalsStep — editing an eval on a backend-backed env", () => {
     expect(picker.calls.at(-1).initialEval.run_config.pass_threshold).toBe(0);
   });
 
-  it("falls back to evaluations.selected pass_threshold when config has none", async () => {
+  it("neither opens on nor saves the computed threshold when none was saved", async () => {
     getHarnessEnvironment.mockResolvedValue({
       overview: { agent_type: "voice", run: { run_test_id: "rt-1" } },
       evaluations: {
@@ -949,16 +949,28 @@ describe("EvalsStep — editing an eval on a backend-backed env", () => {
         ],
       },
     });
-    axios.get.mockResolvedValue({
-      data: { simulate_eval_configs_detail: [FULL_ROW] },
-    });
+    updateAppliedEvaluation.mockResolvedValue(FULL_ROW);
 
     render(<Harness backed initial={state} patchSpy={vi.fn()} />);
     await openEditor();
 
-    expect(picker.calls.at(-1).initialEval.run_config.pass_threshold).toBe(
-      0.75,
-    );
+    expect(picker.calls.at(-1).initialEval.run_config).toEqual({
+      model: "turing_large",
+    });
+
+    await picker.calls.at(-1).onEvalAdded({
+      templateId: "tpl-1",
+      name: "no_misselling",
+      mapping: { conversation: "call.transcript" },
+      versionId: null,
+      evalTemplate: { id: "tpl-1", pass_threshold: 0.75 },
+      pass_threshold: 0.75,
+      config: { pass_threshold: 0.75 },
+    });
+
+    const sentBody = updateAppliedEvaluation.mock.calls[0][2];
+    expect(sentBody.config).not.toHaveProperty("pass_threshold");
+    expect(sentBody.config.run_config).not.toHaveProperty("pass_threshold");
   });
 });
 

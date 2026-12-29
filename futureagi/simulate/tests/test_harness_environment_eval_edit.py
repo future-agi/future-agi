@@ -607,7 +607,6 @@ def test_edit_preserves_run_config_pass_threshold_and_allows_explicit_update(
     politeness.refresh_from_db()
     assert eval_requirement(politeness) == {"required": True, "pass_threshold": 0.85}
 
-    # Explicit null values must not wipe saved requirement settings.
     null_patch = _edit(
         env_client,
         environment.id,
@@ -625,7 +624,6 @@ def test_edit_preserves_run_config_pass_threshold_and_allows_explicit_update(
     politeness.refresh_from_db()
     assert eval_requirement(politeness) == {"required": True, "pass_threshold": 0.85}
 
-    # Explicitly updating pass_threshold (including to 0.0) takes effect while keeping required.
     explicit = _edit(
         env_client,
         environment.id,
@@ -641,3 +639,43 @@ def test_edit_preserves_run_config_pass_threshold_and_allows_explicit_update(
     assert explicit.status_code == 200, explicit.content
     politeness.refresh_from_db()
     assert eval_requirement(politeness) == {"required": True, "pass_threshold": 0.0}
+
+
+@pytest.mark.django_db
+def test_switching_the_template_drops_the_old_templates_settings(
+    environment, workspace, politeness
+):
+    other = EvalTemplate.objects.create(
+        name="tone_edit",
+        organization=environment.organization,
+        workspace=workspace,
+        config={"required_keys": ["text"], "optional_keys": [], "output": "score"},
+    )
+    params = {"min_words": 2, "max_words": 8}
+    politeness.config = {
+        "params": params,
+        "run_config": {"choice_scores": {"Good": 1.0}},
+    }
+    politeness.save(update_fields=["config"])
+
+    def edit(template, config):
+        update_eval_config(
+            politeness,
+            {"template_id": str(template.id), "config": config},
+            organization=environment.organization,
+            workspace=workspace,
+        )
+        politeness.refresh_from_db()
+
+    edit(
+        politeness.eval_template,
+        {"params": params, "run_config": {"model": "gpt-4o"}},
+    )
+    assert politeness.config == {
+        "params": params,
+        "run_config": {"choice_scores": {"Good": 1.0}, "model": "gpt-4o"},
+    }
+
+    edit(other, {"run_config": {"model": "gpt-4o"}})
+    assert politeness.eval_template_id == other.id
+    assert politeness.config == {"run_config": {"model": "gpt-4o"}}

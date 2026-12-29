@@ -8,6 +8,10 @@ import {
   serializeEvalConfig,
 } from "src/sections/common/EvalPicker";
 import {
+  initialEvalFromRow,
+  serializeEvalEdit,
+} from "src/sections/common/EvalPicker/savedSimulationEval";
+import {
   chatEvalColumns,
   extractMappedRecordingFields,
   getVoiceEvalColumnsForProvider,
@@ -126,12 +130,6 @@ export default function AddEvaluationDrawer({
         : null),
     [editingEval, editingEvalId, configs],
   );
-  const selectedEditEntry = useMemo(() => {
-    const targetId = editTarget?.id ?? editingEvalId;
-    const selected = detailQuery.data?.evaluations?.selected;
-    if (!targetId || !Array.isArray(selected)) return null;
-    return selected.find((entry) => entry.id === targetId) ?? null;
-  }, [detailQuery.data, editTarget, editingEvalId]);
   const agentRecordingContext = useMemo(
     () => ({
       provider:
@@ -262,7 +260,7 @@ export default function AddEvaluationDrawer({
       name: _name,
       template_id: _templateId,
       ...sent
-    } = serializeEvalConfig(config);
+    } = serializeEvalEdit(config, editTarget);
     const { required: _required, ...sentConfig } = sent.config || {};
     const sentWithoutRequirement = { ...sent, config: sentConfig };
     const body =
@@ -289,39 +287,10 @@ export default function AddEvaluationDrawer({
     onEdited?.(updated);
   };
 
-  // `id` stays the template id — the picker loads the template by it — and
-  // `userEvalId` keys the picker per eval, so two evals of one template don't
-  // share a mounted form. An eval the environment was built with keeps its
-  // model and error localizer on the row itself, and requirement updates store
-  // `pass_threshold` at top-level `config.pass_threshold`, while the picker
-  // only reads them from `run_config`, so they are seeded there; anything
-  // already saved in `run_config` wins.
-  const initialEval = useMemo(() => {
-    if (!editTarget) return null;
-    const savedPassThreshold =
-      editTarget.config?.run_config?.pass_threshold ??
-      editTarget.config?.pass_threshold ??
-      editTarget.pass_threshold ??
-      selectedEditEntry?.pass_threshold;
-    return {
-      id: editTarget.template_id,
-      userEvalId: editTarget.id,
-      template_id: editTarget.template_id,
-      name: editTarget.name,
-      mapping: editTarget.mapping || {},
-      config: editTarget.config || {},
-      run_config: {
-        ...(editTarget.model && { model: editTarget.model }),
-        ...(typeof editTarget.error_localizer === "boolean" && {
-          error_localizer_enabled: editTarget.error_localizer,
-        }),
-        ...(editTarget.config?.run_config || {}),
-        ...(savedPassThreshold != null && {
-          pass_threshold: savedPassThreshold,
-        }),
-      },
-    };
-  }, [editTarget, selectedEditEntry]);
+  const initialEval = useMemo(
+    () => initialEvalFromRow(editTarget),
+    [editTarget],
+  );
 
   const gradeAdded = (addedEval) =>
     grade(addedEval.name).catch((error) =>

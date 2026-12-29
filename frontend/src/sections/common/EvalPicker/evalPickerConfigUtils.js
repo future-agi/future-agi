@@ -87,6 +87,9 @@ export const hasNonEmptyPromptMessage = (messages = []) =>
     return normalizedContent.length > 0;
   });
 
+export const templatePassThreshold = (template) =>
+  template?.config?.pass_threshold ?? template?.pass_threshold ?? 0.5;
+
 export const buildEvalTemplateConfig = ({
   baseConfig = {},
   evalType,
