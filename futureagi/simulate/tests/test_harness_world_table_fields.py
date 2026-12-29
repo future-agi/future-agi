@@ -234,6 +234,73 @@ def test_world_tables_preserves_flat_column_type_mappings():
             ],
         ),
         ({"fields": {}, "primary_key": ["id"]}, []),
+        (
+            {
+                "properties": {"id": {"type": "string"}, "total": {"type": "number"}},
+                "required": ["id"],
+            },
+            [{"name": "id", "type": "string"}, {"name": "total", "type": "number"}],
+        ),
+        (
+            {
+                "properties": {"id": {"type": "string"}, "total": {"type": "number"}},
+                "title": "Orders",
+            },
+            [{"name": "id", "type": "string"}, {"name": "total", "type": "number"}],
+        ),
+        (
+            {
+                "properties": {"id": {"type": "string"}, "total": {"type": "number"}},
+                "additionalProperties": False,
+            },
+            [{"name": "id", "type": "string"}, {"name": "total", "type": "number"}],
+        ),
+        (
+            {
+                "properties": {"id": {"type": "string"}, "total": {"type": "number"}},
+                "type": ["object", "null"],
+            },
+            [{"name": "id", "type": "string"}, {"name": "total", "type": "number"}],
+        ),
+        (
+            {
+                "properties": {"id": {"type": "string"}, "total": {"type": "number"}},
+                "type": "Object",
+            },
+            [{"name": "id", "type": "string"}, {"name": "total", "type": "number"}],
+        ),
+        (
+            {
+                "properties": {"id": {"type": "string"}, "total": {"type": "number"}},
+                "type": "table",
+            },
+            [{"name": "id", "type": "string"}, {"name": "total", "type": "number"}],
+        ),
+        (
+            {
+                "items": {
+                    "properties": {
+                        "id": {"type": "string"},
+                        "total": {"type": "number"},
+                    }
+                }
+            },
+            [{"name": "id", "type": "string"}, {"name": "total", "type": "number"}],
+        ),
+        (
+            {"properties": {"id": "TEXT"}, "required": ["id"]},
+            [{"name": "id", "type": "TEXT"}],
+        ),
+        ({"type": "array", "items": {"id": "TEXT"}}, [{"name": "id", "type": "TEXT"}]),
+        ({"type": "array", "items": {"type": "string"}}, []),
+        (
+            {"event_id": "text", "properties": {"plan": {"type": "text"}}},
+            [{"name": "event_id", "type": "text"}, {"name": "properties", "type": ""}],
+        ),
+        (
+            {"title": {"type": "text"}, "properties": {"plan": {"type": "text"}}},
+            [{"name": "title", "type": "text"}, {"name": "properties", "type": ""}],
+        ),
         (None, []),
         ("TEXT", []),
         (42, []),

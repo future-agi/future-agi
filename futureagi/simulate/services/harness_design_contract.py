@@ -17,6 +17,8 @@ SETTINGS_SOURCE_KINDS = frozenset({"provider", "phone", "livekit"})
 _COLUMN_WRAPPERS = frozenset({"fields", "columns", "properties"})
 _KEY_METADATA = frozenset({"primary_key", "foreign_keys", "indexes"})
 _TABLE_METADATA = _KEY_METADATA | {"key", "type", "description"}
+_SCHEMA_TEXTS = frozenset({"type", "title"})
+_SCHEMA_KEYWORDS = _TABLE_METADATA - {"type"} | {"additionalProperties"}
 
 
 def _listed_columns(entries: list[object]) -> dict[str, object]:
@@ -28,6 +30,27 @@ def _listed_columns(entries: list[object]) -> dict[str, object]:
     }
 
 
+def _schema_columns(table: dict[str, object]) -> dict[str, object] | None:
+    wrapper, properties = "properties", table.get("properties")
+    if not isinstance(properties, dict):
+        wrapper, items = "items", table.get("items")
+        properties = items.get("properties") if isinstance(items, dict) else None
+    if not isinstance(properties, dict):
+        return None
+    typed = (
+        wrapper == "items"
+        or isinstance(table.get("required"), list)
+        or all(isinstance(one, dict) for one in properties.values())
+    )
+    columns = {
+        name
+        for name, value in table.items()
+        if not isinstance(value, (list, bool))
+        and not (typed and name in _SCHEMA_TEXTS and not isinstance(value, dict))
+    }
+    return properties if columns <= _SCHEMA_KEYWORDS | {wrapper} else None
+
+
 def declared_columns(table: object) -> dict[str, object]:
     if not isinstance(table, dict):
         return {}
@@ -35,9 +58,16 @@ def declared_columns(table: object) -> dict[str, object]:
     items = table.get("items")
     properties = table.get("properties")
     if kind == "array" and isinstance(items, dict):
-        return declared_columns({**items, "type": "object"})
-    if kind == "object" and isinstance(properties, dict):
+        columns = declared_columns({**items, "type": "object"})
+        if "type" not in items and columns.get("type") == "object":
+            columns = {name: one for name, one in columns.items() if name != "type"}
+        return columns
+    kinds = column_type(table).lower().split(" | ")
+    if "object" in kinds and isinstance(properties, dict):
         return properties
+    schema_columns = _schema_columns(table)
+    if schema_columns is not None:
+        return schema_columns
     others = set(table) - _TABLE_METADATA
     if kind in ("object", "array") and not others:
         return {}
