@@ -128,6 +128,9 @@ func validateConfig(cfg map[string]interface{}, catalog []injectionDetector) err
 func (g *InjectionGuardrail) Name() string            { return "prompt-injection" }
 func (g *InjectionGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *InjectionGuardrail) ChecksRequestOnly() {}
+
 // ChecksRequestTextOnly marks that Check reads only request messages.
 func (g *InjectionGuardrail) ChecksRequestTextOnly() {}
 

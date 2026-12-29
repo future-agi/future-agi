@@ -53,9 +53,9 @@ def _get_eval_config_for_agent_version(agent_version):
     ).select_related("eval_template")
 
 
-def _get_eval_configs_with_template(run_test):
-    """Get eval configs with related eval template"""
-    return SimulateEvalConfig.objects.filter(run_test=run_test).select_related(
+def _get_eval_configs_with_template(run_test, *scope):
+    """Get eval configs with related eval template, limited by any ``scope`` filters"""
+    return SimulateEvalConfig.objects.filter(*scope, run_test=run_test).select_related(
         "eval_template"
     )
 
