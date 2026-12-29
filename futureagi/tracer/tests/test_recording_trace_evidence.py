@@ -1019,6 +1019,8 @@ def test_the_trace_row_list_serves_strict_on_a_client_with_server_read_only_mode
 
     assert response.status_code == 200, response.content
     assert "://" not in response.content.decode()
+    assert response.json()["recordings_withheld"] is True
+    assert response["X-FI-Recordings-Withheld"] == "true"
     assert driver.sent == []
     assert store.calls == []
 

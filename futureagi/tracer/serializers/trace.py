@@ -158,6 +158,23 @@ class TraceSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class TraceListPaginatedResponseSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    next = serializers.URLField(required=False, allow_null=True)
+    previous = serializers.URLField(required=False, allow_null=True)
+    results = TraceSerializer(many=True)
+    total_pages = serializers.IntegerField(required=False)
+    current_page = serializers.IntegerField(required=False)
+    recordings_withheld = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Present and true when the recording-visibility check could not "
+            "complete and URLs were withheld from unverified rows in fail-closed "
+            "strict mode. Absent on normal responses."
+        ),
+    )
+
+
 class CommaSeparatedStringListField(serializers.Field):
     swagger_empty_input_default = ""
 

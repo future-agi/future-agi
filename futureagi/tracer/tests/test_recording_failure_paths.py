@@ -769,9 +769,11 @@ def test_evidence_failure_never_serves_urls_on_the_trace_row_list(
     cache.clear()
     response = _trace_list_response(auth_client, observe_project)
 
-    # No verdict: the page is still served, with no URL in any row.
+    # No verdict: the page is still served, marked degraded, with no URL in any row.
     assert response.status_code == 200, response.content
     assert "://" not in response.content.decode()
+    assert response.json()["recordings_withheld"] is True
+    assert response["X-FI-Recordings-Withheld"] == "true"
     assert header_store.statements() == ["probe", "evidence"]
 
 

@@ -4,7 +4,7 @@ import contextlib
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -12,6 +12,7 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
+from django.core.cache import cache
 from django.db import (
     DatabaseError,
     InterfaceError,
@@ -109,6 +110,7 @@ from tracer.serializers.trace import (
     TraceEvalNamesResponseSerializer,
     TraceGraphDataRequestSerializer,
     TraceIndexQuerySerializer,
+    TraceListPaginatedResponseSerializer,
     TraceListTableRowSerializer,
     TraceNavigationResponseSerializer,
     TraceObserveIndexQuerySerializer,
@@ -231,6 +233,10 @@ from tracer.services.eval_tiles import (
     count_column_metadata,
     select_latest_completed,
 )
+from tracer.services.exact_aggregation_cache import (
+    refresh_failure_seconds,
+    snapshot_cache_key,
+)
 from tracer.services.filter_attestation import (
     applied_filter_attestation,
     graph_execution_filters,
@@ -251,6 +257,7 @@ from tracer.services.simulation_recordings import (
     span_metadata_object,
     strict_mode_payload,
     strict_mode_value,
+    trace_evidence_key,
     verdict_free_trace_keys,
 )
 from tracer.services.simulation_visibility import (
@@ -365,6 +372,15 @@ TRACE_ROW_RECORDING_GATE_WALL_MS = TRACE_LIST_WALL_DEADLINE_MS
 # the prototype list and voice lanes cannot resume, so they keep the candidate
 # deadline above; hydration stays under the request wall.
 TRACE_LIST_PAGE_WALL_MS = settings.TRACE_LIST_PAGE_WALL_MS
+# Short dedicated wall for the trace row list's recording gate so a busy page
+# fails closed fast instead of holding the full interactive analytics wall.
+TRACE_LIST_RECORDING_GATE_WALL_MS = TRACE_LIST_PAGE_WALL_MS
+# Short backoff after a failed trace-row-list recording gate so consecutive
+# pages fail closed immediately instead of repeating the timed-out read.
+TRACE_LIST_RECORDING_GATE_BACKOFF_SECONDS = 60
+_TRACE_LIST_RECORDING_GATE_BACKOFF_NAMESPACE = "trace-list-recording-gate-backoff"
+TRACE_LIST_RECORDING_WITHHELD_FIELD = "recordings_withheld"
+TRACE_LIST_RECORDING_WITHHELD_HEADER = "X-FI-Recordings-Withheld"
 # Cap how long page-zero trace list requests wait on the optional
 # skill-links probe before returning the completed page without the hint.
 TRACE_LIST_SKILL_PROBE_WAIT_MS = int(
@@ -461,16 +477,74 @@ def _json_payload_bytes(rows) -> int:
     )
 
 
+# A trace row's trace, as the evidence read keys it: ``(project_id, trace_id)``.
+TraceRowKey = tuple[str, str]
+
+
 class TraceRowRecordingsUnavailable(RuntimeError):
     """The recording gate of a page of trace rows did not finish.
 
     A read failed or ran out of time, so no verdict was reached: the page is
-    unavailable rather than served.
+    unavailable rather than served, or served in strict mode with a marker.
     """
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        clear_trace_keys: frozenset[TraceRowKey] = frozenset(),
+    ) -> None:
+        super().__init__(message)
+        self.clear_trace_keys: frozenset[TraceRowKey] = clear_trace_keys
 
-# A trace row's trace, as the evidence read keys it: ``(project_id, trace_id)``.
-TraceRowKey = tuple[str, str]
+
+class _TraceRowRecordingGateBackedOff(TraceEvidenceUnavailable):
+    """The trace-row-list recording gate skipped a read during failure backoff."""
+
+
+def _trace_list_recording_gate_backoff_seconds() -> int:
+    return min(TRACE_LIST_RECORDING_GATE_BACKOFF_SECONDS, refresh_failure_seconds())
+
+
+def _recording_gate_backoff_keys(
+    organization: Any, rows: Iterable[Mapping[str, Any]]
+) -> tuple[str, ...]:
+    org_id = str(getattr(organization, "id", organization) or "unknown")
+    project_ids = sorted({str(row["project"]) for row in rows if row.get("project")})
+    scopes: list[dict[str, str]] = (
+        [
+            {"organization_id": org_id, "project_id": project_id}
+            for project_id in project_ids
+        ]
+        if project_ids
+        else [{"organization_id": org_id}]
+    )
+    return tuple(
+        snapshot_cache_key(_TRACE_LIST_RECORDING_GATE_BACKOFF_NAMESPACE, scope)
+        for scope in scopes
+    )
+
+
+def _recording_gate_in_backoff(keys: Sequence[str]) -> bool:
+    if not keys:
+        return False
+    try:
+        return bool(cache.get_many(keys))
+    except Exception:
+        logger.warning("trace_row_recording_gate_backoff_unavailable", exc_info=True)
+        return False
+
+
+def _remember_recording_gate_failure(keys: Sequence[str]) -> None:
+    if not keys:
+        return
+    timeout = _trace_list_recording_gate_backoff_seconds()
+    if timeout <= 0:
+        return
+    try:
+        cache.set_many(dict.fromkeys(keys, 1), timeout=timeout)
+    except Exception:
+        logger.warning("trace_row_recording_gate_backoff_unavailable", exc_info=True)
 
 
 def _trace_row_key(project_id: Any, trace_id: Any) -> TraceRowKey | None:
@@ -9673,6 +9747,25 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 code="server_error",
             )
 
+    @swagger_auto_schema(
+        responses={
+            200: openapi.Response(
+                "Paginated trace list.",
+                TraceListPaginatedResponseSerializer,
+                headers={
+                    TRACE_LIST_RECORDING_WITHHELD_HEADER: openapi.Schema(
+                        type=openapi.TYPE_STRING,
+                        description=(
+                            "Present and set to 'true' when the recording-visibility "
+                            "check could not complete and URLs were withheld from "
+                            "unverified rows in fail-closed strict mode."
+                        ),
+                    )
+                },
+            ),
+            503: ApiErrorResponseSerializer,
+        }
+    )
     @bounded_list_request(
         wall_ms=TRACE_LIST_WALL_DEADLINE_MS,
         resource="trace_rows",
@@ -9683,24 +9776,45 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # A row of a trace linked, by any span of it, to a simulation call
         # whose run keeps no recordings is served in strict mode, as the trace
         # detail serves its header (``_withhold_trace_rows``). Where the gate
-        # fails or does not finish within its wall, every row of the page is
-        # served in strict mode, with no URL at all, instead of no page.
+        # fails or does not finish within its short wall, every unverified row
+        # of the page is served in strict mode, with no URL at all, instead of
+        # no page, and the response carries a body flag and a response header.
         # The whole request runs under one wall: the page's Postgres reads, on
         # the connection they are routed to, are stopped at what is left of
-        # it (``page_read_alias``), and the gate gets no more than what is
-        # left after them.
+        # it (``page_read_alias``), and the gate gets at most its own shorter
+        # budget (``TRACE_LIST_RECORDING_GATE_WALL_MS``) within what is left.
         # (No docstring: it would become the API description.)
         read_deadline = kwargs.pop("read_deadline")
         response = super().list(request, *args, **kwargs)
         data = response.data
         rows = data.get("results") if isinstance(data, dict) else data
         try:
-            self._withhold_trace_rows(request, rows, read_deadline=read_deadline)
-        except TraceRowRecordingsUnavailable:
-            # No verdict: fail closed by withholding every row, not the page.
+            self._withhold_trace_rows(
+                request,
+                rows,
+                read_deadline=read_deadline,
+                gate_wall_ms=TRACE_LIST_RECORDING_GATE_WALL_MS,
+                use_failure_backoff=True,
+            )
+        except TraceRowRecordingsUnavailable as exc:
+            # No verdict: fail closed by withholding unverified rows, not the
+            # page, and mark the response so callers can tell it apart from
+            # full data.
+            clear_keys = exc.clear_trace_keys
             for row in rows or ():
-                if isinstance(row, dict):
-                    strict_mode_payload(row)
+                if not isinstance(row, dict):
+                    continue
+                row_key = (
+                    trace_evidence_key(row["project"], row["id"])
+                    if row.get("project") and row.get("id")
+                    else None
+                )
+                if row_key is not None and row_key in clear_keys:
+                    continue
+                strict_mode_payload(row)
+            if isinstance(data, dict):
+                data[TRACE_LIST_RECORDING_WITHHELD_FIELD] = True
+            response[TRACE_LIST_RECORDING_WITHHELD_HEADER] = "true"
         _serve_trace_rows_without_attachments(rows)
         return response
 
@@ -9799,25 +9913,32 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             ) from exc
 
     def _withhold_trace_rows(
-        self, request, rows, read_deadline: ReadDeadline | None = None
+        self,
+        request,
+        rows,
+        read_deadline: ReadDeadline | None = None,
+        *,
+        gate_wall_ms: int | None = None,
+        use_failure_backoff: bool = False,
     ):
         """Serve serialized trace rows in strict mode where their trace is
         withheld (``withhold_trace_headers``), under one wall: what is left
         of ``read_deadline`` where it is given, never more than
-        ``TRACE_ROW_RECORDING_GATE_WALL_MS``.
+        ``TRACE_ROW_RECORDING_GATE_WALL_MS`` or ``gate_wall_ms``.
 
         Each row's trace is decided by every physical row of it, with the
         evidence read of the rows' traces, read once for the page; each
         ClickHouse statement is sent with its own settings
-        (``_trace_evidence_execute``) and what is left of
-        ``TRACE_ROW_RECORDING_GATE_WALL_MS`` as its server-side execution
-        cap. Where the read runs, a row whose trace has no row in the trace
-        store is served in strict mode too. No Postgres lookup starts after
-        the wall, and each runs under its own statement timeout. A read that
-        fails or runs out of time, or a gate that ends past the wall, raises
-        ``TraceRowRecordingsUnavailable``: no verdict is reached, so the
-        caller serves the rows in strict mode or not at all. Changes the rows
-        in place.
+        (``_trace_evidence_execute``) and what is left of the gate's wall as
+        its server-side execution cap. Where the read runs, a row whose trace
+        has no row in the trace store is served in strict mode too. No
+        Postgres lookup starts after the wall, and each runs under its own
+        statement timeout. A read that fails or runs out of time, or a gate
+        that ends past the wall, raises ``TraceRowRecordingsUnavailable``: no
+        verdict is reached, so the caller serves unverified rows in strict
+        mode or not at all. With ``use_failure_backoff``, a failure sets a
+        short per-org/project backoff so consecutive pages skip the failing
+        read immediately. Changes the rows in place.
         """
         from tracer.services.simulation_recordings import (
             request_organization,
@@ -9829,9 +9950,24 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         if not rows:
             return
         wall_ms = TRACE_ROW_RECORDING_GATE_WALL_MS
+        if gate_wall_ms is not None:
+            wall_ms = min(wall_ms, int(gate_wall_ms))
         if read_deadline is not None:
             wall_ms = read_deadline.remaining_ms(wall_ms, floor_ms=1)
         deadline = ReadDeadline.start(wall_ms)
+
+        organization = request_organization(request)
+        backoff_keys = (
+            _recording_gate_backoff_keys(organization, rows)
+            if use_failure_backoff
+            else ()
+        )
+
+        def _check_backoff() -> None:
+            if _recording_gate_in_backoff(backoff_keys):
+                raise _TraceRowRecordingGateBackedOff(
+                    "trace row recording gate in backoff"
+                )
 
         # A caller passing ``read_deadline`` runs under ``bounded_list_request``,
         # whose reads stop at the request wall (a gate past its own wall is
@@ -9842,14 +9978,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if read_deadline is not None
             else bounded_list_postgres_reads(deadline)
         )
+        withhold_kwargs: dict[str, Any] = {"deadline": deadline}
+        if backoff_keys:
+            withhold_kwargs["before_read"] = _check_backoff
         try:
             with postgres_reads:
                 withhold_trace_headers(
-                    request_organization(request),
+                    organization,
                     rows,
                     _trace_evidence_execute,
                     request_recording_memo(request),
-                    deadline=deadline,
+                    **withhold_kwargs,
                 )
             deadline.remaining_ms(floor_ms=1)
         except Exception as exc:  # noqa: BLE001 - re-raised unless unavailable
@@ -9861,12 +10000,22 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 or is_clickhouse_api_read_unavailable_error(exc)
             ):
                 raise
+            backed_off = isinstance(exc, _TraceRowRecordingGateBackedOff)
+            if backoff_keys and not backed_off:
+                _remember_recording_gate_failure(backoff_keys)
             logger.warning(
                 "trace_row_recordings_unavailable",
                 error_type=type(exc).__name__,
+                backoff_active=backed_off,
+            )
+            clear_trace_keys = (
+                exc.clear_trace_keys
+                if isinstance(exc, RecordingLookupUnavailable)
+                else frozenset()
             )
             raise TraceRowRecordingsUnavailable(
-                "trace row recordings unavailable"
+                "trace row recordings unavailable",
+                clear_trace_keys=clear_trace_keys,
             ) from exc
 
 
