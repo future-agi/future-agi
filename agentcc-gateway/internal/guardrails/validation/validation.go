@@ -98,6 +98,9 @@ func New(cfg map[string]interface{}) *ValidationGuardrail {
 func (g *ValidationGuardrail) Name() string            { return "input-validation" }
 func (g *ValidationGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *ValidationGuardrail) ChecksRequestOnly() {}
+
 // JudgesShape marks the check as one that judges the answer's shape: its
 // length limits and the patterns the whole text must match are structural
 // rules (guardrails.ShapeCheck), so they do not apply to a model's refusal.

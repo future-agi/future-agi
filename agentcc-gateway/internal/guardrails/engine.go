@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -124,6 +125,14 @@ func (e *Engine) PreCount() int {
 		return 0
 	}
 	return len(e.preGuardrails)
+}
+
+// readsInspectionRequest says whether a pre-stage rule may read
+// CheckInput.InspectionRequest: the rules share one input.
+func (e *Engine) readsInspectionRequest() bool {
+	return slices.ContainsFunc(e.preGuardrails, func(rule resolvedRule) bool {
+		return readsInspectionRequest(rule.guardrail)
+	})
 }
 
 // PostCount returns the number of post-stage guardrails.

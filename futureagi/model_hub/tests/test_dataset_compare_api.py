@@ -2452,6 +2452,136 @@ def test_compare_stats_without_matching_rows_cover_every_row(
     assert row_ids == [None, None]
 
 
+def _add_input_row(dataset, value, cell_status=CellStatus.PASS.value):
+    """Add a row with ``value`` in the dataset's input column."""
+    row = Row.objects.create(
+        dataset=dataset, order=Row.objects.filter(dataset=dataset).count()
+    )
+    Cell.objects.create(
+        dataset=dataset,
+        column=Column.objects.get(dataset=dataset, name="input"),
+        row=row,
+        value=value,
+        status=cell_status,
+    )
+    return row
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stat_type", "stats_reader", "row_ids_position"),
+    [("evaluation", "get_eval_stats", 3), ("run_prompt", "get_prompt_stats", 2)],
+)
+def test_compare_stats_cover_the_rows_of_every_shared_value(
+    auth_client,
+    compare_datasets,
+    compare_eval_metrics,
+    monkeypatch,
+    stat_type,
+    stats_reader,
+    row_ids_position,
+):
+    """A value counts when every dataset has it, however often it occurs."""
+    base = compare_datasets["base_dataset"]
+    other = compare_datasets["other_dataset"]
+    shared_rows = [compare_datasets["base_row"], compare_datasets["other_row"]]
+    for value in ("beta", "gamma"):
+        shared_rows += [_add_input_row(base, value), _add_input_row(other, value)]
+    # Three "beta" cells over two datasets.
+    shared_rows.append(_add_input_row(base, "beta"))
+    # Two cells, both in one dataset.
+    _add_input_row(base, "base only")
+    _add_input_row(base, "base only")
+    _add_input_row(other, "other only")
+    _add_input_row(base, "failed in other")
+    _add_input_row(other, "failed in other", CellStatus.ERROR.value)
+    stats = Mock(return_value={})
+    monkeypatch.setattr(f"model_hub.views.develop_dataset.{stats_reader}", stats)
+
+    response = _compare_stats(auth_client, base, [other], stat_type)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    expected = sorted(str(row.id) for row in shared_rows)
+    row_ids = [sorted(call.args[row_ids_position]) for call in stats.call_args_list]
+    assert row_ids == [expected, expected]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stat_type", "stats_reader", "row_ids_position"),
+    [("evaluation", "get_eval_stats", 3), ("run_prompt", "get_prompt_stats", 2)],
+)
+def test_compare_stats_without_passed_base_cells_cover_every_row(
+    auth_client,
+    compare_datasets,
+    compare_eval_metrics,
+    monkeypatch,
+    stat_type,
+    stats_reader,
+    row_ids_position,
+):
+    base = compare_datasets["base_dataset"]
+    other = compare_datasets["other_dataset"]
+    Cell.objects.filter(dataset__in=[base, other], column__name="input").update(
+        status=CellStatus.ERROR.value
+    )
+    stats = Mock(return_value={})
+    monkeypatch.setattr(f"model_hub.views.develop_dataset.{stats_reader}", stats)
+
+    response = _compare_stats(auth_client, base, [other], stat_type)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert set(response.data["result"]) == {str(base.id), str(other.id)}
+    row_ids = [call.args[row_ids_position] for call in stats.call_args_list]
+    assert row_ids == [None, None]
+
+
+# The view reads each template's stats on its own thread and connection.
+@pytest.mark.django_db(transaction=True)
+def test_compare_stats_average_the_scores_of_every_shared_value(
+    auth_client, compare_datasets, compare_eval_metrics
+):
+    """Each dataset's average covers its matched rows only."""
+    scores = {
+        "base_dataset": {"alpha": "0.2", "beta": "0.4", "base only": "1"},
+        "other_dataset": {"alpha": "0.6", "beta": "0.8", "other only": "0"},
+    }
+    for metric, (key, score_by_value) in zip(
+        compare_eval_metrics, scores.items(), strict=True
+    ):
+        dataset = compare_datasets[key]
+        score_column = Column.objects.create(
+            name="Compare score",
+            dataset=dataset,
+            data_type=DataTypeChoices.FLOAT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+        )
+        for value, score in score_by_value.items():
+            if value == "alpha":
+                row = Row.objects.get(dataset=dataset)
+            else:
+                row = _add_input_row(dataset, value)
+            Cell.objects.create(
+                dataset=dataset, column=score_column, row=row, value=score
+            )
+
+    response = _compare_stats(
+        auth_client,
+        compare_datasets["base_dataset"],
+        [compare_datasets["other_dataset"]],
+        "evaluation",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    (base_stats,) = result[str(compare_datasets["base_dataset"].id)]
+    (other_stats,) = result[str(compare_datasets["other_dataset"].id)]
+    assert base_stats["output_type"] == other_stats["output_type"] == "score"
+    assert float(base_stats["total_avg"]) == pytest.approx(30)
+    assert float(other_stats["total_avg"]) == pytest.approx(70)
+
+
 @pytest.mark.django_db
 def test_get_compare_evals_list_keeps_eval_when_dataset_has_duplicate_named_metric(
     auth_client, compare_datasets, compare_eval_metrics

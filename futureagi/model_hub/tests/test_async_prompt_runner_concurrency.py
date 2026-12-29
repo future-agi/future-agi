@@ -14,7 +14,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def _mock_ws_manager():
-    ws = MagicMock()
+    ws = MagicMock(stop_seen=False)
+    ws.is_streaming_stopped = AsyncMock(return_value=False)
     ws.notify_process_started = AsyncMock()
     ws.send_error_message = AsyncMock()
     ws.send_all_completed_message = AsyncMock()

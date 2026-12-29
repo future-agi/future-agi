@@ -954,6 +954,7 @@ func (u *payloadUsage) EmitIngestion(_ string, _, _ int, b int64, _ string) {
 func TestRawBytesMeasuredAfterNormalizationEqualsDev(t *testing.T) {
 	e := newBillingEnv(t)
 	body := billingTrace(t, 0xf0, 0x01, withQuestion("q"), "r", func(sp ptrace.Span) {
+		sp.Attributes().PutStr("fi.normalization.profile", "test")
 		ev := sp.Events().AppendEmpty()
 		ev.SetName("note")
 		ev.Attributes().PutStr("custom.dropped_by_normalization", strings.Repeat("z", 800))

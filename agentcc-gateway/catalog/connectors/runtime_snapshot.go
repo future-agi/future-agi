@@ -10,7 +10,7 @@ import (
 )
 
 // RuntimeRecord preserves the exact provider bytes admitted from this build's
-// embedded bundle. Raw is absent for directory or caller-constructed catalogs.
+// embedded bundle. Raw is absent unless LoadSealed loaded the catalog from it.
 // A returned record is a defensive copy, not an admission constructor.
 type RuntimeRecord struct {
 	AppID, ProviderID, Kind string
@@ -23,7 +23,7 @@ type runtimeSnapshot struct {
 	digest  string
 }
 
-// RuntimeSnapshot is the sole production observation seam. Only Embedded can
+// RuntimeSnapshot is the sole production observation seam. Only LoadSealed can
 // seal bytes here, AFTER bundle.Decode and Bundle.Catalog (schema, L0/L1 and
 // checkEnablement on declaration-aware builds). No source label, caller bool,
 // directory file, typed projection or separate evidence store can supply Raw.
@@ -39,7 +39,7 @@ func (c *Catalog) RuntimeSnapshot() ([]RuntimeRecord, string) {
 		}
 		return out, s.digest
 	}
-	// Preserve named unknown-revision refusals for directory/legacy callers,
+	// Preserve named unknown-revision refusals for unsealed/directory callers,
 	// but never hash their typed projection into alleged admission evidence.
 	return runtimeIdentities(c.Records), ""
 }

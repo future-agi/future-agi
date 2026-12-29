@@ -40,8 +40,7 @@ const OVER_ORDINAL = [0, MAX_ORDINAL + 1];
 // Kept siblings: each read must serve these beside the place a marker was removed from.
 const KEPT = 'e2e.s156.kept';
 const KEPT_COUNT = 'e2e.s156.kept_count';
-// Span events keep only the allowlisted scalar attribute keys (profiles.json
-// event_attribute_keys), so the event's kept value rides under one of them.
+// Additional non-evidence event attribute kept alongside cleaned containers.
 const EVENT_KEPT = 'fi.capture.missing_reason';
 
 type Attrs = Record<string, unknown>;
@@ -81,9 +80,9 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
       'read the file breakdown of the skill on the Skills usage API',
     ],
     backendChecks: [
-      'ClickHouse spans hold no marker and no ordinal batch past either bound: the collector drops each marker sent under an evidence key or inside the span event container (span events keep only allowlisted scalar keys; the kept event value is stored under one), and takes each marker sent inside a span or resource fi / fi.skill container out before storage, storing the container with only its kept sibling (the load fi.skill map as a map, the root fi and the resource fi.skill as JSON text)',
+      'ClickHouse spans hold no marker and no ordinal batch past either bound: the collector drops each marker sent under an evidence key, and takes each marker sent inside a span, resource or event fi / fi.skill container out before storage, storing the container with only its kept sibling (the load fi.skill map as a map, the root fi and the resource fi.skill as JSON text)',
       'stored spans keep exactly the 32 ordinals with counts 1 and 0 on the load and counts 2 and 1 on the count-only control',
-      'trace detail, span detail, trace list columns, sessions, users and the PostgreSQL dataset export cells serve each container as stored, holding only its kept sibling (the fi.skill map as an object, the fi JSON text as that text), and the span event with only its allowlisted kept value, with the exact ordinals and counts; no marker is in any response or cell (the spans this flow sends hold no evidence once stored, so these reads have nothing to remove; read-side removal is covered by the tracer unit tests)',
+      'trace detail, span detail, trace list columns, sessions, users and the PostgreSQL dataset export cells serve each container as stored, holding only its kept sibling (the fi.skill map as an object, the fi JSON text as that text), and the span event with its cleaned fi.skill container and non-evidence attributes, with the exact ordinals and counts; no marker is in any response or cell (the spans this flow sends hold no evidence once stored, so these reads have nothing to remove; read-side removal is covered by the tracer unit tests)',
       'every value read, column, filter, breakdown, measure and sampling group that names an evidence key or a container is refused with 400 and the reserved-key message (the trace list filter with its filter refusal); the same request on a kept key returns 200',
       'the Skills file breakdown counts each published file once and exactly 3 unmanaged reads, 1 dropped read, 30 unmatched entries and no malformed load',
     ],
@@ -110,8 +109,8 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
   const skillName = `${prefix}-refund`;
   const userLabel = `${prefix}-user`;
   const mark = (where: string) => `${prefix}-reported-${where}`;
-  // Sent under the evidence keys themselves, or inside the event's fi.skill container (span
-  // events keep only the allowlisted scalar keys): the collector drops each one with its key.
+  // Sent under the evidence keys themselves, or inside the event's fi.skill container:
+  // the collector drops each evidence key and takes nested evidence out of the container.
   const dropped = { spanKey: mark('span-key'), spanMap: mark('span-map'), resourceKey: mark('resource-key'), eventKey: mark('event-key'),
     eventContainer: mark('event-container') };
   // Sent inside the span and resource fi / fi.skill containers: the collector takes each one out
@@ -214,9 +213,9 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
       row.events, row.metadata].some(column => column.includes(value))).map(row => row.id).sort();
     for (const marker of markers) expect(holding(marker), `stored ${marker}`).toEqual([]);
     // No marker reaches storage. Each container is stored with only its kept sibling: the load's
-    // fi.skill map as a map in attributes_extra, the root's fi as JSON text in attrs_string, and the
-    // resource fi.skill map as JSON text on every span of that resource. The span event keeps only
-    // its allowlisted scalar key, which holds its kept value.
+    // fi.skill map as a map in attributes_extra, the root's fi as JSON text in attrs_string, the
+    // resource fi.skill map as JSON text on every span of that resource, and the event's fi.skill
+    // map with only its kept note alongside non-evidence event attributes.
     expect(holding(kept.skill)).toEqual([ids.load]);
     expect(holding(kept.fi)).toEqual([ids.rootA]);
     expect(holding(kept.resource)).toEqual([ids.rootA, ids.load, ids.overLimit].sort());
@@ -240,7 +239,7 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
   });
 
   // One verified load: the exact cap of ordinals, both counts, the fi.skill map as stored (its kept
-  // note only), and its event with only the allowlisted key.
+  // note only), and its event with its cleaned fi.skill container and non-evidence attributes.
   const expectLoad = (label: string, span: SpanView) => {
     const attrs = span.span_attributes;
     expect(evidenceKeys(attrs), label).toEqual([DROPPED, ORDINAL, UNMANAGED]);
@@ -248,7 +247,7 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
     expect(attrs['fi.skill'], label).toEqual({ note: kept.skill });
     expect([attrs[KEPT], attrs[KEPT_COUNT]], label).toEqual([kept.text, 7]);
     expect(span.span_events.map(event => [event.name, event.attributes]), label)
-      .toEqual([['skill.file.read', { [EVENT_KEPT]: kept.event }]]);
+      .toEqual([['skill.file.read', { 'fi.skill': { note: kept.event }, [KEPT]: kept.text, [EVENT_KEPT]: kept.event }]]);
   };
 
   await test.step('trace detail and span detail', async () => {

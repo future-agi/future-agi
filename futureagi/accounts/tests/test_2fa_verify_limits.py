@@ -3,6 +3,7 @@
 import json
 import threading
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -309,7 +310,8 @@ def _refused(response):
 @pytest.mark.django_db
 def test_totp_verification_holds_the_account_limit(api_client, user):
     _device, _uri, secret = create_totp_device(user)
-    confirm_totp_device(user, pyotp.TOTP(secret).now())
+    totp = pyotp.TOTP(secret)
+    confirm_totp_device(user, totp.at(timezone.now() - timedelta(seconds=30)))
     _use_up_account_window(user)
 
     # A correct code: only the limit can refuse it.
@@ -317,7 +319,7 @@ def test_totp_verification_holds_the_account_limit(api_client, user):
         "/accounts/2fa/verify/totp/",
         {
             "challenge_token": create_challenge(user, ["totp"]),
-            "code": pyotp.TOTP(secret).now(),
+            "code": totp.now(),
         },
         format="json",
     )
