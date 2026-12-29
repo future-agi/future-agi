@@ -180,6 +180,22 @@ def test_editing_the_label_on_the_same_days_keeps_the_two_groups(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("item", ["abc", 5, ["created_at"]])
+def test_editing_with_a_filter_that_is_not_an_object_drops_the_groups(
+    auth_client, observe_project, item
+):
+    first = _saved(auth_client, observe_project, _body(observe_project, COMPARE))
+    scope = {"filters": [item], "window": BOTH, "preset": "Custom", "label": "Odd"}
+    response = auth_client.patch(
+        f"{CONFIGS}{first['config_id']}/", {"scope": scope}, format="json"
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    config = InsightConfig.objects.get(id=first["config_id"])
+    assert config.scope["label"] == "Odd"
+    assert "compare" not in config.scope
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "window",
     [

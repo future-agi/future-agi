@@ -1266,7 +1266,8 @@ def _scope_days(scope: dict, unit: str) -> tuple[datetime, datetime] | None:
         _, start, end = rows_service._frozen_filters(
             _scope_filters(scope), rows_service.ROW_TYPE[unit]
         )
-    except (serializers.ValidationError, rows_service.PopulationUnavailable):
+    # PopulationUnavailable is a ValueError; TypeError covers non-dict items.
+    except (serializers.ValidationError, ValueError, TypeError):
         return None
     return start, end
 
