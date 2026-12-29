@@ -50,8 +50,16 @@ describe("agent-playground mutation hooks", () => {
     ["useUpdateGraph", useUpdateGraph, { id: "g-1", name: "Renamed" }],
     ["useDeleteGraphs", useDeleteGraphs, { ids: ["g-1"] }],
     ["useDeleteVersion", useDeleteVersion, { graphId: "g-1", versionId: "v" }],
-    ["useActivateVersion", useActivateVersion, { graphId: "g-1" }],
-    ["useUpdateDatasetCell", useUpdateDatasetCell, { graphId: "g-1" }],
+    [
+      "useActivateVersion",
+      useActivateVersion,
+      { graphId: "g-1", versionId: "v" },
+    ],
+    [
+      "useUpdateDatasetCell",
+      useUpdateDatasetCell,
+      { graphId: "g-1", cellId: "c-1", value: "hello" },
+    ],
     ["useCreateGraph", useCreateGraph, undefined],
   ])(
     "%s reports success without waiting for the reload",
