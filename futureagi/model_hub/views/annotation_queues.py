@@ -1397,7 +1397,7 @@ def _validate_star_annotation_value(label, value):
 
 def _validate_thumbs_annotation_value(label, value):
     raw_value = value.get("value") if isinstance(value, dict) else value
-    if raw_value not in {"up", "down"}:
+    if not isinstance(raw_value, str) or raw_value not in {"up", "down"}:
         raise ValueError(f"{label.name} must be thumbs up or thumbs down.")
 
 
