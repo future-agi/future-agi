@@ -230,6 +230,7 @@ export default function GeneratePromptDrawer({
     setLoadingStage("UNDERSTANDING");
     setIsGeneratingPrompt(true);
     setGeneratedPrompt("");
+    setStreamedText("");
     generatePrompt(data?.prompt);
   };
 
