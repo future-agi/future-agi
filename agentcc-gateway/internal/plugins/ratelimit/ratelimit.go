@@ -223,7 +223,7 @@ func (p *Plugin) Name() string { return "ratelimit" }
 
 // Priority 80: after validation (70). The response cache (35) runs before
 // it, so an answer served from the cache is neither counted nor refused here.
-func (p *Plugin) Priority() int { return 80 }
+func (p *Plugin) Priority() int { return 38 }
 
 // ProcessRequest checks rate limits across all applicable scopes and rejects
 // excess requests atomically.

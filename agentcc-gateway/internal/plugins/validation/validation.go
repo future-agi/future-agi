@@ -101,7 +101,7 @@ func (p *Plugin) shouldWarnDeprecation(orgID, model string) bool {
 }
 
 func (p *Plugin) Name() string  { return "validation" }
-func (p *Plugin) Priority() int { return 70 } // After auth (20) + guardrails (34), before rate limit (80).
+func (p *Plugin) Priority() int { return 32 } // After auth (20) + guardrails (34), before rate limit (80).
 
 // ProcessRequest validates the request against model capabilities.
 func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {

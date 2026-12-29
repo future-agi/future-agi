@@ -114,8 +114,8 @@ func TestPlugin_Name(t *testing.T) {
 
 func TestPlugin_Priority(t *testing.T) {
 	p := New(true, func() *modeldb.ModelDB { return nil })
-	if got := p.Priority(); got != 70 {
-		t.Errorf("Priority() = %d, want %d", got, 70)
+	if got := p.Priority(); got != 32 {
+		t.Errorf("Priority() = %d, want %d", got, 32)
 	}
 }
 
