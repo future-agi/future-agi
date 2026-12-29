@@ -11,6 +11,7 @@ import pyotp
 import pytest
 from django.core.cache import cache
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
@@ -95,7 +96,9 @@ def _assert_deleted(response, name: str, path: str = "/") -> None:
 def _enroll_totp(user) -> pyotp.TOTP:
     _device, _uri, secret = create_totp_device(user)
     totp = pyotp.TOTP(secret)
-    assert confirm_totp_device(user, totp.now())
+    setup_time = timezone.now() - timedelta(seconds=30)
+    with patch("accounts.services.totp_service.timezone.now", return_value=setup_time):
+        assert confirm_totp_device(user, totp.at(setup_time))
     return totp
 
 

@@ -20,12 +20,14 @@ approve a connected app turn it away with ``support_session``.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pyotp
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -361,7 +363,7 @@ def account(signed_in_client, user, organization, workspace):
     """
     _, _, secret = create_totp_device(user)
     totp = pyotp.TOTP(secret)
-    assert confirm_totp_device(user, totp.now())
+    assert confirm_totp_device(user, totp.at(timezone.now() - timedelta(seconds=30)))
     passkey = WebAuthnCredential.objects.create(
         user=user,
         name="Synthetic Key",

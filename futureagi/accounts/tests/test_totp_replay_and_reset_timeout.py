@@ -1,12 +1,15 @@
 """Tests for TOTP valid-window code reuse prevention and password reset mail bounds."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from unittest.mock import patch
 
 import pyotp
 import pytest
 from django.conf import settings
 from django.core.cache import cache
+from django.db import close_old_connections
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -32,11 +35,14 @@ class TestTotpValidWindowReuse:
         t0 = datetime.fromtimestamp(aligned_epoch, tz=UTC)
         t1 = t0 + timedelta(seconds=35)
 
-        assert confirm_totp_device(user, totp.at(t0)) is True
+        with patch("accounts.services.totp_service.timezone.now", return_value=t0):
+            assert confirm_totp_device(user, totp.at(t0)) is True
+        device = UserTOTPDevice.objects.get(user=user, confirmed=True)
+        assert device.last_used_at is None
         code_t0 = totp.at(t0)
 
         with patch("accounts.services.totp_service.timezone.now", return_value=t0):
-            assert verify_totp_code(user, code_t0) is True
+            assert verify_totp_code(user, code_t0) is False
 
         # 35s later, last_used_at is >30s old and code_t0 still matches valid_window=1
         # as the previous step (T-1); it must still be rejected.
@@ -54,7 +60,8 @@ class TestTotpValidWindowReuse:
         t0 = datetime.fromtimestamp(aligned_epoch, tz=UTC)
         t1 = t0 + timedelta(seconds=35)
 
-        assert confirm_totp_device(user, totp.at(t0)) is True
+        with patch("accounts.services.totp_service.timezone.now", return_value=t0):
+            assert confirm_totp_device(user, totp.at(t0)) is True
         code_t1 = totp.at(t1)
 
         # Accepted early via valid_window=1 (T+1).
@@ -69,6 +76,30 @@ class TestTotpValidWindowReuse:
 
         device = UserTOTPDevice.objects.get(user=user, confirmed=True)
         assert device.last_used_at == t0
+
+    @pytest.mark.django_db(transaction=True)
+    def test_parallel_confirmations_consume_one_step_once(self, user):
+        cache.clear()
+        _, _, secret = create_totp_device(user)
+        totp = pyotp.TOTP(secret)
+        base_time = timezone.now().replace(microsecond=0)
+        aligned_epoch = int(base_time.timestamp()) - (int(base_time.timestamp()) % 30)
+        t0 = datetime.fromtimestamp(aligned_epoch, tz=UTC)
+        start = Barrier(2)
+
+        def confirm():
+            close_old_connections()
+            try:
+                start.wait(timeout=10)
+                return confirm_totp_device(user, totp.at(t0))
+            finally:
+                close_old_connections()
+
+        with patch("accounts.services.totp_service.timezone.now", return_value=t0):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda _: confirm(), range(2)))
+
+        assert sorted(results) == [False, True]
 
     def test_non_ascii_code_returns_false_without_raising(self, user):
         cache.clear()
