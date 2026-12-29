@@ -102488,7 +102488,7 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
             zod
               .object({
                 name: zod.string().min(1),
-                type: zod.string().min(1),
+                type: zod.string(),
               })
               .describe(
                 "Its fields as the contract's data schema gives them; empty when it gives none.",
@@ -103598,7 +103598,7 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
             zod
               .object({
                 name: zod.string().min(1),
-                type: zod.string().min(1),
+                type: zod.string(),
               })
               .describe(
                 "Its fields as the contract's data schema gives them; empty when it gives none.",
@@ -117275,7 +117275,7 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
               zod
                 .object({
                   name: zod.string().min(1),
-                  type: zod.string().min(1),
+                  type: zod.string(),
                 })
                 .describe(
                   "Its fields as the contract's data schema gives them; empty when it gives none.",
@@ -118596,7 +118596,7 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
               zod
                 .object({
                   name: zod.string().min(1),
-                  type: zod.string().min(1),
+                  type: zod.string(),
                 })
                 .describe(
                   "Its fields as the contract's data schema gives them; empty when it gives none.",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from simulate.serializers.harness_environment import (
+    HarnessEnvironmentTableFieldSerializer,
     HarnessEnvironmentWorldTableSerializer,
 )
 from simulate.services.harness_actor_rules import actor_rules
@@ -239,7 +240,10 @@ def test_world_tables_preserves_flat_column_type_mappings():
     ],
 )
 def test_world_tables_reads_every_declared_table_shape(spec, expected):
-    assert _fields("records", spec) == expected
+    fields = _fields("records", spec)
+    assert fields == expected
+    response = HarnessEnvironmentTableFieldSerializer(data=fields, many=True)
+    assert response.is_valid(), response.errors
 
 
 @pytest.mark.parametrize("column", ["properties", "fields", "columns", "items"])
