@@ -35,6 +35,7 @@ import {
   useStartSetupPreview,
 } from "../../api/configApi";
 import OutcomeBar, { OutcomeLegend } from "../../OutcomeBars";
+import { estimateAsUsd } from "../creditUnit";
 import { compactCount } from "../liveModel";
 import {
   AgentDescription,
@@ -502,7 +503,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             </Button>
             {Number.isFinite(perWeek) && (
               <Typography variant="s1" color="text.secondary">
-                {`~${formatCount(Math.ceil(perWeek))} credits a week`}
+                {`${estimateAsUsd(perWeek)} a week`}
               </Typography>
             )}
             {notBilled && (
@@ -736,18 +737,18 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             <Stack direction="row" gap={3} alignItems="flex-end">
               <Box>
                 <Typography variant="m1" component="p">
-                  {formatCount(Math.ceil(month))}
+                  {estimateAsUsd(month)}
                 </Typography>
                 <Typography variant="s3" color="text.secondary">
-                  credits to sort the last 30 days
+                  to sort the last 30 days
                 </Typography>
               </Box>
               <Box>
                 <Typography variant="m1" component="p">
-                  {formatCount(Math.ceil(perWeek))}
+                  {estimateAsUsd(perWeek)}
                 </Typography>
                 <Typography variant="s3" color="text.secondary">
-                  credits a week after that
+                  a week after that
                 </Typography>
               </Box>
             </Stack>
