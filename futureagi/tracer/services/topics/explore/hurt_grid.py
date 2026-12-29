@@ -33,6 +33,7 @@ from tracer.services.topics.explore.trends import (
     unit_label,
     unit_of,
 )
+from tracer.services.topics.measures import RATE_OUTCOMES
 from tracer.utils.skill_files_read import reserved_value_key, stored_attribute_value
 
 TOP_VALUES = 10
@@ -198,14 +199,8 @@ def hit_of(measure_id: str, outcome: object, metrics, evals, attrs) -> bool | No
     """Whether the fact counts for the measure (resolved, escalated, …), or
     None when the fact is not scored for it (no eval result, no bool)."""
     outcome = str(outcome or "")
-    if measure_id == "resolution_rate":
-        return outcome == "resolved"
-    if measure_id == "escalation_rate":
-        return outcome == "escalated"
-    if measure_id == "unresolved_rate":
-        return outcome in ("unresolved", "abandoned")
-    if measure_id == "ended_badly":
-        return outcome not in ("resolved", "unclear")
+    if measure_id in RATE_OUTCOMES:
+        return outcome in RATE_OUTCOMES[measure_id]
     if measure_id == "error_share":
         try:
             return float((metrics or {}).get("error_count") or 0) > 0

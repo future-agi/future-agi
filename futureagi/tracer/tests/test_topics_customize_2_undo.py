@@ -348,9 +348,10 @@ def test_undoing_a_split_brings_the_source_back(auth_client, observe_project, re
     assert set(resorts.calls[-1]["topic_ids"]) == set(change["topic_ids"])
 
 
-def test_undoing_a_move_puts_the_session_back_by_hand(
+def test_undoing_a_move_that_noted_the_topic_alone_puts_the_session_back_by_hand(
     auth_client, observe_project, facts
 ):
+    """A move saved before its sessions' whole place was noted with it."""
     orders = topic(observe_project, "Orders")
     refunds = topic(observe_project, "Refunds")
     facts.add_fact("s1", orders.id)
@@ -361,8 +362,16 @@ def test_undoing_a_move_puts_the_session_back_by_hand(
         session_id="s1",
         into=str(refunds.id),
     )
+    move = TopicEdit.objects.get(id=change["edit_id"])
+    old = TopicEdit.objects.create(
+        project=observe_project,
+        lens=move.lens,
+        op=move.op,
+        payload={k: v for k, v in move.payload.items() if k != "took"},
+        actor=move.actor,
+    )
 
-    body = undone(auth_client, observe_project, change)
+    body = undone(auth_client, observe_project, {"edit_id": str(old.id)})
 
     assert facts.assigned[-1] == ("s1", str(orders.id), "human", 0)
     # Moving sessions, and undoing it, keep the lens's version.

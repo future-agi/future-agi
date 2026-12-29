@@ -183,3 +183,57 @@ describe("a run being stopped", () => {
     expect(refreshes(["insights", "configs"])).toBe(1);
   });
 });
+
+
+describe("useInsightsRun completion invalidation", () => {
+  it("invalidates cached run details of the same config only", async () => {
+    http.read.mockReset();
+    http.read
+      .mockResolvedValueOnce(
+        ok({ id: "r-new", config_id: "c1", status: "running" }),
+      )
+      .mockResolvedValueOnce(
+        ok({ id: "r-new", config_id: "c1", status: "completed" }),
+      );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(["insights", "run", "r-old"], {
+      id: "r-old",
+      config_id: "c1",
+      status: "completed",
+      next_run_id: null,
+      run_number: 1,
+      run_count: 1,
+    });
+    client.setQueryData(["insights", "run", "r-other"], {
+      id: "r-other",
+      config_id: "c2",
+      status: "completed",
+      next_run_id: null,
+      run_number: 1,
+      run_count: 1,
+    });
+
+    const Wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    vi.useFakeTimers();
+    try {
+      renderHook(() => useInsightsRun("r-new"), { wrapper: Wrapper });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+
+      expect(client.getQueryState(["insights", "run", "r-old"])?.isInvalidated).toBe(true);
+      expect(client.getQueryState(["insights", "run", "r-other"])?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

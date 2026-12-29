@@ -52,6 +52,8 @@ OTHER = "__other__"
 UNSET = "__unset__"
 OTHER_LABEL = "Other"
 UNSET_LABEL = "Not set"
+OTHER_SUFFIX = " (rest)"
+UNSET_SUFFIX = " (no value)"
 YES_LABEL = "Yes"
 NO_LABEL = "No"
 TWO_CAUSES = "two_causes"
@@ -184,6 +186,20 @@ def _bucket(v, label, *, sessions, is_other=False, is_unset=False, cut=None):
         "cut": cut,
         "sessions": sessions,
     }
+
+
+def _unique_labels(buckets: list[dict]) -> list[dict]:
+    """Qualify an Other / Not set label that a real value on the same axis
+    already uses, so every label on an axis is distinct."""
+    taken = {b["label"] for b in buckets if not (b["is_other"] or b["is_unset"])}
+    for bucket in buckets:
+        if not (bucket["is_other"] or bucket["is_unset"]):
+            continue
+        suffix = OTHER_SUFFIX if bucket["is_other"] else UNSET_SUFFIX
+        while bucket["label"] in taken:
+            bucket["label"] += suffix
+        taken.add(bucket["label"])
+    return buckets
 
 
 def _quartile_cuts(numbers: list[float]) -> list[float]:
@@ -323,7 +339,7 @@ def _build(values: dict):
         buckets.append(_bucket(UNSET, UNSET_LABEL, sessions=len(unset), is_unset=True))
         for uid in unset:
             unit_to[uid] = UNSET
-    return buckets, unit_to, fit
+    return _unique_labels(buckets), unit_to, fit
 
 
 def buckets_for(values: dict[str, object]) -> tuple[list[dict], dict[str, str]]:
@@ -726,7 +742,9 @@ def grid(project, topic, *, config, measure_id, window, unit_ids, x, y) -> dict:
 
     crossing = _cross(project, unit, window, ids, x, y)
     hib = bool(measures.higher_is_better(measure_id))
-    rate = measures.unit_of(measure_id) == "pct"
+    # The catalog knows a numeric attribute is a score, not a rate.
+    measure_unit = measures.describe(project, measure_id, topic.lens)["unit"]
+    rate = measure_unit == "pct"
     unit_many = _unit_many(project, config)
     if frequency:
         cells, margins, base_rate = _frequency_body(crossing, unit_ids, x, y)
@@ -752,7 +770,7 @@ def grid(project, topic, *, config, measure_id, window, unit_ids, x, y) -> dict:
         "mode": FREQUENCY_MODE if frequency else MEASURE_MODE,
         "measure": {
             "id": measure_id,
-            "unit": measures.unit_of(measure_id) or "pct",
+            "unit": measure_unit or "pct",
             "higher_is_better": hib,
         },
         "x": _axis_out(x, crossing.xb),

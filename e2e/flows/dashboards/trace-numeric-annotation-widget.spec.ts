@@ -299,7 +299,7 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
       // The category click and the clear/refill can each start a matching read; the client cancels the
       // superseded one, so only an abort followed by a matching 200 is passed over (TH-12002).
       await search.fill(''); await search.fill(property.display_name);
-      const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric' } : {}),
+      const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric', dashboard_query: true } : {}),
         ...(category === 'All' ? {} : category === 'Annotations' ? { category: 'annotation_metric' } : { category: 'system_metric', source: 'traces' }) };
       const receipt = await readNative<CatalogBody>(METRICS, wire => Number.isInteger(wire.page_size) && Number(wire.page_size) > 0 &&
         isDeepStrictEqual(wire, { ...input, page_size: wire.page_size }), since, 'POST', actor, undefined, true);

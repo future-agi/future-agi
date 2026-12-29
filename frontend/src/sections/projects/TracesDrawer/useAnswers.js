@@ -27,8 +27,8 @@ import {
 // What people answered about a session (annotation scores), and the labels of
 // the project one can answer. An answer is kept the moment it is given: each
 // label is saved by itself, one after the other, so that the last answer is
-// the one that stays. An answer taken back is deleted; a queue item that was
-// completed by it stays completed.
+// the one that stays. An answer taken back is deleted, and the server brings the
+// item it stood on in the project's queue in line with that.
 
 const SOURCE = "trace_session";
 // An answer on its way, from the press until the stored ones are read again,
@@ -74,8 +74,8 @@ function useLabels(projectId, wanted) {
 
 /**
  * `ready`: the words are drawn; nothing is asked for before. `resting`: nor
- * are the next one's on their way. `wanted`: the label form is open, which
- * does not wait for those.
+ * are the next one's on their way, and nobody only goes by. `wanted`: the
+ * label form is open, which does not wait for those.
  *
  * `state` is "loading" until the stored answers are here, or "failed" where
  * they can't be read (`readAgain`): until it is "ready" no answer is taken, for

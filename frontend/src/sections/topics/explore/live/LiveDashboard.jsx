@@ -14,6 +14,7 @@ import {
   useOutletContext,
   useSearchParams,
 } from "react-router-dom";
+import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
 import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import { HUB_DATE_PILL_WIDTH } from "src/sections/insights-hub/hubContext";
 import {
@@ -62,6 +63,7 @@ import { Results } from "../TopicViews";
 import { VIEWS, highlights } from "../exploreModel";
 import { liveReadKey, prefetchLiveRead, useLiveRead } from "./liveApi";
 import {
+  addressedPeriod,
   periodChoices,
   periodDays,
   shortenedNote,
@@ -318,22 +320,27 @@ function unreadCount(config) {
 // same total its table counts ("182k sessions"; before that read, the
 // sessions sorted in the last 7 days), and beside it how many of that week
 // are not read, which no count on the page holds ("· 2 not read"). A project
-// that reads a share of its sessions says the share there ("· 70% read"): its
-// counts and costs are of those. Filters count how many of them match
-// ("Filtered · 0 of 184k sessions") once the page has read them, and say they
-// are being counted until then. Another period still unread says the 7-day
-// count is one.
+// that reads a share of its sessions says how many of how many are read ("685
+// of 985 sessions read"), or the share where the whole is not known ("· 70% of
+// sessions read"): its counts and costs are of those.
+// Filters count how many of them match ("Filtered · 0 of 184k sessions") once
+// the page has read them, and say they are being counted until then. Another
+// period still unread says the 7-day count is one.
 function countText(config, view) {
   const words = unitWords(config);
   const units = (n) => `${compactCount(n)} ${n === 1 ? words.one : words.many}`;
-  const { sessions_sorted: sorted } = config.coverage ?? {};
+  const { sessions_sorted: sorted, sessions_total: total } =
+    config.coverage ?? {};
   const week = Number.isFinite(sorted) ? units(sorted) : null;
   const { all, matched } = view ?? {};
   const share = sampled(config)
-    ? ` · ${formatPercent(config.coverage_rate)} read`
+    ? ` · ${formatPercent(config.coverage_rate)} of ${words.many} read`
     : "";
   if (defaultScope(view)) {
-    const read = Number.isFinite(all) ? units(all) : week;
+    const count = Number.isFinite(all) ? all : sorted;
+    const read = Number.isFinite(count) ? units(count) : null;
+    if (share && read && Number.isFinite(total) && total >= count)
+      return `${compactCount(count)} of ${units(total)} read`;
     const unread = resortProgress(config) == null ? unreadCount(config) : 0;
     if (read && unread) return `${read} · ${compactCount(unread)} not read`;
     return read && `${read}${share}`;
@@ -459,7 +466,7 @@ function statusDetail(config, view) {
     scopeDetail(config, view),
     at ? `Last sorted ${formatWhen(at)}` : "No completed batch yet",
     config.coverage_rate < 1 &&
-      `${formatPercent(config.coverage_rate)} coverage`,
+      `Topics reads ${formatPercent(config.coverage_rate)} of ${words.many}`,
     config.reading_mode === "basic" && "Basic: grouping without model calls",
   ]
     .filter(Boolean)
@@ -1012,13 +1019,20 @@ function ReadyDashboard({
   const volumeView = view === "time" || view === "matrix";
   // The map and the volume views draw two weeks at most.
   const {
-    options: periodsAvailable,
-    chosen: periods,
+    options: presets,
+    chosen,
     shortened,
   } = periodChoices(params.get("days"), volumeView || map);
+  // Dates of the address's own (a link's, or the way back from a topic read
+  // on them) are read as they are, and shown as the range, as a topic's page
+  // shows them.
+  const dates = addressedPeriod(params, volumeView || map);
+  const periods = dates ?? chosen;
+  const periodsAvailable = dates ? [dates, ...presets] : presets;
   // A longer range this view shortened is said on the range, not dropped.
-  const periodNote = shortenedNote(shortened, periods);
-  const date = reportWindow(periods.id, stamp);
+  const periodNote = dates ? dates.note : shortenedNote(shortened, chosen);
+  const date = dates ? dates.window : reportWindow(periods.id, stamp);
+  const periodLength = dates ? dates.days : periodDays(periods.id);
   const diagnostic = DIAGNOSTICS.some((entry) => entry.id === view);
   const grid = !map && !diagnostic;
   // Find's box is open (the Explore views have no Find).
@@ -1051,7 +1065,7 @@ function ReadyDashboard({
   const sameScope = JSON.stringify([
     projectId,
     lensId,
-    periods.id,
+    dates ? dates.window : periods.id,
     measure,
     compare.id,
     cohort ?? "",
@@ -1231,8 +1245,9 @@ function ReadyDashboard({
   const cards = !showHero || changesOff ? null : heldChanges;
   const changesFailed = cards === undefined && changes.isError;
   const topics = useMemo(
-    () => liveRows(source, cards, breakdown, basic, periodDays(periods.id)),
-    [source, cards, breakdown, basic, periods.id],
+    () =>
+      liveRows(source, cards, breakdown, basic, periodLength, periods.label),
+    [source, cards, breakdown, basic, periodLength, periods.label],
   );
   const shown = useMemo(() => findTopics(topics, query), [topics, query]);
   const columns = breakdown?.values?.map((item) => item.label || item.v) ?? [];
@@ -1609,6 +1624,7 @@ function ReadyDashboard({
         topicId: topic.id,
         name: topic.name,
         back: topicPath(topic),
+        range: date,
       }),
     // Rename, merge or split…: the list in edit mode, as the design's row
     // menu turns Edit topics on.
@@ -1707,6 +1723,7 @@ function ReadyDashboard({
             lens={lensId}
             end={new Date(tileEnd).toISOString()}
             filters={filters}
+            query={query}
             otherDays={periods.id !== DEFAULT_PERIOD}
             canWrite={canWrite}
             onOpenFull={openFullMap}
@@ -1796,6 +1813,7 @@ function ReadyDashboard({
             )}
             query={query}
             lens={mapDid ? "did" : lensId}
+            others={lens.name}
             slots={mapSlots}
             canWrite={canWrite}
             // "Group settings" opens the settings at Group by options.
@@ -1863,6 +1881,7 @@ function ReadyDashboard({
                 name: item.name,
                 back: topicPath({ ...item, lens: item.lens ?? lensId }),
                 slice,
+                range: date,
               })
         }
       />
@@ -2049,7 +2068,12 @@ function ReadyDashboard({
     <Stack
       ref={top}
       gap={2}
-      sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}
+      sx={{
+        px: { xs: 1.5, sm: 3 },
+        pt: 2,
+        pb: map ? 4 : FAB_CLEARANCE_PB,
+        minWidth: 0,
+      }}
     >
       <Stack gap={1}>
         <Stack {...row}>
@@ -2205,7 +2229,7 @@ function ReadyDashboard({
               icon="solar:calendar-linear"
               options={periodsAvailable}
               value={periods.id}
-              onSelect={(days) => change({ days })}
+              onSelect={(days) => change({ days, start: null, end: null })}
               minWidth={HUB_DATE_PILL_WIDTH}
               title={periodNote ?? undefined}
               caption={periodNote ?? undefined}

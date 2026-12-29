@@ -1283,6 +1283,28 @@ describe("one score", () => {
     expect(screen.getAllByTestId("score-group")[0]).toHaveTextContent("free");
   });
 
+  it("says of which traces the groups are where there are too many", async () => {
+    const counted_from = "2026-11-12T08:00:00.000001Z";
+    const newest = sorted({
+      traces: 5000,
+      scored_traces: 7489,
+      counted_from,
+      before_left_out: true,
+    });
+    get.mockResolvedValue({ data: { result: newest } });
+    one(many());
+    expect(
+      await screen.findByText(
+        "From the latest 5,000 of 7,489 scored traces. The period before is left out: together they are too many to sort.",
+      ),
+    ).toBeInTheDocument();
+    // A group opens the scores it counted.
+    const [delivery] = screen.getAllByTestId("score-group");
+    const link = new URL(delivery.getAttribute("href"), "http://app");
+    const [given] = JSON.parse(link.searchParams.get("observeLinkFilter"));
+    expect(given.filter_config.filter_value.scored_from).toBe(counted_from);
+  });
+
   it("says nothing in front where nothing stands out, or why it cannot", async () => {
     get.mockResolvedValue({ data: { result: sorted({ top: null }) } });
     const { unmount } = one(many());

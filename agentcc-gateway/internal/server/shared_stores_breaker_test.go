@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,8 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch"
+	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
@@ -118,5 +121,71 @@ func TestSharedStores_StateStoresTripTheirOwnRedisBreaker(t *testing.T) {
 	}
 	if !client.Available() {
 		t.Fatal("the state stores opened the breaker credits, budgets and rate limits use")
+	}
+}
+
+func TestSharedStores_LargeBatchTransfersWithMainBreakerOpen(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	main, prefix := batchtest.RedisNamespace(t, addr)
+	srv, _ := newSharedStoreReplica(t, "http://127.0.0.1:1", main, prefix)
+	ctx := t.Context()
+	// Open the main circuit after the server has built the stores. Exercise
+	// both submission paths with a local handler and read them through the
+	// server's own processor, which has no local copies.
+	for i := 0; i < 10 && main.Available(); i++ {
+		_ = main.Do(func(redis.UniversalClient) error { return context.DeadlineExceeded })
+	}
+	if main.Available() || !srv.stateRedisClient.Available() {
+		t.Fatal("expected only the main circuit to be open")
+	}
+	body := strings.Repeat("x", 1536<<10)
+	writer := batch.NewSharedProcessor(func(_ context.Context, r *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		return &models.ChatCompletionResponse{ID: r.Model}, nil, nil
+	}, batch.NewRedisStore(srv.stateRedisClient, prefix+"batch:v2:"), batch.WithSharedStore(redisstate.NewBatchStore(srv.stateRedisClient, prefix+"batch:"), "writer"))
+	t.Cleanup(writer.Stop)
+	for _, key := range []string{"", "keyed"} {
+		requests := []*models.ChatCompletionRequest{{Model: body}}
+		var b *batch.Batch
+		var err error
+		if key == "" {
+			b, err = writer.SubmitFor(requests, 1, "", batch.Caller{OrgID: "alpha"})
+		} else {
+			b, err = writer.SubmitWithKey(ctx, "alpha", key, requests, 1)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var read *batch.Batch
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			read, err = srv.batchProcessor.GetFor(b.ID, "alpha")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if read.GetStatus() != "processing" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("batch did not finish")
+			}
+		}
+		status, summary, err := read.EachResult(ctx, func(raw []byte) error {
+			var item batch.Result
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return err
+			}
+			if item.Response == nil || item.Response.ID != body {
+				return errors.New("batch response differs")
+			}
+			return nil
+		})
+		if err != nil || status != "completed" || summary.Completed != 1 {
+			t.Fatalf("batch %q status %q, completed %d, %v", key, status, summary.Completed, err)
+		}
+		if main.Available() || !srv.stateRedisClient.Available() {
+			t.Fatal("batch traffic changed circuit availability")
+		}
 	}
 }

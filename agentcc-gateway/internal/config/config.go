@@ -1294,6 +1294,13 @@ type ProviderConfig struct {
 	// hosts). An org instance built from this entry inherits it.
 	IgnoreProviderCost bool `yaml:"ignore_provider_cost" json:"ignore_provider_cost"`
 
+	// ZDRAttested and DataRegion describe the operator's own contract with
+	// this provider. They judge calls served on the operator's credentials;
+	// an organization's own provider attestations apply only to calls that
+	// use the organization's credentials.
+	ZDRAttested bool   `yaml:"zdr_attested" json:"zdr_attested,omitempty"`
+	DataRegion  string `yaml:"data_region" json:"data_region,omitempty"`
+
 	// AWS Bedrock credentials (per-provider, overrides env vars).
 	AWSAccessKeyID     string `yaml:"aws_access_key_id" json:"-"`
 	AWSSecretAccessKey string `yaml:"aws_secret_access_key" json:"-"`
@@ -1922,7 +1929,7 @@ type AlertRuleConfig struct {
 // AlertChannelConfig defines an alert delivery channel.
 type AlertChannelConfig struct {
 	Name    string            `yaml:"name" json:"name"`
-	Type    string            `yaml:"type" json:"type"` // webhook, slack, log
+	Type    string            `yaml:"type" json:"type"` // webhook, slack, teams, log
 	URL     string            `yaml:"url" json:"url,omitempty"`
 	Headers map[string]string `yaml:"headers" json:"headers,omitempty"`
 }

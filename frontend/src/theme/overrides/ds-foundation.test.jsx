@@ -4,11 +4,14 @@ import { render, screen } from "@testing-library/react";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
 import {
   Button,
+  ButtonBase,
   Checkbox,
+  CssBaseline,
   Table,
   TableBody,
   TableRow,
   TableCell,
+  Typography,
 } from "@mui/material";
 import { palette } from "../palette";
 import { typography } from "../typography";
@@ -45,6 +48,23 @@ describe.each(["light", "dark"])("pinned component geometry in %s", (mode) => {
     expect(style.backgroundColor).toBe(rgb(main.main));
     expect(style.color).toBe(rgb(main.contrastText));
     expect(style.fontSize).toBe(typography.button.fontSize);
+  });
+  it("draws the small text of a button in the page's font", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+        <ButtonBase>
+          <Typography variant="s1">Past 7D</Typography>
+        </ButtonBase>
+        <button type="button">What users want</button>
+      </ThemeProvider>,
+    );
+    // The size alone comes from the text style; the family is the page's.
+    expect(typography.s1.fontFamily).toBeUndefined();
+    for (const button of screen.getAllByRole("button"))
+      expect(["inherit", typography.fontFamily]).toContain(
+        getComputedStyle(button).fontFamily,
+      );
   });
   it("uses the same control color for checked and indeterminate", () => {
     render(

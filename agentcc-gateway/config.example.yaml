@@ -1369,7 +1369,7 @@ guardrails:
 #   separator: "__"                    # server-name__tool-name
 #   servers:
 #     filesystem:
-#       transport: "stdio"
+#       transport: "stdio" # local process shares the container/host memory limit and is not counted by the gateway's answer-memory accounting
 #       command: "npx"
 #       args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
 #       tools_cache_ttl: 5m

@@ -49,6 +49,9 @@ REGULAR_RUNS = 3
 # in its last day: neither under half of it nor over twice.
 HANDOVER = timedelta(days=1)
 HANDOVER_SHARE = 2.0
+# A key already in use took on another's rows only when they made it at least
+# this much larger: a smaller rise is how its traffic varies from day to day.
+TAKEN_ON = 0.2
 
 
 class TooManyKeys(ReadDeadlineExceeded):
@@ -291,3 +294,34 @@ def handed_over(rows, key_of, arrived, stopped) -> dict[tuple, tuple]:
         if new not in pairs and old not in pairs.values():
             pairs[new] = old
     return pairs
+
+
+def taken_on(rows, key_of, stopped) -> dict[tuple, str]:
+    """``{(key, its last hour): the key that took on its rows}`` for each
+    ``stopped`` pair whose rows went to one key that was already in use. That
+    key answered more rows in the day after than in the day before, by about
+    as many (HANDOVER_SHARE) as the stopped one had, and by enough of its own
+    (TAKEN_ON) to be no ordinary day. Rows are counted, not shares: when one
+    of two keys ends, the other's share rises whether its rows did or not."""
+    _, counts = _hourly_counts(rows, key_of)
+    found: dict[tuple, str] = {}
+    for left, last in stopped:
+        ends = last + HOUR
+
+        def day(key, since) -> int:
+            per_hour = counts.get(key, {})
+            return sum(
+                n for hour, n in per_hour.items() if since <= hour < since + QUIET
+            )
+
+        lost = day(left, ends - QUIET)
+        took = []
+        for key in counts:
+            before = day(key, ends - QUIET)
+            more = day(key, ends) - before
+            about = lost / HANDOVER_SHARE <= more <= lost * HANDOVER_SHARE
+            if key != left and before and about and more >= TAKEN_ON * before:
+                took.append(key)
+        if len(took) == 1:
+            found[(left, last)] = took[0]
+    return found

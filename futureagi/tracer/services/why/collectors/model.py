@@ -67,6 +67,27 @@ def _speech_key(part):
     return key
 
 
+def _with_provider(rows, model_column="model", provider_column="provider"):
+    """``rows`` with the provider given to those that name only the model, when
+    the other rows name exactly one provider for it: a model does not change
+    because its spans start or stop saying who serves it. With two providers
+    nobody can say which one it was, so the model's bare name stays."""
+    providers: dict[str, set[str]] = {}
+    for row in rows:
+        model = str(row.get(model_column) or "").strip()
+        provider = str(row.get(provider_column) or "").strip()
+        if model and provider:
+            providers.setdefault(model, set()).add(provider)
+
+    def named(row):
+        only = providers.get(str(row.get(model_column) or "").strip(), ())
+        if str(row.get(provider_column) or "").strip() or len(only) != 1:
+            return row
+        return {**row, provider_column: next(iter(only))}
+
+    return [named(row) for row in rows]
+
+
 def is_speech(event: dict) -> bool:
     """Whether a model lane event is a speech model, not an LLM one."""
     diff = event.get("diff")
@@ -108,8 +129,9 @@ def _speech_events(rows, start) -> tuple[str, list[dict]]:
     (the provider shows in its ref and diff), or by both when it took another
     one's place, as an LLM model's switch is (``_changes``)."""
     origin, found = "", []
-    for part, (_, _, part_origin, words) in SPEECH.items():
+    for part, (model, provider, part_origin, words) in SPEECH.items():
         key_of = _speech_key(part)
+        rows = _with_provider(rows, model, provider)
         if not any(key_of(row) for row in rows):
             continue
         origin = origin or part_origin
@@ -149,7 +171,10 @@ def _changes(rows, start) -> list[dict]:
     named by both and dated by the new one: its stop is not listed again. It
     keeps the new model's id, ref and ramp, so it is compared as any new model
     is, and says which one it replaced (``diff.replaces``). Any other stop has
-    no ref and no ramp: no session "has" it, so it is never compared."""
+    no ref and no ramp: no session "has" it, so it is never compared. It is
+    named by both when its calls went to a model already in use
+    (``lanes.taken_on``), else as that model's last use: what came instead of
+    it, if anything did, is not known."""
     # A stop just before the window can belong to an arrival inside it.
     stopped, returned = lanes.switched(rows, _key, start - lanes.HANDOVER)
     back = [one for one in returned if one[1] >= lanes.utc(start)]
@@ -175,13 +200,17 @@ def _changes(rows, start) -> list[dict]:
         arrival(f"back:{key}", f"Return to {key}", key, first, ramp, BACK)
         for key, first, ramp in back
     ]
-    gone = set(took_over.values())
-    for key, last in stopped:
-        if (key, last) in gone or last < lanes.utc(start):
-            continue
-        event = lanes.event(
-            "model", f"stopped:{key}", last, f"Switch away from {key}", FROM_SPANS
-        )
+    replaced_ones = set(took_over.values())
+    gone = [
+        one
+        for one in stopped
+        if one not in replaced_ones and one[1] >= lanes.utc(start)
+    ]
+    took_on = lanes.taken_on(rows, _key, gone)
+    for key, last in gone:
+        other = took_on.get((key, last))
+        label = switch_name(key, other) if other else f"Last use of {key}"
+        event = lanes.event("model", f"stopped:{key}", last, label, FROM_SPANS)
         event["diff"] = {"change": STOPPED, "model": key}
         found.append(event)
     return sorted(found, key=lambda event: lanes.utc(event["at"]))
@@ -207,7 +236,7 @@ def collect(project, start, end, run, *, partial=None) -> tuple[str, list[dict]]
     origin, events = "", []
     if any(_key(row) for row in rows):
         origin = FROM_SPANS
-        events = _changes(rows, start)
+        events = _changes(_with_provider(rows), start)
     speech = _speech_rows(project, start - lanes.LOOKBACK, end, run, partial)
     speech_origin, speech_events = _speech_events(speech, start)
     if speech_events or speech_origin:

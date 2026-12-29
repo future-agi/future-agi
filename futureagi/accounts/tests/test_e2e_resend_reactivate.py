@@ -2327,7 +2327,12 @@ class TestResendAccountIdentity:
         assert signup.json()["result"]["error_code"] == "SIGNUP_CLOSED"
         with (
             patch("accounts.views.signup.is_oss", return_value=True),
-            patch.dict("os.environ", {"OSS_ALLOW_PUBLIC_SIGNUP": "true"}),
+            # The values are checked for every address, so say that any
+            # domain is accepted: example.com is not a work address.
+            patch.dict(
+                "os.environ",
+                {"OSS_ALLOW_PUBLIC_SIGNUP": "true", "ALLOW_ANY_EMAIL": "true"},
+            ),
         ):
             open_signup = _anonymous().post(
                 "/accounts/signup/",
