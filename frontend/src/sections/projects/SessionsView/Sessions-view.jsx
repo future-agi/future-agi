@@ -127,6 +127,7 @@ import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import ColumnConfigureDropDown from "src/sections/project-detail/ColumnDropdown/ColumnConfigureDropDown";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
+import { sanitizeColumnStateSort } from "../UsersView/userSortContract";
 import CustomColumnDialog from "../LLMTracing/CustomColumnDialog";
 import {
   reorderColumns,
@@ -151,6 +152,19 @@ import {
 const getLiveSessionGridApi = (gridRef) => {
   const api = gridRef?.current?.api;
   return isGridApiLive(api) ? api : null;
+};
+
+// Saved column state may sort by a column the backend no longer flags
+// `sortable` in the loaded columns; drop that sort so it is never sent.
+// Callers wait for the backend columns before applying.
+const applySavedColumnState = (api, state, columns) => {
+  const sortableIds = new Set(
+    columns.filter((c) => c.sortable === true).map((c) => c.id),
+  );
+  api.applyColumnState({
+    state: sanitizeColumnStateSort(state, (colId) => sortableIds.has(colId)),
+    applyOrder: true,
+  });
 };
 
 // Build filter fields dynamically from session columns + base fields
@@ -306,17 +320,6 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     [extraFilters, isUserMode, observeId],
   );
 
-  const handleAddEvals = useCallback(() => {
-    const url = buildAddEvalsDraft({
-      observeId,
-      rowType: "sessions",
-      mainFilters: [],
-      extraFilters,
-      dateFilter,
-    });
-    navigate(url);
-  }, [observeId, extraFilters, dateFilter, navigate]);
-
   // --- Display panel state ---
   const [showCompare, setShowCompare] = useUrlState(
     "sessionShowCompare",
@@ -378,6 +381,19 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         : [],
     [isUserMode, userIdForUserMode],
   );
+
+  // User mode carries the grid's user scope, and the project when the
+  // filters narrow it to one.
+  const handleAddEvals = useCallback(() => {
+    const url = buildAddEvalsDraft({
+      observeId: toolbarProjectId,
+      rowType: "sessions",
+      mainFilters: userScopeFilter,
+      extraFilters,
+      dateFilter,
+    });
+    navigate(url);
+  }, [toolbarProjectId, userScopeFilter, extraFilters, dateFilter, navigate]);
 
   // Combine canonical filter arrays. Both sources already use the API shape.
   const finalFilters = useMemo(() => {
@@ -920,11 +936,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         pendingColumnStateRef.current = display.columnState;
       } else {
         const api = getLiveSessionGridApi(sessionGridApiRef);
-        if (api?.applyColumnState) {
-          api.applyColumnState({
-            state: display.columnState,
-            applyOrder: true,
-          });
+        if (api?.applyColumnState && sessionColumns?.length > 0) {
+          applySavedColumnState(api, display.columnState, sessionColumns);
         } else {
           pendingColumnStateRef.current = display.columnState;
         }
@@ -1243,12 +1256,19 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       if (!isGridApiLive(params.api)) return;
       sessionGridApiRef.current = params;
       setHeaderConfig((prev) => ({ ...prev, gridApi: params.api }));
-      // Drain any saved-view columnState that arrived before the grid mounted.
-      if (pendingColumnStateRef.current && params.api?.applyColumnState) {
-        params.api.applyColumnState({
-          state: pendingColumnStateRef.current,
-          applyOrder: true,
-        });
+      // Drain any saved-view columnState that arrived before the grid mounted,
+      // once the backend columns (with their `sortable` flag) are loaded;
+      // otherwise the [sessionColumns] effect drains it when they land.
+      if (
+        pendingColumnStateRef.current &&
+        params.api?.applyColumnState &&
+        sessionColumns.length > 0
+      ) {
+        applySavedColumnState(
+          params.api,
+          pendingColumnStateRef.current,
+          sessionColumns,
+        );
         pendingColumnStateRef.current = null;
       }
       // Drain a queued refresh request — fires when the saved-view apply
@@ -1260,7 +1280,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         pendingRefreshRef.current = false;
       }
     },
-    [setHeaderConfig],
+    [setHeaderConfig, sessionColumns],
   );
 
   // Drain pendingColumnState once sessionColumns updates (custom cols
@@ -1269,13 +1289,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // columnState — applying state before custom cols are merged would
   // silently drop widths/order/sort for the unknown colIds.
   useEffect(() => {
-    if (!pendingColumnStateRef.current) return;
+    if (!pendingColumnStateRef.current || !sessionColumns?.length) return;
     const api = getLiveSessionGridApi(sessionGridApiRef);
     if (!api?.applyColumnState) return;
-    api.applyColumnState({
-      state: pendingColumnStateRef.current,
-      applyOrder: true,
-    });
+    applySavedColumnState(api, pendingColumnStateRef.current, sessionColumns);
     pendingColumnStateRef.current = null;
   }, [sessionColumns]);
 

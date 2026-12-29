@@ -493,6 +493,100 @@ class TestAlertPredicate:
         )
         assert events._matches(rule, event) is expected
 
+    @pytest.mark.parametrize(
+        ("severities", "event_kind", "before", "after", "expected"),
+        [
+            # Placeholder snapshot at publish: never checked against the filter.
+            (
+                ["critical"],
+                "new_issue",
+                {},
+                {"severity": "medium", "severity_source": "default"},
+                False,
+            ),
+            (
+                ["medium"],
+                "new_issue",
+                {},
+                {"severity": "medium", "severity_source": "default"},
+                False,
+            ),
+            # First grade of the issue.
+            (
+                ["critical"],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "critical", "severity_source": "llm"},
+                True,
+            ),
+            (
+                ["critical"],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "low", "severity_source": "llm"},
+                False,
+            ),
+            (
+                ["critical"],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "critical", "severity_source": "manual"},
+                True,
+            ),
+            # Still unassessed (e.g. insufficient evidence).
+            (
+                ["medium"],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "medium", "severity_source": "default"},
+                False,
+            ),
+            # A later regrade is not a new issue.
+            (
+                ["critical"],
+                "issue_changed",
+                {"severity": "high", "severity_source": "llm"},
+                {"severity": "critical", "severity_source": "llm"},
+                False,
+            ),
+            # Issues created with a real grade match at once.
+            (
+                ["high"],
+                "new_issue",
+                {},
+                {"severity": "high", "severity_source": "legacy"},
+                True,
+            ),
+            # Without a severity filter the rule fires at publish.
+            (
+                [],
+                "new_issue",
+                {},
+                {"severity": "medium", "severity_source": "default"},
+                True,
+            ),
+            (
+                [],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "critical", "severity_source": "llm"},
+                False,
+            ),
+        ],
+    )
+    def test_new_issue_severity_filter_waits_for_the_first_grade(
+        self, severities, event_kind, before, after, expected
+    ):
+        rule = SimpleNamespace(
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            trigger_value=None,
+            filters={"severities": severities} if severities else {},
+        )
+        event = SimpleNamespace(
+            event_kind=event_kind, before=before, after={"visible": True, **after}
+        )
+        assert events._matches(rule, event) is expected
+
     def test_invisible_issue_never_matches(self):
         rule = SimpleNamespace(
             trigger_type=FeedAlertTrigger.NEW_ISSUE, trigger_value=None, filters={}
@@ -606,6 +700,48 @@ class TestAlertEventPipeline:
             rule=rule, cluster=issue
         )
         assert state.last_event_id == event.id
+
+    def test_new_issue_severity_filter_fires_on_the_graded_issue(
+        self, organization, workspace, user, observe_project, slack_connection, issue
+    ):
+        critical = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            filters={"severities": ["critical"]},
+            cooldown_seconds=0,
+        )
+        medium = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            filters={"severities": ["medium"]},
+            cooldown_seconds=0,
+        )
+        issue.priority = Priority.MEDIUM
+        issue.severity_source = "default"
+        issue.save(update_fields=["priority", "severity_source"])
+        events.record_issue_event(cluster=issue, before=None, source_key="publish:1")
+        before = events.issue_snapshot(issue)
+        issue.priority = Priority.URGENT
+        issue.severity_source = "llm"
+        issue.save(update_fields=["priority", "severity_source"])
+        events.record_issue_event(cluster=issue, before=before, source_key="grade:1")
+        for key in ("publish:1", "grade:1"):
+            events._queue_event(
+                ErrorFeedIssueEvent.no_workspace_objects.get(source_key=key)
+            )
+
+        delivery = ErrorFeedAlertDelivery.no_workspace_objects.get(rule=critical)
+        assert delivery.event.source_key == "grade:1"
+        assert "Severity: *Critical*" in events._message(delivery)[1][0]["text"]["text"]
+        assert not ErrorFeedAlertDelivery.no_workspace_objects.filter(
+            rule=medium
+        ).exists()
 
     def test_occurrence_threshold_fires_once_when_the_count_falls_and_returns(
         self, organization, workspace, user, observe_project, slack_connection, issue

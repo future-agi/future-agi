@@ -2136,6 +2136,8 @@ import type {
   RlUiScenarioListApi,
   RlUiSupportApi,
   RlUiWorkspaceRunListApi,
+  RlUiWorkspaceRunsDeleteRequestApi,
+  RlUiWorkspaceRunsDeleteResponseApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RotateRequestApi,
@@ -134643,6 +134645,55 @@ export const simulateApiRlUiWorkspaceRunsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponse200 = {
+  data: RlUiWorkspaceRunsDeleteResponseApi;
+  status: 200;
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponseSuccess =
+  simulateApiRlUiWorkspaceRunsDeleteCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponseError = (
+  | simulateApiRlUiWorkspaceRunsDeleteCreateResponse403
+  | simulateApiRlUiWorkspaceRunsDeleteCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponse =
+  | simulateApiRlUiWorkspaceRunsDeleteCreateResponseSuccess
+  | simulateApiRlUiWorkspaceRunsDeleteCreateResponseError;
+
+export const getSimulateApiRlUiWorkspaceRunsDeleteCreateUrl = () => {
+  return `/simulate/api/rl-ui/workspace/runs/delete/`;
+};
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreate = async (
+  rlUiWorkspaceRunsDeleteRequestApi: RlUiWorkspaceRunsDeleteRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlUiWorkspaceRunsDeleteCreateResponse> => {
+  return apiMutator<simulateApiRlUiWorkspaceRunsDeleteCreateResponse>(
+    getSimulateApiRlUiWorkspaceRunsDeleteCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rlUiWorkspaceRunsDeleteRequestApi),
     },
   );
 };

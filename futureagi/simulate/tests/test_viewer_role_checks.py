@@ -115,6 +115,11 @@ VIEWER_REFUSALS = [
     ("post", f"{ENVIRONMENT}versions/unlock/", "unlock versions"),
     (
         "post",
+        "/simulate/api/rl-ui/workspace/runs/delete/",
+        "delete training runs",
+    ),
+    (
+        "post",
         f"{ENVIRONMENT}versions/lock-split/choose/",
         "move a task between train and test",
     ),

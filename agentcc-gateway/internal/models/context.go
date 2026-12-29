@@ -1036,6 +1036,9 @@ func (rc *RequestContext) AddError(err error) {
 // RecordTiming records a named duration. Thread-safe for parallel post-plugins.
 func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Lock()
+	if rc.Timings == nil {
+		rc.Timings = make(map[string]time.Duration)
+	}
 	rc.Timings[name] = d
 	rc.mu.Unlock()
 }
@@ -1097,6 +1100,9 @@ func (rc *RequestContext) AsAsked(check func()) {
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.
 func (rc *RequestContext) SetMetadata(key, value string) {
 	rc.mu.Lock()
+	if rc.Metadata == nil {
+		rc.Metadata = make(map[string]string)
+	}
 	rc.Metadata[key] = value
 	rc.mu.Unlock()
 }

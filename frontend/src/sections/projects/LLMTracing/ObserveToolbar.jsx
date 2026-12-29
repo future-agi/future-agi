@@ -41,11 +41,12 @@ import { isInputOutputSearchFilter } from "./inputOutputSearch";
 import { isScoreFilter } from "./scoreFilter";
 import BulkActionsBar from "./BulkActionsBar";
 import BulkExportButton from "./BulkExportButton";
+import CustomTooltip from "src/components/tooltip";
 import EvaluateMenu from "./InstantEval/EvaluateMenu";
 import { unitMeta } from "./InstantEval/instantEvalUnits";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
-import { pillSx } from "./toolbarStyles";
+import { pillIconSx, pillSx } from "./toolbarStyles";
 import { useTabStoreShallow } from "./tabStore";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { observePresetDateFilter } from "../timeWindowPresets";
@@ -137,18 +138,28 @@ const SPAN_TOGGLE_OPTIONS = [
   { key: "span", label: "Spans" },
 ];
 
-// The toolbar pill's type and height; the group draws the joined borders.
+// One pill of two halves, with the toolbar pill's border, type and height.
+const spanToggleGroupSx = {
+  height: 26,
+  p: 0,
+  border: "1px solid",
+  borderColor: "divider",
+  borderRadius: "4px",
+  overflow: "hidden",
+  bgcolor: "background.paper",
+};
 const spanToggleSx = {
   textTransform: "none",
   fontWeight: 500,
   fontSize: 11,
   fontFamily: "'IBM Plex Sans', sans-serif",
-  height: 26,
+  height: 24,
   px: 1,
   py: 0,
   color: "text.primary",
   bgcolor: "background.paper",
-  borderColor: "divider",
+  border: 0,
+  borderRadius: 0,
   "&:hover": { bgcolor: "background.neutral" },
   "&.Mui-selected, &.Mui-selected:hover": {
     bgcolor: "action.selected",
@@ -488,6 +499,7 @@ const ObserveToolbar = ({
         if (key && key !== groupBy) onGroupByChange(key);
       }}
       aria-label="Group traces by"
+      sx={spanToggleGroupSx}
     >
       {SPAN_TOGGLE_OPTIONS.map((option) => (
         <ToggleButton key={option.key} value={option.key} sx={spanToggleSx}>
@@ -782,10 +794,11 @@ const ObserveToolbar = ({
     </ClosableDialog>
   );
 
-  // The controls wrap onto more lines inside the width the toolbar gets
-  // (under the tabs on a narrow laptop, a phone) instead of running past the
-  // screen edge. From md the toolbar sits at the right of its row, so a
-  // wrapped line stays right-aligned under the line above it.
+  // Beside the tabs the toolbar stands at the right of their line. Where it
+  // has a line of its own under them, it fills that line: the search and
+  // Trace / Spans at its start, the rest at its end. Narrower still, the
+  // controls wrap instead of running past the screen edge; from md a wrapped
+  // line stays right-aligned under the line above it.
   const toolbarContent = (
     <Stack
       direction="row"
@@ -796,7 +809,7 @@ const ObserveToolbar = ({
         justifyContent: { md: "flex-end" },
         minWidth: 0,
         maxWidth: "100%",
-        ...(isPhone && { width: "100%" }),
+        ...((isPhone || !inline) && { width: "100%" }),
       }}
     >
       {isPhone ? (
@@ -820,7 +833,12 @@ const ObserveToolbar = ({
           {searchControls}
         </Box>
       ) : (
-        searchControls
+        // The search first: it keeps this Trace apart from the Trace tab.
+        <>
+          {search}
+          {spanToggle}
+          {(search || spanToggle) && <Box sx={{ flex: "1 1 0", ml: -1 }} />}
+        </>
       )}
 
       {!oneRowTraceToolbar && dateControl}
@@ -903,11 +921,27 @@ const ObserveToolbar = ({
 
           {/* Bookmarked — show only bookmarked traces */}
           {showBookmarked && !isPhone && (
-            <Button
-              variant="outlined"
+            <CustomTooltip
+              show
+              title="Bookmarked"
+              placement="bottom"
+              arrow
               size="small"
-              aria-pressed={Boolean(bookmarkedOnly)}
-              startIcon={
+              type="black"
+            >
+              <Button
+                variant="outlined"
+                size="small"
+                aria-label="Bookmarked"
+                aria-pressed={Boolean(bookmarkedOnly)}
+                onClick={onToggleBookmarked}
+                sx={{
+                  ...pillIconSx,
+                  bgcolor: bookmarkedOnly
+                    ? "action.selected"
+                    : "background.paper",
+                }}
+              >
                 <Iconify
                   icon={
                     bookmarkedOnly ? "solar:star-bold" : "solar:star-linear"
@@ -915,17 +949,8 @@ const ObserveToolbar = ({
                   width={14}
                   sx={bookmarkedOnly ? { color: "warning.main" } : undefined}
                 />
-              }
-              onClick={onToggleBookmarked}
-              sx={{
-                ...pillSx,
-                bgcolor: bookmarkedOnly
-                  ? "action.selected"
-                  : "background.paper",
-              }}
-            >
-              Bookmarked
-            </Button>
+              </Button>
+            </CustomTooltip>
           )}
 
           {/* Save view — updates the currently-active saved view in place
@@ -975,22 +1000,29 @@ const ObserveToolbar = ({
 
           {/* Export — bulk export jobs and scheduled exports */}
           {!isPhone && showBulkExport && (
-            <Button
-              variant="outlined"
+            <CustomTooltip
+              show
+              title="Export"
+              placement="bottom"
+              arrow
               size="small"
-              aria-haspopup="dialog"
-              aria-expanded={exportAnchor ? "true" : undefined}
-              startIcon={
-                <Iconify icon="solar:download-minimalistic-linear" width={16} />
-              }
-              onClick={(e) => setExportAnchor(e.currentTarget)}
-              sx={{
-                ...pillSx,
-                bgcolor: exportAnchor ? "action.hover" : "background.paper",
-              }}
+              type="black"
             >
-              Export
-            </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                aria-label="Export"
+                aria-haspopup="dialog"
+                aria-expanded={exportAnchor ? "true" : undefined}
+                onClick={(e) => setExportAnchor(e.currentTarget)}
+                sx={{
+                  ...pillIconSx,
+                  bgcolor: exportAnchor ? "action.hover" : "background.paper",
+                }}
+              >
+                <Iconify icon="solar:download-minimalistic-linear" width={14} />
+              </Button>
+            </CustomTooltip>
           )}
 
           {/* More — Bookmarked and Display on a phone. The dot says the

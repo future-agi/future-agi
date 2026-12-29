@@ -12,6 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
+# Higher wins: the ``skipped > running > pending`` precedence, shared by the
+# count-based marker below and callers that pick one row.
+NON_TERMINAL_STATUS_RANK: dict[str, int] = {"pending": 1, "running": 2, "skipped": 3}
+
 
 def non_terminal_eval_marker(row: dict[str, Any]) -> dict[str, Any] | None:
     """Cell marker for a (row, config) pair with no completed score and no error.
@@ -20,14 +24,13 @@ def non_terminal_eval_marker(row: dict[str, Any]) -> dict[str, Any] | None:
     when present) per the precedence ``skipped > running > pending``, or ``None``
     when no eval has run for the pair (renders blank — "no eval run").
     """
-    if (row.get("skipped_count", 0) or 0) > 0:
-        marker: dict[str, Any] = {"status": "skipped"}
-        reason = row.get("skipped_reason")
-        if reason:
-            marker["skipped_reason"] = reason
-        return marker
-    if (row.get("running_count", 0) or 0) > 0:
-        return {"status": "running"}
-    if (row.get("pending_count", 0) or 0) > 0:
-        return {"status": "pending"}
+    for status in sorted(
+        NON_TERMINAL_STATUS_RANK, key=NON_TERMINAL_STATUS_RANK.__getitem__, reverse=True
+    ):
+        if (row.get(f"{status}_count", 0) or 0) > 0:
+            marker: dict[str, Any] = {"status": status}
+            reason = row.get("skipped_reason")
+            if status == "skipped" and reason:
+                marker["skipped_reason"] = reason
+            return marker
     return None

@@ -753,3 +753,73 @@ func TestReplicatedBatchResumeOnCompletedBatchIsNoOp(t *testing.T) {
 		}
 	})
 }
+
+// A matching delegated idempotency retry attaches its caller on the replica
+// that receives the retry and runs only the item that was not started before
+// the original lease ended.
+func TestReplicatedDelegatedKeyRetryResumesUnstartedItems(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		ctx := context.Background()
+		keys, _ := callerTestKeys()
+		entered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+		var first atomic.Bool
+		stalling := func(c context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+			if first.CompareAndSwap(false, true) {
+				entered <- struct{}{}
+				<-release
+			}
+			return successHandler(c, req)
+		}
+		a := newSharedProcessor(stalling, store, time.Hour, time.Hour, time.Hour)
+		t.Cleanup(a.Stop)
+		WithKeyStore(keys, true)(a)
+		rec := &identityRecorder{}
+		b := newSharedProcessor(rec.handle, store, time.Hour, time.Hour, time.Hour)
+		t.Cleanup(b.Stop)
+		WithKeyStore(keys, true)(b)
+
+		orig := batch733Caller(t, a)
+		created, err := a.SubmitWithKeyAs(ctx, orig, "delegated-retry", "trace-original", r7Requests(2), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the original replica did not start an item")
+		}
+		expireLease(t, store, created.ID)
+
+		resume := batch733Caller(t, b)
+		got, err := b.SubmitWithKeyAs(ctx, resume, "delegated-retry", "trace-retry", r7Requests(2), 1)
+		if err != nil || got.ID != created.ID {
+			t.Fatalf("matching retry = %+v, %v; want %s", got, err, created.ID)
+		}
+		done := waitDoneFor(t, b, batch733Org, created.ID)
+		releaseOnce.Do(func() { close(release) })
+		drainAll(t, a, b)
+		calls := rec.calls()
+		if len(calls) != 1 {
+			t.Fatalf("the retry replica ran %d items, want 1", len(calls))
+		}
+		checkDelegatedItem(t, calls[0], resume)
+		if calls[0].traceID != "trace-retry" {
+			t.Fatalf("resumed item trace id %q, want trace-retry", calls[0].traceID)
+		}
+		interrupted, succeeded := 0, 0
+		for _, result := range done.GetResults() {
+			switch {
+			case result.Status == "error" && result.Error == interruptedMessage:
+				interrupted++
+			case result.Status == "success":
+				succeeded++
+			}
+		}
+		if interrupted != 1 || succeeded != 1 {
+			t.Fatalf("%d interrupted and %d succeeded, want 1 and 1", interrupted, succeeded)
+		}
+	})
+}

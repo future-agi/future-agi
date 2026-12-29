@@ -31,7 +31,6 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_version_column,
 )
 from tracer.services.clickhouse.query_builders.base import exact_datetime_bound_sql
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
 )
@@ -43,6 +42,10 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
     STATEMENT_BOUNDS,
     bounded_params,
     naive_utc,
+)
+from tracer.services.clickhouse.v2.query_builders.why_series import (
+    EVAL_COUNTED,
+    EVAL_ROW_VALUES,
 )
 
 ATTRIBUTE_PREFIX = "attr:"
@@ -74,19 +77,6 @@ SPAN_VALUES = {"error_rate": "if(status = 'ERROR', 100.0, 0.0)"}
 # The system metric whose change splits into tokens per trace and price per
 # token instead of by segment.
 COST_METRIC = "cost"
-# Eval output type -> (the value of one eval row, the rows the mean counts),
-# as in the series' pass rate and mean score.
-EVAL_VALUES = {
-    PASS_FAIL: (
-        "if(output_bool = 1, 100.0, 0.0)",
-        "output_bool IS NOT NULL AND row_completed",
-    ),
-    # Counted rows all have a finite score, so the sums are numbers.
-    SCORE: (
-        "assumeNotNull(output_float) * 100",
-        "output_float IS NOT NULL AND isFinite(output_float)",
-    ),
-}
 
 _BOUNDS = (
     STATEMENT_BOUNDS
@@ -342,7 +332,7 @@ def eval_segments_query(
     is not set.
     """
     value, has_value, key_params = segment_columns(segment_key)
-    unit, counted = EVAL_VALUES[output]
+    unit, counted = EVAL_ROW_VALUES[output], EVAL_COUNTED[output]
     table, live = eval_logger_source(include_cdc_tombstone_guard=True)
     completed = eval_completed_predicate(table)
     version = eval_logger_version_column(table)
