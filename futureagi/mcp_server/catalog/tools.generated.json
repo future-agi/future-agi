@@ -6958,6 +6958,10 @@
             "type": "integer",
             "default": 0,
             "minimum": 0
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 200
           }
         },
         "additionalProperties": false,
@@ -6980,7 +6984,8 @@
           ],
           "query": [
             "limit",
-            "offset"
+            "offset",
+            "search"
           ],
           "body": []
         }
