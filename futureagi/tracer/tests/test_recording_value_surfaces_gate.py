@@ -2033,8 +2033,9 @@ def test_decide_url_values_slices_match_whole_window(monkeypatch, case, widen_on
     [
         ReadDeadlineExceeded("read deadline exceeded"),
         ServerException("Timeout exceeded", code=159),
+        ServerException("Estimated query execution time is too long", code=160),
     ],
-    ids=["deadline", "server-timeout"],
+    ids=["deadline", "server-timeout", "too-slow"],
 )
 def test_decide_url_values_whole_window_timeout_walks_with_time_left(
     monkeypatch, error, days, widen_on_miss
@@ -2077,7 +2078,8 @@ def test_decide_url_values_whole_window_timeout_walks_with_time_left(
     assert verdicts.errored is False
     whole, *walked = _source_params(store)
     assert _is_whole_window(whole, window_start)
-    assert store.source_timeouts[0] <= 15_000
+    # Half of the 60 s deadline, the walk's share for a single lookup.
+    assert store.source_timeouts[0] <= 30_000
     assert len(walked) == 2
     assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in walked)
 
@@ -2687,6 +2689,151 @@ def test_dashboard_url_breakdown_12m_small_project_keeps_one_lookup(monkeypatch,
     [lookup] = _source_params(store)
     assert lookup["sv_from"] == _micros(year_start)
     assert lookup["sv_to"] - lookup["sv_from"] > 300 * DAY_MICROS
+
+
+def _url_breakdown_12m_builder(year_start: datetime) -> tuple[Any, dict[str, Any]]:
+    metric = {
+        "id": "m_spans",
+        "name": "span_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    config = _dashboard_config(
+        metric=metric,
+        breakdowns=[
+            {"type": "custom_attribute", "name": "http.url", "attribute_type": "string"}
+        ],
+    )
+    config["time_range"] = {
+        "preset": "custom",
+        "custom_start": year_start.isoformat(),
+        "custom_end": SLICE_END.isoformat(),
+    }
+    builder = DashboardQueryBuilderV2(config)
+    metric_info = {
+        **builder.metric_info(metric),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    return builder, metric_info
+
+
+@pytest.mark.unit
+def test_dashboard_url_breakdown_12m_medium_project_whole_read_keeps_old_url(
+    monkeypatch,
+):
+    # A medium project in the worker: the whole 12M lookup takes 4 s of a 10 s
+    # wall. It still answers in one statement, so a URL whose only keeping
+    # trace is 200 days old is served and the metric stays complete, as it
+    # did before the window could be walked.
+    _stub_recording_visibility(monkeypatch)
+    now = [1_000.0]
+    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def four_second_whole_read(
+        _number: int, params: dict[str, Any]
+    ) -> BaseException | None:
+        low, high = params.get("sv_from"), params.get("sv_to")
+        if low is not None and high is not None and high - low > DAY_MICROS:
+            if store.source_timeouts[-1] < 4_000:
+                now[0] += store.source_timeouts[-1] / 1000
+                return ServerException("Timeout exceeded", code=159)
+            now[0] += 4.0
+            return None
+        now[0] += 0.1
+        return None
+
+    year_start = SLICE_END - timedelta(days=365)
+    url_new = "https://api.example.test/new"
+    url_old = "https://api.example.test/old"
+    spec: _SliceSpec = {
+        url_new: {"new-keep": (True, [_in_slice(1)])},
+        url_old: {"old-keep": (True, [_in_slice(200)])},
+    }
+    builder, metric_info = _url_breakdown_12m_builder(year_start)
+    bucket = datetime(2026, 4, 7, tzinfo=UTC)
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": label, "value": count}
+        for count, label in enumerate([url_new, url_old, "plain"], 1)
+    ]
+    store = _sliced_store(spec, fail_source=four_second_whole_read)
+
+    [(info, gated)] = builder.gate_breakdown_results(
+        [(metric_info, rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=ReadDeadline.start(10_000),
+        trace_execute=store,
+        degrade_on_lookup_error=True,
+    )
+
+    assert {row["breakdown_value"] for row in gated} == {url_new, url_old, "plain"}
+    assert info["query_complete"] is True
+    assert info["query_status"] == "complete"
+    assert info.get("query_error_code") is None
+    [lookup] = _source_params(store)
+    assert lookup["sv_from"] == _micros(year_start)
+    assert store.source_timeouts[0] >= 4_000
+
+
+@pytest.mark.unit
+def test_dashboard_url_breakdown_two_metric_walks_split_the_walk_budget(
+    monkeypatch,
+):
+    # Two URL metrics in one gate call, each needing a long walk: the whole
+    # 12M lookup overruns the read cap at once and each day lookup takes
+    # 100 ms. The two walks split half of the 10 s wall evenly (2.5 s, 25 day
+    # lookups each) instead of the first taking half and the second a
+    # quarter, and the other half of the wall is left for the later reads.
+    _stub_recording_visibility(monkeypatch)
+    now = [1_000.0]
+    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def slow_day(number: int, params: dict[str, Any]) -> BaseException | None:
+        overrun = _over_read_cap(number, params)
+        if overrun is None:
+            now[0] += 0.1
+        return overrun
+
+    year_start = SLICE_END - timedelta(days=365)
+    url_a = "https://api.example.test/a"
+    url_b = "https://api.example.test/b"
+    spec: _SliceSpec = {
+        url_a: {"a-keep": (True, [_in_slice(200)])},
+        url_b: {"b-keep": (True, [_in_slice(200)])},
+    }
+    builder, metric_info = _url_breakdown_12m_builder(year_start)
+    other_info = {**metric_info, "id": "m_other"}
+    bucket = datetime(2026, 4, 7, tzinfo=UTC)
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": url_a, "value": 1},
+        {"time_bucket": bucket, "breakdown_value": "plain", "value": 2},
+    ]
+    other_rows = [
+        {"time_bucket": bucket, "breakdown_value": url_b, "value": 3},
+        {"time_bucket": bucket, "breakdown_value": "plain", "value": 4},
+    ]
+    store = _sliced_store(spec, fail_source=slow_day)
+    deadline = ReadDeadline.start(10_000)
+
+    builder.gate_breakdown_results(
+        [(metric_info, rows), (other_info, other_rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=deadline,
+        trace_execute=store,
+    )
+
+    source_calls = _source_params(store)
+    day_calls = [p for p in source_calls if _over_read_cap(0, p) is None]
+    walk_a = [p for p in day_calls if url_a in p["sv_values"]]
+    walk_b = [p for p in day_calls if url_b in p["sv_values"]]
+    # One whole-window attempt; the second metric walks at once.
+    assert len(source_calls) - len(day_calls) == 1
+    assert len(walk_a) + len(walk_b) == len(day_calls)
+    assert 24 <= len(walk_a) <= 26
+    assert 24 <= len(walk_b) <= 26
+    assert abs(len(walk_a) - len(walk_b)) <= 1
+    assert deadline.remaining_ms() >= 4_800
 
 
 @pytest.mark.unit

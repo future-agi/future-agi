@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.read_budget import ReadDeadline, is_time_limit_error
 
 if TYPE_CHECKING:
     from tracer.services.simulation_recordings import (
@@ -57,11 +57,12 @@ DEFAULT_URL_VERDICT_WALL_MS: int = 5_000
 # Widest time slice one source lookup scans when a caller walks its window.
 _URL_SOURCE_SLICE: timedelta = timedelta(hours=24)
 # Share of what is left of a caller's deadline that one walk of more than one
-# slice may spend; the rest stays for the caller's later reads.
+# slice may spend, and that the whole-window attempt before it may spend; the
+# rest stays for the caller's later reads.
 _URL_SLICE_WALK_SHARE: float = 0.5
-# Share of what is left of the deadline that the whole-window attempt before a
-# walk may spend, so a timeout there still leaves time to walk.
-_URL_WHOLE_WINDOW_SHARE: float = 0.25
+# Least share of what is left that the whole-window attempt gets when many
+# lookups split the walk share.
+_URL_WHOLE_WINDOW_MIN_SHARE: float = 0.25
 # Memo key prefix for a window whose whole-window lookup already overran.
 _WINDOW_OVERRUN = "url_window_overrun"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -154,20 +155,6 @@ def _aware(moment: datetime) -> datetime:
 
 def _micros(moment: datetime) -> int:
     return (_aware(moment) - _EPOCH) // timedelta(microseconds=1)
-
-
-def _is_time_limit(exc: BaseException) -> bool:
-    """Whether ``exc`` is a statement running out of its time limit."""
-    from clickhouse_driver.errors import ErrorCodes
-
-    from tracer.services.clickhouse.read_budget import clickhouse_error_code
-
-    if isinstance(exc, TimeoutError):
-        return True
-    return clickhouse_error_code(exc) in (
-        int(ErrorCodes.TIMEOUT_EXCEEDED),
-        int(ErrorCodes.SOCKET_TIMEOUT),
-    )
 
 
 def _window_slices(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
@@ -380,10 +367,11 @@ def decide_url_values(
     standing setting and leaves it False.
 
     With ``slice_window`` and both window bounds, the window is still looked
-    up with one statement first, on ``_URL_WHOLE_WINDOW_SHARE`` of what is
-    left of the deadline when the window is wider than one slice. Only when
+    up with one statement first, on this lookup's walk share (at least
+    ``_URL_WHOLE_WINDOW_MIN_SHARE``) of what is left of the deadline when the
+    window is wider than one slice. Only when
     that statement overruns a per-query read cap (``is_cap_overrun``) or its
-    time limit (``_is_time_limit``) is the window looked up again in
+    time limit (``is_time_limit_error``) is the window looked up again in
     newest-first slices, and the overrun is kept in ``memo`` so a later call
     for the same window and source walks at once (``_window_slices``:
     one statement per slice, each at most ``_URL_SOURCE_SLICE`` wide whatever
@@ -485,7 +473,9 @@ def decide_url_values(
                     )
                 pass_deadline = lookup_deadline = walk_deadline
             elif pass_index == whole_pass:
-                whole_ms = active_deadline.remaining_ms() * _URL_WHOLE_WINDOW_SHARE
+                whole_ms = active_deadline.remaining_ms() * max(
+                    _URL_WHOLE_WINDOW_MIN_SHARE, walk_share
+                )
                 lookup_deadline = ReadDeadline.start(
                     max(1, int(whole_ms)),
                     enforce_on_server=active_deadline.enforce_on_server,
@@ -507,7 +497,7 @@ def decide_url_values(
             except Exception as exc:
                 if not (
                     pass_index == whole_pass
-                    and (recordings.is_cap_overrun(exc) or _is_time_limit(exc))
+                    and (recordings.is_cap_overrun(exc) or is_time_limit_error(exc))
                 ):
                     raise
                 # The whole window read too much or too long: walk it in
